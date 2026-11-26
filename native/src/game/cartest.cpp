@@ -345,6 +345,7 @@ bool CarFlowTest::frame(CarFlowEnv& e) {
         bool out = !e.driving && pl.mode != PlayerMode::Sit;
         SL_INFO("[autotest] cars: E at a standstill -> %s at (%.1f, %.1f) -> %s", out ? "out of the car" : "still in it", pl.pos.x, pl.pos.z, out ? "ok" : "FAILED");
         if (!out) { fail(exitOk, "getting out"); break; }
+        if (const int oi = dr.nearestOwned(pl.pos); oi >= 0) SL_INFO("[autotest] cars: the car at (%.2f, %.2f) yaw %.2f, you %.2f m from its middle, vel (%.2f, %.2f)", dr.parked[size_t(oi)].x, dr.parked[size_t(oi)].z, dr.parked[size_t(oi)].yaw, std::hypot(dr.parked[size_t(oi)].x - pl.pos.x, dr.parked[size_t(oi)].z - pl.pos.z), pl.vel.x, pl.vel.z);
         go(St::PadIn);
       }
       break;
@@ -354,7 +355,13 @@ bool CarFlowTest::frame(CarFlowEnv& e) {
       if (n_ == 8) padButton(2 /*X: the left button*/, true);
       if (n_ == 9) padButton(2 /*X: the left button*/, false);
       if (n_ == 14) {
-        if (!e.driving) { fail(padOk, ("controller X beside my car: not in it (prompt '" + e.prompt + "')").c_str()); break; }
+        if (!e.driving) {
+          // (what stands where, for the log)
+          const int oi = dr.nearestOwned(pl.pos);
+          char w[160] = "";
+          if (oi >= 0) std::snprintf(w, sizeof w, "; you at (%.1f, %.1f) mode %d, the car at (%.1f, %.1f), %.1f m", pl.pos.x, pl.pos.z, int(pl.mode), dr.parked[size_t(oi)].x, dr.parked[size_t(oi)].z, std::hypot(dr.parked[size_t(oi)].x - pl.pos.x, dr.parked[size_t(oi)].z - pl.pos.z));
+          fail(padOk, ("controller X beside my car: not in it (prompt '" + e.prompt + "'" + w + ")").c_str()); break;
+        }
         SL_INFO("[autotest] cars: controller X -> in the car again");
         padTop_ = 0; last_ = dr.pos(); dist_ = 0; road_ = -1;
         go(St::PadDrive);

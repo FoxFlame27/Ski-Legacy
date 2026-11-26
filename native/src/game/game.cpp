@@ -1211,6 +1211,39 @@ int runGame(const GameOptions& opt) {
     equipSkis(id);
     flash(std::string(k->name) + (k->rent ? " rented" : " purchased"), Hud::Flash::Gold);
   };
+  // (Nov 26) ski boots: the pairs whose model is in the assets are on sale; worn over the skier's own boots
+  auto bootOnSale = [&](const BootDef& b) { return plat->fileExists(assets.modelPath(b.model)); };
+  auto bootsOnSale = [&]() { for (size_t i = 0; i < kBootCount; i++) if (bootOnSale(kBoots[i])) return true; return false; };
+  auto equipBoots = [&](const std::string& id) {
+    save.boots = id;
+    save.write(*plat);
+  };
+  std::function<void(const std::string&)> bootAction;
+  bootAction = [&](const std::string& id) {
+    if (save.boots == id) return;
+    if (id.empty()) { equipBoots(id); flash("Your own boots again", Hud::Flash::Good); return; }
+    const BootDef* k = bootById(id);
+    if (!k) return;
+    if (save.ownsSki(id)) { equipBoots(id); flash(std::string(k->name) + " on", Hud::Flash::Good); return; }
+    if (mp.active()) {   // (the server sells it, as the skis)
+      if (save.money < k->price) { flash("Not enough money (" + fmtM(k->price) + " needed)", Hud::Flash::Bad); return; }
+      mp.buy("boots", {{"id", id}}, [&, id](bool ok, const nlohmann::json& d) {
+        if (!ok) return;
+        save.owned.clear();
+        for (auto& o : d.value("owned", nlohmann::json::array())) if (o.is_string()) save.owned.push_back(o.get<std::string>());
+        if (mp.profile.is_object()) mp.profile["owned"] = d.value("owned", nlohmann::json::array());
+        equipBoots(id);
+        const BootDef* k2 = bootById(id);
+        flash(std::string(k2 ? k2->name : id.c_str()) + " purchased", Hud::Flash::Gold);
+        menus.refreshDialog();
+      });
+      return;
+    }
+    if (!spend(k->price)) return;
+    save.owned.push_back(id);
+    equipBoots(id);
+    flash(std::string(k->name) + " purchased", Hud::Flash::Gold);
+  };
   int skiShopTab = 0;
   outfitShop.zones = [&]() { return rig.zones(); };
   outfitShop.buyHook = [&](const std::string& id, int, std::function<void(bool)> done) {   // (Phase 6: bought at the server)
@@ -1228,12 +1261,36 @@ int runGame(const GameOptions& opt) {
     d.tab = skiShopTab;
     d.kicker = "Ski Rental & Shop \xC2\xB7 Legacy Village";
     d.title = "Ski Shop";
+    // (the BOOTS tab is there once a pair's model is in the assets)
+    const bool bootsTab = bootsOnSale();
+    const int oT = bootsTab ? 2 : 1;   // the first outfit tab
     d.tabs = {"SKIS", "JACKETS", "TROUSERS", "HELMETS", "GOGGLES"};
+    if (bootsTab) d.tabs.insert(d.tabs.begin() + 1, "BOOTS");
     d.keepOpen = true;
-    d.rebuild = [&](Dialog& D) {
+    d.rebuild = [&, bootsTab, oT](Dialog& D) {
       D.options.clear();
-      static const char* slots[5] = {"", "jacket", "trousers", "helmet", "lens"};
-      if (D.tab == 0) {
+      static const char* slots[4] = {"jacket", "trousers", "helmet", "lens"};
+      if (bootsTab && D.tab == 1) {
+        D.say = "Boots make the skier. Buy a pair once, wear it whenever you like.";
+        DialogOption orig;
+        orig.label = "Original"; orig.sub = "Your skier's own boots, free"; orig.state = save.boots.empty() ? "Wearing" : "Free";
+        orig.act = [&]() { bootAction(""); };
+        D.options.push_back(orig);
+        for (size_t i = 0; i < kBootCount; i++) {
+          const BootDef& b = kBoots[i];
+          if (!bootOnSale(b)) continue;
+          DialogOption o;
+          const bool has = save.ownsSki(b.id);
+          o.label = b.name; o.sub = b.desc;
+          if (save.boots == b.id) o.state = "Wearing";
+          else if (has) o.state = "Owned \xC2\xB7 wear";
+          else o.price = b.price;
+          o.disabled = !has && save.money < b.price;
+          std::string id = b.id;
+          o.act = [&, id]() { bootAction(id); };
+          D.options.push_back(o);
+        }
+      } else if (D.tab == 0) {
         D.say = save.skis.empty() ? "Gr\xC3\xBC" "ezi! You have everything except skis: the rental pair, or something faster."
                                   : "Back for an upgrade? Faster skis glide a little quicker and hold an edge better.";
         for (size_t i = 0; i < kSkiCount; i++) {
@@ -1252,7 +1309,7 @@ int runGame(const GameOptions& opt) {
           D.options.push_back(o);
         }
       } else {
-        std::string slot = slots[D.tab];
+        std::string slot = slots[std::clamp(D.tab - oT, 0, 3)];
         D.say = "Buy once, wear it on the man and the woman (each keeps its own look).";
         nlohmann::json& eq = save.outfits.equipped[save.character];
         if (!eq.is_object()) eq = nlohmann::json::object();
@@ -1302,7 +1359,8 @@ int runGame(const GameOptions& opt) {
     shopView = ShopView();
     shopView.title = "Ski Shop"; shopView.sub = "Skis and outfits \xC2\xB7 make your skier yours";
     shopView.tabs = {{"SKIS", "SKIS"}, {"JACKETS", "JACKET"}, {"TROUSERS", "TROUSERS"}, {"HELMETS", "HELMET"}, {"GOGGLES", "GOGGLE LENS"}};
-    shopView.rebuild = [&](ShopView& v) {
+    if (bootsTab) shopView.tabs.insert(shopView.tabs.begin() + 1, {"BOOTS", "SKI BOOTS"});
+    shopView.rebuild = [&, bootsTab, oT](ShopView& v) {
       shopDlg.tab = v.tab;
       shopDlg.rebuild(shopDlg);
       v.money = save.money;
@@ -1312,8 +1370,9 @@ int runGame(const GameOptions& opt) {
         r.name = o.label; r.sub = o.sub; r.price = std::max(0, o.price);
         r.owned = !o.state.empty(); r.worn = o.state == "Equipped" || o.state == "Wearing";
         if (v.tab == 0) { r.swatch = 4; r.a = 0x1546c8; r.b = 0xff4d3d; r.wornLabel = "EQUIPPED"; r.useLabel = "EQUIP"; const SkiDef* k = nullptr; for (size_t i = 0; i < kSkiCount; i++) if (o.label == kSkis[i].name) k = &kSkis[i]; if (k && k->desc && *k->desc) r.notes.push_back(k->desc); if (k && k->rent) r.buyLabel = "RENT"; }
+        else if (bootsTab && v.tab == 1) { r.swatch = o.label == "Original" ? 0 : 2; r.a = 0x2a2d33; if (r.swatch) r.notes.push_back("Worn over your skier's boots, on and off the skis"); }
         else if (o.swatch == 0) r.swatch = 0;
-        else { r.swatch = v.tab == 3 ? 2 : v.tab == 4 ? 3 : 1; r.a = o.swatch; r.b = o.swatch2; }
+        else { r.swatch = v.tab - oT == 2 ? 2 : v.tab - oT == 3 ? 3 : 1; r.a = o.swatch; r.b = o.swatch2; }
         v.rows.push_back(std::move(r));
       }
     };

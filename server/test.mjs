@@ -1302,6 +1302,15 @@ try {
     ok(uo.ok && Object.keys(CATALOG.outfits).every((id) => uo.d.outfits.owned.includes(id)), 'admin unlock: every outfit');
     const eq = await rf.req('profileSet', { key: 'skis', value: 'legend' });
     ok(eq.ok, '...and the unlocked skis can be equipped (profileSet skis)');
+    // ski boots (the native game): bought once, kept in `owned`, worn / taken off through profileSet
+    const bn = await rf.req('profileSet', { key: 'boots', value: 'boot_race' });
+    ok(!bn.ok && bn.err === 'not_owned', 'boots: a pair you do not own cannot be worn');
+    const bm0 = server.profileOf('icey27').money;
+    const bb = await rf.req('buy', { kind: 'boots', id: 'boot_race' });
+    ok(bb.ok && bb.d.boots === 'boot_race' && bb.d.owned.includes('boot_race') && bb.d.money === bm0 - CATALOG.boots.boot_race, 'boots: bought at the catalog price and worn');
+    ok((await rf.req('buy', { kind: 'boots', id: 'boot_race' })).err === 'owned' && (await rf.req('buy', { kind: 'boots', id: 'boot_gold' })).err === 'bad_item', 'boots: not twice, no unknown pair');
+    const b0 = await rf.req('profileSet', { key: 'boots', value: null });
+    ok(b0.ok && server.profileOf('icey27').boots === null && (await rf.req('profileSet', { key: 'boots', value: 'legend' })).err === 'not_owned', 'boots: taken off again; a pair of skis is not a boot');
     const ps = await rf.req('admin', { op: 'pass', on: true });
     ok(ps.ok && ps.d.dayPass === server.worlds.get(lr.d.world.id).dayAt(), "admin day pass: today's (the world's day)");
     const tm = await rf.req('admin', { op: 'time', hour: 22 });
@@ -1449,7 +1458,7 @@ try {
     await sleep(100);
     server.store.flush();
     const disk = JSON.parse(fs.readFileSync(path.join(dataDir, 'profiles.json'), 'utf8'));
-    ok(disk.icey27?.money === 2500000 && disk.icey27.owned.includes('legend'), "Icey27's admin money and unlocks persist (on disk)");
+    ok(disk.icey27?.money === 2500000 - CATALOG.boots.boot_race && disk.icey27.owned.includes('legend') && disk.icey27.owned.includes('boot_race'), "Icey27's admin money and unlocks persist (on disk)");
   }
 
   // ---------------------------------------------------------------- knocked poles, broken guardrails ('brk')

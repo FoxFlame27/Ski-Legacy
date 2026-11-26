@@ -17,6 +17,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const src = path.join(here, '..', '..', 'src');
 const imp = (p) => import(path.join(src, p));
 
+// ski boots (the native game only: native/src/game/economy.cpp kBoots; keep the two in step)
+export const BOOTS = { boot_race: 900, boot_park: 700, boot_touring: 1200 };
+
 export async function buildCatalog() {
   const { SKIS, PRICES } = await imp('game/economy.js');
   const { FINISH, PAINTS, INTERIORS, RIMS, PLATE_COST } = await imp('game/carconfig.js');
@@ -29,6 +32,7 @@ export async function buildCatalog() {
   const { BUS_RACE_DEFS, BUS_PRIZE } = await imp('modes/race/busracedefs.js'); // (the ski bus's free races)
   return {
     skis: Object.fromEntries(SKIS.map((s) => [s.id, { price: s.price, rent: !!s.rent }])),
+    boots: { ...BOOTS },
     prices: { ...PRICES, heli: HELI_PRICE },
     chalet: { price: CHALET_PRICE, count: 18 },
     cars: Object.fromEntries(RENTALS.map((c) => [c.id, c.price])),

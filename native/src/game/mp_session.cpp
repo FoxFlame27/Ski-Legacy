@@ -122,7 +122,9 @@ Json Multiplayer::look() const {
   };
   if (e.is_object())
     for (auto& [slot, v] : o.items()) if (e.contains(slot) && e[slot].is_string() && owns(e[slot].get<std::string>())) v = e[slot];
-  return Json{{"c", s.character}, {"o", o}, {"s", s.skis.empty() ? std::string("rental") : s.skis}};
+  Json l{{"c", s.character}, {"o", o}, {"s", s.skis.empty() ? std::string("rental") : s.skis}};
+  if (!s.boots.empty() && s.ownsSki(s.boots)) l["b"] = s.boots;   // (ski boots: only a pair you own)
+  return l;
 }
 
 void Multiplayer::start(std::function<void(bool, const std::string&)> done) {
@@ -492,6 +494,8 @@ void Multiplayer::applyProfile(const Json& p) {
   s.owned.clear();
   if (p.contains("owned") && p["owned"].is_array()) for (auto& o : p["owned"]) if (o.is_string()) s.owned.push_back(o.get<std::string>());
   s.skis = jstr(p, "skis");
+  s.boots = jstr(p, "boots");
+  if (!bootById(s.boots) || !s.ownsSki(s.boots)) s.boots.clear();
   s.outfits.owned.clear();
   s.outfits.equipped = Json::object();
   if (p.contains("outfits") && p["outfits"].is_object()) {
@@ -569,6 +573,7 @@ void Multiplayer::push(bool force, bool last) {
   };
   send("character", s.character);
   if (!s.skis.empty() && s.ownsSki(s.skis)) send("skis", s.skis);
+  if (s.boots.empty()) send("boots", nullptr); else if (s.ownsSki(s.boots)) send("boots", s.boots);
   send("outfitsEquipped", s.outfits.equipped);
   const nlohmann::json& ch = s.data("chalet");
   if (ch.is_object() && ch.value("owned", false) && profile.contains("chalet") && profile["chalet"].is_object()) send("chalet", ch);

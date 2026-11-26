@@ -198,7 +198,7 @@ function parkedOf(P, look = null, now = Date.now()) {
 
 function newProfile(name) {
   return {
-    name, money: 500, owned: [], skis: null, character: null,
+    name, money: 500, owned: [], skis: null, boots: null, character: null,
     outfits: { owned: [], equipped: {} },
     chalet: null, cars: [],
     stats: { races: 0, wins: 0, earned: 0, topSpeed: 0, distance: 0, longestJump: 0, bestAir: 0 },
@@ -1349,7 +1349,7 @@ export class GameServer {
     const w = c.world;
     switch (m.t) {
       case 'look': {
-        const look = { c: str(d.c, 32), o: d.o && typeof d.o === 'object' && JSON.stringify(d.o).length < 400 ? d.o : null, s: str(d.s, 32) };
+        const look = { c: str(d.c, 32), o: d.o && typeof d.o === 'object' && JSON.stringify(d.o).length < 400 ? d.o : null, s: str(d.s, 32), b: str(d.b, 32) };
         c.look = look;
         w.broadcast('look', { pid: c.pid, look }, c);
         return reply({});
@@ -1445,7 +1445,7 @@ export class GameServer {
     c.name = a.name; c.key = k;
     c.profile = this.store.profiles.data[k] ||= newProfile(a.name);
     if (c.profile.jailUntil && c.profile.jailUntil <= Date.now()) { delete c.profile.jailUntil; delete c.profile.jailReason; this.store.profiles.save(); } // (served)
-    if (d.look && typeof d.look === 'object') c.look = { c: str(d.look.c, 32), o: d.look.o && JSON.stringify(d.look.o).length < 400 ? d.look.o : null, s: str(d.look.s, 32) };
+    if (d.look && typeof d.look === 'object') c.look = { c: str(d.look.c, 32), o: d.look.o && JSON.stringify(d.look.o).length < 400 ? d.look.o : null, s: str(d.look.s, 32), b: str(d.look.b, 32) };
     c.tt = str(d.tt, 32); // the client's timetable fingerprint (net/transit.js): another game version runs other times
     this.online.set(k, c);
     this.plotsHint(d.plots);
@@ -1482,7 +1482,7 @@ export class GameServer {
       try { ows.send(JSON.stringify({ t: 'bye', d: { reason: 'replaced' } })); ows.close(4001, 'replaced'); } catch { /* closed */ }
     }
     if (d.look && typeof d.look === 'object') {
-      old.look = { c: str(d.look.c, 32), o: d.look.o && JSON.stringify(d.look.o).length < 400 ? d.look.o : null, s: str(d.look.s, 32) };
+      old.look = { c: str(d.look.c, 32), o: d.look.o && JSON.stringify(d.look.o).length < 400 ? d.look.o : null, s: str(d.look.s, 32), b: str(d.look.b, 32) };
       old.world.broadcast('look', { pid: old.pid, look: old.look }, old);
     }
     if (str(d.tt, 32)) old.tt = str(d.tt, 32); // (the same device or another: its game version's timetable)
@@ -1898,6 +1898,14 @@ export class GameServer {
       P.owned.push(d.id); P.skis = d.id;
       return { d: { money: P.money, owned: P.owned, skis: P.skis } };
     }
+    if (kind === 'boots') { // (ski boots, the native game: kept in `owned` beside the skis, worn at once)
+      const price = CATALOG.boots?.[d.id];
+      if (price == null) return { err: 'bad_item' };
+      if (P.owned.includes(d.id)) return { err: 'owned' };
+      if (!this.debit(c, price, 'boots')) return { err: 'money', d: { money: P.money } };
+      P.owned.push(d.id); P.boots = d.id;
+      return { d: { money: P.money, owned: P.owned, boots: P.boots } };
+    }
     if (kind === 'outfit') {
       const price = CATALOG.outfits[d.id];
       if (price == null) return { err: 'bad_item' };
@@ -2017,6 +2025,7 @@ export class GameServer {
     switch (d.key) {
       case 'character': if (!str(v, 32) || !/^skier_\w+$/.test(v)) return { err: 'bad_value' }; P.character = v; break;
       case 'skis': if (v !== null && !P.owned.includes(v)) return { err: 'not_owned' }; P.skis = v; break;
+      case 'boots': if (v !== null && !(CATALOG.boots?.[v] != null && P.owned.includes(v))) return { err: 'not_owned' }; P.boots = v; break;
       case 'outfitsEquipped': {
         if (!v || typeof v !== 'object' || JSON.stringify(v).length > 2000) return { err: 'bad_value' };
         const owns = (id) => id == null || CATALOG.outfits[id] === 0 || P.outfits.owned.includes(id) || P.outfits.owned.includes(String(id).split('.')[0]);

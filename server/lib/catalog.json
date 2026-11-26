@@ -49,6 +49,11 @@
    "rent": false
   }
  },
+ "boots": {
+  "boot_race": 900,
+  "boot_park": 700,
+  "boot_touring": 1200
+ },
  "prices": {
   "gondola": 50,
   "chair": 20,

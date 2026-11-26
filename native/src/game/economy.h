@@ -21,6 +21,13 @@ extern const SkiDef kSkis[];
 extern const size_t kSkiCount;
 const SkiDef* skiById(const std::string& id);
 extern const char* const kGearYouOwn[6];
+/// (Nov 26, native only) ski boots: a Meshy model worn over the skier's own boots, bought at the ski shop and kept in
+/// `owned` beside the skis; save.boots is the pair worn ("" = the skier's own). A pair is on sale once its model file
+/// is in the assets (bootOnSale)
+struct BootDef { const char* id; const char* name; const char* model; int price; const char* desc; };
+extern const BootDef kBoots[];
+extern const size_t kBootCount;
+const BootDef* bootById(const std::string& id);
 
 struct OutfitDef { const char* id; const char* slot; const char* name; int price; uint32_t base, accent; const char* note; };
 extern const OutfitDef kOutfits[];
@@ -79,6 +86,7 @@ public:
   // ---- progress (economy.js save)
   int64_t money = 500;
   std::string skis;                  // equipped ski id ("" = none yet: rent at the shop)
+  std::string boots;                 // the ski boots worn (a kBoots id you own; "" = the skier's own)
   std::vector<std::string> owned;
   std::string character = "skier_blue";
   bool characterChosen = false;

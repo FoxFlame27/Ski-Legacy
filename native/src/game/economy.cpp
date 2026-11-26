@@ -25,6 +25,17 @@ const SkiDef kSkis[] = {
 const size_t kSkiCount = sizeof(kSkis) / sizeof(kSkis[0]);
 const char* const kGearYouOwn[6] = {"Helmet", "Goggles", "Ski jacket", "Ski pants", "Gloves", "Ski boots"};
 
+const BootDef kBoots[] = {
+  {"boot_race", "Race 130", "boot_race", 900, "Stiff four-buckle race boot. Built for hard carving on the piste."},
+  {"boot_park", "Park Flex", "boot_park", 700, "Soft freestyle boot with a wide strap. Made for jumps and the park."},
+  {"boot_touring", "Tour Lite", "boot_touring", 1200, "Light touring boot with a walk mode for long days on the mountain."},
+};
+const size_t kBootCount = sizeof(kBoots) / sizeof(kBoots[0]);
+const BootDef* bootById(const std::string& id) {
+  for (const BootDef& b : kBoots) if (id == b.id) return &b;
+  return nullptr;
+}
+
 const SkiDef* skiById(const std::string& id) {
   for (const SkiDef& s : kSkis) if (id == s.id) return &s;
   return nullptr;
@@ -104,7 +115,7 @@ static bool isSettingKey(const std::string& k) {
 }
 
 void Save::reset() {
-  money = 500; skis.clear(); owned.clear(); character = "skier_blue"; characterChosen = false;
+  money = 500; skis.clear(); boots.clear(); owned.clear(); character = "skier_blue"; characterChosen = false;
   dayPass = -1; tickets = 0; day = 1; hour = 9.5; stats = Stats{}; rescues = 0; tutorial = true; quality.clear();
   outfits = Outfits{}; garage.clear(); rentalPlate.clear();
   binds = nlohmann::json::object();
@@ -152,6 +163,7 @@ nlohmann::json Save::toJson() const {
   nlohmann::json j = extra_;
   j["money"] = money;
   j["skis"] = skis.empty() ? nlohmann::json(nullptr) : nlohmann::json(skis);
+  if (!boots.empty()) j["boots"] = boots; else j.erase("boots");
   j["owned"] = owned;
   j["character"] = character;
   if (characterChosen) j["characterChosen"] = true;
@@ -186,6 +198,8 @@ void Save::fromJson(const nlohmann::json& s) {
   auto str = [&](const char* k, const std::string& def) { auto it = s.find(k); return it != s.end() && it->is_string() ? it->get<std::string>() : def; };
   money = num("money", int64_t(500));
   skis = str("skis", "");
+  boots = str("boots", "");
+  if (!bootById(boots)) boots.clear();
   if (s.contains("owned") && s["owned"].is_array()) for (auto& o : s["owned"]) if (o.is_string()) owned.push_back(o.get<std::string>());
   character = str("character", "skier_blue");
   if (character != "skier_red" && character != "skier_blue") character = "skier_blue";   // (characters.js migrateCharacter, condensed)
@@ -228,7 +242,7 @@ void Save::fromJson(const nlohmann::json& s) {
   if (s.contains("binds") && s["binds"].is_object()) binds = s["binds"];
   for (auto& [k, v] : s.items()) if (isSettingKey(k) && !v.is_null()) settings[k] = v;
   if (s.contains("sensitivity") && s["sensitivity"].is_number()) settings["sensitivity"] = s["sensitivity"];
-  static const char* mine[] = {"money", "skis", "owned", "character", "characterChosen", "dayPass", "tickets", "day", "hour", "stats", "rescues",
+  static const char* mine[] = {"money", "skis", "boots", "owned", "character", "characterChosen", "dayPass", "tickets", "day", "hour", "stats", "rescues",
                                "tutorial", "quality", "outfits", "garage", "rental", "binds", "layoutVersion", "carDamage"};
   for (auto& [k, v] : s.items()) {
     bool known = isSettingKey(k);

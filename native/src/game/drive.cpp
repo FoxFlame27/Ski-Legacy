@@ -266,6 +266,15 @@ bool Drive::clearAt(double x, double z, double r, int own) const {
     const Parked& e = parked[i];
     if (std::hypot(x - e.x, z - e.z) < e.length / 2 + r) return false;
   }
+  // a bus at its stop, a car in the traffic: not a place to step out into (it would shove you away from your door)
+  if (gatherOthers) {
+    std::vector<OtherBody> others;
+    gatherOthers(others);
+    for (const OtherBody& o : others) {
+      const double cs = std::cos(o.box.yaw), sn = std::sin(o.box.yaw), dx = x - o.box.x, dz = z - o.box.z;
+      if (std::fabs(dx * cs - dz * sn) < o.box.hw + r + 0.2 && std::fabs(dx * sn + dz * cs) < o.box.hd + r + 0.2) return false;
+    }
+  }
   return true;
 }
 

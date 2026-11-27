@@ -773,6 +773,7 @@ int runGame(const GameOptions& opt) {
     player.setSkisOn(true);
     SL_INFO("spawn: top of %s (%.0f, %.0f), %.0f m", run->name.c_str(), a.x, a.y, player.pos.y + ALT0);
   } else player.teleport(4, 34, PI);
+  if (const char* e = std::getenv("SKI_LEGACY_AT")) { double x = 0, z = 0, hd = 0; if (std::sscanf(e, "%lf,%lf,%lf", &x, &z, &hd) >= 2) player.teleport(x, z, hd); }   // (debug: start standing there)
 
   Camera cam;
   Camera viewCam;   // (the world's camera: yours, or inside a room with windows the one carried to where the house stands)

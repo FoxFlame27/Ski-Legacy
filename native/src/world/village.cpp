@@ -750,6 +750,14 @@ void Village::addRentalPark(nlohmann::json& j, std::vector<uint8_t>& bin, World&
       }
   };
   patch(-hw, hw, -hd, hd, 0.05);
+  // (you stand on the asphalt, not 5 cm under it: boots and skis sank into the car park)
+  world.addDeck([=, &world](double x, double z) {
+    const double dx = x - cx, dz = z - cz, det = ux * vz - uz * vx;
+    if (std::fabs(det) < 1e-9) return std::nan("");
+    const double u = (dx * vz - dz * vx) / det, v = (ux * dz - uz * dx) / det;
+    if (std::fabs(u) > hw || std::fabs(v) > hd) return std::nan("");
+    return std::max(world.height(x, z), world.meshHeight(x, z)) + 0.05;
+  });
   // the mouth: from the lot's end to the road (its edge under the road's ribbon)
   {
     const double uEnd = std::fabs(uz) > 0.5 ? std::max(hw + 0.5, (mouthTo - cz) / uz) : hw + 4;

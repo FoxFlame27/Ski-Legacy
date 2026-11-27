@@ -1188,7 +1188,7 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
   if (R.ski) {
     SkiLayerIn L;
     L.sf = sf; L.sr = sr; L.h = h; L.aw = aw; L.charge = charge; L.spd = spd; L.tl = tl; L.nf = nf * gw; L.inc = K.inc * gw; L.spinVel = st.spinVel; L.air = air;
-    L.weight = (1 - tk) * (1 - smoothT(plow, 0.05, 0.5)) * (1 - smoothT(askid, 0.05, 0.5)) * (1 - grab);
+    L.weight = (1 - tk * (1 - smoothT(std::fabs(K.inc), 0.04, 0.2))) * (1 - smoothT(plow, 0.05, 0.5)) * (1 - smoothT(askid, 0.05, 0.5)) * (1 - grab);
     L.pole[0] = legPole[0]; L.pole[1] = legPole[1];
     skiClipLayer(st, L);
     V3 tr2 = wpos(b[RigModel::rArm]) - wpos(b[RigModel::lArm]);

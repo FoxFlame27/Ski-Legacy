@@ -1,4 +1,5 @@
 // See ski_clips.h.
+#include <cstdlib>
 #include "player/ski_clips.h"
 #include "player/skier_rig.h"
 #include "core/log.h"
@@ -131,7 +132,7 @@ void SkiClips::sampleTurn(int side, double u, double outW, Frame& o) const {
 std::shared_ptr<const SkiClips> SkiClips::get(AssetManager& assets) {
   static std::shared_ptr<const SkiClips> set;
   static bool tried = false;
-  if (disabled()) return nullptr;
+  if (disabled() || std::getenv("SKI_LEGACY_NOCLIPS")) return nullptr;
   if (tried) return set;
   tried = true;
   std::string path = assets.modelPath("ski_anims");

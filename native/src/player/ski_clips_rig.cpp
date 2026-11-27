@@ -52,7 +52,7 @@ void RigModel::bindSkiClips(std::shared_ptr<const SkiClips> set) {
   const glm::dmat3 toHipsParent = hpParent >= 0 ? glm::inverse(glm::dmat3(W[size_t(hpParent)])) : glm::dmat3(1);
   const double sc = hipRest.y / std::max(0.3, set->hipY);
   const double floorSpeed[2] = {0.9, 2.3};   // (the cycles are slow on the spot: played no faster than this asks)
-  for (int w = 0; w < 2; w++) {
+  for (int w = 0; w < 1; w++) {   // (the walk only: the run stays the model's own)
     const SkiClips::Clip& S = set->c[SkiClips::Walk + w];
     if (!S.ok()) continue;
     Clip& C = clips[1 + w];
@@ -137,6 +137,7 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
   if (K.cW < 0) K.cW = in.weight;
   K.cW += (in.weight - K.cW) * ek(h, 10);
   const double w = K.cW * K.cW * (3 - 2 * K.cW);
+  clipPoleW_ = w;
   if (w < 0.002) return;
   const Q yawQ = axisAngle(UP, std::atan2(in.sf.x, in.sf.z));
   // (the slope under the skis: the body stays square to it, as poseSki's flex does)
@@ -169,6 +170,7 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
   for (int k : upper) setWorldQuat(b[k], three::slerp(was[k], clipQ(k), w));
   for (int i = 0; i < 2; i++) {
     const int k = i == 0 ? RigModel::lHand : RigModel::rHand;
+    clipPole_[i] = applyQ(V3(0, 0, -1), mul(pre, P.d[k]));   // (the tip leaves the fist on the little finger's side)
     if (R.hand[i].ok) {
       aimHand(i, applyQ(C.refDir[k], mul(pre, P.d[k])), applyQ(C.refNrm[k], mul(pre, P.d[k])));
       setWorldQuat(b[k], three::slerp(was[k], wquat(b[k]), w));

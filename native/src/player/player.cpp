@@ -175,7 +175,7 @@ void Player::skiTick(double h, const PlayerControls& c) {
     // skis were on. Steering takes over at once; W pushes on down a straighter line, S still brakes.
     const double sp = std::hypot(vel.x, vel.z);
     double target = steerIn;
-    if (live && steerIn == 0 && !c.back && sp > 4.5) {
+    if (live && steerIn == 0 && !c.back && !c.jumpDown && sp > 4.5) {   // (charging a jump: the skis hold their line)
       if (!autoOn_) { autoOn_ = true; autoLine_ = heading; autoSide_ = std::fabs(steer) > 0.1 ? (steer > 0 ? 1 : -1) : -autoSide_; }
       const double amp = (c.front ? 0.3 : 0.42) + 0.1 * smoothstep(8, 20, sp);   // (W: a faster, straighter line)
       if (wrapPi(heading - autoLine_) * autoSide_ > amp) autoSide_ = -autoSide_;

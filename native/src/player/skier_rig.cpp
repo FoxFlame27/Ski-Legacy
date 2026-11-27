@@ -1462,6 +1462,7 @@ void SkierRig::updateGear(double dt, const RigState& st, const V3& fwd, const V3
         double w = airW_ * airW_ * (3 - 2 * airW_);
         dir = normalize(vlerp(dir, da, w));
       }
+      if (clipPoleW_ > 0.002 && M_->ski) dir = normalize(vlerp(dir, clipPole_[i], clipPoleW_ * (1 - (pl.t < 0.55 && !pl.rel ? 0.6 : 0))));
       V3& pd = poleDir_[i];
       if (!poleDirOk_ || snap) pd = dir;
       else pd = normalize(vlerp(pd, dir, 1 - std::exp(-dt * 16)));

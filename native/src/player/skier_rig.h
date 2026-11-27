@@ -253,6 +253,7 @@ private:
   /// (ski_clips_rig.cpp) the animator's clips over poseSki's pose: the carve by its lean, the idle, the jump's phases,
   /// the 360; the skis and so the feet stay poseSki's (the terrain, the edges)
   struct SkiLayerIn { V3 sf{0, 0, 1}, sr{-1, 0, 0}; double h = 0, weight = 0, aw = 0, charge = 0, spd = 0, tl = 9, nf = 0, inc = 0, spinVel = 0; bool air = false; V3 pole[2]; };
+  three::V3 clipPole_[2]{three::V3(0, -1, 0), three::V3(0, -1, 0)}; double clipPoleW_ = 0;   // (the poles as the clip's fists hold them)
   void skiClipLayer(const RigState& st, const SkiLayerIn& in);
   void poseFootJump(double dt, const RigState& st, const V3& fwd, const V3& right);
   void placeFallen(double dt, const RigState& st);

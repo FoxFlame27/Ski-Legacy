@@ -170,7 +170,19 @@ void Player::skiTick(double h, const PlayerControls& c) {
     double rot = std::fabs(tricks.spinVel) + std::fabs(tricks.flipVel);
     if (turns > rotSnd_ && rot > 2.5) events.push_back({PlayerEvent::Type::Spin, float(clamp(rot / 8, 0.3, 1))});
     rotSnd_ = std::max(rotSnd_, turns);
-  } else steerToward(steerIn, h);
+  } else {
+    // Nobody skis straight down the hill: with no key held the skier links turns, left and right of the line the
+    // skis were on. Steering takes over at once; W (the tuck) still runs straight, S still brakes.
+    const double sp = std::hypot(vel.x, vel.z);
+    double target = steerIn;
+    if (live && steerIn == 0 && !c.front && !c.back && sp > 4.5) {
+      if (!autoOn_) { autoOn_ = true; autoLine_ = heading; autoSide_ = std::fabs(steer) > 0.1 ? (steer > 0 ? 1 : -1) : -autoSide_; }
+      const double amp = 0.42 + 0.1 * smoothstep(8, 20, sp);
+      if (wrapPi(heading - autoLine_) * autoSide_ > amp) autoSide_ = -autoSide_;
+      target = autoSide_ * 0.62 * smoothstep(4.5, 8, sp);
+    } else autoOn_ = false;
+    steerToward(target, h);
+  }
   ctl_.steer = steer;
   ctl_.steerIn = steerIn;
   ctl_.brake = live && c.back;

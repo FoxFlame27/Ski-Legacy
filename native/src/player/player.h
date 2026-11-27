@@ -162,6 +162,8 @@ private:
   World& world_;
   Scenery* scenery_;
   struct Ctl { double steer = 0, steerIn = 0; bool tuck = false, brake = false, go = false, move = false; } ctl_;
+  // linked turns on their own (no key held): the line they swing about, the side of the turn under way
+  double autoLine_ = 0; int autoSide_ = 1; bool autoOn_ = false;
   double heldL_ = 0, heldR_ = 0;
   TrickKeys keys_, preHeld_;   // the trick keys this tick; those already held when the pop was charged
   int rotSnd_ = 0;

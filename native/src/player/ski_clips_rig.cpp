@@ -39,53 +39,12 @@ void RigModel::bindSkiClips(std::shared_ptr<const SkiClips> set) {
     if (child[k] >= 0) dir = pos(child[k]) - pos(b[k]);
     else if (child[k] == -2) { const Hand& hg = hand[k == lHand ? 0 : 1]; if (hg.ok) dir = applyQ(hg.dir, q0); }
     // (the trunk: this model's own rest lean taken out, as fixPosture does for the procedural poses)
-    else if (k == spine0 || k == spine1) A = axisAngle(V3(1, 0, 0), 0.7 * postureFix);
-    else if (k == spine2 || k == neck || k == head) A = axisAngle(V3(1, 0, 0), postureFix);
-    if (lengthSq(dir) > 1e-10) A = fromUnitVectors(normalize(dir), normalize(set->refDir[k]));
+    // (the trunk: the animator's turns straight onto this model's own upright rest pose)
+    if (lengthSq(dir) > 1e-10 && lengthSq(set->refDir[k]) > 1e-10) A = fromUnitVectors(normalize(dir), normalize(set->refDir[k]));
     skiBase[k] = qnormalize(mul(A, q0));
   }
   ski = set;
-  if (!hasClips) return;
-  // ---- the walk and the run: the mixer's clips (local turns per bone, the hips' bob)
-  std::vector<int> boneOf(n, -1);
-  for (int k = 0; k < NB; k++) boneOf[size_t(b[k])] = k;
-  const int hp = b[hips], hpParent = md.nodes[size_t(hp)].parent;
-  const glm::dmat3 toHipsParent = hpParent >= 0 ? glm::inverse(glm::dmat3(W[size_t(hpParent)])) : glm::dmat3(1);
-  const double sc = hipRest.y / std::max(0.3, set->hipY);
-  const double floorSpeed[2] = {0.9, 3.2};   // (the cycles are slow on the spot: played no faster than this asks)
-  for (int w = 0; w < 2; w++) {
-    const SkiClips::Clip& S = set->c[SkiClips::Walk + w];
-    if (!S.ok()) continue;
-    Clip& C = clips[1 + w];
-    C.clip = AnimClip();
-    C.clip.name = w == 0 ? "walk" : "run";
-    C.clip.channels.resize(NB + 1);
-    for (int k = 0; k < NB; k++) { C.clip.channels[size_t(k)].node = md.nodes[size_t(b[k])].name; C.clip.channels[size_t(k)].path = AnimChannel::Path::R; }
-    AnimChannel& T = C.clip.channels[NB];
-    T.node = md.nodes[size_t(hp)].name; T.path = AnimChannel::Path::T;
-    std::vector<Q> cur(n);
-    for (size_t fi = 0; fi < S.f.size(); fi++) {
-      const SkiClips::Frame& F = S.f[fi];
-      const float t = float(double(fi) / S.fps);
-      for (size_t i = 0; i < n; i++) {
-        const int k = boneOf[i], p = md.nodes[i].parent;
-        cur[i] = k >= 0 ? qnormalize(mul(F.d[k], skiBase[k])) : p >= 0 ? mul(cur[size_t(p)], rq[i]) : rq[i];
-        if (k < 0) continue;
-        const Q lq = p >= 0 ? qnormalize(mul(conj(cur[size_t(p)]), cur[i])) : cur[i];
-        AnimChannel& ch = C.clip.channels[size_t(k)];
-        ch.times.push_back(t);
-        ch.values.insert(ch.values.end(), {float(lq.x), float(lq.y), float(lq.z), float(lq.w)});
-      }
-      const V3 d = (F.hipsPos - V3(0, set->hipY, 0)) * sc;
-      const V3 lt = V3(md.nodes[size_t(hp)].t) + toHipsParent * V3(d.x, d.y, 0);
-      T.times.push_back(t);
-      T.values.insert(T.values.end(), {float(lt.x), float(lt.y), float(lt.z)});
-    }
-    C.clip.duration = float(S.dur());
-    C.speed = std::max(S.speed, floorSpeed[w]);
-    C.node = bindClip(md, C.clip);
-    C.ok = true;
-  }
+  // (on foot the model's own idle / walk / run stay: the animator's cycles sat badly on these characters)
 }
 
 void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {

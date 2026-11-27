@@ -142,6 +142,7 @@ std::vector<float> unpack(const cgltf_accessor* a, int comps) {
 } // namespace
 
 std::string AssetManager::modelPath(const std::string& name) const { return paths_.model(name); }
+bool AssetManager::readBytes(const std::string& path, std::vector<uint8_t>& out) const { return p_.readFile(path, out); }
 
 std::shared_ptr<Model> AssetManager::model(const std::string& name, const ModelLoadOptions& opt) {
   auto it = cache_.find(name);

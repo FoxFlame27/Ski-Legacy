@@ -17,6 +17,7 @@
 #include "engine/model.h"
 #include "player/car_seat.h"
 #include "player/outfits.h"
+#include "player/ski_clips.h"
 #include "player/three_math.h"
 #include <array>
 #include <functional>
@@ -94,6 +95,12 @@ struct RigModel {
   struct Clip { AnimClip clip; std::vector<int> node; double speed = 0; bool ok = false; };
   Clip clips[3];
   bool hasClips = false;
+  /// the hand-animated clips (player/ski_clips.h) on this character: skiBase[k] = its rest pose with the limbs laid on
+  /// the reference pose's directions (a clip's turn D goes on top: world = D * skiBase); the walk / run clips become
+  /// the mixer's (clips[1], clips[2])
+  std::shared_ptr<const SkiClips> ski;
+  three::Q skiBase[NB];
+  void bindSkiClips(std::shared_ptr<const SkiClips> set);
   /// (skier.js measureCarry / measureHips / measureHand need the skinned vertices: keepCpu at load)
   bool build(std::shared_ptr<Model> body, const Model* anims, const std::function<double(double, double, double)>& ground,
              const std::function<double()>& random = nullptr);
@@ -243,6 +250,10 @@ private:
   void poseSki(double dt, const RigState& st, const V3& fwd, const V3& right);
   void poseFall(double dt, const RigState& st, const V3& fwd, const V3& right);
   void footJumpLayer(double dt, const RigState& st, const V3& fwd, const V3& right);   // (foot_jump.cpp)
+  /// (ski_clips_rig.cpp) the animator's clips over poseSki's pose: the carve by its lean, the idle, the jump's phases,
+  /// the 360; the skis and so the feet stay poseSki's (the terrain, the edges)
+  struct SkiLayerIn { V3 sf{0, 0, 1}, sr{-1, 0, 0}; double h = 0, weight = 0, aw = 0, charge = 0, spd = 0, tl = 9, nf = 0, inc = 0, spinVel = 0; bool air = false; V3 pole[2]; };
+  void skiClipLayer(const RigState& st, const SkiLayerIn& in);
   void poseFootJump(double dt, const RigState& st, const V3& fwd, const V3& right);
   void placeFallen(double dt, const RigState& st);
   void flipBody(const RigState& st);
@@ -294,6 +305,9 @@ private:
     double chg = 0, popT = 9, popS = 0, airT = 0, prep = 0, t = 0, spd = 0;
     bool wasAir = false, init = false, armInit = false;
     int frame = -10;
+    // the clip layer (skiClipLayer): the carve's lean and way out, the jump clip's clock, the landing, the spin
+    double cu = 0, cOut = 0, cJt = 0, cLand = 9, cLandW = 0, cSpin = 0, cSpinDir = 1, cIdleT = 0, cAirMax = 0, cW = 0;
+    bool cWasAir = false;
   } sk_;
   V3 torsoF_{0, 0, 1}, torsoR_{-1, 0, 0};
   V3 poleDir_[2] = {V3(0, -1, 0), V3(0, -1, 0)};

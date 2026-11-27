@@ -42,6 +42,7 @@ std::shared_ptr<RigModel> rigModel(AssetManager& assets, const std::string& char
     cache[charId] = nullptr;
     return nullptr;
   }
+  m->bindSkiClips(SkiClips::get(assets));
   SL_INFO("rig %s: %zu bones, legs %.3f m, arms %.3f m, hips +-%.3f, back %.3f / seat %.3f, clips %s", charId.c_str(), m->bones.size(), m->legLen, m->armLen,
           m->hipHalfW, m->backDepth, m->seatDepth, m->hasClips ? "idle / walk / run" : "none");
   cache[charId] = m;

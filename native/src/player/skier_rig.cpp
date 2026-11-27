@@ -942,6 +942,7 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
     K.init = true; K.y = root.y; K.vy = 0; K.o = 0; K.ov = 0; K.cr = st.crouch; K.tk = tuckIn ? 1 : 0; K.armInit = false;
     K.plow = st.plow; K.skid = st.skid; K.inc = inclT; K.incV = 0; K.trans = 0; K.twist = 0;
     K.wasAir = air; K.popT = 9; K.airT = air ? 1 : 0; K.prep = 0; K.chg = 0;
+    K.cu = std::min(1.0, std::fabs(inclT)); K.cOut = 0; K.cJt = air ? 1.15 : 0; K.cLand = 9; K.cLandW = 0; K.cSpin = 0; K.cWasAir = air; K.cAirMax = 0; K.cW = -1;
   }
   const double vyPrev = K.vy;
   if (h > 1e-4) K.vy += (clamp((root.y - K.y) / h, -40, 40) - K.vy) * (1 - std::exp(-h * 22));
@@ -1082,6 +1083,7 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
   if (K.twist != 0) rotateWorld(b[RigModel::spine2], UP, K.twist * 0.3);
   rotateWorld(b[RigModel::spine1], right, -flex * 0.1 - 0.025 * tk + bal * 0.5);
   // ---- legs
+  V3 legPole[2];
   for (int i = 0; i < 2; i++) {
     int up = b[i == 0 ? RigModel::lUp : RigModel::rUp], leg = b[i == 0 ? RigModel::lLeg : RigModel::rLeg], foot = b[i == 0 ? RigModel::lFoot : RigModel::rFoot];
     double s = i == 0 ? -1 : 1;
@@ -1089,6 +1091,7 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
     V3 skiUp = applyQ(V3(0, 1, 0), q), skiF = applyQ(V3(0, 0, 1), q);
     V3 ankle = skiPos[i] + skiUp * (R.ankleH + 0.05) + skiF * (R.footFwd - 0.03);
     V3 pole = normalize(sf + sr * (s * (0.12 + grab * 0.45 + 0.1 * aw * (1 - prep)) + lean * 0.75 - s * plow * 0.6) + UP * (grab * 0.25 + 0.2 * tuckA * aw));
+    legPole[i] = pole;
     solveTwoBone(up, leg, foot, ankle, pole);
     setWorldQuat(foot, mul(q, R.footRest[i]));
   }
@@ -1180,6 +1183,18 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
   rotateWorld(b[RigModel::neck], right, flex * 0.7 + grab * 0.3);
   if (tk > 0.01) { rotateWorld(b[RigModel::neck], right, 0.2 * tk); rotateWorld(b[RigModel::head], right, 0.3 * tk); }
   if (spin != 0) rotateWorld(b[RigModel::head], UP, spin * 0.45);
+  // ---- (native) the animator's clips over it: not in a tuck, a snowplough, a hockey stop or a grab (those poses are
+  // the procedural ones above)
+  if (R.ski) {
+    SkiLayerIn L;
+    L.sf = sf; L.sr = sr; L.h = h; L.aw = aw; L.charge = charge; L.spd = spd; L.tl = tl; L.nf = nf * gw; L.inc = K.inc * gw; L.spinVel = st.spinVel; L.air = air;
+    L.weight = (1 - tk) * (1 - smoothT(plow, 0.05, 0.5)) * (1 - smoothT(askid, 0.05, 0.5)) * (1 - grab);
+    L.pole[0] = legPole[0]; L.pole[1] = legPole[1];
+    skiClipLayer(st, L);
+    V3 tr2 = wpos(b[RigModel::rArm]) - wpos(b[RigModel::lArm]);
+    tr2.y = 0;
+    if (lengthSq(tr2) > 1e-6) { torsoR_ = normalize(tr2); torsoF_ = glm::cross(UP, torsoR_); }
+  }
   if (st.lookYaw != 0) rotateWorld(b[RigModel::head], UP, clamp(st.lookYaw, -1.2, 1.2) * 0.7);
   if (st.lookPitch != 0) rotateWorld(b[RigModel::head], right, -st.lookPitch * 0.5);
 }

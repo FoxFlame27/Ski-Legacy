@@ -47,6 +47,103 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
     if (stbi_write_png(out.c_str(), dw, dh, 4, fl.data(), dw * 4)) SL_INFO("rig-shots: wrote %s", out.c_str());
     plat.swapBuffers();
   };
+  // ---- (SKI_LEGACY_RIGSHOTS=skiclips) the animator's clips (player/ski_clips.h) as contact sheets: carving left and
+  // right, standing on skis, a jump, a 360, walking, running; SKI_LEGACY_JUMPVIEW=front / back for the other sides
+  if (const char* only = std::getenv("SKI_LEGACY_RIGSHOTS"); only && std::string(only) == "skiclips") {
+    const char* who = std::getenv("SKI_LEGACY_RIGCHAR");
+    auto M = rigModel(assets, who ? who : "skier_red", ground);
+    auto G = rigGear(assets, "ski_rental", true);
+    if (!M) return 1;
+    PeopleKind K;
+    K.rig = M; K.draw = M->body;
+    const char* view = std::getenv("SKI_LEGACY_JUMPVIEW");
+    const std::string vw = view ? view : "side";
+    struct Seq { const char* name; double len, every; };
+    const Seq seqs[] = {{"carve", 6.0, 0.25}, {"idle", 4.0, 0.5}, {"jump", 2.6, 0.1}, {"spin", 2.6, 0.1}, {"walk", 1.6, 0.1}, {"run", 0.8, 0.05}};
+    for (const Seq& q : seqs) {
+      const std::string nm = q.name;
+      const bool onFoot = nm == "walk" || nm == "run";
+      RigInst x;
+      x.rig.init(M, G, true, true, ground);
+      x.rig.setSkisVisible(!onFoot);
+      x.rig.setCarry(false);
+      const double heading = PI / 2, dt = 1 / 120.0;
+      double t = -1.0, y = 0, vy = 0, px = 0, spin = 0;
+      bool air = false, launched = false;
+      std::vector<std::vector<uint8_t>> tiles;
+      int tw = 0, th = 0, nextShot = 0;
+      while (t < q.len + 1e-6) {
+        RigState st;
+        st.heading = heading;
+        double speed = 0;
+        if (nm == "carve") {   // straight, into a left turn and out, into a right turn and out
+          st.mode = RigMode::Ski; speed = 12;
+          const double a = t < 0.5 ? 0 : t < 3 ? -std::sin((t - 0.5) / 2.5 * PI) : t < 3.5 ? 0 : std::sin((t - 3.5) / 2.5 * PI);
+          st.hasEdge = true; st.edge = a; st.lean = a;
+        } else if (nm == "idle") { st.mode = RigMode::Ski; }
+        else if (nm == "jump" || nm == "spin") {   // the charge from 0 for 0.5 s, 1 s in the air, the landing
+          st.mode = RigMode::Ski; speed = 10;
+          if (t >= 0 && !launched) { if (t >= 0.5) { launched = true; air = true; vy = 4.9; } else st.charge = t / 0.5; }
+          if (air) { y += vy * dt; vy -= 9.81 * dt; if (y <= 0) { y = 0; air = false; } }
+          st.air = air;
+          if (nm == "spin" && air) { st.spinVel = 2 * PI; spin += st.spinVel * dt; }
+          st.heading = heading + spin;
+        } else { st.mode = RigMode::Walk; speed = nm == "walk" ? 1.2 : 4.2; }
+        st.speed = speed;
+        px += speed * dt;
+        x.rig.rootPos = V3(px, y, 0);
+        x.rig.rootHeading = st.heading;
+        x.rig.update(dt, st);
+        t += dt;
+        const double shotT = nextShot * q.every;
+        if (t < shotT - 1e-6 || shotT > q.len + 1e-6) continue;
+        const int reps = nextShot++ == 0 ? 6 : 1;
+        x.pose_();
+        const dvec3 c(px, 0.45, 0);
+        const dvec3 eye = vw == "front" ? c + dvec3(5.2, 0.9, 0.6) : vw == "back" ? c + dvec3(-5.2, 1.2, 0.6) : c + dvec3(0, 0.75, 5.6);
+        int dw, dh;
+        plat.drawableSize(dw, dh);
+        renderer.resize(dw, dh);
+        Camera cam;
+        cam.lookAt(eye, c + dvec3(0, 0.95, 0));
+        cam.fovY = 40; cam.nearZ = 0.05f; cam.aspect = float(dw) / float(std::max(1, dh));
+        Lighting L;
+        for (int rep = 0; rep < reps; rep++) {
+          renderer.beginFrame(cam, L, c);
+          renderer.submitModel(*floor, dvec3(0), mat4(1), nullptr, false);
+          drawRig(renderer, x, K, G.get(), 1, true);
+          renderer.endFrame();
+        }
+        std::vector<uint8_t> px8;
+        renderer.readPixels(px8);
+        plat.swapBuffers();
+        const int x0 = dw / 4, cw = dw / 2;
+        tw = cw / 2; th = dh / 2;
+        std::vector<uint8_t> tile(size_t(tw) * size_t(th) * 4);
+        for (int ty = 0; ty < th; ty++)
+          for (int tx = 0; tx < tw; tx++)
+            for (int k = 0; k < 4; k++) {
+              int sum = 0;
+              for (int oy = 0; oy < 2; oy++)
+                for (int ox = 0; ox < 2; ox++) sum += px8[(size_t(dh - 1 - (ty * 2 + oy)) * size_t(dw) + size_t(x0 + tx * 2 + ox)) * 4 + size_t(k)];
+              tile[(size_t(ty) * size_t(tw) + size_t(tx)) * 4 + size_t(k)] = uint8_t(sum / 4);
+            }
+        tiles.push_back(std::move(tile));
+      }
+      const int cols = 9, rows = int((tiles.size() + cols - 1) / cols);
+      const size_t rowB = size_t(tw) * cols * 4;
+      std::vector<uint8_t> sheet(rowB * size_t(th) * size_t(rows), 40);
+      for (size_t k = 0; k < tiles.size(); k++) {
+        const size_t cx = k % cols, cy = k / cols;
+        for (int ty = 0; ty < th; ty++) std::memcpy(&sheet[(cy * size_t(th) + size_t(ty)) * rowB + cx * size_t(tw) * 4], &tiles[k][size_t(ty) * size_t(tw) * 4], size_t(tw) * 4);
+        for (int ty = 0; ty < th; ty++) { const size_t o = (cy * size_t(th) + size_t(ty)) * rowB + cx * size_t(tw) * 4; sheet[o] = sheet[o + 1] = sheet[o + 2] = 20; }
+      }
+      const size_t dot = png.rfind('.');
+      const std::string out = (dot == std::string::npos ? png : png.substr(0, dot)) + "_clips_" + q.name + "_" + vw + ".png";
+      if (!tiles.empty() && stbi_write_png(out.c_str(), tw * cols, th * rows, 4, sheet.data(), int(rowB))) SL_INFO("rig-shots: wrote %s (%zu frames)", out.c_str(), tiles.size());
+    }
+    return 0;
+  }
   // ---- (SKI_LEGACY_RIGSHOTS=jump) the jump on foot (foot_jump.cpp) as frame sequences every 0.1 s, a contact sheet per
   // jump (out_jump_<what>.png: a standing jump, a running jump, a sprinting jump, each with the layer and without it,
   // the web game's walk carried into the air), the Player's own timing: the load, then 4.4 m/s up under 9.81.

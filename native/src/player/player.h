@@ -53,6 +53,7 @@ struct FallState {
 class Player {
 public:
   Player(World& world, Scenery* scenery);
+  bool steadyStraight = false;   // (the autotest's scripted skier runs straight: no flutter, no fall for it)
 
   void teleport(double x, double z, double heading);
   /// Riding: seated in a cabin / chair (player.js sitOn / updateSit / standUp). The seat moves with the car: the game

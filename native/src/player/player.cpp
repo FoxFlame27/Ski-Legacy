@@ -757,7 +757,7 @@ void Player::animateSki(double dt) {
   // view shakes harder and harder, and held too long it ends in a fall. Any turn, or braking, settles them again.
   {
     const double fast = smoothstep(15, 30, sp);
-    const bool loose = mode == PlayerMode::Ski && !air && !brake && std::fabs(steer) < 0.2 && fast > 0;
+    const bool loose = !steadyStraight && mode == PlayerMode::Ski && !air && !brake && std::fabs(steer) < 0.2 && fast > 0;
     wobble_ = clamp(wobble_ + dt * (loose ? 0.1 + 0.3 * fast : -0.8), 0, 1);
     if (wobble_ > 0.25 && !air) {
       const double w = (wobble_ - 0.25) / 0.75;

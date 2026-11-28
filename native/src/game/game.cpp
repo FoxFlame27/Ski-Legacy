@@ -639,6 +639,7 @@ int runGame(const GameOptions& opt) {
   };
   VehicleDraw vdraw;
   Player player(world, &scenery);
+  player.steadyStraight = opt.autotest;
   PlayerSkier rig;
   auto rigColour = [&]() { return save.character == "skier_red" ? std::string("red") : std::string("blue"); };
   if (!rig.load(assets, rigColour())) SL_WARN("skier model missing: the player is invisible");

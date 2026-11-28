@@ -84,7 +84,7 @@ void Player::teleport(double x, double z, double h) {
   prevVelYaw_ = h;
   air = ballistic = false; flip = yawFx = yawFxV = airSteer_ = 0; charging = false; charge = 0; popT_ = 1;
   tricks.cancel();
-  absorb = absorbV = 0; steer = edge = lean = skidAmt_ = skidYaw = turnRate_ = 0;
+  absorb = absorbV = 0; steer = edge = lean = skidAmt_ = skidYaw = turnRate_ = 0; wobble_ = 0;
   crouch = 0.2; plow = 0; sideslip = 0; tuck = false;
   footAir_ = false; footJumpY = footJumpV_ = 0; footWind_ = 0; walkSlip_ = 0; steepT_ = 0; brakeStopT_ = 0;
   parked = true;
@@ -171,17 +171,8 @@ void Player::skiTick(double h, const PlayerControls& c) {
     if (turns > rotSnd_ && rot > 2.5) events.push_back({PlayerEvent::Type::Spin, float(clamp(rot / 8, 0.3, 1))});
     rotSnd_ = std::max(rotSnd_, turns);
   } else {
-    // Nobody skis straight down the hill: with no key held the skier links turns, left and right of the line the
-    // skis were on. Steering takes over at once; W pushes on down a straighter line, S still brakes.
-    const double sp = std::hypot(vel.x, vel.z);
-    double target = steerIn;
-    if (live && steerIn == 0 && !c.back && !c.jumpDown && sp > 4.5) {   // (charging a jump: the skis hold their line)
-      if (!autoOn_) { autoOn_ = true; autoLine_ = heading; autoSide_ = std::fabs(steer) > 0.1 ? (steer > 0 ? 1 : -1) : -autoSide_; }
-      const double amp = (c.front ? 0.3 : 0.42) + 0.1 * smoothstep(8, 20, sp);   // (W: a faster, straighter line)
-      if (wrapPi(heading - autoLine_) * autoSide_ > amp) autoSide_ = -autoSide_;
-      target = autoSide_ * 0.62 * smoothstep(4.5, 8, sp);
-    } else autoOn_ = false;
-    steerToward(target, h);
+    // (the turns are the player's own: no key, no turn)
+    steerToward(steerIn, h);
   }
   ctl_.steer = steer;
   ctl_.steerIn = steerIn;
@@ -762,6 +753,21 @@ void Player::animateSki(double dt) {
   double slip = !air && vh > 1.5 ? std::fabs(std::sin(wrapPi(velYaw - heading))) : 0;
   sideslip = lerp(sideslip, std::max(std::max(slip * 1.3, skidAmt_ * 0.9), plow * 0.4), 1 - std::exp(-dt * 12));
   tuck = ctl_.tuck && sp > W_PUSH_V - 1 && !air;
+  // Nobody runs straight down a mountain for long: past some 55 km/h with no edge set the skis start to flutter, the
+  // view shakes harder and harder, and held too long it ends in a fall. Any turn, or braking, settles them again.
+  {
+    const double fast = smoothstep(15, 30, sp);
+    const bool loose = mode == PlayerMode::Ski && !air && !brake && std::fabs(steer) < 0.2 && fast > 0;
+    wobble_ = clamp(wobble_ + dt * (loose ? 0.1 + 0.3 * fast : -0.8), 0, 1);
+    if (wobble_ > 0.25 && !air) {
+      const double w = (wobble_ - 0.25) / 0.75;
+      wobbleT_ += dt;
+      heading += std::cos(wobbleT_ * 15) * 0.9 * w * w * dt;   // (the skis twitch left and right under the skier)
+      shake_ = std::max(shake_, 0.55 * w);
+      sideslip = std::max(sideslip, 0.7 * w);
+    }
+    if (wobble_ >= 1) { wobble_ = 0; crash(rnd01() < 0.5 ? -1 : 1, FallState::Kind::Tumble, true); }
+  }
   popT_ += dt;
   double crouchT = tuck ? 0.21 : brake ? 0.3 : 0.16 + std::fabs(steer) * 0.07 + std::fabs(edge) * 0.06;
   if (charging && !air) crouchT = 0.3 + 0.62 * charge;

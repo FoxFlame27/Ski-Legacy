@@ -1462,9 +1462,9 @@ void SkierRig::updateGear(double dt, const RigState& st, const V3& fwd, const V3
         double w = airW_ * airW_ * (3 - 2 * airW_);
         dir = normalize(vlerp(dir, da, w));
       }
-      if (clipPoleW_ > 0.002 && M_->ski) dir = normalize(vlerp(dir, clipPole_[i], clipPoleW_ * (1 - (pl.t < 0.55 && !pl.rel ? 0.6 : 0))));
+      if (clipPoleW_ > 0.002 && M_->ski) dir = normalize(vlerp(dir, clipPole_[i], clipPoleW_));   // (the pole stays in the clip's fist, plant or not)
       V3& pd = poleDir_[i];
-      if (!poleDirOk_ || snap) pd = dir;
+      if (!poleDirOk_ || snap || clipPoleW_ > 0.98) pd = dir;
       else pd = normalize(vlerp(pd, dir, 1 - std::exp(-dt * 16)));
       dir = pd;
       if (!snap && airW_ < 0.5 && poleUnder(grip, dir)) {

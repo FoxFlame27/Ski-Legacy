@@ -163,7 +163,6 @@ private:
   Scenery* scenery_;
   struct Ctl { double steer = 0, steerIn = 0; bool tuck = false, brake = false, go = false, move = false; } ctl_;
   // linked turns on their own (no key held): the line they swing about, the side of the turn under way
-  double autoLine_ = 0; int autoSide_ = 1; bool autoOn_ = false;
   double heldL_ = 0, heldR_ = 0;
   TrickKeys keys_, preHeld_;   // the trick keys this tick; those already held when the pop was charged
   int rotSnd_ = 0;
@@ -172,6 +171,7 @@ private:
   double airHeading_ = 0, airTravel_ = 0, airSteer_ = 0;
   dvec3 lastGroundNormal_{0, 1, 0};
   double brakeStopT_ = 0, launch_ = 0;
+  double wobble_ = 0, wobbleT_ = 0;   // (straight down at speed: the skis' flutter, 0 .. 1, a fall at 1)
   double skidAmt_ = 0, skidSide_ = 1, turnRate_ = 0, prevVelYaw_ = PI, lastTurnSide_ = 1;
   bool footAir_ = false;
   double footJumpV_ = 0, walkSlip_ = 0, steepT_ = 0, steepOkT_ = 0, footT_ = 0;

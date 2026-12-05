@@ -768,9 +768,16 @@ int runGame(const GameOptions& opt) {
   const Piste* run = nullptr;
   for (auto& ps : pistes) if (ps.peak == "legacy" && ps.pts.size() > 20) { run = &ps; break; }
   if (!run && !pistes.empty()) run = &pistes[0];
+  // (debug: SKI_LEGACY_RUN=<part of a piste's name>: the autotest skis that one; "?" lists them)
+  if (const char* e = std::getenv("SKI_LEGACY_RUN")) for (auto& ps : pistes) {
+    if (e[0] == '?') SL_INFO("[debug] piste '%s' diff %d peak %s, %zu points", ps.name.c_str(), ps.diff, ps.peak.c_str(), ps.pts.size());
+    else if (ps.name.find(e) != std::string::npos && ps.pts.size() > 10) { run = &ps; break; }
+  }
   bool onPiste = (opt.spawn == "piste" || (opt.autotest && opt.spawn.empty())) && run;
   if (onPiste) {
-    dvec2 a = run->pts[3], b = run->pts[8];
+    size_t r0 = 3;
+    if (const char* e = std::getenv("SKI_LEGACY_RUNAT")) r0 = std::min(run->pts.size() - 6, size_t(std::max(0, std::atoi(e))));   // (debug: from that point of the piste on)
+    dvec2 a = run->pts[r0], b = run->pts[r0 + 5];
     player.teleport(a.x, a.y, std::atan2(b.x - a.x, b.y - a.y));
     player.setSkisOn(true);
     SL_INFO("spawn: top of %s (%.0f, %.0f), %.0f m", run->name.c_str(), a.x, a.y, player.pos.y + ALT0);
@@ -1702,7 +1709,7 @@ int runGame(const GameOptions& opt) {
   const Lot* medical = nullptr;
   const Lot* werkstattLot = nullptr;
   for (const Lot& L : transport.lots) { if (L.hospital) medical = &L; if (L.name == "Werkstatt") werkstattLot = &L; }
-  double rescueAt = -1, recklessAt = -1;   // (recklessAt: thrown running straight down: badly injured, a minute in hospital)
+  double rescueAt = -1, recklessAt = -1;   // (recklessAt: a wipeout above 120 km/h: badly injured, a minute in hospital)
   auto doRescue = [&]() {
     int fee = save.rescueFee();
     if (rideKind != Ride::None || player.mode == PlayerMode::Sit) return;
@@ -3592,7 +3599,7 @@ int runGame(const GameOptions& opt) {
       input.inject(Action::Back, sp > 27);
       input.injectMove(player.air ? 0.f : -steer, sp < 20 ? 1.f : 0.f);   // (hands off in the air: A / D after a pop spin)
       // (debug: SKI_LEGACY_WEAVE=<seconds>: linked turns left and right; SKI_LEGACY_SEQ=first,step,count: a strip of shots)
-      if (const char* e = std::getenv("SKI_LEGACY_WEAVE")) { const double per = std::max(0.5, std::atof(e)); if (sp > 7) { input.injectMove(std::fmod(simTime, per) < per / 2 ? -0.8f : 0.8f, 0.f); input.inject(Action::Forward, false); } }
+      if (const char* e = std::getenv("SKI_LEGACY_WEAVE")) { const double per = std::max(0.5, std::atof(e)); static bool go = false; if (sp > (std::getenv("SKI_LEGACY_WEAVEV") ? std::atof(std::getenv("SKI_LEGACY_WEAVEV")) : 7)) go = true; if (go) { input.injectMove(std::fmod(simTime, per) < per / 2 ? -0.8f : 0.8f, 0.f); input.inject(Action::Forward, false); } }
       // a charged jump half way: crouch for 0.4 s, release to pop (exercises take-off, air and landing)
       int jf = opt.frames / 2, sf = frame - skiFrame0;
       input.inject(Action::Jump, sf >= jf && sf < jf + 24);
@@ -3616,7 +3623,7 @@ int runGame(const GameOptions& opt) {
       // (debug: _CAMYAW=<rad> the camera round the skier; _TUCK=1 W held, no steering; _CRASHAT=<frame> knocked down there)
       if (const char* e = std::getenv("SKI_LEGACY_CAMYAW")) player.debugCamYaw(std::atof(e));
       if (std::getenv("SKI_LEGACY_TUCK")) { input.inject(Action::Forward, true); input.inject(Action::Back, false); input.inject(Action::Jump, false); input.injectMove(0.f, 1.f); }
-      if (const char* e = std::getenv("SKI_LEGACY_CRASHAT")) if (frame - skiFrame0 == std::atoi(e)) player.knockDown(1, player.vel, 1, false);
+      if (const char* e = std::getenv("SKI_LEGACY_CRASHAT")) if (frame - skiFrame0 == std::atoi(e)) { if (off("recktest")) { SL_INFO("[recktest] wipeout at %.0f km/h", player.speed() * 3.6); player.debugWipeout(); } else player.knockDown(1, player.vel, 1, false); }
       // (debug: _NPCCAM=gear|plain|ski: the camera beside the nearest walking / skiing person of that sort)
       if (const char* e = std::getenv("SKI_LEGACY_NPCCAM")) {
         static dvec3 tgt(1e9); static bool have = false;
@@ -3627,6 +3634,21 @@ int runGame(const GameOptions& opt) {
           const dvec3 f(std::sin(ny), 0, std::cos(ny)), sd(f.z, 0, -f.x);
           mpShowCam = true; mpShowAt = tgt + dvec3(0, 0.95, 0); mpShowEye = tgt + sd * 2.6 + f * 1.6 + dvec3(0, 1.3, 0);
         }
+      }
+      // (debug: _VIEW=<degrees round the skier, 0 behind, 90 from the right>[,distance[,height]]: a camera that holds its
+      // side of the skier (about the smoothed direction of travel, so linked turns show against it); _GOTO=x,z,heading
+      // at ski frame 5: onto a steeper piste)
+      if (const char* e = std::getenv("SKI_LEGACY_GOTO")) { double x = 0, z = 0, hd = 0; if (frame == skiFrame0 + 5 && std::sscanf(e, "%lf,%lf,%lf", &x, &z, &hd) >= 2) { player.teleport(x, z, hd); SL_INFO("[debug] goto %.0f, %.0f", x, z); } }
+      if (const char* e = std::getenv("SKI_LEGACY_VIEW")) {
+        static double hd = 1e9;
+        double yaw = 0, dist = 4.2, hgt = 1.1;
+        std::sscanf(e, "%lf,%lf,%lf", &yaw, &dist, &hgt);
+        const double v = std::hypot(player.vel.x, player.vel.z);
+        const double th = v > 2 ? std::atan2(player.vel.x, player.vel.z) : player.heading;
+        if (hd > 1e8) hd = th; else hd += wrapPi(th - hd) * 0.02;
+        const double a = hd + PI + yaw * PI / 180;
+        mpShowCam = true; mpShowAt = player.pos + dvec3(0, 0.85, 0); mpShowEye = player.pos + dvec3(std::sin(a) * dist, hgt, std::cos(a) * dist);
+        if ((frame - skiFrame0) % 60 == 0) SL_INFO("[debug] ski frame %d: %.1f km/h at %.0f, %.0f, %.0f mode %d", frame - skiFrame0, player.speed() * 3.6, player.pos.x, player.pos.y, player.pos.z, int(player.mode));
       }
       if (const char* e = std::getenv("SKI_LEGACY_SEQ")) {
         int a = 0, st = 1, n = 0;
@@ -3786,6 +3808,8 @@ int runGame(const GameOptions& opt) {
     // (a passenger in another player's car: carride.js, the view key toggles first person / chase as on any seat)
     fc.toggleView = rideKind != Ride::None && rideKind != Ride::Passenger ? false : input.takePressed(Action::View);
     if (rooms.inside()) { fc.toggleView = false; player.view = Player::View::First; }   // (no third person in a room)
+    // (no first person in a gondola cabin: the view key does nothing there, and a ride never stays in it)
+    if (lifts.riding() && lifts.rideLine() && lifts.rideLine()->gondola) { fc.toggleView = false; player.view = Player::View::Third; }
     if ((rideKind == Ride::Bus || rideKind == Ride::Rail || rideKind == Ride::Express) && input.takePressed(Action::View)) {
       // (express.js VIEWS: R goes round the window seat, the chase camera, the camera beside the line; walking about: your
       // eyes / the orbit round you. The Wolkenspitzbahn and the bus: seat / outside)
@@ -3817,10 +3841,14 @@ int runGame(const GameOptions& opt) {
           }
           break;
         }
-        case PlayerEvent::Type::Reckless:   // (the fall that ends a straight run down the mountain: no getting up from this one)
-          if (races.active() || rooms.inside() || opt.autotest || recklessAt > 0) break;
+        case PlayerEvent::Type::Reckless:   // (a wipeout on skis above 120 km/h: no getting up from this one)
+          nCrash++; audio.play("crash", 1); shakeAmt = std::max(shakeAmt, 0.9); fxHit = 1; input.rumble(*plat, 0.9f, 0.6f, 400);
+          oddJobs.onCrash();
+          if (opt.autotest && !off("recktest")) { flash("Wipeout", Hud::Flash::Bad); break; }   // (debug: recktest plays it through)
+          if (races.active() || rooms.inside() || heli.rescuing() || recklessAt > 0) break;
           strikes = 0; recklessAt = simTime + 3.5;
-          flash("Badly injured \xC2\xB7 nobody skis straight down a mountain \xC2\xB7 the ambulance is taking you to hospital", Hud::Flash::Bad);
+          if (off("recktest")) SL_INFO("[recktest] badly injured: money $%lld", (long long)save.money);
+          flash("Badly injured \xC2\xB7 a crash at over 120 km/h \xC2\xB7 the ambulance is taking you to hospital", Hud::Flash::Bad);
           break;
         case PlayerEvent::Type::Bump: audio.play("thud", e.amount * 0.6f); input.rumble(*plat, 0.4f * e.amount, 0.3f, 150); break;
         case PlayerEvent::Type::Land: nLand++; if (opt.autotest) SL_INFO("[autotest] landing (impact %.2f)", e.amount); audio.play("land", e.amount); shakeAmt = std::max(shakeAmt, 0.3 + 0.6 * e.amount); if (e.amount > 0.6f) fxFlash = 0.35 * e.amount; input.rumble(*plat, 0.3f + 0.6f * e.amount, 0.2f, 120); break;
@@ -3867,6 +3895,7 @@ int runGame(const GameOptions& opt) {
         save.rescues++;
         save.write(*plat);
         const bool inBed = ward.admit(60);
+        if (off("recktest")) SL_INFO("[recktest] hospital: in bed %d, fee $%d, money $%lld", int(inBed), fee, (long long)save.money);
         flash(std::string("Badly injured \xC2\xB7 ") + (inBed ? "one minute in hospital" : "treated at the medical centre") + " \xC2\xB7 -" + fmtM(fee), Hud::Flash::Bad);
         }
       }

@@ -448,6 +448,7 @@ void Player::crash(int side, FallState::Kind kind, bool ski, double flipAngle, d
   if (mode == PlayerMode::Fall) return;
   double sp = glm::length(vel), vh = std::hypot(vel.x, vel.z);
   bool bump = ski && sp < 60 / 3.6; // (player.js: a ski wipeout under 60 km/h is only the fall)
+  const bool bad = mode == PlayerMode::Ski && sp > 120 / 3.6;   // (a wipeout on skis above 120 km/h: badly injured)
   mode = PlayerMode::Fall;
   fallSide = side ? side : (rnd01() < 0.5 ? -1 : 1);
   fallAir_ = air || ballistic;
@@ -469,7 +470,7 @@ void Player::crash(int side, FallState::Kind kind, bool ski, double flipAngle, d
   flip = yawFx = yawFxV = airSteer_ = 0;
   absorb = absorbV = 0;
   shake_ = 1;
-  events.push_back({bump ? PlayerEvent::Type::Bump : PlayerEvent::Type::Crash, float(clamp(sp / 25, 0.2, 1))});
+  events.push_back({bad ? PlayerEvent::Type::Reckless : bump ? PlayerEvent::Type::Bump : PlayerEvent::Type::Crash, float(clamp(sp / 25, 0.2, 1))});
 }
 
 void Player::dropFrom(double y) {
@@ -766,7 +767,7 @@ void Player::animateSki(double dt) {
       shake_ = std::max(shake_, 0.55 * w);
       sideslip = std::max(sideslip, 0.7 * w);
     }
-    if (wobble_ >= 1) { wobble_ = 0; crash(rnd01() < 0.5 ? -1 : 1, FallState::Kind::Tumble, true); events.push_back({PlayerEvent::Type::Reckless, 1}); }
+    if (wobble_ >= 1) { wobble_ = 0; crash(rnd01() < 0.5 ? -1 : 1, FallState::Kind::Tumble, true); }
   }
   popT_ += dt;
   double crouchT = tuck ? 0.21 : brake ? 0.3 : 0.16 + std::fabs(steer) * 0.07 + std::fabs(edge) * 0.06;

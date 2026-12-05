@@ -262,7 +262,6 @@ private:
   Q skiQuat(const V3& fwd, const V3& n, double edge) const;
   void placeOnBack(const V3& fwd);
   void updateGear(double dt, const RigState& st, const V3& fwd, const V3& right);
-  bool poleUnder(const V3& grip, const V3& dir) const;
   void relaxShoulders(double amount = 1);
   void fixPosture(const V3& right);
   void aimHand(int i, const V3& dir, const V3& palm);

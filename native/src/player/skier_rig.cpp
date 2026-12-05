@@ -1388,11 +1388,6 @@ void SkierRig::placeOnBack(const V3& fwd) {
     }
 }
 
-bool SkierRig::poleUnder(const V3& grip, const V3& dir) const {
-  V3 tip = grip + dir * (POLE_LEN - 0.08);
-  return tip.y < ground(tip.x, tip.z, tip.y + 0.6) + 0.05;
-}
-
 void SkierRig::updateGear(double dt, const RigState& st, const V3& fwd, const V3& right) {
   if (!hasSkis_) return;   // ("if (!this.skis.length) return": a rig without skis has no poles either)
   if (carry_ && (st.mode != RigMode::Sit || st.hasSled)) {
@@ -1481,18 +1476,18 @@ void SkierRig::updateGear(double dt, const RigState& st, const V3& fwd, const V3
       if (!poleDirOk_ || snap || clipPoleW_ > 0.98) pd = dir;
       else pd = normalize(vlerp(pd, dir, 1 - std::exp(-dt * 16)));
       dir = pd;
-      if (!snap && airW_ < 0.5 && poleUnder(grip, dir)) {
-        V3 back = normalize(tf * (-0.96) + UP * 0.06 + tr * (s * 0.25));
-        V3 from = dir;
-        if (poleUnder(grip, back)) dir = back;
-        else {
-          double lo = 0, hi = 1;
-          for (int it = 0; it < 4; it++) {
-            double mid = (lo + hi) / 2;
-            dir = normalize(vlerp(from, back, mid));
-            if (poleUnder(grip, dir)) lo = mid; else hi = mid;
-          }
-          dir = normalize(vlerp(from, back, hi));
+      // (where a pole can be: outside a plant its tip trails behind the fist, and on the snow it neither digs in nor
+      // waves in the air: the tip rides between the basket's depth in the snow and a hand's breadth over it)
+      const bool planting = pl.t < 0.55 && !pl.rel && airW_ < 0.5;
+      if (!planting) { const double f = glm::dot(dir, tf); if (f > -0.4) dir = normalize(dir + tf * (-0.4 - f)); }
+      {
+        const double L = POLE_LEN - 0.08, w = airW_ * airW_ * (3 - 2 * airW_);
+        for (int it = 0; it < 3; it++) {
+          V3 tip = grip + dir * L;
+          const double g = ground(tip.x, tip.z, tip.y + 0.8);
+          const double lo = g - 0.1, hi = g + (planting ? 9 : 0.2 + 3 * w + 0.6 * K.tk);   // (in a tuck they lie back under the arms)
+          if (tip.y < lo) tip.y = lo; else if (tip.y > hi) tip.y = hi; else break;
+          dir = normalize(tip - grip);
         }
       }
     } else if (st.tuck) {

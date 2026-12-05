@@ -766,7 +766,7 @@ void Player::animateSki(double dt) {
       shake_ = std::max(shake_, 0.55 * w);
       sideslip = std::max(sideslip, 0.7 * w);
     }
-    if (wobble_ >= 1) { wobble_ = 0; crash(rnd01() < 0.5 ? -1 : 1, FallState::Kind::Tumble, true); }
+    if (wobble_ >= 1) { wobble_ = 0; crash(rnd01() < 0.5 ? -1 : 1, FallState::Kind::Tumble, true); events.push_back({PlayerEvent::Type::Reckless, 1}); }
   }
   popT_ += dt;
   double crouchT = tuck ? 0.21 : brake ? 0.3 : 0.16 + std::fabs(steer) * 0.07 + std::fabs(edge) * 0.06;

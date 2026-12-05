@@ -107,6 +107,8 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
   K.cIdleT += h;
   const double iw = (1 - smoothT(in.spd, 0.5, 2.5)) * (1 - in.aw) * (1 - u);
   if (iw > 0.001 && C.c[SkiClips::Idle].ok()) { F I; C.sample(SkiClips::Idle, K.cIdleT, true, I); SkiClips::mix(P, I, iw); }
+  // ---- the tuck (W, running straight): the animator's crouch, the poles back under the arms
+  if (in.tuck > 0.01 && C.c[SkiClips::Jump].ok()) { F T; C.sample(SkiClips::Jump, J_CROUCH, false, T); SkiClips::mix(P, T, clamp(in.tuck, 0, 1) * 0.85); }
   // ---- the jump: crouching while it charges, off the snow, tucked at the top, reaching for the landing, absorbing it
   if (!in.air && K.cWasAir) { K.cLand = 0; K.cLandW = smoothT(K.cAirMax, 0.12, 0.55); }
   if (in.air) { K.cAirMax = K.cWasAir ? std::max(K.cAirMax, K.airT) : K.airT; K.cLand = 9; }

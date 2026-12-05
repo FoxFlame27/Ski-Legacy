@@ -39,7 +39,7 @@ struct PlayerFrameControls {
 
 enum class PlayerMode : uint8_t { Walk, Ski, Fall, Sit };   // Sit: riding a lift (lifts.js / player.js sitOn)
 
-struct PlayerEvent { enum class Type : uint8_t { Crash, Bump, Land, Pop, Step, TooSteep, SkisOn, SkisOff, Spin, Trick } type; float amount = 0; };
+struct PlayerEvent { enum class Type : uint8_t { Crash, Bump, Land, Pop, Step, TooSteep, SkisOn, SkisOff, Spin, Trick, Reckless } type; float amount = 0; };
 
 /// Crash state (player.js `fall`): drives the body's tumble in the rig.
 struct FallState {
@@ -121,6 +121,7 @@ public:
   double lookYaw() const { return lookYaw_; }
   double lookPitch() const { return lookPitch_; }
   /// the first-person view turned to a heading and a pitch at once (the autotest's stand-in for the mouse)
+  void debugCamYaw(double y) { camYaw_ = y; }   // (debug shots: the third-person camera round to the side)
   void setLook(double yaw, double pitch) { heading = yaw; lookYaw_ = 0; lookPitch_ = pitch; }
   bool fallAir() const { return fallAir_; }
   bool groomedAt(double x, double z) const { return onGroomedRun(x, z); }   // (Phase 7: the powder loop off the runs)

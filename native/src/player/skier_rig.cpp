@@ -666,7 +666,7 @@ void SkierRig::poseFootClips(double dt, const RigState& st) {
   double v = std::max(0.0, st.speed);
   double r = M_->clips[2].ok ? smoothstep(v, 1.45, 1.65) : 0;
   // (a skier carrying the gear walks as the animator walked: the poles in the hands. Anybody else: the model's own walk)
-  const bool mw = M_->clips[3].ok && hasPoles_ && hasSkis_ && carry_;
+  const bool mw = false;   // (the animator's walk holds poles; on foot they ride on the back, so the model's own walk)
   double target[4] = {0, mw ? 0 : 1 - r, r, mw ? 1 - r : 0};
   double sum = 0, k = 1 - std::exp(-dt * 8);
   if (mw && clipW_[1] > 0.5 && clipW_[3] < 0.01) { clipW_[3] = clipW_[1]; clipW_[1] = 0; }   // (the walk it starts on)
@@ -1191,7 +1191,8 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
   if (R.ski) {
     SkiLayerIn L;
     L.sf = sf; L.sr = sr; L.h = h; L.aw = aw; L.charge = charge; L.spd = spd; L.tl = tl; L.nf = nf * gw; L.inc = K.inc * gw; L.spinVel = st.spinVel; L.air = air;
-    L.weight = (1 - tk * (1 - smoothT(std::fabs(K.inc), 0.04, 0.2))) * (1 - smoothT(plow, 0.05, 0.5)) * (1 - smoothT(askid, 0.05, 0.5)) * (1 - grab);
+    L.weight = (1 - smoothT(askid, 0.25, 0.8)) * (1 - grab);
+    L.tuck = tk * (1 - smoothT(std::fabs(K.inc), 0.04, 0.2));
     L.pole[0] = legPole[0]; L.pole[1] = legPole[1];
     skiClipLayer(st, L);
     V3 tr2 = wpos(b[RigModel::rArm]) - wpos(b[RigModel::lArm]);
@@ -1389,30 +1390,6 @@ void SkierRig::updateGear(double dt, const RigState& st, const V3& fwd, const V3
   if (!hasSkis_) return;   // ("if (!this.skis.length) return": a rig without skis has no poles either)
   if (carry_ && (st.mode != RigMode::Sit || st.hasSled)) {
     placeOnBack(fwd); poleDirOk_ = false;
-    // on foot the skis ride on the back and the poles stay in the hands, held as the animator's walk holds them
-    if (hasPoles_ && M_->ski && M_->clips[3].ok && (mode_ == Mode::Move || mode_ == Mode::Foot)) {
-      const RigModel& R = *M_;
-      double sum = 0;
-      for (int c = 0; c < 4; c++) if (R.clips[c].ok) sum += clipW_[c];
-      const double w3 = mode_ == Mode::Move && sum > 0 ? clamp(clipW_[3] / sum, 0, 1) : 0;
-      for (int i = 0; i < 2; i++) {
-        const int k = i == 0 ? RigModel::lHand : RigModel::rHand;
-        const int hand = R.b[k], fore = R.b[i == 0 ? RigModel::lFore : RigModel::rFore];
-        const V3 hp = wpos(hand);
-        const Q hq = wquat(hand);
-        V3 grip = hp + normalize(hp - wpos(fore)) * 0.075;
-        const RigModel::Hand& hg = R.hand[i];
-        if (hg.ok) grip = hp + applyQ(hg.dir, hq) * 0.07 + applyQ(hg.normal, hq) * 0.035;
-        const double s = i == 0 ? -1 : 1;
-        V3 dir = normalize(fwd * (-0.62) + UP * (-0.72) + right * (s * 0.16));
-        if (w3 > 0.001) dir = normalize(vlerp(dir, applyQ(applyQ(V3(0, 0, -1), conj(R.skiBase[k])), hq), w3));
-        V3 tip = grip + dir * (POLE_LEN - 0.08);
-        const double gy = ground(tip.x, tip.z, rootPos.y + 0.6) + 0.02;
-        if (tip.y < gy) { tip.y = gy; dir = normalize(tip - grip); }
-        poles[i].p = grip;
-        poles[i].q = fromUnitVectors(V3(0, -1, 0), dir);
-      }
-    }
     return;
   }
   const RigModel& R = *M_;

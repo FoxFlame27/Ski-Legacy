@@ -1702,7 +1702,7 @@ int runGame(const GameOptions& opt) {
   const Lot* medical = nullptr;
   const Lot* werkstattLot = nullptr;
   for (const Lot& L : transport.lots) { if (L.hospital) medical = &L; if (L.name == "Werkstatt") werkstattLot = &L; }
-  double rescueAt = -1;
+  double rescueAt = -1, recklessAt = -1;   // (recklessAt: thrown running straight down: badly injured, a minute in hospital)
   auto doRescue = [&]() {
     int fee = save.rescueFee();
     if (rideKind != Ride::None || player.mode == PlayerMode::Sit) return;
@@ -3613,6 +3613,10 @@ int runGame(const GameOptions& opt) {
         input.inject(Action::Forward, false); input.inject(Action::Back, false); input.inject(Action::Jump, false);
         input.injectMove(0.f, float(std::atof(e)));
       }
+      // (debug: _CAMYAW=<rad> the camera round the skier; _TUCK=1 W held, no steering; _CRASHAT=<frame> knocked down there)
+      if (const char* e = std::getenv("SKI_LEGACY_CAMYAW")) player.debugCamYaw(std::atof(e));
+      if (std::getenv("SKI_LEGACY_TUCK")) { input.inject(Action::Forward, true); input.inject(Action::Back, false); input.inject(Action::Jump, false); input.injectMove(0.f, 1.f); }
+      if (const char* e = std::getenv("SKI_LEGACY_CRASHAT")) if (frame - skiFrame0 == std::atoi(e)) player.knockDown(1, player.vel, 1, false);
       if (const char* e = std::getenv("SKI_LEGACY_SEQ")) {
         int a = 0, st = 1, n = 0;
         if (std::sscanf(e, "%d,%d,%d", &a, &st, &n) == 3 && st > 0 && !opt.png.empty() && pendingPng.empty()) {
@@ -3802,6 +3806,11 @@ int runGame(const GameOptions& opt) {
           }
           break;
         }
+        case PlayerEvent::Type::Reckless:   // (the fall that ends a straight run down the mountain: no getting up from this one)
+          if (races.active() || rooms.inside() || opt.autotest || recklessAt > 0) break;
+          strikes = 0; recklessAt = simTime + 3.5;
+          flash("Badly injured \xC2\xB7 nobody skis straight down a mountain \xC2\xB7 the ambulance is taking you to hospital", Hud::Flash::Bad);
+          break;
         case PlayerEvent::Type::Bump: audio.play("thud", e.amount * 0.6f); input.rumble(*plat, 0.4f * e.amount, 0.3f, 150); break;
         case PlayerEvent::Type::Land: nLand++; if (opt.autotest) SL_INFO("[autotest] landing (impact %.2f)", e.amount); audio.play("land", e.amount); shakeAmt = std::max(shakeAmt, 0.3 + 0.6 * e.amount); if (e.amount > 0.6f) fxFlash = 0.35 * e.amount; input.rumble(*plat, 0.3f + 0.6f * e.amount, 0.2f, 120); break;
         case PlayerEvent::Type::Spin: audio.play("spin", e.amount); break;
@@ -3829,6 +3838,22 @@ int runGame(const GameOptions& opt) {
     if (started && !races.active()) {
       Police::Hit h = police.takeHit();
       if (h.pending && h.rescue && !heli.rescuing() && rescueAt < 0) { strikes = 0; if (rideKind != Ride::None || !heli.rescueMe(true)) rescueAt = simTime + 3;   /* (hit by a vehicle: not your fault, no fee) */ flash("Hit by a " + h.what + " at " + std::to_string(h.kmh) + " km/h \xC2\xB7 the mountain rescue is on its way", Hud::Flash::Bad); }
+    }
+    if (recklessAt > 0 && simTime >= recklessAt) {
+      recklessAt = -1; rescueAt = -1;
+      if (!races.active() && rideKind == Ride::None) {
+        const int fee = save.rescueFee() * 4;   // (far dearer than an ordinary rescue)
+        if (heli.rescuing()) { save.spend(fee, true); save.write(*plat); flash("Badly injured \xC2\xB7 -" + fmtM(fee) + " on top of the rescue", Hud::Flash::Bad); } else {
+        const double x = medical ? (medical->ex != 0 ? medical->ex : medical->x) : 4, z = medical ? (medical->ez != 0 ? medical->ez : medical->z) : 34;
+        player.setSkisOn(false);
+        player.teleport(x, z, 0);
+        save.spend(fee, true);
+        save.rescues++;
+        save.write(*plat);
+        const bool inBed = ward.admit(60);
+        flash(std::string("Badly injured \xC2\xB7 ") + (inBed ? "one minute in hospital" : "treated at the medical centre") + " \xC2\xB7 -" + fmtM(fee), Hud::Flash::Bad);
+        }
+      }
     }
     if (rescueAt > 0 && simTime >= rescueAt) {
       rescueAt = -1;

@@ -39,8 +39,8 @@ bool SkiClips::load(const std::vector<uint8_t>& b) {
       // (a straight back: the animator's spine curls bone by bone, which balloons a padded jacket into a hump. The
       // chest keeps most of its lean, the bones under it line up with it.)
       if (k < Walk) {
-        const Q chest = three::slerp(F.d[0], F.d[3], 0.55);
-        F.d[1] = three::slerp(F.d[0], chest, 0.6);
+        const Q chest = three::slerp(F.d[0], F.d[3], 0.7);
+        F.d[0] = chest; F.d[1] = chest;   // (one block from the hips up: the bend is at the hip joints, under the jacket's hem)
         const Q fix = three::mul(chest, three::conj(F.d[3]));   // (the shoulders and the neck come along with the chest)
         F.d[2] = chest; F.d[3] = chest;
         F.d[6] = three::qnormalize(three::mul(fix, F.d[6])); F.d[7] = three::qnormalize(three::mul(fix, F.d[7]));

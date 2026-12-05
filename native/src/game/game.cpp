@@ -3839,6 +3839,11 @@ int runGame(const GameOptions& opt) {
       Police::Hit h = police.takeHit();
       if (h.pending && h.rescue && !heli.rescuing() && rescueAt < 0) { strikes = 0; if (rideKind != Ride::None || !heli.rescueMe(true)) rescueAt = simTime + 3;   /* (hit by a vehicle: not your fault, no fee) */ flash("Hit by a " + h.what + " at " + std::to_string(h.kmh) + " km/h \xC2\xB7 the mountain rescue is on its way", Hud::Flash::Bad); }
     }
+    const bool dbgDown = opt.autotest && std::getenv("SKI_LEGACY_CRASHAT") && frame - skiFrame0 > std::atoi(std::getenv("SKI_LEGACY_CRASHAT"));
+    if ((recklessAt > 0 || dbgDown) && player.mode == PlayerMode::Fall) {   // (badly hurt: staying down where you fell)
+      if (player.fall.state == FallState::State::Lie) player.fall.lieT = std::min(player.fall.lieT, 0.1);
+      if (player.fall.state == FallState::State::GetUp) { player.fall.state = FallState::State::Lie; player.fall.getUp = 0; player.fall.lieT = 0; player.fall.roll = player.fall.rollRest; }
+    }
     if (recklessAt > 0 && simTime >= recklessAt) {
       recklessAt = -1; rescueAt = -1;
       if (!races.active() && rideKind == Ride::None) {

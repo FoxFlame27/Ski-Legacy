@@ -1276,8 +1276,8 @@ void SkierRig::placeFallen(double dt, const RigState& st) {
   double minC = 1e300;
   int low = -1;
   static const std::pair<int, double> PROBE[] = {{RigModel::head, 0.13}, {RigModel::neck, 0.1}, {RigModel::spine2, 0.16}, {RigModel::spine0, 0.15}, {RigModel::hips, 0.14},
-    {RigModel::lUp, 0.1}, {RigModel::rUp, 0.1}, {RigModel::lLeg, 0.07}, {RigModel::rLeg, 0.07}, {RigModel::lFoot, 0.07}, {RigModel::rFoot, 0.07},
-    {RigModel::lFore, 0.06}, {RigModel::rFore, 0.06}, {RigModel::lHand, 0.05}, {RigModel::rHand, 0.05}};
+    {RigModel::lUp, 0.1}, {RigModel::rUp, 0.1}, {RigModel::lLeg, 0.07}, {RigModel::rLeg, 0.07}, {RigModel::lFoot, 0.07}, {RigModel::rFoot, 0.07}
+  };   // (not the arms: an arm reaching down must not prop the whole body up in the air; the hands are laid on the snow below)
   for (auto& [k, r] : PROBE) {
     V3 p = wpos(b[k]);
     double c = p.y - r - ground(p.x, p.z, yHint);
@@ -1315,6 +1315,13 @@ void SkierRig::placeFallen(double dt, const RigState& st) {
   V3 hp = wpos(b[RigModel::hips]);
   hp.y += fallLift_;
   setWorldPos(b[RigModel::hips], hp);
+  // the hands: on the snow, never through it
+  for (int i = 0; i < 2; i++) {
+    const int arm = b[i == 0 ? RigModel::lArm : RigModel::rArm], fore = b[i == 0 ? RigModel::lFore : RigModel::rFore], hand = b[i == 0 ? RigModel::lHand : RigModel::rHand];
+    V3 h = wpos(hand);
+    const double gy = ground(h.x, h.z, yHint) + 0.06;
+    if (h.y < gy) { h.y = gy; solveTwoBone(arm, fore, hand, h, normalize(UP + (wpos(fore) - wpos(arm)) * 0.3)); }
+  }
 }
 
 void SkierRig::flipBody(const RigState& st) {

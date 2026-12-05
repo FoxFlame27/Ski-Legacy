@@ -45,7 +45,7 @@ void drawRig(Renderer& r, const RigInst& R, const PeopleKind& K, const RigGear* 
 bool People::load(AssetManager& assets, World& world) {
   world_ = &world;
   auto flat = [](double, double, double) { return 0.0; };
-  gears_ = {rigGear(assets, "ski_rental", false), rigGear(assets, "ski_sport", false), rigGear(assets, "ski_pro", false), rigGear(assets, "ski_rental", true)};
+  gears_ = {rigGear(assets, "ski_rental", true), rigGear(assets, "ski_sport", true), rigGear(assets, "ski_pro", true), rigGear(assets, "ski_rental", true)};
   auto addKind = [&](const std::string& name, const std::string& file, const std::string& anims, bool skier) {
     auto rm = rigModel(assets, name, flat, file, anims);
     if (!rm) return -1;
@@ -287,8 +287,8 @@ std::unique_ptr<RigInst> Npcs::takeRig(int k, int& gear) {
   int kind = sk[size_t(k) % sk.size()];
   r->kind = kind; r->gear = gear;
   World* w = world_;
-  // (makeSkier: makeRig(others[k % 6], ['rental', 'sport', 'pro'][k % 3]): no poles)
-  r->rig.init(people_->kindOf(kind).rig, people_->gear(gear), true, false, [w](double x, double z, double y) { return w->groundHeight(x, z, y); });
+  // (makeSkier: makeRig(others[k % 6], ['rental', 'sport', 'pro'][k % 3]); native: with poles, the hands are posed to hold them)
+  r->rig.init(people_->kindOf(kind).rig, people_->gear(gear), true, true, [w](double x, double z, double y) { return w->groundHeight(x, z, y); });
   return r;
 }
 void Npcs::releaseRig(std::unique_ptr<RigInst> r) { if (r && pool_.size() < 16) pool_.push_back(std::move(r)); }

@@ -3630,6 +3630,7 @@ int runGame(const GameOptions& opt) {
         const std::string want = e;
         dvec3 np; double ny = 0;
         if (npcs.debugFind(want, have ? tgt : player.pos, have ? 4 : 400, np, ny)) {
+          if (!have) SL_INFO("[debug] npc camera: found at ski frame %d", frame - skiFrame0);
           tgt = np; have = true;
           const dvec3 f(std::sin(ny), 0, std::cos(ny)), sd(f.z, 0, -f.x);
           mpShowCam = true; mpShowAt = tgt + dvec3(0, 0.95, 0); mpShowEye = tgt + sd * 2.6 + f * 1.6 + dvec3(0, 1.3, 0);
@@ -3638,6 +3639,7 @@ int runGame(const GameOptions& opt) {
       // (debug: _VIEW=<degrees round the skier, 0 behind, 90 from the right>[,distance[,height]]: a camera that holds its
       // side of the skier (about the smoothed direction of travel, so linked turns show against it); _GOTO=x,z,heading
       // at ski frame 5: onto a steeper piste)
+      if (const char* e = std::getenv("SKI_LEGACY_CHAR"); e && frame == skiFrame0 + 1) { save.character = e; rig.load(assets, rigColour()); }   // (debug shots: skier_red / skier_blue)
       if (const char* e = std::getenv("SKI_LEGACY_GOTO")) { double x = 0, z = 0, hd = 0; if (frame == skiFrame0 + 5 && std::sscanf(e, "%lf,%lf,%lf", &x, &z, &hd) >= 2) { player.teleport(x, z, hd); SL_INFO("[debug] goto %.0f, %.0f", x, z); } }
       if (const char* e = std::getenv("SKI_LEGACY_VIEW")) {
         static double hd = 1e9;

@@ -96,7 +96,7 @@ public:
 private:
   struct Slot { RigInst R; dvec3 last{0}; int seen = -100, gear = 0; double speed = 0; bool used = false; PAnim anim = PAnim::Idle; };
   std::vector<PeopleKind> kinds_;
-  std::vector<std::shared_ptr<RigGear>> gears_;   // rental / sport / pro skis without poles, rental with poles
+  std::vector<std::shared_ptr<RigGear>> gears_;   // rental / sport / pro skis with their poles (the fourth: rental again)
   std::vector<Person> list_;
   std::vector<std::unique_ptr<Slot>> slots_;
   World* world_ = nullptr;

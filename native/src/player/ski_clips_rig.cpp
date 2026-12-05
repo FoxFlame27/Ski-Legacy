@@ -146,7 +146,7 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
   if (w < 0.002) return;
   const Q yawQ = axisAngle(UP, std::atan2(in.sf.x, in.sf.z));
   // (a skier's carve, not a racer's: the seat stays up off the boots (the legs longer than the clip folds them) and
-  // the chest off the knees (the trunk tipped back by most of what it bows past 30 degrees); in the air and through a
+  // the chest off the knees (the trunk tipped back by most of what it bows past 26 degrees); in the air and through a
   // landing the clip is left as it is)
   double sit = 0;
   {
@@ -154,7 +154,7 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
     const double r = glm::length(P.hip) / std::max(0.3, C.leg), fl = 0.82;
     if (r > 1e-3 && r < fl && gw > 0) P.hip *= 1 + ((fl - (fl - r) * 0.4) / r - 1) * gw;
     const V3 up = applyQ(V3(0, 1, 0), P.d[RigModel::spine2]);
-    sit = 0.6 * std::max(0.0, std::atan2(up.z, up.y) - 0.52) * gw;
+    sit = 0.75 * std::max(0.0, std::atan2(up.z, up.y) - 0.45) * gw;
   }
   // (the slope under the skis: the body stays square to it, as poseSki's flex does)
   const Q pre = mul(axisAngle(in.sr, sit - std::asin(clamp(in.nf, -0.6, 0.6)) * 0.5), yawQ);

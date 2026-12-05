@@ -85,6 +85,7 @@ public:
   void begin(double dt = 1.0 / 60) { list_.clear(); dt_ = dt; }
   void add(const Person& p) { list_.push_back(p); }
   size_t count() const { return list_.size(); }
+  const std::vector<Person>& listed() const { return list_; }   // (debug shots: this frame's people)
   /// poses and draws the nearest `maxDraw` within `view` m (shadows within 40 m)
   void submit(Renderer& r, const dvec3& cam, int maxDraw = 48, double view = 220);
   size_t drawn() const { return drawn_; }
@@ -136,6 +137,15 @@ private:
     double wait = 0, heading = 0, speed = 0;
     bool carry = false;
   };
+public:
+  /// (debug shots) the walker ("gear": the skis on the back, "plain": none) or skier ("ski") nearest `ref`
+  bool debugFind(const std::string& what, const dvec3& ref, double within, dvec3& pos, double& yaw) const {
+    double bd = within; bool ok = false;
+    if (what == "ski") { for (const Skier& s : skiers_) { const double d = glm::distance(s.pos, ref); if (d < bd) { bd = d; pos = s.pos; yaw = s.heading; ok = true; } } }
+    else for (const Walker& w : walkers_) { if (w.speed < 0.3 || w.carry != (what == "gear")) continue; const double d = glm::distance(w.pos, ref); if (d < bd) { bd = d; pos = w.pos; yaw = w.heading; ok = true; } }
+    return ok;
+  }
+private:
   std::unique_ptr<RigInst> takeRig(int k, int& gear);
   void releaseRig(std::unique_ptr<RigInst> r);
   void spawnSkier(const dvec3& p);

@@ -3617,6 +3617,17 @@ int runGame(const GameOptions& opt) {
       if (const char* e = std::getenv("SKI_LEGACY_CAMYAW")) player.debugCamYaw(std::atof(e));
       if (std::getenv("SKI_LEGACY_TUCK")) { input.inject(Action::Forward, true); input.inject(Action::Back, false); input.inject(Action::Jump, false); input.injectMove(0.f, 1.f); }
       if (const char* e = std::getenv("SKI_LEGACY_CRASHAT")) if (frame - skiFrame0 == std::atoi(e)) player.knockDown(1, player.vel, 1, false);
+      // (debug: _NPCCAM=gear|plain|ski: the camera beside the nearest walking / skiing person of that sort)
+      if (const char* e = std::getenv("SKI_LEGACY_NPCCAM")) {
+        static dvec3 tgt(1e9); static bool have = false;
+        const std::string want = e;
+        dvec3 np; double ny = 0;
+        if (npcs.debugFind(want, have ? tgt : player.pos, have ? 4 : 400, np, ny)) {
+          tgt = np; have = true;
+          const dvec3 f(std::sin(ny), 0, std::cos(ny)), sd(f.z, 0, -f.x);
+          mpShowCam = true; mpShowAt = tgt + dvec3(0, 0.95, 0); mpShowEye = tgt + sd * 2.6 + f * 1.6 + dvec3(0, 1.3, 0);
+        }
+      }
       if (const char* e = std::getenv("SKI_LEGACY_SEQ")) {
         int a = 0, st = 1, n = 0;
         if (std::sscanf(e, "%d,%d,%d", &a, &st, &n) == 3 && st > 0 && !opt.png.empty() && pendingPng.empty()) {

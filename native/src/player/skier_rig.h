@@ -93,7 +93,7 @@ struct RigModel {
   three::V3 eyeOffset{0, 0.08, 0.07};
   // clips (skier.js setupClips): idle, walk, run
   struct Clip { AnimClip clip; std::vector<int> node; double speed = 0; bool ok = false; };
-  Clip clips[3];
+  Clip clips[4];   // (idle, walk, run; 3: the animator's walk, the poles in the hands)
   bool hasClips = false;
   /// the hand-animated clips (player/ski_clips.h) on this character: skiBase[k] = its rest pose with the limbs laid on
   /// the reference pose's directions (a clip's turn D goes on top: world = D * skiBase); the walk / run clips become
@@ -318,7 +318,7 @@ private:
   struct Action { int clip; double time = 0, timeScale = 1, weight = 0; std::vector<int> bind; };
   std::vector<Binding> bindings_;
   std::vector<Action> actions_;
-  double clipW_[3] = {0, 1, 0};
+  double clipW_[4] = {0, 1, 0, 0};
   // the jump on foot (foot_jump.cpp): the layer's weight, the phases' clocks, springs on the limbs
   struct FootJumpS {
     double w = 0, airT = 0, landT = -1, peak = 0, landH = 0, run = 0, lead = 1, prevY = 0, vy = 0, wind = 0, hold = 0.2, strideD = 0;

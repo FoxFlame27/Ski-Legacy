@@ -378,6 +378,7 @@ int runGame(const GameOptions& opt) {
   if (!opt.qualitySet && save.quality == "switch") save.quality = "balanced";
   Quality q = Quality::preset(opt.qualitySet || save.quality.empty() ? opt.quality : save.quality);
   platform::WindowDesc wd;
+  wd.hidden = std::getenv("SKI_LEGACY_HIDDEN") != nullptr;   // (debug shots without a window on screen)
   wd.width = opt.width; wd.height = opt.height; wd.fullscreen = opt.fullscreen || (!opt.autotest && save.settingOn("fullscreen")); wd.vsync = opt.vsync && ((!opt.autotest && !mptest) || hitchTest);
   if (!plat->createWindow(wd)) return 3;
   static platform::Platform* sPlat = plat.get();
@@ -3590,6 +3591,8 @@ int runGame(const GameOptions& opt) {
       input.inject(Action::Forward, sp < 20);
       input.inject(Action::Back, sp > 27);
       input.injectMove(player.air ? 0.f : -steer, sp < 20 ? 1.f : 0.f);   // (hands off in the air: A / D after a pop spin)
+      // (debug: SKI_LEGACY_WEAVE=<seconds>: linked turns left and right; SKI_LEGACY_SEQ=first,step,count: a strip of shots)
+      if (const char* e = std::getenv("SKI_LEGACY_WEAVE")) { const double per = std::max(0.5, std::atof(e)); if (sp > 7) { input.injectMove(std::fmod(simTime, per) < per / 2 ? -0.8f : 0.8f, 0.f); input.inject(Action::Forward, false); } }
       // a charged jump half way: crouch for 0.4 s, release to pop (exercises take-off, air and landing)
       int jf = opt.frames / 2, sf = frame - skiFrame0;
       input.inject(Action::Jump, sf >= jf && sf < jf + 24);
@@ -3603,6 +3606,21 @@ int runGame(const GameOptions& opt) {
       } else if (off("tricktest")) input.inject(Action::Sprint, false);
     }
 
+    if (opt.autotest && at == AT::Ski) {
+      // (debug: SKI_LEGACY_FOOT=<0..1>: on foot instead, walking straight ahead at that much of the stick)
+      if (const char* e = std::getenv("SKI_LEGACY_FOOT")) {
+        if (frame == skiFrame0 + 2) player.setSkisOn(false);
+        input.inject(Action::Forward, false); input.inject(Action::Back, false); input.inject(Action::Jump, false);
+        input.injectMove(0.f, float(std::atof(e)));
+      }
+      if (const char* e = std::getenv("SKI_LEGACY_SEQ")) {
+        int a = 0, st = 1, n = 0;
+        if (std::sscanf(e, "%d,%d,%d", &a, &st, &n) == 3 && st > 0 && !opt.png.empty() && pendingPng.empty()) {
+          const int sq = frame - skiFrame0 - a;
+          if (sq >= 0 && sq % st == 0 && sq / st < n) pendingPng = pngVariant(opt.png, ("seq" + std::to_string(sq / st)).c_str());
+        }
+      }
+    }
     if (opt.autotest && at == AT::Collide) {
       if (phaseFrame == 0) {
         input.releaseInjected();

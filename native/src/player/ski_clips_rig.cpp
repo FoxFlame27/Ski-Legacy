@@ -55,7 +55,7 @@ void RigModel::bindSkiClips(std::shared_ptr<const SkiClips> set) {
   for (int w = 0; w < 1; w++) {   // (the walk only: the run stays the model's own)
     const SkiClips::Clip& S = set->c[SkiClips::Walk + w];
     if (!S.ok()) continue;
-    Clip& C = clips[1 + w];
+    Clip& C = clips[3];
     C.clip = AnimClip();
     C.clip.name = w == 0 ? "walk" : "run";
     C.clip.channels.resize(NB + 1);

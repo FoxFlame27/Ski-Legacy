@@ -84,7 +84,7 @@ void Player::teleport(double x, double z, double h) {
   prevVelYaw_ = h;
   air = ballistic = false; flip = yawFx = yawFxV = airSteer_ = 0; charging = false; charge = 0; popT_ = 1;
   tricks.cancel();
-  absorb = absorbV = 0; steer = edge = lean = skidAmt_ = skidYaw = turnRate_ = 0; wobble_ = 0;
+  absorb = absorbV = 0; steer = edge = lean = skidAmt_ = skidYaw = turnRate_ = 0; wobble_ = 0; carveLoad_ = carvePop_ = 0;
   crouch = 0.2; plow = 0; sideslip = 0; tuck = false;
   footAir_ = false; footJumpY = footJumpV_ = 0; footWind_ = 0; walkSlip_ = 0; steepT_ = 0; brakeStopT_ = 0;
   parked = true;
@@ -250,7 +250,19 @@ void Player::skiStep(double h) {
   const double ice = 1.0;
   bool brake = ctl_.brake;
   bool tk = ctl_.tuck && sp > W_PUSH_V - 1;
-  heading += ctl_.steer * turnRateAt(sp, tk, brake) * h;
+  // the edge: a held turn digs in (the turn starts gentle and tightens over about half a second); switching to the
+  // other edge after a loaded carve releases it: the ski springs back, a small push along the new line
+  {
+    const double st = ctl_.steer;
+    const bool on = std::fabs(st) > 0.3 && !brake && sp > 4;
+    const double side = st > 0 ? 1 : -1;
+    if (on && side != carveSide_) {
+      if (carveLoad_ > 0.45 && sp > 6 && sp < 30) { carvePop_ = 0.55 * carveLoad_; fovKick_ = std::max(fovKick_, 0.25 * carveLoad_); }
+      carveSide_ = side; carveLoad_ *= 0.15;
+    }
+    carveLoad_ = clamp(carveLoad_ + (on ? h / 0.55 : -h / 0.3), 0.0, 1.0);
+  }
+  heading += ctl_.steer * turnRateAt(sp, tk, brake) * (0.8 + 0.38 * carveLoad_) * h;
   double sx = std::sin(heading), sz = std::cos(heading);
   dvec3 f = glm::normalize(dvec3(sx, -(n.x * sx + n.z * sz) / std::max(0.05, n.y), sz));
   dvec3 lat = glm::cross(n, f);
@@ -271,11 +283,12 @@ void Player::skiStep(double h) {
     // (Phase 7) the skis' speed (player.js this.ski.speed): less glide friction and drag
     double mult = skiSpeed;
     double cda = (tk ? CDA_TUCK : CDA_STAND + std::fabs(ctl_.steer) * 0.06) / (mult * mult);
-    double carve = CARVE_DRAG * sp * std::fabs(ctl_.steer) * turnRateAt(sp, tk, false);
+    double carve = CARVE_DRAG * sp * std::fabs(ctl_.steer) * turnRateAt(sp, tk, false) * (1 - 0.35 * carveLoad_);
     a += v * (-((MU / mult) * ice * G * n.y + DRAG * cda * sp * sp + carve) / sp);
   }
   if (push) a += f * push;
   v += a * h;
+  if (carvePop_ > 0) { v += f * carvePop_; carvePop_ = 0; }
   double grip = A_GRIP * skiGrip * (0.3 + 0.7 * std::min(1.0, ice));
   double vL = glm::dot(v, lat);
   v += lat * (-sign(vL) * std::min(std::fabs(vL), grip * h));

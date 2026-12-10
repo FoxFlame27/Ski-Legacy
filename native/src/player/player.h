@@ -176,6 +176,7 @@ private:
   double brakeStopT_ = 0, launch_ = 0;
   double wobble_ = 0, wobbleT_ = 0;   // (straight down at speed: the skis' flutter, 0 .. 1, a fall at 1)
   double skidAmt_ = 0, skidSide_ = 1, turnRate_ = 0, prevVelYaw_ = PI, lastTurnSide_ = 1;
+  double carveLoad_ = 0, carveSide_ = 1, carvePop_ = 0;   // (the edge: how far a held turn has dug in; the release push)
   bool footAir_ = false;
   double footJumpV_ = 0, walkSlip_ = 0, steepT_ = 0, steepOkT_ = 0, footT_ = 0;
   double footWind_ = 0, footWind0_ = 1;   // (the load before a jump on foot: time left, its length)

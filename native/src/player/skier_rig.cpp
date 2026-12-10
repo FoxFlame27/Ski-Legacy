@@ -677,19 +677,6 @@ void SkierRig::poseFootClips(double dt, const RigState& st) {
     if (c >= 1) a.timeScale = clamp(v / M_->clips[c].speed, c == 2 ? 0.3 : 0.5, c == 2 ? 2.6 : 1.8);
   }
   mixerUpdate(dt);
-  // (the models' own walk leans back from the hips with the arms held out stiff: the trunk is brought up over the feet,
-  // a touch forward as a walker's is, and the arms hang by the sides)
-  {
-    const int* b = M_->b;
-    const V3 fwd(std::sin(st.heading), 0, std::cos(st.heading)), right = normalize(glm::cross(fwd, UP));
-    auto pitch = [&] { const V3 d = wpos(b[RigModel::neck]) - wpos(b[RigModel::hips]); return std::atan2(glm::dot(d, fwd), d.y); };
-    const double p0 = pitch(), want = 0.05 + 0.1 * r, d = clamp(want - p0, -0.4, 0.4);
-    if (std::fabs(d) > 0.005) {
-      rotateWorld(b[RigModel::spine0], right, d);
-      if (std::fabs(want - pitch()) > std::fabs(d)) rotateWorld(b[RigModel::spine0], right, -2 * d);   // (the other way round)
-    }
-    relaxShoulders(1);
-  }
   V3 rp = rootPos;
   rp.y = ground(rp.x, rp.z, rp.y - st.airY + 0.4) + st.airY;
   rootPos = rp;   // (the root's matrix follows after the blend: nothing reads it before)
@@ -1204,7 +1191,7 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
   if (R.ski) {
     SkiLayerIn L;
     L.sf = sf; L.sr = sr; L.h = h; L.aw = aw; L.charge = charge; L.spd = spd; L.tl = tl; L.nf = nf * gw; L.inc = K.inc * gw; L.spinVel = st.spinVel; L.air = air;
-    L.weight = 1 - grab;   // (a skid keeps the animator's body: the old hockey-stop crouch read as a squat in every hard turn)
+    L.weight = (1 - smoothT(askid, 0.25, 0.8)) * (1 - grab);
     L.tuck = tk * (1 - smoothT(std::fabs(K.inc), 0.04, 0.2)) * smoothT(spd, 5, 12);   // (a tuck is for speed: pushing off it is the stance)
     L.pole[0] = legPole[0]; L.pole[1] = legPole[1];
     skiClipLayer(st, L);
@@ -1491,7 +1478,7 @@ void SkierRig::updateGear(double dt, const RigState& st, const V3& fwd, const V3
       dir = pd;
       // (where a pole can be: outside a plant its tip trails behind the fist, and on the snow it neither digs in nor
       // waves in the air: the tip rides between the basket's depth in the snow and a hand's breadth over it)
-      const bool planting = pl.t < 0.55 && !pl.rel && airW_ < 0.5 && clipPoleW_ < 0.5;   // (the clip's fists do not plant)
+      const bool planting = pl.t < 0.55 && !pl.rel && airW_ < 0.5;
       if (!planting) { const double f = glm::dot(dir, tf); if (f > -0.4) dir = normalize(dir + tf * (-0.4 - f)); }
       {
         const double L = POLE_LEN - 0.08, w = airW_ * airW_ * (3 - 2 * airW_);

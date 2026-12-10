@@ -843,7 +843,7 @@ void Player::updateCamera(double dt, const PlayerFrameControls& f) {
     double d = wrapPi(travelYaw_ + PI - camYaw_);
     double rate = sit ? 2.2 : air ? 1.3 : mode == PlayerMode::Fall ? 0.8 : 2.0 + fast * 1.5;
     camYaw_ += d * (1 - std::exp(-dt * rate));
-    camPitch_ = lerp(camPitch_, -0.16 - airBlend_ * 0.1 - fast * 0.03, 1 - std::exp(-dt * 1.5));
+    camPitch_ = lerp(camPitch_, -0.16 - airBlend_ * 0.1 + fast * 0.06, 1 - std::exp(-dt * 1.5));
   }
   bool skiing = mode == PlayerMode::Ski;
   double ahead = skiing ? std::min(1.3, vh * 0.045) : 0;
@@ -856,7 +856,7 @@ void Player::updateCamera(double dt, const PlayerFrameControls& f) {
   camFocusY_ = lerp(camFocusY_, fy, 1 - std::exp(-dt * (sit ? 60 : air ? 9 : 14)));
   camFocusY_ = clamp(camFocusY_, fy - 2.5, fy + 2.5);
   camFocus_ = dvec3(renderPos.x + camLook_.x, camFocusY_ + camDip_ * 0.5, renderPos.z + camLook_.z);
-  double dist = (sit ? std::max(camDist_, 8.0) : camDist_) + clamp(sp - 12, 0, 25) * 0.04 + airBlend_ * 0.9 + (mode == PlayerMode::Fall ? 0.6 : 0);
+  double dist = (sit ? std::max(camDist_, 8.0) : camDist_) - (skiing ? smoothstep(8, 30, sp) * 0.7 : 0) + airBlend_ * 0.9 + (mode == PlayerMode::Fall ? 0.6 : 0);
   dvec3 desired(camFocus_.x + std::sin(camYaw_) * std::cos(camPitch_) * dist, camFocus_.y - std::sin(camPitch_) * dist + 0.3,
                 camFocus_.z + std::cos(camYaw_) * std::cos(camPitch_) * dist);
   double gy = world_.groundHeight(desired.x, desired.z) + 0.5;
@@ -894,7 +894,11 @@ void Player::updateCamera(double dt, const PlayerFrameControls& f) {
   }
   // riding a lift (possibly fast-forwarded): follow tightly so the view never trails the cabin
   camPos_ = glm::mix(camPos_, desired, 1 - std::exp(-dt * (sit ? 60 : 12)));
-  double fov = f.fovSetting + clamp(sp - 10, 0, 30) * 0.4 + fovKick_ * 2 + airBlend_ * 2;
+  double fov = f.fovSetting + clamp(sp - 8, 0, 30) * 0.6 + fovKick_ * 2 + airBlend_ * 2;
+  // the camera banks into the turn with the skier (a fraction of the body's lean), so a carve tilts the horizon
+  static const double rollK = std::getenv("SKI_LEGACY_CAMROLL") ? std::atof(std::getenv("SKI_LEGACY_CAMROLL")) : 0.14;
+  double rollT = skiing && !air ? lean * rollK * smoothstep(5, 16, sp) : 0;
+  camRoll_ = lerp(camRoll_, rollT, 1 - std::exp(-dt * 5));
   camFov_ = lerp(camFov_, fov, 1 - std::exp(-dt * 3));
 }
 
@@ -913,7 +917,13 @@ void Player::cameraFor(Camera& cam) const {
   } else {
     cam.nearZ = 0.1f;
     dvec3 eye = camPos_ + jit + dvec3(0, camDip_, 0);
-    cam.lookAt(eye, camFocus_);
+    const dvec3 fw = glm::normalize(camFocus_ - eye);
+    dvec3 rt = glm::cross(fw, dvec3(0, 1, 0));
+    const double rl = glm::length(rt);
+    if (rl > 1e-4 && std::fabs(camRoll_) > 1e-4) {
+      rt /= rl;
+      cam.lookAt(eye, camFocus_, vec3(dvec3(0, 1, 0) * std::cos(camRoll_) + rt * std::sin(camRoll_)));
+    } else cam.lookAt(eye, camFocus_);
   }
 }
 

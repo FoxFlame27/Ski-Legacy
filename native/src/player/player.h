@@ -182,7 +182,7 @@ private:
   bool steepWarned_ = false;
   bool fallAir_ = false;
   // camera
-  double camYaw_ = 0, camPitch_ = -0.12, camDist_ = 4.6, lookYaw_ = 0, lookPitch_ = 0;
+  double camYaw_ = 0, camPitch_ = -0.12, camDist_ = 4.6, lookYaw_ = 0, lookPitch_ = 0, camRoll_ = 0;
   dvec3 camPos_{0, 3, 6}, camLook_{0}, camFocus_{0};
   double camFocusY_ = 0;
   bool camFocusInit_ = false, camShake_ = true;

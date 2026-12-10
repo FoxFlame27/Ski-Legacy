@@ -3,6 +3,7 @@
 #include "core/log.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace sl {
 using namespace three;
@@ -98,13 +99,21 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
   // ---- the carve by its lean: in on the way down into the turn, out on the way up
   // (the animator's carve is a racer's: at its deepest the seat is down at the boots and the fists are on the snow.
   // Skied that deep at every speed it reads as a squat, so only so much of it is used: more the faster the run)
-  const double u = clamp(std::fabs(in.inc), 0, 1) * (0.5 + 0.3 * smoothT(in.spd, 9, 27));
+  const double u = clamp(std::fabs(in.inc), 0, 1) * (0.4 + 0.2 * smoothT(in.spd, 9, 27));
   const int side = in.inc > 0 ? 1 : 0;   // (lean > 0: to the right)
   const double du = h > 1e-5 ? (u - K.cu) / h : 0;
   K.cu = u;
   K.cOut += ((du < -0.2 ? 1 : 0) - K.cOut) * ek(h, 6);
   F P;
   C.sampleTurn(side, u, K.cOut * smoothT(u, 0.03, 0.3), P);
+  // (quiet arms: deep in his carve the animator's inside fist is down on the snow with its pole up in the air and the
+  // outside arm reaches out ahead. The arms and the fists stay nearer his stance: only so much of the carve reaches them)
+  {
+    static const double af = std::getenv("SKI_LEGACY_ARMF") ? std::atof(std::getenv("SKI_LEGACY_ARMF")) : 0.35;
+    F A;
+    C.sampleTurn(side, u * af, K.cOut * smoothT(u, 0.03, 0.3), A);
+    for (int k : {RigModel::lArm, RigModel::lFore, RigModel::lHand, RigModel::rArm, RigModel::rFore, RigModel::rHand}) P.d[k] = A.d[k];
+  }
   // ---- standing about: the idle
   K.cIdleT += h;
   const double iw = (1 - smoothT(in.spd, 0.5, 2.5)) * (1 - in.aw) * (1 - u);
@@ -151,11 +160,15 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
   double sit = 0;
   {
     const double gw = (1 - in.aw) * (1 - jw) * (1 - clamp(in.tuck, 0, 1));
-    const double r = glm::length(P.hip) / std::max(0.3, C.leg), fl = 0.82;
-    if (r > 1e-3 && r < fl && gw > 0) P.hip *= 1 + ((fl - (fl - r) * 0.4) / r - 1) * gw;
+    static const double fl = std::getenv("SKI_LEGACY_HIPFL") ? std::atof(std::getenv("SKI_LEGACY_HIPFL")) : 0.92;
+    const double r = glm::length(P.hip) / std::max(0.3, C.leg);
+    static const double hf = std::getenv("SKI_LEGACY_HIPF") ? std::atof(std::getenv("SKI_LEGACY_HIPF")) : 0.3;
+    static const double sf = std::getenv("SKI_LEGACY_SITF") ? std::atof(std::getenv("SKI_LEGACY_SITF")) : 0.3;
+    if (r > 1e-3 && r < fl && gw > 0) P.hip *= 1 + ((fl - (fl - r) * hf) / r - 1) * gw;
     const V3 up = applyQ(V3(0, 1, 0), P.d[RigModel::spine2]);
-    sit = 0.75 * std::max(0.0, std::atan2(up.z, up.y) - 0.45) * gw;
+    sit = sf * std::max(0.0, std::atan2(up.z, up.y) - 0.45) * gw;
   }
+  if (std::getenv("SKI_LEGACY_CLIPLOG")) { static int n = 0; if (n++ % 9 == 0) SL_INFO("[clip] u %.2f inc %.2f aw %.2f jw %.2f land %.2f charge %.2f tuck %.2f hip %.2f sit %.2f w %.2f spd %.0f nf %.2f", u, in.inc, in.aw, jw, landEnv, in.charge, in.tuck, glm::length(P.hip) / C.leg, sit, w, in.spd * 3.6, in.nf); }
   // (the slope under the skis: the body stays square to it, as poseSki's flex does)
   const Q pre = mul(axisAngle(in.sr, sit - std::asin(clamp(in.nf, -0.6, 0.6)) * 0.5), yawQ);
   auto toWorld = [&](const V3& v) { return in.sf * v.z + UP * v.y - in.sr * v.x; };

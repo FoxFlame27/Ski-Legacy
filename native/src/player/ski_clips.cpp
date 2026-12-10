@@ -38,7 +38,11 @@ bool SkiClips::load(const std::vector<uint8_t>& b) {
       const float* v = row.data() + NB * 4;
       // (a straight back: the animator's spine curls bone by bone, which balloons a padded jacket into a hump. The
       // chest keeps most of its lean, the bones under it line up with it.)
-      if (k < Walk) {
+      static const int spineMode = std::getenv("SKI_LEGACY_SPINE") ? std::atoi(std::getenv("SKI_LEGACY_SPINE")) : 0;
+      if (k < Walk && spineMode == 2) {   // (an even curve from the hips to the chest)
+        const Q chest = F.d[3];
+        F.d[0] = three::slerp(F.d[0], chest, 0.25); F.d[1] = three::slerp(F.d[0], chest, 0.4); F.d[2] = three::slerp(F.d[0], chest, 0.75);
+      } else if (k < Walk && spineMode == 0) {
         const Q chest = three::slerp(F.d[0], F.d[3], 0.7);
         F.d[0] = chest; F.d[1] = chest;   // (one block from the hips up: the bend is at the hip joints, under the jacket's hem)
         const Q fix = three::mul(chest, three::conj(F.d[3]));   // (the shoulders and the neck come along with the chest)

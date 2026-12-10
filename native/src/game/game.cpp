@@ -3619,6 +3619,8 @@ int runGame(const GameOptions& opt) {
         if (frame == skiFrame0 + 2) player.setSkisOn(false);
         input.inject(Action::Forward, false); input.inject(Action::Back, false); input.inject(Action::Jump, false);
         input.injectMove(0.f, float(std::atof(e)));
+        // (debug: SKI_LEGACY_FOOTJUMP=<frame>: Space held for a few frames from there)
+        if (const char* j = std::getenv("SKI_LEGACY_FOOTJUMP")) { const int d = frame - skiFrame0 - std::atoi(j); if (d >= 0 && d < 6) input.inject(Action::Jump, true); }
       }
       // (debug: _CAMYAW=<rad> the camera round the skier; _TUCK=1 W held, no steering; _CRASHAT=<frame> knocked down there)
       if (const char* e = std::getenv("SKI_LEGACY_CAMYAW")) player.debugCamYaw(std::atof(e));

@@ -94,6 +94,7 @@ struct RigModel {
   // clips (skier.js setupClips): idle, walk, run
   struct Clip { AnimClip clip; std::vector<int> node; double speed = 0; bool ok = false; };
   Clip clips[4];   // (idle, walk, run; 3: the animator's walk, the poles in the hands)
+  Clip jump;       // (the jump on foot, when the character's clips have one: played by foot_jump.cpp)
   bool hasClips = false;
   /// the hand-animated clips (player/ski_clips.h) on this character: skiBase[k] = its rest pose with the limbs laid on
   /// the reference pose's directions (a clip's turn D goes on top: world = D * skiBase); the walk / run clips become

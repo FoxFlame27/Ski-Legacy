@@ -204,6 +204,24 @@ bool RigModel::build(std::shared_ptr<Model> m, const Model* anims, const std::fu
       C.node = bindClip(md, C.clip);
     }
     hasClips = clips[0].ok && clips[1].ok;
+    // (the jump on foot: the body's motion only; the height comes from the jump itself, so the hips stay at their first key)
+    for (const AnimClip& c : anims->clips) {
+      std::string lo = c.name;
+      for (auto& ch : lo) ch = char(std::tolower(unsigned(ch)));
+      if (lo.find("jump") == std::string::npos) continue;
+      jump.clip = c;
+      double dur = 0;
+      for (auto& ch : jump.clip.channels) if (!ch.times.empty()) dur = std::max(dur, double(ch.times.back()));
+      jump.clip.duration = float(dur);
+      for (auto& ch : jump.clip.channels) {
+        if (ch.path != AnimChannel::Path::T) continue;
+        auto& v = ch.values;
+        for (size_t i = 3; i + 2 < v.size(); i += 3) { v[i] = v[0]; v[i + 1] = v[1]; v[i + 2] = v[2]; }
+      }
+      jump.node = bindClip(md, jump.clip);
+      jump.ok = hasClips && dur > 0.5;
+      break;
+    }
     if (!hasClips) for (auto& c : clips) c.ok = false;
   }
   // measureCarry: the jacket's back where carried skis rest, on the relaxed standing pose (a rig poses it)
@@ -666,7 +684,9 @@ void SkierRig::poseFootClips(double dt, const RigState& st) {
   double v = std::max(0.0, st.speed);
   double r = M_->clips[2].ok ? smoothstep(v, 1.45, 1.65) : 0;
   // (a skier carrying the gear walks as the animator walked: the poles in the hands. Anybody else: the model's own walk)
-  const bool mw = false;   // (the animator's walk holds poles; on foot they ride on the back, so the model's own walk)
+  // (the player: the model's own walk, the poles ride on the back. The village's walkers: the animator's walk)
+  static const bool npcMw = !std::getenv("SKI_LEGACY_NPCOWNWALK");
+  const bool mw = npcMw && st.fp < 0 && M_->clips[3].ok;
   double target[4] = {0, mw ? 0 : 1 - r, r, mw ? 1 - r : 0};
   double sum = 0, k = 1 - std::exp(-dt * 8);
   if (mw && clipW_[1] > 0.5 && clipW_[3] < 0.01) { clipW_[3] = clipW_[1]; clipW_[1] = 0; }   // (the walk it starts on)
@@ -1191,7 +1211,7 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
   if (R.ski) {
     SkiLayerIn L;
     L.sf = sf; L.sr = sr; L.h = h; L.aw = aw; L.charge = charge; L.spd = spd; L.tl = tl; L.nf = nf * gw; L.inc = K.inc * gw; L.spinVel = st.spinVel; L.air = air;
-    L.weight = (1 - smoothT(askid, 0.25, 0.8)) * (1 - grab);
+    L.weight = 1 - grab;   // (a skid keeps the animator's body: the old hockey-stop crouch read as a squat in every hard turn)
     L.tuck = tk * (1 - smoothT(std::fabs(K.inc), 0.04, 0.2)) * smoothT(spd, 5, 12);   // (a tuck is for speed: pushing off it is the stance)
     L.pole[0] = legPole[0]; L.pole[1] = legPole[1];
     skiClipLayer(st, L);
@@ -1478,8 +1498,8 @@ void SkierRig::updateGear(double dt, const RigState& st, const V3& fwd, const V3
       dir = pd;
       // (where a pole can be: outside a plant its tip trails behind the fist, and on the snow it neither digs in nor
       // waves in the air: the tip rides between the basket's depth in the snow and a hand's breadth over it)
-      const bool planting = pl.t < 0.55 && !pl.rel && airW_ < 0.5;
-      if (!planting) { const double f = glm::dot(dir, tf); if (f > -0.4) dir = normalize(dir + tf * (-0.4 - f)); }
+      const bool planting = pl.t < 0.55 && !pl.rel && airW_ < 0.5 && clipPoleW_ < 0.5;   // (the clip's fists do not plant)
+      if (!planting) { const double f = glm::dot(dir, tf); if (f > -0.8) dir = normalize(dir + tf * (2.2 * (-0.8 - f))); }   // (well back: never upright in front of the skier)
       {
         const double L = POLE_LEN - 0.08, w = airW_ * airW_ * (3 - 2 * airW_);
         for (int it = 0; it < 3; it++) {

@@ -12,6 +12,7 @@
 // Procedural bone poses on the same rig (two-bone IK for the legs and arms), everything through critically damped
 // springs so it moves like a body, not between keys. RigState::footJump off (NPCs, --verify-poses): nothing changes.
 #include "player/skier_rig.h"
+#include <algorithm>
 #include <cmath>
 
 namespace sl {
@@ -89,7 +90,32 @@ void SkierRig::footJumpLayer(double dt, const RigState& st, const V3& fwd, const
   for (int i : R.bones) { J.baseR[size_t(i)] = r_[size_t(i)]; J.baseT[size_t(i)] = t_[size_t(i)]; }
   setRoot(rootPos, st.heading);
   resetPose();
-  poseFootJump(h, st, fwd, right);
+  if (R.jump.ok) {
+    // the character's own jump clip: its load (to 0.12 s), its flight (to 0.55 s) and its landing laid over this jump's
+    // real load, flight (by the time left to touch down) and landing
+    const double T0 = 0.12, T1 = 0.55, T2 = R.jump.clip.duration;
+    double tj;
+    if (air) {
+      const double tl = (J.vy + std::sqrt(std::max(0.0, J.vy * J.vy + 19.62 * airY))) / 9.81;
+      tj = T0 + (T1 - T0) * clamp(J.airT / std::max(0.05, J.airT + tl), 0.0, 1.0);
+    } else if (J.landT >= 0) tj = T1 + (T2 - T1) * clamp(J.landT / std::max(0.05, hold + fade), 0.0, 1.0);
+    else tj = T0 * clamp(J.wind, 0.0, 1.0);
+    const AnimClip& C = R.jump.clip;
+    for (size_t c = 0; c < C.channels.size(); c++) {
+      const int node = R.jump.node[c];
+      const AnimChannel& ch = C.channels[c];
+      if (node < 0 || ch.times.empty() || ch.path == AnimChannel::Path::S) continue;
+      const auto& T = ch.times;
+      size_t k1 = size_t(std::upper_bound(T.begin(), T.end(), float(tj)) - T.begin());
+      const size_t ka = k1 == 0 ? 0 : k1 - 1, kb = std::min(k1, T.size() - 1);
+      const double al = kb > ka ? clamp((tj - T[ka]) / (T[kb] - T[ka]), 0.0, 1.0) : 0;
+      const float* v = ch.values.data();
+      if (ch.path == AnimChannel::Path::R) {
+        const Q q0(v[ka * 4 + 3], v[ka * 4], v[ka * 4 + 1], v[ka * 4 + 2]), q1(v[kb * 4 + 3], v[kb * 4], v[kb * 4 + 1], v[kb * 4 + 2]);
+        r_[size_t(node)] = slerp(q0, q1, al);
+      } else t_[size_t(node)] = vlerp(V3(v[ka * 3], v[ka * 3 + 1], v[ka * 3 + 2]), V3(v[kb * 3], v[kb * 3 + 1], v[kb * 3 + 2]), al);
+    }
+  } else poseFootJump(h, st, fwd, right);
   const double w = J.w * J.w * (3 - 2 * J.w);
   for (int i : R.bones) {
     r_[size_t(i)] = slerp(J.baseR[size_t(i)], r_[size_t(i)], w);

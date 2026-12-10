@@ -3,6 +3,7 @@
 #include "core/log.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace sl {
 using namespace three;
@@ -98,13 +99,21 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
   // ---- the carve by its lean: in on the way down into the turn, out on the way up
   // (the animator's carve is a racer's: at its deepest the seat is down at the boots and the fists are on the snow.
   // Skied that deep at every speed it reads as a squat, so only so much of it is used: more the faster the run)
-  const double u = clamp(std::fabs(in.inc), 0, 1) * (0.5 + 0.3 * smoothT(in.spd, 9, 27));
+  const double u = clamp(std::fabs(in.inc), 0, 1) * (0.55 + 0.3 * smoothT(in.spd, 9, 27));
   const int side = in.inc > 0 ? 1 : 0;   // (lean > 0: to the right)
   const double du = h > 1e-5 ? (u - K.cu) / h : 0;
   K.cu = u;
   K.cOut += ((du < -0.2 ? 1 : 0) - K.cOut) * ek(h, 6);
   F P;
   C.sampleTurn(side, u, K.cOut * smoothT(u, 0.03, 0.3), P);
+  // (quiet arms: deep in his carve the animator's inside fist is down on the snow with its pole up in the air and the
+  // outside arm reaches out ahead. The arms and the fists stay nearer his stance: only so much of the carve reaches them)
+  {
+    static const double af = std::getenv("SKI_LEGACY_ARMF") ? std::atof(std::getenv("SKI_LEGACY_ARMF")) : 0.3;
+    F A;
+    C.sampleTurn(side, u * af, 0, A);   // (and none of his reach coming out of the turn)
+    for (int k : {RigModel::lArm, RigModel::lFore, RigModel::lHand, RigModel::rArm, RigModel::rFore, RigModel::rHand}) P.d[k] = A.d[k];
+  }
   // ---- standing about: the idle
   K.cIdleT += h;
   const double iw = (1 - smoothT(in.spd, 0.5, 2.5)) * (1 - in.aw) * (1 - u);

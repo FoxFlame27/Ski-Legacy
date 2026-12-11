@@ -134,13 +134,19 @@ private:
     bool hasTarget = false;
     dvec2 target{0};
     std::vector<dvec2> route;
-    double wait = 0, heading = 0, speed = 0;
+    double wait = 0, heading = 0, speed = 0, pace = 1.35;
     bool carry = false;
   };
 public:
   /// (debug shots) the walker ("gear": the skis on the back, "plain": none) or skier ("ski") nearest `ref`
   bool debugFind(const std::string& what, const dvec3& ref, double within, dvec3& pos, double& yaw) const {
     double bd = within; bool ok = false;
+    if (what.rfind("idx", 0) == 0) {   // ("idx<n>": the n-th walker, whatever it does)
+      const size_t n = size_t(std::atoi(what.c_str() + 3));
+      if (n >= walkers_.size()) return false;
+      pos = walkers_[n].pos; yaw = walkers_[n].heading;
+      return true;
+    }
     if (what == "ski") { for (const Skier& s : skiers_) { const double d = glm::distance(s.pos, ref); if (d < bd) { bd = d; pos = s.pos; yaw = s.heading; ok = true; } } }
     else for (const Walker& w : walkers_) { if (w.speed < 0.3 || w.carry != (what == "gear")) continue; const double d = glm::distance(w.pos, ref); if (d < bd) { bd = d; pos = w.pos; yaw = w.heading; ok = true; } }
     return ok;
@@ -212,6 +218,9 @@ public:
   size_t count() const { return pos_.size(); }
   const dvec3& pos(int i) const { return pos_[size_t(i)]; }
   bool down(int i) const;
+  /// (debug shots) the walking townsperson nearest `ref` within `within` (of the character `kit`, e.g. "fan_kid", or any when
+  /// empty): its feet, heading, speed, index and character
+  bool debugFind(const std::string& kit, const dvec3& ref, double within, dvec3& pos, double& yaw, double& v, int& idx, std::string& name) const;
   size_t drawn() const { return drawn_; }
   int knocked = 0;
 private:

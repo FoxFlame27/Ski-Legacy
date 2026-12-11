@@ -187,6 +187,11 @@ bool RigModel::build(std::shared_ptr<Model> m, const Model* anims, const std::fu
       Clip& C = clips[k];
       C.clip = *src;
       C.ok = true;
+      // (the Mixamo clips' first key sits one frame in: the cycle runs from its first key to its last, which are the same
+      // pose; left as it was, every lap held that pose for a frame's worth and the stride hitched)
+      double t0 = 1e9;
+      for (auto& ch : C.clip.channels) if (!ch.times.empty()) t0 = std::min(t0, double(ch.times.front()));
+      if (t0 > 0 && t0 < 0.1) for (auto& ch : C.clip.channels) for (float& t : ch.times) t = float(std::max(0.0, double(t) - t0));
       double dur = 0;
       for (auto& ch : C.clip.channels) if (!ch.times.empty()) dur = std::max(dur, double(ch.times.back()));
       C.clip.duration = float(dur);
@@ -223,6 +228,65 @@ bool RigModel::build(std::shared_ptr<Model> m, const Model* anims, const std::fu
       break;
     }
     if (!hasClips) for (auto& c : clips) c.ok = false;
+    // (clips that walk on the spot carry no root motion to measure: the speed the walk covers ground at is the speed its
+    // planted feet travel back under the body. Played at any other speed the feet slide over the ground.)
+    if (hasClips) {
+      auto self = std::shared_ptr<RigModel>(this, [](RigModel*) {});
+      SkierRig rig;
+      rig.random = random;
+      rig.init(self, nullptr, false, false, [&](double x, double z, double y) { return ground(x, z, y); });
+      for (int k = 1; k <= 2; k++) {
+        if (!clips[k].ok || clips[k].clip.duration <= 0) continue;
+        const int N = 96;
+        const double dur = clips[k].clip.duration;
+        std::vector<V3> P[2];
+        V3 armDir[2] = {V3(0), V3(0)}, foreDir[2] = {V3(0), V3(0)};
+        for (int i = 0; i <= N; i++) {
+          rig.resetPose();
+          for (auto& a : rig.actions_) { a.weight = a.clip == k ? 1 : 0; a.time = dur * i / N; a.timeScale = 0; }
+          rig.mixerUpdate(0);
+          P[0].push_back(rig.wpos(b[lFoot])); P[1].push_back(rig.wpos(b[rFoot]));
+          if (i < N) for (int sd = 0; sd < 2; sd++) {
+            const V3 sh = rig.wpos(b[sd == 0 ? lArm : rArm]), el = rig.wpos(b[sd == 0 ? lFore : rFore]), ha = rig.wpos(b[sd == 0 ? lHand : rHand]);
+            armDir[sd] = armDir[sd] + normalize(el - sh); foreDir[sd] = foreDir[sd] + normalize(ha - el);
+          }
+        }
+        // the arms: where the upper arm and the forearm each point on average over the cycle, turned to where they
+        // point on the characters whose clips came out right (orange, red) - a walker's upper arm down beside the
+        // body, the forearm down and a little forward; a runner's elbow back, the forearm forward. The swing about
+        // those lines stays the clip's.
+        for (int sd = 0; sd < 2; sd++) {
+          if (lengthSq(armDir[sd]) < 1e-6 || lengthSq(foreDir[sd]) < 1e-6 || dur >= 2) continue;   // (one cycle, as Mixamo's)
+          const double sx = rig.wpos(b[sd == 0 ? lArm : rArm]).x >= rig.wpos(b[hips]).x ? 1 : -1;
+          auto turn = [](const V3& m, const V3& want, Q& q) {   // (the rotation m -> want; up to 6 degrees off are a walker's own, from 20 all of it)
+            const V3 ax = glm::cross(m, want);
+            const double sn = std::sqrt(lengthSq(ax)), ang = std::atan2(sn, glm::dot(m, want));
+            q = Q(1, 0, 0, 0);
+            if (sn < 1e-6 || ang < 0.1) return V3(0);
+            const double a = std::min(1.5, ang * smoothstep(ang, 0.1, 0.35));
+            q = axisAngle(ax * (1 / sn), a);
+            return ax * (a / sn);
+          };
+          const V3 m = normalize(armDir[sd]);
+          Q q1, q2;
+          clipArms[k][sd] = turn(m, normalize(k == 1 ? V3(sx * 0.2, -0.97, -0.1) : V3(sx * 0.3, -0.72, -0.62)), q1);
+          const V3 f = applyQ(normalize(foreDir[sd]), q1);
+          clipFores[k][sd] = turn(f, normalize(k == 1 ? V3(-sx * 0.12, -0.9, 0.4) : V3(-sx * 0.12, -0.65, 0.75)), q2);
+          SL_INFO("rig %s: %s clip's %s arm points (%.2f, %.2f, %.2f), its forearm (%.2f, %.2f, %.2f): turned %.0f and %.0f deg", name.c_str(), k == 1 ? "walk" : "run", sd == 0 ? "l" : "r", m.x, m.y, m.z, f.x, f.y, f.z,
+                  std::sqrt(lengthSq(clipArms[k][sd])) * 57.2958, std::sqrt(lengthSq(clipFores[k][sd])) * 57.2958);
+        }
+        double sum = 0; int n = 0;
+        for (auto& F : P) {
+          double lo = 1e9, hi = -1e9;
+          for (auto& q : F) { lo = std::min(lo, q.y); hi = std::max(hi, q.y); }
+          const double thr = lo + std::max(0.012, (hi - lo) * 0.12);
+          for (int i = 0; i < N; i++) if (F[size_t(i)].y < thr && F[size_t(i) + 1].y < thr) { sum += (F[size_t(i)].z - F[size_t(i) + 1].z) / (dur / N); n++; }
+        }
+        const double feet = n > 4 ? sum / n : 0;
+        SL_INFO("rig %s: %s clip %.2f s, root motion %.2f m/s, planted feet %.2f m/s", name.c_str(), k == 1 ? "walk" : "run", dur, clips[k].speed, feet);
+        if (feet > 0.6 && feet < 8 && dur < 2) clips[k].speed = feet;   // (one cycle, as Mixamo's: a longer clip keeps its speed)
+      }
+    }
   }
   // measureCarry: the jacket's back where carried skis rest, on the relaxed standing pose (a rig poses it)
   if (V) {
@@ -559,9 +623,9 @@ void SkierRig::mixerUpdate(double dt) {
       if (stride == 4) slerpFlat(B.buf[acc], B.buf[acc], B.buf[3], t);
       else for (int i = 0; i < 3; i++) B.buf[acc][i] = B.buf[acc][i] * (1 - t) + B.buf[3][i] * t;
     }
-    bool changed = false;
-    for (int i = 0; i < stride; i++) if (B.buf[1][i] != B.buf[2][i]) { changed = true; break; }
-    if (!changed) continue;
+    // (three writes a property only when it changed since the frame before, and there it keeps its value. Here every
+    // bone goes back to its rest pose each frame (resetPose): a value that stayed the same must be written all the same,
+    // or the bone stands in its rest pose for that frame - the whole body, whenever two frames fell on one key)
     const double* o = B.buf[acc];
     if (stride == 4) r_[size_t(B.node)] = Q(o[3], o[0], o[1], o[2]);
     else if (B.path == int(AnimChannel::Path::T)) t_[size_t(B.node)] = V3(o[0], o[1], o[2]);
@@ -697,10 +761,31 @@ void SkierRig::poseFootClips(double dt, const RigState& st) {
     if (c >= 1) a.timeScale = clamp(v / M_->clips[c].speed, c == 2 ? 0.3 : 0.5, c == 2 ? 2.6 : 1.8);
   }
   mixerUpdate(dt);
+  // (the clips' arms set right: RigModel::clipArms)
+  {
+    const double w1 = clipW_[1] / (sum != 0 ? sum : 1), w2 = clipW_[2] / (sum != 0 ? sum : 1);
+    const Q yaw = axisAngle(UP, st.heading);
+    for (int sd = 0; sd < 2; sd++) {
+      const V3 rv = M_->clipArms[1][sd] * w1 + M_->clipArms[2][sd] * w2, rf = M_->clipFores[1][sd] * w1 + M_->clipFores[2][sd] * w2;
+      const double ang = std::sqrt(lengthSq(rv)), af = std::sqrt(lengthSq(rf));
+      if (ang > 1e-4) rotateWorld(M_->b[sd == 0 ? RigModel::lArm : RigModel::rArm], applyQ(rv * (1 / ang), yaw), ang);
+      if (af > 1e-4) rotateWorld(M_->b[sd == 0 ? RigModel::lFore : RigModel::rFore], applyQ(rf * (1 / af), yaw), af);
+    }
+  }
   V3 rp = rootPos;
   rp.y = ground(rp.x, rp.z, rp.y - st.airY + 0.4) + st.airY;
   rootPos = rp;   // (the root's matrix follows after the blend: nothing reads it before)
   skiPosOk_ = false;
+  // (debug: SKI_LEGACY_NPCFEET=1: the first walking NPC's ankles along its heading, each pose: a planted foot stays put)
+  static const bool dbgFeet = std::getenv("SKI_LEGACY_NPCFEET") != nullptr;
+  if (dbgFeet && st.fp < 0) {
+    static const SkierRig* who = nullptr;
+    if (!who) who = this;
+    if (who == this) {
+      const V3 f(std::sin(st.heading), 0, std::cos(st.heading)), l = wpos(M_->b[RigModel::lFoot]), r2 = wpos(M_->b[RigModel::rFoot]);
+      SL_INFO("[feet] v %.3f s %.3f L %.3f %.3f R %.3f %.3f", v, glm::dot(rp, f), glm::dot(l, f), l.y - rp.y, glm::dot(r2, f), r2.y - rp.y);
+    }
+  }
 }
 
 void SkierRig::poseFootClassic(double dt, const RigState& st, const V3& fwd, const V3& right) {

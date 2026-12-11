@@ -95,6 +95,10 @@ struct RigModel {
   struct Clip { AnimClip clip; std::vector<int> node; double speed = 0; bool ok = false; };
   Clip clips[4];   // (idle, walk, run; 3: the animator's walk, the poles in the hands)
   Clip jump;       // (the jump on foot, when the character's clips have one: played by foot_jump.cpp)
+  // (the walk / run clip's arms set right, per side (l, r): a rotation (axis * angle, the model's space) of the upper arm.
+  // The auto-rigger fitted the clips to each model's own bind pose, and where that was no clean T-pose the arms walk
+  // held out to the sides, or in front of the body)
+  three::V3 clipArms[4][2] = {}, clipFores[4][2] = {};   // (the upper arm; then the forearm)
   bool hasClips = false;
   /// the hand-animated clips (player/ski_clips.h) on this character: skiBase[k] = its rest pose with the limbs laid on
   /// the reference pose's directions (a clip's turn D goes on top: world = D * skiBase); the walk / run clips become

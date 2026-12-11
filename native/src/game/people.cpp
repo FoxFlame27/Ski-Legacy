@@ -350,6 +350,7 @@ void Npcs::ensureWalkers(const dvec3& p) {
       double a = rnd() * 6.28, r = 14 + rnd() * 2;
       w.pos = dvec3(std::cos(a) * r, 0, std::sin(a) * r - 4);
       w.wait = rnd() * 4; w.heading = rnd() * 6.28; w.speed = 0; w.carry = carry;
+      w.pace = 1.2 + 0.25 * double((i * 7) % 5) / 4;   // (each at a pace of its own, all of them a walk: 1.2 .. 1.45 m/s)
       walkers_.push_back(std::move(w));
     }
   } else if (!inVillage && !walkers_.empty()) {
@@ -443,6 +444,8 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
     if (!w.hasTarget) {
       w.wait -= dt;
       w.speed = lerpd(w.speed, 0, std::min(1.0, dt * 6));
+      // (the last half step carries the body on: the legs still walk while the speed runs out)
+      if (w.speed > 0.02) { w.pos.x += std::sin(w.heading) * w.speed * dt; w.pos.z += std::cos(w.heading) * w.speed * dt; }
       if (w.wait <= 0) {
         std::vector<dvec2> opts;
         if (w.carry) opts = {GONDOLA_OUT, SHOP_OUT, MAP_AT};
@@ -465,8 +468,10 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
         double want2 = std::atan2(dx, dz);
         double dh = want2 - w.heading;
         dh = std::atan2(std::sin(dh), std::cos(dh));
-        w.heading += dh * std::min(1.0, dt * 4);
-        w.speed = lerpd(w.speed, 1.35, std::min(1.0, dt * 3));
+        // (turning at no more than a walker can: 2.6 rad/s; and slower on foot the sharper the turn, so that nobody
+        // strides off sideways in an arc and comes round)
+        w.heading += std::max(-dt * 2.6, std::min(dt * 2.6, dh * std::min(1.0, dt * 4)));
+        w.speed = lerpd(w.speed, w.pace * std::max(0.3, std::cos(dh)), std::min(1.0, dt * 3));
         w.pos.x += std::sin(w.heading) * w.speed * dt;
         w.pos.z += std::cos(w.heading) * w.speed * dt;
       }

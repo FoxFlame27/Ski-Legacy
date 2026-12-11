@@ -3626,16 +3626,26 @@ int runGame(const GameOptions& opt) {
       if (const char* e = std::getenv("SKI_LEGACY_CAMYAW")) player.debugCamYaw(std::atof(e));
       if (std::getenv("SKI_LEGACY_TUCK")) { input.inject(Action::Forward, true); input.inject(Action::Back, false); input.inject(Action::Jump, false); input.injectMove(0.f, 1.f); }
       if (const char* e = std::getenv("SKI_LEGACY_CRASHAT")) if (frame - skiFrame0 == std::atoi(e)) { if (off("recktest")) { SL_INFO("[recktest] wipeout at %.0f km/h", player.speed() * 3.6); player.debugWipeout(); } else player.knockDown(1, player.vel, 1, false); }
-      // (debug: _NPCCAM=gear|plain|ski: the camera beside the nearest walking / skiing person of that sort)
+      // (debug: _NPCCAM=gear|plain|ski|idx<n>: the camera beside the nearest walking / skiing person of that sort (the n-th
+      // village walker); folk[:fan_kid]: a walking townsperson (of that character). _NPCVIEW=<degrees round the person, 0
+      // in front, 90 beside>,<distance>,<height>[,<ski frame the camera stays put from: feet against the ground>])
       if (const char* e = std::getenv("SKI_LEGACY_NPCCAM")) {
-        static dvec3 tgt(1e9); static bool have = false;
+        static dvec3 tgt(1e9); static bool have = false; static int fi = -1; static dvec3 fixAt(0), fixEye(0); static bool fixed = false;
         const std::string want = e;
-        dvec3 np; double ny = 0;
-        if (npcs.debugFind(want, have ? tgt : player.pos, have ? 4 : 400, np, ny)) {
-          if (!have) SL_INFO("[debug] npc camera: found at ski frame %d", frame - skiFrame0);
+        dvec3 np; double ny = 0, nv = 0; std::string nm;
+        bool ok = false;
+        if (want.rfind("folk", 0) == 0) ok = folk.debugFind(want.size() > 5 ? want.substr(5) : std::string(), have ? tgt : player.pos, 400, np, ny, nv, fi, nm);
+        else ok = npcs.debugFind(want, have ? tgt : player.pos, have ? 4 : 400, np, ny);
+        if (ok) {
+          if (!have) SL_INFO("[debug] npc camera: found %s at ski frame %d", nm.c_str(), frame - skiFrame0);
           tgt = np; have = true;
-          const dvec3 f(std::sin(ny), 0, std::cos(ny)), sd(f.z, 0, -f.x);
-          mpShowCam = true; mpShowAt = tgt + dvec3(0, 0.95, 0); mpShowEye = tgt + sd * 2.6 + f * 1.6 + dvec3(0, 1.3, 0);
+          double va = 58.4, vd = 3.05, vh = 1.3; int fx = -1;
+          if (const char* v = std::getenv("SKI_LEGACY_NPCVIEW")) std::sscanf(v, "%lf,%lf,%lf,%d", &va, &vd, &vh, &fx);
+          const double a = ny + va * PI / 180;
+          if (!fixed) { fixAt = tgt + dvec3(0, 0.95, 0); fixEye = tgt + dvec3(std::sin(a) * vd, vh, std::cos(a) * vd); }
+          if (fx >= 0 && frame - skiFrame0 >= fx) fixed = true;
+          mpShowCam = true; mpShowAt = fixAt; mpShowEye = fixEye;
+          if (std::getenv("SKI_LEGACY_NPCLOG")) SL_INFO("[npc] f %d pos %.3f %.3f %.3f yaw %.3f v %.3f", frame - skiFrame0, np.x, np.y, np.z, ny, nv);
         }
       }
       // (debug: _VIEW=<degrees round the skier, 0 behind, 90 from the right>[,distance[,height]]: a camera that holds its

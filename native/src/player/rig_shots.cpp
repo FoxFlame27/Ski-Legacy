@@ -357,6 +357,41 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
     shot("everyone_near", dvec3(-4, 1.6, 4.2), dvec3(-4, 0.9, 0), [&](Renderer& r) { for (size_t i = 0; i < R.size(); i++) drawRig(r, R[i], Ks[i], G.get(), 1, true); });
     shot("everyone_near2", dvec3(4.5, 1.6, 4.2), dvec3(4.5, 0.9, 0), [&](Renderer& r) { for (size_t i = 0; i < R.size(); i++) drawRig(r, R[i], Ks[i], G.get(), 1, true); });
   }
+  // ---- the skiers' walk on foot: eight moments of the stride from the front and from the side, per character
+  {
+    const char* names[] = {"skier_blue", "skier_red", "skier_green", "skier_orange", "skier_black", "skier_purple"};
+    auto G = rigGear(assets, "ski_rental", false);
+    for (int c = 0; c < 6; c++) {
+      auto M = rigModel(assets, names[c], ground, std::string(), std::string("-"));
+      if (!M) continue;
+      PeopleKind K;
+      K.rig = M;
+      K.draw = std::make_shared<Model>(*M->body);
+      std::vector<RigInst> R;
+      for (int a = 0; a < 16; a++) {
+        RigInst x;
+        x.rig.init(M, G, true, false, ground);
+        x.rig.setSkisVisible(false);
+        RigState st;
+        st.mode = RigMode::Walk; st.speed = 1.35; st.heading = a < 8 ? 0 : PI / 2;
+        const V3 at((a % 8 - 3.5) * 1.0, 0, 200 + c * 12 + (a < 8 ? 0 : 4));
+        const int nf = 70 + (a % 8) * 8;
+        for (int f = 0; f < nf; f++) {
+          V3 fw(std::sin(st.heading), 0, std::cos(st.heading));
+          x.rig.rootPos = at + fw * (st.speed * (f - nf + 1) / 60.0);
+          x.rig.update(1 / 60.0, st);
+        }
+        x.pose_();
+        R.push_back(std::move(x));
+      }
+      for (int fr = 0; fr < 2; fr++) {
+        const double z = 200 + c * 12 + fr * 4;
+        shot(std::string(fr ? "skierwalk_" : "skierfront_") + names[c], dvec3(0, 1.0, z + 5.4), dvec3(0, 0.85, z), [&](Renderer& r) {
+          for (int a = fr * 8; a < fr * 8 + 8; a++) drawRig(r, R[size_t(a)], K, G.get(), 1, true);
+        });
+      }
+    }
+  }
   // ---- the townsfolk as the crowd people draw them (player/fans_rig, fans.js): each character standing, three phases of
   // the walk, talking, a phone, pointing, the watch, the skis on the shoulder; their jacket colours; the three LODs
   {
@@ -414,6 +449,43 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
       shot("townsfolk", dvec3(0, 6.5, 13), dvec3(0, 0.5, -6), [&](Renderer& r) { drawRow(r, -1); });
       for (int row = 0; row < int(kits.size()); row++)
         shot("townsfolk_" + kits[size_t(row)]->name, dvec3(0, 1.6, 6.2 - row * 1.8), dvec3(0, 0.85, -row * 1.8), [&](Renderer& r) { drawRow(r, row); });
+    }
+    // ---- their walk: eight phases of the cycle from the side (walking to the right) and from the front, per character
+    if (!kits.empty()) {
+      const int NP = 8;
+      uint32_t seed = 991;
+      FanCrowd crowd;
+      std::vector<int> kitOf;
+      for (size_t k = 0; k < kits.size(); k++) for (int a = 0; a < NP * 2; a++) kitOf.push_back(int(k));
+      crowd.init(kits, int(kitOf.size()), [&]() { seed = seed * 1664525u + 1013904223u; return double(seed >> 8) / double(1u << 24); }, kitOf);
+      struct Fig { std::shared_ptr<Model> body; Pose pose; dvec3 at; mat4 local; };
+      std::vector<Fig> figs(kitOf.size());
+      for (int i = 0; i < crowd.n; i++) {
+        const int k = kitOf[size_t(i)], a = i % (NP * 2), ph = a % NP;
+        const bool front = a >= NP;
+        auto& D = crowd.D;
+        D.walk[size_t(i)] = 1; D.wph[size_t(i)] = float(ph) / NP; D.lookY[size_t(i)] = 0; D.lookP[size_t(i)] = 0.02f;
+        crowd.lookY[size_t(i)] = 0;
+        crowd.poseDyn(i, 3.0, 1.0);
+        Fig& F = figs[size_t(i)];
+        if (!kits[size_t(k)]->lod[0]) continue;
+        F.body = std::make_shared<Model>(*kits[size_t(k)]->lod[0]);
+        for (auto& m : F.body->materials) m.fanCol = vec4(-1, 0, 0, 1);
+        F.pose.joints.resize(fans::NB);
+        for (int b = 0; b < fans::NB; b++) F.pose.joints[size_t(b)] = fans::skinMatrix(crowd.row(i) + b * 12);
+        F.at = dvec3((ph - (NP - 1) / 2.0) * 1.0, 0, 40 + double(k) * 12 + (front ? 4 : 0));
+        F.local = glm::rotate(mat4(1), front ? 0.f : float(PI / 2), vec3(0, 1, 0));
+      }
+      for (int row = 0; row < int(kits.size()); row++)
+        for (int fr = 0; fr < 2; fr++) {
+          const double z = 40 + row * 12 + fr * 4;
+          shot(std::string(fr ? "fanfront_" : "fanwalk_") + kits[size_t(row)]->name, dvec3(0, 1.0, z + 5.4), dvec3(0, 0.85, z), [&](Renderer& r) {
+            for (size_t i = 0; i < figs.size(); i++) {
+              const Fig& F = figs[i];
+              if (F.body && kitOf[i] == row && (int(i) % (NP * 2) >= NP) == (fr == 1)) r.submitModel(*F.body, F.at, F.local, &F.pose, true);
+            }
+          });
+        }
     }
   }
   return 0;

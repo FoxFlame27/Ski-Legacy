@@ -962,7 +962,7 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
   const bool tuckIn = !air && st.tuck;
   const double inclT = clamp(st.hasEdge ? st.edge : st.lean * 0.6, -1, 1);
   if (!K.init || K.frame != frame_ - 1 || std::fabs(root.y - K.y) > 1.5) {
-    K.init = true; K.y = root.y; K.vy = 0; K.o = 0; K.ov = 0; K.cr = st.crouch; K.tk = tuckIn ? 1 : 0; K.armInit = false;
+    K.init = true; K.y = root.y; K.vy = 0; K.o = 0; K.ov = 0; K.cr = st.crouch; K.tk = 0; K.armInit = false;
     K.plow = st.plow; K.skid = st.skid; K.inc = inclT; K.incV = 0; K.trans = 0; K.twist = 0;
     K.wasAir = air; K.popT = 9; K.airT = air ? 1 : 0; K.prep = 0; K.chg = 0;
     K.cu = std::min(1.0, std::fabs(inclT)); K.cOut = 0; K.cJt = air ? 1.15 : 0; K.cLand = 9; K.cLandW = 0; K.cSpin = 0; K.cWasAir = air; K.cAirMax = 0; K.cW = -1;
@@ -982,7 +982,9 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
   const double popEnv = K.popT < 0.24 ? K.popS * std::sin((K.popT / 0.24) * PI) : 0;
   // ---- smoothed inputs
   K.cr += (st.crouch - K.cr) * ek(h, 14);
-  K.tk += ((tuckIn ? 1 : 0) - K.tk) * ek(h, 6);
+  // (W held: no crouch. The folded tuck with the poles across the hips is gone: the animator's stance stays)
+  static const bool tuckPose = std::getenv("SKI_LEGACY_TUCKPOSE") != nullptr;
+  K.tk += ((tuckIn && tuckPose ? 1 : 0) - K.tk) * ek(h, 6);
   K.plow += (st.plow - K.plow) * ek(h, 8);
   K.skid += (st.skid - K.skid) * ek(h, 14);
   if (!air) K.ov -= (K.vy - vyPrev) * 0.5;

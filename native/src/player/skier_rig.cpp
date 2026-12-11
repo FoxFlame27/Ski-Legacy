@@ -685,7 +685,7 @@ void SkierRig::poseFootClips(double dt, const RigState& st) {
   double r = M_->clips[2].ok ? smoothstep(v, 1.45, 1.65) : 0;
   // (a skier carrying the gear walks as the animator walked: the poles in the hands. Anybody else: the model's own walk)
   // (the player: the model's own walk, the poles ride on the back. The village's walkers: the animator's walk)
-  static const bool npcMw = !std::getenv("SKI_LEGACY_NPCOWNWALK");
+  static const bool npcMw = std::getenv("SKI_LEGACY_NPCMIKEWALK") != nullptr;   // (the village's walkers: the model's own walk too. The animator's is a ski-boot walk with poles in the hands: empty-handed it leans back with the arms held out)
   const bool mw = npcMw && st.fp < 0 && M_->clips[3].ok;
   double target[4] = {0, mw ? 0 : 1 - r, r, mw ? 1 - r : 0};
   double sum = 0, k = 1 - std::exp(-dt * 8);

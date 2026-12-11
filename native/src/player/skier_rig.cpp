@@ -1470,6 +1470,8 @@ void SkierRig::updateGear(double dt, const RigState& st, const V3& fwd, const V3
       dir = normalize(tf * (-0.72) + UP * (-0.68) + tr * (s * (0.22 + std::min(1.0, std::fabs(K.skid)) * 0.2 + K.plow * 0.12)));
       if (K.tk > 0.001) dir = normalize(vlerp(dir, normalize(-tf + UP * (-0.45) + tr * (s * 0.16)), K.tk * 0.25));
       bool snap = false;
+      double plantR = 0;
+      V3 plantDir = dir;
       if (pl.t < 0.55 && !pl.rel && airW_ < 0.5) {
         V3 td = pl.tip - grip;
         if (pl.t > 0.25 && glm::dot(td, fwd) < -0.3) pl.rel = true;
@@ -1477,6 +1479,7 @@ void SkierRig::updateGear(double dt, const RigState& st, const V3& fwd, const V3
           double r = smoothT(pl.t, 0, 0.25);
           dir = normalize(vlerp(dir, normalize(td), r));
           snap = r > 0.999;
+          plantR = r; plantDir = normalize(td);
         }
       }
       if (airW_ > 0) {
@@ -1491,21 +1494,22 @@ void SkierRig::updateGear(double dt, const RigState& st, const V3& fwd, const V3
         double w = airW_ * airW_ * (3 - 2 * airW_);
         dir = normalize(vlerp(dir, da, w));
       }
-      if (clipPoleW_ > 0.002 && M_->ski) dir = normalize(vlerp(dir, clipPole_[i], clipPoleW_));   // (the pole stays in the clip's fist, plant or not)
+      if (clipPoleW_ > 0.002 && M_->ski) dir = normalize(vlerp(dir, clipPole_[i], clipPoleW_));   // (the pole stays in the clip's fist)
+      if (plantR > 0) dir = normalize(vlerp(dir, plantDir, plantR));   // (but a plant goes into the snow, whoever poses the arm)
       V3& pd = poleDir_[i];
-      if (!poleDirOk_ || snap || clipPoleW_ > 0.98) pd = dir;
+      if (!poleDirOk_ || snap || (clipPoleW_ > 0.98 && pl.t > 0.85)) pd = dir;
       else pd = normalize(vlerp(pd, dir, 1 - std::exp(-dt * 16)));
       dir = pd;
       // (where a pole can be: outside a plant its tip trails behind the fist, and on the snow it neither digs in nor
       // waves in the air: the tip rides between the basket's depth in the snow and a hand's breadth over it)
-      const bool planting = pl.t < 0.55 && !pl.rel && airW_ < 0.5 && clipPoleW_ < 0.5;   // (the clip's fists do not plant)
+      const bool planting = pl.t < 0.55 && !pl.rel && airW_ < 0.5;
       if (!planting) { const double f = glm::dot(dir, tf); if (f > -0.8) dir = normalize(dir + tf * (2.2 * (-0.8 - f))); }   // (well back: never upright in front of the skier)
       {
         const double L = POLE_LEN - 0.08, w = airW_ * airW_ * (3 - 2 * airW_);
         for (int it = 0; it < 3; it++) {
           V3 tip = grip + dir * L;
           const double g = ground(tip.x, tip.z, tip.y + 0.8);
-          const double lo = g - 0.1, hi = g + (planting ? 9 : 0.2 + 3 * w + 0.6 * K.tk);   // (in a tuck they lie back under the arms)
+          const double lo = g - 0.1, hi = g + (planting ? 9 - 8.97 * smoothT(pl.t, 0.12, 0.25) : 0.2 + 3 * w + 0.6 * K.tk);   // (a plant's tip is in the snow)   // (in a tuck they lie back under the arms)
           if (tip.y < lo) tip.y = lo; else if (tip.y > hi) tip.y = hi; else break;
           dir = normalize(tip - grip);
         }

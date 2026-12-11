@@ -192,14 +192,24 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
     const double d = glm::distance(wpos(ups[i]), ankle[i]);
     if (d > R.legLen * 0.985) { hip.y -= d - R.legLen * 0.985; setWorldPos(b[RigModel::hips], hip); }
   }
-  for (int k : upper) setWorldQuat(b[k], three::slerp(was[k], clipQ(k), w));
+  // (a pole plant: that arm goes back to the reach poseSki gave it, so the fist comes forward and the pole goes into
+  // the snow beside the turn; the clip's own arms never plant)
+  double pw[2];
+  for (int i = 0; i < 2; i++) {
+    const Plant& pl = plant_[i];
+    pw[i] = pl.t < 0.55 && !pl.rel && !in.air ? smoothT(pl.t, 0, 0.1) * (1 - smoothT(pl.t, 0.36, 0.55)) : 0;
+  }
+  for (int k : upper) {
+    const int side = k == RigModel::lArm || k == RigModel::lFore ? 0 : k == RigModel::rArm || k == RigModel::rFore ? 1 : -1;
+    setWorldQuat(b[k], three::slerp(was[k], clipQ(k), side < 0 ? w : w * (1 - 0.9 * pw[side])));
+  }
   for (int i = 0; i < 2; i++) {
     const int k = i == 0 ? RigModel::lHand : RigModel::rHand;
     clipPole_[i] = applyQ(V3(0, 0, -1), mul(pre, P.d[k]));   // (the tip leaves the fist on the little finger's side)
     if (R.hand[i].ok) {
       aimHand(i, applyQ(C.refDir[k], mul(pre, P.d[k])), applyQ(C.refNrm[k], mul(pre, P.d[k])));
-      setWorldQuat(b[k], three::slerp(was[k], wquat(b[k]), w));
-    } else setWorldQuat(b[k], three::slerp(was[k], clipQ(k), w));
+      setWorldQuat(b[k], three::slerp(was[k], wquat(b[k]), w * (1 - 0.9 * pw[i])));
+    } else setWorldQuat(b[k], three::slerp(was[k], clipQ(k), w * (1 - 0.9 * pw[i])));
   }
   // (the tuck: the clip's arms hang to the boots; the fists come up ahead of the knees, the elbows in, the poles back
   // under the arms)

@@ -57,6 +57,8 @@ public:
     uint32_t crew = 0;                         // (carpeople.js fill) who sits in it: a seed per trip
     int pass = 0;                              // (traffic.js c.pass) round a crash ahead: 0 no, 1 by its own edge ('right'), 2 through the other lane ('left')
     double passT = 0;                          // (its plan looked at again every 0.4 s)
+    double uT = -1, uAx = 0, uAz = 0, uFx = 0, uFz = 0, uRx = 0, uRz = 0, uRad = 0;   // turning round in the road: progress 0..1 (-1 not), from A along its old heading F and across R, the arc's radius
+    double fixX = 0, fixZ = 0, fixYaw = 0, fixT = 0;   // onto the road that runs on from this one: what the join's kink would jump, eased out
   };
   std::vector<Car> list;
   int movingCount() const;

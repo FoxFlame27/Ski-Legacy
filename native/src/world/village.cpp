@@ -619,12 +619,29 @@ void Village::addRoads(nlohmann::json& j, std::vector<uint8_t>& bin, World& worl
       X.push_back(float(p[size_t(i)].x)); Y.push_back(float(y[size_t(i)])); Z.push_back(float(p[size_t(i)].y)); S.push_back(float(acc));
       kmh.push_back(lk); lim.push_back(float(lk / 3.6));
     }
+    // a bend's pace (2.2 m/s2 across, the turn measured over the points either side), braked down to at 2 m/s2: one
+    // profile each way (speedlimits.js vcF / vcB)
+    std::vector<float> vcF(lim), vcB(lim);
+    {
+      std::vector<float> vc(lim);
+      for (int i = 1; i + 1 < n; i++) {
+        const dvec2 a0 = p[size_t(i)] - p[size_t(i - 1)], a1 = p[size_t(i + 1)] - p[size_t(i)];
+        const double l0 = glm::length(a0), l1 = glm::length(a1);
+        if (l0 < 1e-6 || l1 < 1e-6) continue;
+        const double turn = std::fabs(std::atan2(a0.x * a1.y - a0.y * a1.x, a0.x * a1.x + a0.y * a1.y)), rad = (l0 + l1) / 2 / std::max(1e-4, turn);
+        vc[size_t(i)] = std::min(lim[size_t(i)], float(std::sqrt(2.2 * rad)));
+      }
+      if (n > 1) { vc[0] = std::min(vc[0], vc[1]); vc[size_t(n - 1)] = std::min(vc[size_t(n - 1)], vc[size_t(n - 2)]); }
+      vcF = vc; vcB = vc;
+      for (int i = n - 2; i >= 0; i--) vcF[size_t(i)] = std::min(vcF[size_t(i)], float(std::sqrt(double(vcF[size_t(i + 1)]) * vcF[size_t(i + 1)] + 2 * 2.0 * (S[size_t(i + 1)] - S[size_t(i)]))));
+      for (int i = 1; i < n; i++) vcB[size_t(i)] = std::min(vcB[size_t(i)], float(std::sqrt(double(vcB[size_t(i - 1)]) * vcB[size_t(i - 1)] + 2 * 2.0 * (S[size_t(i)] - S[size_t(i - 1)]))));
+    }
     auto ref = [&](const void* d, size_t count, size_t sz) { return nlohmann::json{{"off", put(d, count * sz)}, {"n", count}}; };
     nlohmann::json road = {{"n", n}, {"length", acc}, {"from", -1}, {"to", -1}, {"access", false}, {"scenic", false}, {"depot", false},
                            {"heli", false}, {"ring", false}, {"loop", false}, {"chalet", false}, {"village", R.value("name", std::string())}};
     road["X"] = ref(X.data(), X.size(), 4); road["Y"] = ref(Y.data(), Y.size(), 4); road["Z"] = ref(Z.data(), Z.size(), 4); road["S"] = ref(S.data(), S.size(), 4);
     road["prof"] = {{"kmh", ref(kmh.data(), kmh.size(), 2)}, {"limF", ref(lim.data(), lim.size(), 4)}, {"limB", ref(lim.data(), lim.size(), 4)},
-                    {"vcF", ref(lim.data(), lim.size(), 4)}, {"vcB", ref(lim.data(), lim.size(), 4)}};
+                    {"vcF", ref(vcF.data(), vcF.size(), 4)}, {"vcB", ref(vcB.data(), vcB.size(), 4)}};
     j["net"]["roads"].push_back(road);
     if (roadMat < 0) continue;
     // the ribbon: 7 vertices across the 6.8 m, the exported road's texture (u across, v 0.0754 per m along); left out
@@ -635,7 +652,7 @@ void Village::addRoads(nlohmann::json& j, std::vector<uint8_t>& bin, World& worl
     std::vector<uint16_t> ib;
     for (int i = 0; i + 1 < n; i++) {
       const dvec2 mid = (p[size_t(i)] + p[size_t(i + 1)]) * 0.5;
-      if (nearOld(mid, half + 1.5)) continue;
+      if (nearOld(mid, 2.4)) continue;   // (only where the two all but coincide: left out wider, the outer lane ran over bare snow between the two roads)
       const uint16_t base = uint16_t(vb.size() / 28);
       if (vb.size() / 28 + 14 > 65000) break;
       for (int e = 0; e < 2; e++) {

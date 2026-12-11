@@ -99,29 +99,38 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
   // ---- the carve by its lean: in on the way down into the turn, out on the way up
   // (the animator's carve is a racer's: at its deepest the seat is down at the boots and the fists are on the snow.
   // Skied that deep at every speed it reads as a squat, so only so much of it is used: more the faster the run)
-  const double u = clamp(std::fabs(in.inc), 0, 1) * (0.55 + 0.3 * smoothT(in.spd, 9, 27));
-  const int side = in.inc > 0 ? 1 : 0;   // (lean > 0: to the right)
+  // (the lean's size rounded off about upright: |lean| has a corner where the edges change, and the whole body turned
+  // that corner in one frame; and the two carves are mixed across it, so nothing steps from one clip to the other)
+  auto soft = [](double x) { const double e = 0.07; return std::sqrt(x * x + e * e) - e; };
+  const double depth = 0.55 + 0.3 * smoothT(in.spd, 9, 27);
+  auto carve = [&](double inc, double uu, double outW, F& o) {
+    const double sw = smoothT(inc, -0.09, 0.09);   // (lean > 0: to the right)
+    if (sw >= 0.999) C.sampleTurn(1, uu, outW, o);
+    else if (sw <= 0.001) C.sampleTurn(0, uu, outW, o);
+    else { F o2; C.sampleTurn(0, uu, outW, o); C.sampleTurn(1, uu, outW, o2); SkiClips::mix(o, o2, sw); }
+  };
+  // (a turn is never held still: the skier goes on sinking into it for as long as it lasts, and comes up out of it at
+  // the change of edges; the body breathes a little all the time)
+  const bool turning = std::fabs(in.inc) > 0.22;
+  K.cHold += ((turning ? 1 : 0) - K.cHold) * ek(h, turning ? 1.3 : 7);
+  const double live = std::sin(K.t * 1.7) * 0.6 + std::sin(K.t * 2.9 + 1.3) * 0.4, live2 = std::sin(K.t * 1.1 + 0.7) * 0.6 + std::sin(K.t * 2.3 + 2.9) * 0.4;
+  const double gnd = 1 - in.aw;
+  double u = clamp(soft(in.inc), 0, 1) * depth * (0.84 + 0.16 * K.cHold);
+  u = clamp(u + 0.022 * live * smoothT(u, 0.04, 0.25) * gnd, 0, 1);
   const double du = h > 1e-5 ? (u - K.cu) / h : 0;
   K.cu = u;
   K.cOut += ((du < -0.2 ? 1 : 0) - K.cOut) * ek(h, 6);
   F P;
-  C.sampleTurn(side, u, K.cOut * smoothT(u, 0.03, 0.3), P);
-  // (quiet arms: deep in his carve the animator's inside fist is down on the snow with its pole up in the air and the
-  // outside arm reaches out ahead. The arms and the fists stay nearer his stance: only so much of the carve reaches them)
-  {
-    static const double af = std::getenv("SKI_LEGACY_ARMF") ? std::atof(std::getenv("SKI_LEGACY_ARMF")) : 1.0;   // (the animator's own arms, whole)
-    F A;
-    C.sampleTurn(side, u * af, 0, A);   // (and none of his reach coming out of the turn)
-    for (int k : {RigModel::lArm, RigModel::lFore, RigModel::lHand, RigModel::rArm, RigModel::rFore, RigModel::rHand}) P.d[k] = A.d[k];
-  }
+  carve(in.inc, u, K.cOut * smoothT(u, 0.03, 0.3), P);
   // (a skier, not a machine: the legs lead the turn and the trunk, the head and the arms follow a moment later and
-  // lean less: a quiet upper body over working legs. One pose for the whole body off one number read as a robot)
+  // lean less: a quiet upper body over working legs. One pose for the whole body off one number read as a robot.
+  // The animator's own arms, whole, and none of his reach coming out of the turn)
   {
     if (K.cW < 0) K.cIncUp = in.inc;
     K.cIncUp += (in.inc - K.cIncUp) * ek(h, 3.6);
-    const double uu = clamp(std::fabs(K.cIncUp), 0, 1) * (0.55 + 0.3 * smoothT(in.spd, 9, 27)) * 0.8;
+    const double uu = clamp(clamp(soft(K.cIncUp), 0, 1) * depth * (0.84 + 0.16 * K.cHold) * 0.8 + 0.018 * live2 * smoothT(u, 0.04, 0.25) * gnd, 0, 1);
     F U;
-    C.sampleTurn(K.cIncUp > 0 ? 1 : 0, uu, 0, U);
+    carve(K.cIncUp, uu, 0, U);
     for (int k : {RigModel::spine0, RigModel::spine1, RigModel::spine2, RigModel::neck, RigModel::head, RigModel::lSh, RigModel::rSh,
                   RigModel::lArm, RigModel::lFore, RigModel::lHand, RigModel::rArm, RigModel::rFore, RigModel::rHand}) P.d[k] = U.d[k];
   }
@@ -171,15 +180,26 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
   double sit = 0;
   {
     const double gw = (1 - in.aw) * (1 - jw) * (1 - clamp(in.tuck, 0, 1));
-    const double r = glm::length(P.hip) / std::max(0.3, C.leg), fl = 0.82;
-    if (r > 1e-3 && r < fl && gw > 0) P.hip *= 1 + ((fl - (fl - r) * 0.4) / r - 1) * gw;
+    // (an ordinary turn is skied on long legs: the knees give, nobody sits down; only at speed does the seat come
+    // lower. The clip's hips-over-ankles distance (0.9 of the leg standing, 0.55 at its deepest) laid onto a skier's:
+    // tall between turns, sinking into them)
+    const double r = glm::length(P.hip) / std::max(0.3, C.leg), fast = smoothT(in.spd, 12, 27);
+    const double hi = 0.94 - 0.02 * fast, kq = 0.4 + 0.17 * fast;
+    const double rr = r < 0.9 ? hi - (0.9 - r) * kq : r + (hi - 0.9) * (1 - smoothT(r, 0.9, 1.0));
+    if (r > 1e-3 && gw > 0) P.hip *= 1 + (rr / r - 1) * gw;
+    if (static const bool dbg = std::getenv("SKI_LEGACY_SKILOG") != nullptr; dbg && frame_ % 10 == 0)
+      SL_INFO("[skilog] f %d spd %.1f inc %.2f u %.2f r %.2f -> %.2f gw %.2f hip %.2f %.2f %.2f leg %.2f", frame_, in.spd, in.inc, u, r, glm::length(P.hip) / std::max(0.3, C.leg), gw, P.hip.x, P.hip.y, P.hip.z, C.leg);
     const V3 up = applyQ(V3(0, 1, 0), P.d[RigModel::spine2]);
     sit = 0.75 * std::max(0.0, std::atan2(up.z, up.y) - 0.45) * gw;
   }
   // (the slope under the skis: the body stays square to it, as poseSki's flex does)
   const Q pre = mul(axisAngle(in.sr, sit - std::asin(clamp(in.nf, -0.6, 0.6)) * 0.5), yawQ);
   auto toWorld = [&](const V3& v) { return in.sf * v.z + UP * v.y - in.sr * v.x; };
-  auto clipQ = [&](int k) { return qnormalize(mul(pre, mul(P.d[k], R.skiBase[k]))); };
+  // (the arms are not tipped back with the trunk: they hang where the animator has them, the fists ahead of the hips
+  // and not up at the chin)
+  const Q preArm = mul(axisAngle(in.sr, sit * 0.25 - std::asin(clamp(in.nf, -0.6, 0.6)) * 0.5), yawQ);
+  auto isArm = [](int k) { return k == RigModel::lArm || k == RigModel::lFore || k == RigModel::lHand || k == RigModel::rArm || k == RigModel::rFore || k == RigModel::rHand; };
+  auto clipQ = [&](int k) { return qnormalize(mul(isArm(k) ? preArm : pre, mul(P.d[k], R.skiBase[k]))); };
   static const int upper[] = {RigModel::spine0, RigModel::spine1, RigModel::spine2, RigModel::neck, RigModel::head, RigModel::lSh, RigModel::lArm,
                               RigModel::lFore, RigModel::rSh, RigModel::rArm, RigModel::rFore};
   Q was[RigModel::NB];
@@ -194,7 +214,8 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
   }
   const double sc = R.legLen / std::max(0.3, C.leg);
   const V3 off = toWorld(P.hip) * sc;
-  V3 want = (ankle[0] + ankle[1]) * 0.5 + off + in.sf * (off.y * in.nf * 0.72) + UP * K.o;
+  // (up at the change of edges: the legs stretch as the body crosses over the skis, and fold again into the new turn)
+  V3 want = (ankle[0] + ankle[1]) * 0.5 + off + in.sf * (off.y * in.nf * 0.72) + UP * (K.o + R.legLen * 0.035 * K.trans * gnd * smoothT(in.spd, 3, 9));
   const int ups[2] = {b[RigModel::lUp], b[RigModel::rUp]};
   V3 hip = wpos(b[RigModel::hips]) + (want - (wpos(ups[0]) + wpos(ups[1])) * 0.5);
   hip = vlerp(hipWas, hip, w);
@@ -214,11 +235,28 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
     const int side = k == RigModel::lArm || k == RigModel::lFore ? 0 : k == RigModel::rArm || k == RigModel::rFore ? 1 : -1;
     setWorldQuat(b[k], three::slerp(was[k], clipQ(k), side < 0 ? w : w * (1 - 0.9 * pw[side])));
   }
+  // (alive: the arms ride the bumps a beat behind the body and are never quite still; the trunk sways a little; the
+  // head stays nearer level than the leaning trunk and looks into the turn)
+  {
+    const double q = w * gnd;
+    for (int i = 0; i < 2; i++) {
+      const int arm = b[i == 0 ? RigModel::lArm : RigModel::rArm];
+      const double k = q * (1 - pw[i]) * smoothT(in.spd, 1, 6);
+      rotateWorld(arm, in.sr, (0.035 * std::sin(K.t * 1.3 + i * 2.1) + clamp(K.ov * 0.09, -0.1, 0.1)) * k);
+      rotateWorld(arm, in.sf, 0.025 * std::sin(K.t * 0.9 + i * 2.6) * k);
+    }
+    rotateWorld(b[RigModel::spine1], in.sf, 0.012 * live2 * q * smoothT(in.spd, 1, 6));
+    const V3 hu = normalize(wpos(b[RigModel::head]) - wpos(b[RigModel::neck]));
+    const double roll = std::asin(clamp(glm::dot(hu, in.sr), -1, 1));
+    rotateWorld(b[RigModel::neck], in.sf, -roll * 0.2 * q);
+    rotateWorld(b[RigModel::head], in.sf, -roll * 0.3 * q);
+    rotateWorld(b[RigModel::head], UP, -clamp(in.inc, -1, 1) * 0.2 * q);
+  }
   for (int i = 0; i < 2; i++) {
     const int k = i == 0 ? RigModel::lHand : RigModel::rHand;
-    clipPole_[i] = applyQ(V3(0, 0, -1), mul(pre, P.d[k]));   // (the tip leaves the fist on the little finger's side)
+    clipPole_[i] = applyQ(V3(0, 0, -1), mul(preArm, P.d[k]));   // (the tip leaves the fist on the little finger's side)
     if (R.hand[i].ok) {
-      aimHand(i, applyQ(C.refDir[k], mul(pre, P.d[k])), applyQ(C.refNrm[k], mul(pre, P.d[k])));
+      aimHand(i, applyQ(C.refDir[k], mul(preArm, P.d[k])), applyQ(C.refNrm[k], mul(preArm, P.d[k])));
       setWorldQuat(b[k], three::slerp(was[k], wquat(b[k]), w * (1 - 0.9 * pw[i])));
     } else setWorldQuat(b[k], three::slerp(was[k], clipQ(k), w * (1 - 0.9 * pw[i])));
   }

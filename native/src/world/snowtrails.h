@@ -50,7 +50,7 @@ private:
   struct Spark { dvec3 p, v; float life, age, size, rot, alpha; float kind = 0, seed = 0, grow = 2.2f; };   // kind 0: powder, 1: a thrown clump
   void groove(Track& t, const dvec2& p, float halfWidth, float strength, float widen, uint8_t kind, float segLen = 0.22f);
   void footprint(const dvec2& p, double yaw, float strength, float scale = 1);
-  void emitSpray(const dvec3& at, const dvec3& vel, int n, float size, float speed, float up);
+  void emitSpray(const dvec3& at, const dvec3& vel, int n, float size, float speed, float up, float low = 0);
 
   std::vector<TrailStamp> pending_;
   std::unordered_map<int, Mover> movers_;

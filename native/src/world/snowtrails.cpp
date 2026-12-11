@@ -48,18 +48,20 @@ void SnowTrails::footprint(const dvec2& p, double yaw, float strength, float sca
   pending_.push_back(s);
 }
 
-void SnowTrails::emitSpray(const dvec3& at, const dvec3& vel, int n, float size, float speed, float up) {
+void SnowTrails::emitSpray(const dvec3& at, const dvec3& vel, int n, float size, float speed, float up, float low) {
   // a plume is three things: the powder (many soft puffs that billow out, hang and drift), a finer veil that rises
   // above it, and the clumps the edge throws (small, bright, ballistic)
   int np = int(float(n) * spray_ * 1.6f + rnd());
   for (int i = 0; i < np && sparks_.size() < 5000; i++) {
     dvec3 v = vel * double(0.55f + 0.55f * rnd());
     v += dvec3((rnd() - 0.5f) * speed, up * (0.4f + rnd()), (rnd() - 0.5f) * speed);
-    bool veil = rnd() < 0.3f;
-    Spark s{at + dvec3((rnd() - 0.5f) * 0.3f, rnd() * 0.15f, (rnd() - 0.5f) * 0.3f), v, (veil ? 1.1f : 0.55f) + rnd() * 0.9f, 0,
-            size * (veil ? 1.5f : 1.f) * (0.6f + 0.8f * rnd()), rnd() * 6.28f, (veil ? 0.16f : 0.32f) + 0.3f * rnd()};
-    s.seed = rnd(); s.grow = veil ? 3.4f : 2.2f;
-    if (veil) s.v.y += up * 0.5f;
+    // (low: a skier's own spray. It stays under the knees and is gone in half a second: thinner, shorter lived, hardly
+    // any veil. The full plume hung at head height for two seconds and hid the skier from the camera behind)
+    bool veil = rnd() < 0.3f * (1 - 0.6f * low);
+    Spark s{at + dvec3((rnd() - 0.5f) * 0.3f, rnd() * 0.15f * (1 - 0.6f * low), (rnd() - 0.5f) * 0.3f), v, ((veil ? 1.1f : 0.55f) + rnd() * 0.9f) * (1 - 0.55f * low), 0,
+            size * (veil ? 1.5f : 1.f) * (0.6f + 0.8f * rnd()), rnd() * 6.28f, ((veil ? 0.16f : 0.32f) + 0.3f * rnd()) * (1 - 0.45f * low)};
+    s.seed = rnd(); s.grow = (veil ? 3.4f : 2.2f) * (1 - 0.35f * low);
+    if (veil) s.v.y += up * 0.5f * (1 - low);
     sparks_.push_back(s);
   }
   int nc = int(float(n) * spray_ * 0.9f + rnd());
@@ -96,10 +98,13 @@ void SnowTrails::skiMarks(Mover& m, const SkiIn& P) {
   if (sprayTest) { carveK = 1; skidK = 0.8f; }
   double side = P.lean >= 0 ? 1 : -1;
   dvec3 out = dvec3(rt.x, 0, rt.y) * side;
-  if (carveK > 0.05) emitSpray(P.pos + out * 0.25 - dvec3(f.x, 0, f.y) * 0.5, v * 0.35 + out * (2.0 + carveK * 3.0), int(carveK * 5 + 0.5), 0.12f, 1.2f, 1.4f + carveK * 1.5f);
+  // (off the tails, thrown out to the side and left behind: low and behind the skis)
+  if (carveK > 0.05) emitSpray(P.pos + out * 0.3 - dvec3(f.x, 0, f.y) * 0.85, v * 0.12 + out * (1.6 + carveK * 2.2), int(carveK * 4 + rnd()), 0.11f, 0.9f, 0.5f + carveK * 0.6f, 0.85f);
   if (skidK > 0.05) {
     dvec3 dir = glm::length(v) > 0.1 ? glm::normalize(v) : dvec3(f.x, 0, f.y);
-    emitSpray(P.pos + dir * 0.5, dir * (sp * 0.55) + out * 1.5, int(skidK * 10 + 0.5), 0.16f, 2.2f, 1.6f + skidK * 1.2f);
+    const double fastK = std::clamp((sp - 12) / 12, 0.0, 1.0);   // (a hockey stop's fan at walking pace; a skid at speed is left behind)
+    emitSpray(P.pos + dir * (0.5 - 0.9 * fastK), dir * (sp * (0.55 - 0.4 * fastK)) + out * 1.5, int(skidK * (10 - 5 * fastK) + 0.5), 0.16f - 0.04f * float(fastK), 2.2f - 1.0f * float(fastK),
+              1.6f + skidK * 1.2f - 1.6f * float(fastK), float(0.35 + 0.65 * fastK));
     if (rnd() < skidK * 0.4f) {   // the thrown snow piles up downhill
       TrailStamp s;
       s.pos = dvec2(P.pos.x + dir.x * (1.2 + rnd()), P.pos.z + dir.z * (1.2 + rnd()));

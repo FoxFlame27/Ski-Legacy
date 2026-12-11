@@ -307,7 +307,7 @@ private:
     bool wasAir = false, init = false, armInit = false;
     int frame = -10;
     // the clip layer (skiClipLayer): the carve's lean and way out, the jump clip's clock, the landing, the spin
-    double cu = 0, cOut = 0, cJt = 0, cLand = 9, cLandW = 0, cSpin = 0, cSpinDir = 1, cIdleT = 0, cAirMax = 0, cW = 0, cIncUp = 0;
+    double cu = 0, cOut = 0, cJt = 0, cLand = 9, cLandW = 0, cSpin = 0, cSpinDir = 1, cIdleT = 0, cAirMax = 0, cW = 0, cIncUp = 0, cHold = 0;
     bool cWasAir = false;
   } sk_;
   V3 torsoF_{0, 0, 1}, torsoR_{-1, 0, 0};

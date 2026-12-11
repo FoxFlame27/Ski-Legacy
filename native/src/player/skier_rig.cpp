@@ -965,7 +965,7 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
     K.init = true; K.y = root.y; K.vy = 0; K.o = 0; K.ov = 0; K.cr = st.crouch; K.tk = 0; K.armInit = false;
     K.plow = st.plow; K.skid = st.skid; K.inc = inclT; K.incV = 0; K.trans = 0; K.twist = 0;
     K.wasAir = air; K.popT = 9; K.airT = air ? 1 : 0; K.prep = 0; K.chg = 0;
-    K.cu = std::min(1.0, std::fabs(inclT)); K.cOut = 0; K.cJt = air ? 1.15 : 0; K.cLand = 9; K.cLandW = 0; K.cSpin = 0; K.cWasAir = air; K.cAirMax = 0; K.cW = -1;
+    K.cu = std::min(1.0, std::fabs(inclT)); K.cOut = 0; K.cJt = air ? 1.15 : 0; K.cLand = 9; K.cLandW = 0; K.cSpin = 0; K.cWasAir = air; K.cAirMax = 0; K.cW = -1; K.cHold = 0;
   }
   const double vyPrev = K.vy;
   if (h > 1e-4) K.vy += (clamp((root.y - K.y) / h, -40, 40) - K.vy) * (1 - std::exp(-h * 22));

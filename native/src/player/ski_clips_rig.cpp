@@ -114,6 +114,17 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
     C.sampleTurn(side, u * af, 0, A);   // (and none of his reach coming out of the turn)
     for (int k : {RigModel::lArm, RigModel::lFore, RigModel::lHand, RigModel::rArm, RigModel::rFore, RigModel::rHand}) P.d[k] = A.d[k];
   }
+  // (a skier, not a machine: the legs lead the turn and the trunk, the head and the arms follow a moment later and
+  // lean less: a quiet upper body over working legs. One pose for the whole body off one number read as a robot)
+  {
+    if (K.cW < 0) K.cIncUp = in.inc;
+    K.cIncUp += (in.inc - K.cIncUp) * ek(h, 3.6);
+    const double uu = clamp(std::fabs(K.cIncUp), 0, 1) * (0.55 + 0.3 * smoothT(in.spd, 9, 27)) * 0.8;
+    F U;
+    C.sampleTurn(K.cIncUp > 0 ? 1 : 0, uu, 0, U);
+    for (int k : {RigModel::spine0, RigModel::spine1, RigModel::spine2, RigModel::neck, RigModel::head, RigModel::lSh, RigModel::rSh,
+                  RigModel::lArm, RigModel::lFore, RigModel::lHand, RigModel::rArm, RigModel::rFore, RigModel::rHand}) P.d[k] = U.d[k];
+  }
   // ---- standing about: the idle
   K.cIdleT += h;
   const double iw = (1 - smoothT(in.spd, 0.5, 2.5)) * (1 - in.aw) * (1 - u);

@@ -991,7 +991,7 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
   const int nSub = std::max(1, int(std::ceil(h * 120)));
   const double hs = h / nSub;
   for (int k = 0; k < nSub; k++) {
-    K.incV += ((inclT - K.inc) * 256 - 32 * K.incV) * hs;
+    K.incV += ((inclT - K.inc) * 120 - 20 * K.incV) * hs;   // (a body rolls over from edge to edge in a third of a second, with a little overshoot: not at once)
     K.inc += K.incV * hs;
     K.ov += (-90 * K.o - 15 * K.ov) * hs;
     K.o += K.ov * hs;

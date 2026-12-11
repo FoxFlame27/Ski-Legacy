@@ -450,7 +450,8 @@ struct PeopleSim::Impl {
       D.alpha[i] = float(p.alpha);
       const double wt = std::min(1.0, p.v / 0.75);
       D.walk[i] = float(D.walk[i] + (wt - D.walk[i]) * std::min(1.0, dt * 7));
-      D.wph[i] = float(std::fmod(D.wph[i] + (p.v * dt) / WALK_STRIDE, 1.0));
+      // (the cycle at the pace the feet cover the ground: this character's own stride, at this person's size)
+      D.wph[i] = float(std::fmod(D.wph[i] + (p.v * dt) / (crowd.kits[crowd.kit[i]]->stride * double(crowd.scl[i * 2])), 1.0));
       D.talk[i] = float(D.talk[i] + (p.talkTo - D.talk[i]) * std::min(1.0, dt * 1.6));
       // a held pose: ease out before switching to another one
       if (p.holdTo && D.hold[i] != p.hold && D.holdW[i] < 0.02f) D.hold[i] = uint8_t(p.hold);
@@ -894,6 +895,19 @@ void PeopleSim::near(const dvec3& p, double r, std::vector<int>& out) const {
 }
 
 bool PeopleSim::down(int i) const { return I_->P[size_t(i)].down; }
+bool PeopleSim::debugFind(const std::string& kit, const dvec3& ref, double within, dvec3& pos, double& yaw, double& v, int& idx, std::string& name) const {
+  const Impl& S = *I_;
+  double bd = within; bool ok = false;
+  for (size_t i = 0; i < S.P.size(); i++) {
+    const Impl::Folk& f = S.P[i];
+    if (!f.onStage || f.down || f.alpha < 0.9) continue;
+    const std::string& nm = S.crowd.kits[S.crowd.kit[i]]->name;
+    if (idx >= 0 ? int(i) != idx : (f.v < 0.9 || !f.hasPath || (!kit.empty() && nm != kit))) continue;
+    const double d = glm::distance(dvec3(f.x, f.y, f.z), ref);
+    if (d < bd) { bd = d; pos = dvec3(f.x, f.y, f.z); yaw = f.yaw; v = f.v; idx = int(i); name = nm; ok = true; }
+  }
+  return ok;
+}
 
 // peoplehits.js knockPerson (a vehicle) -> PeopleSim.knock with launchFor's throw (the rigid figure: no rig to pose it)
 void PeopleSim::knock(int i, double vx, double vz) {

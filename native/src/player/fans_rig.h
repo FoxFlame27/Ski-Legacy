@@ -78,6 +78,7 @@ public:
   V3 shL{0}, shR{0}, footL{0}, footR{0};
   double armLen = 0, hipY = 0, headY = 0, neckY = 0, chestY = 0, postureFix = 0, height = 0;
   struct LegInfo { double L = 0, d = 0; bool back = false; } legInfo[2];
+  double stride = fans::WALK_STRIDE;   // m this character covers in one walking cycle (two steps): with the length of its legs
   bool hasBase = false;
   glm::dvec4 base{0, 0, 0, 1};               // jacketBase (I, Q, luma, cos threshold)
   std::vector<float> kq, kh;                 // keyframes: NK x NBA quaternions (x, y, z, w), NK hips positions
@@ -147,6 +148,9 @@ private:
   void spine(double lean = 0, double side = 0, double twist = 0);
   void head(double pitch = 0, double yaw = 0);
   void legs(double dx = 0, double dy = 0, double dz = 0, double roll = 0, double pitch = 0);
+  void solveWalkLeg(int k, const V3& t, double s);
+  double walkReach(int k) const;
+  double walkPosture() const;
   double walkLegs(double p);
   void walk(double p);
   struct CarryLine { V3 anchor, d; };

@@ -380,6 +380,8 @@ bool FanKit::build(const std::string& nm, const std::vector<uint8_t>& glb) {
   measureHands(prims_[0]);
   measureBody();
   measureLegs();
+  // (the stride with the legs: 1.16 m a cycle for a grown man's, a child's shorter; never longer than the legs reach)
+  stride = WALK_STRIDE * std::max(0.6, std::min(1.05, legInfo[0].L / 0.744));
   PropGeo prop = buildProps();
   for (int l = 0; l < 3; l++) { bakeGeometry(prims_[size_t(order[l])], prop, geos[l]); lodMaterial[l] = prims_[size_t(order[l])].material; }
   height = 0;
@@ -747,57 +749,110 @@ void FanKit::legs(double dx, double dy, double dz, double roll, double pitch) {
     setWorldQuat(B(k == 0 ? LeftFoot : RightFoot), fq[k]);
   }
 }
-// One phase p (0..1) of a walking cycle, WALK_STRIDE m per cycle (fans.js walkLegs)
+// How far a walking leg reaches. A rig that stands with its knees bent forward (a skier's stance) walks with straighter
+// legs than it stands on: most of the way to straight bones.
+double FanKit::walkReach(int k) const { const LegInfo& i = legInfo[k]; return i.back ? i.d : i.d + 0.7 * (i.L * 0.998 - i.d); }
+// A walking leg: the ankle at t. A rig whose knees stand bent backwards at rest (the mesh's leg straight there) has no
+// one answer by distance alone - the knee behind the line and the knee in front of it reach equally far - and choosing
+// by a threshold made the knee jump from one side to the other in mid step. Here the knee angle runs on from the rest
+// pose (the leg at its longest) through straight bones to the forward bend, the shorter the reach: nothing jumps.
+void FanKit::solveWalkLeg(int k, const V3& t, double s) {
+  const LegInfo& info = legInfo[k];
+  int u = B(k == 0 ? LeftUpLeg : RightUpLeg), l = B(k == 0 ? LeftLeg : RightLeg), f = B(k == 0 ? LeftFoot : RightFoot);
+  if (!info.back) { solveTwoBone(u, l, f, t, V3(s * 0.12, 0, 1), walkReach(k)); return; }
+  const V3 pa = wpos(u), dir = t - pa;
+  const double D = std::min(info.d, glm::length(dir));
+  const double beta = 2 * std::acos(std::min(1.0, info.d / info.L)), D0 = info.d - 0.05;
+  double w = std::max(0.0, std::min(1.0, (D - D0) / (info.d - D0)));
+  w = w * w * (3 - 2 * w);
+  const double thF = 2 * std::acos(std::max(0.2, std::min(1.0, D / info.L)));
+  const double th = (1 - w) * thF - w * beta;
+  solveTwoBone(u, l, f, pa + normalize(dir) * (info.L * std::cos(std::fabs(th) / 2)), V3(s * 0.12, 0, th < 0 ? -1 : 1));
+}
+// One phase p (0..1) of a walking cycle, `stride` m per cycle (fans.js walkLegs; the stride with the length of the legs,
+// the hips carried over the planted leg as it swings under them - the legs straight where a walker's are, not folded
+// under hips that bobbed on a rhythm of their own)
 double FanKit::walkLegs(double p) {
   const int hips = B(Hips);
-  const double TAUv = PI * 2, S = WALK_STRIDE, duty = 0.62;
+  const double TAUv = PI * 2, S = stride, duty = 0.62, k = S / WALK_STRIDE;
   V3 rest[2] = {wpos(B(LeftFoot)), wpos(B(RightFoot))};
   rest[0].x = std::max(0.075, std::min(0.105, rest[0].x)); rest[1].x = std::max(-0.105, std::min(-0.075, rest[1].x));
   Q fq[2] = {wquat(B(LeftFoot)), wquat(B(RightFoot))};
-  auto foot = [&](double q, double& z, double& lift, double& pitch) {
+  // z: along the walk, lift: the ankle off its rest height, pitch: the foot (heel strike, toe-off), plant: 1 on the ground
+  auto foot = [&](double q, double& z, double& lift, double& pitch, double& plant) {
     q = jsMod1(jsMod1(q) + 1);
     if (q < duty) {
       double u = q / duty;
       pitch = u < 0.16 ? -0.24 * (1 - u / 0.16) : u > 0.68 ? 0.62 * std::pow((u - 0.68) / 0.32, 1.6) : 0;
-      lift = pitch > 0 ? 0.12 * std::sin(pitch) : 0.05 * std::sin(-pitch);
+      lift = (pitch > 0 ? 0.12 * std::sin(pitch) : 0.05 * std::sin(-pitch)) * k;
       z = S * duty * (0.5 - u);
+      const double a = std::max(0.0, std::min(1.0, (u - 0.74) / 0.26));
+      plant = 1 - a * a * (3 - 2 * a);   // (on its toes, pushing off: the hips are the other leg's by now)
       return;
     }
     double u = (q - duty) / (1 - duty), e = u * u * (3 - 2 * u);
-    lift = 0.07 * (1 - u) + 0.012 * u + std::sin(u * PI) * 0.065;
+    lift = (0.07 * (1 - u) + 0.012 * u + std::sin(u * PI) * 0.065) * k;
     z = S * duty * (e - 0.5);
     pitch = 0.62 * std::pow(1 - e, 2) - 0.24 * e * e;
+    const double a = std::max(0.0, std::min(1.0, (u - 0.55) / 0.45));
+    plant = a * a * (3 - 2 * a);   // (coming down to the ground: the hips begin to settle onto this leg)
   };
-  const double zc = wpos(B(LeftUpLeg)).z + 0.03 - 0.045;
+  const double zc = wpos(B(LeftUpLeg)).z + 0.03 - 0.045 * k;
   rest[0].z = rest[1].z = zc;
-  const double ds = 0.5 + 0.5 * std::cos(2 * TAUv * (p - 0.06));
-  const LegInfo& info = legInfo[0];
-  const double reach = info.back ? info.L * 0.995 : info.d;
-  const double up = std::sqrt(reach * reach - 0.045 * 0.045) + rest[0].y - wpos(B(LeftUpLeg)).y - 0.004;
-  V3 w = wpos(hips) + V3(0.02 * std::sin(TAUv * (p - 0.06)), up - 0.051 * ds, 0.03);
+  V3 T[2];
+  double pitchK[2], plantK[2];
+  for (int i = 0; i < 2; i++) {
+    double z = 0, lift = 0;
+    foot(i == 0 ? p : p + 0.5, z, lift, pitchK[i], plantK[i]);
+    T[i] = rest[i] + V3(0, lift, z);
+  }
+  V3 w = wpos(hips) + V3(0.02 * std::sin(TAUv * (p - 0.06)), 0, 0.03);
   nodes_[size_t(hips)].t = worldToLocal(nodes_[size_t(hips)].parent, w);
   touch();
   const double yawA = -0.085 * std::cos(TAUv * p), roll = 0.032 * std::sin(TAUv * (p - 0.06));
   rotateWorld(hips, Y_AXIS, yawA);
   rotateWorld(hips, Z_AXIS, roll);
-  for (int k = 0; k < 2; k++) {
-    double z = 0, lift = 0, pitch = 0;
-    foot(k == 0 ? p : p + 0.5, z, lift, pitch);
-    solveLeg(k, rest[k] + V3(0, lift, z), k == 0 ? 1 : -1);
-    setWorldQuat(B(k == 0 ? LeftFoot : RightFoot), mul(axisAngle(X_AXIS, pitch), fq[k]));
+  // the hips' height: each leg on the ground lets its hip joint no higher than its reach over the ankle
+  {
+    double a[2], a0[2];
+    for (int i = 0; i < 2; i++) {
+      const double R = walkReach(i);
+      const V3 j = wpos(B(i == 0 ? LeftUpLeg : RightUpLeg));
+      const double dx = j.x - T[i].x, dz = j.z - T[i].z;
+      a0[i] = rest[i].y + std::sqrt(std::max(1e-4, R * R - dx * dx)) - j.y;                 // (the leg upright)
+      a[i] = T[i].y + std::sqrt(std::max(R * R * 0.25, R * R - dx * dx - dz * dz)) - j.y + 0.12 * (1 - plantK[i]);
+    }
+    const double kk = 240, cap = 0.058 * k;
+    const double top = std::min(a0[0], a0[1]);
+    const double up = -std::log(std::exp(-kk * (a[0] - top)) + std::exp(-kk * (a[1] - top)) + std::exp(0.0)) / kk;   // (a soft min: of the two legs, and of standing tall)
+    const double d = cap * std::tanh(std::max(0.0, -up) / cap);
+    nodes_[size_t(hips)].t = worldToLocal(nodes_[size_t(hips)].parent, wpos(hips) + V3(0, top - d, 0));
+    touch();
+  }
+  for (int i = 0; i < 2; i++) {
+    solveWalkLeg(i, T[i], i == 0 ? 1 : -1);
+    setWorldQuat(B(i == 0 ? LeftFoot : RightFoot), mul(axisAngle(X_AXIS, pitchK[i]), fq[i]));
   }
   rotateWorld(B(Spine02), Z_AXIS, -roll * 0.9);
-  spine(0.03, 0, 0.15 * std::cos(TAUv * p));
+  // (the trunk a little into the walk; a rig the posture guess over-corrects - a thick coat's neck sits far behind its
+  // chest - walks upright all the same, not bent over its feet)
+  spine(0.06 + walkPosture() - postureFix, 0, 0.15 * std::cos(TAUv * p));
   return std::cos(TAUv * p);
 }
+double FanKit::walkPosture() const { return std::max(-0.04, std::min(0.11, postureFix)); }
 void FanKit::walk(double p) {
-  const double sw = walkLegs(p), A = 0.16;
-  // arms against the legs (the left arm back while the left leg is forward), the elbow bending on the forward swing
+  const double sw = walkLegs(p);
+  // arms against the legs (the left arm back while the left leg is forward): each swings from its shoulder like the
+  // pendulum it is - nearly straight behind, the elbow giving a little in front - not held bent before the body
   for (int s : {1, -1}) {
-    double fwd = -s * A * sw;
-    hang(s, 0.025, 0.03 + fwd, 0.045 + 0.085 * std::max(0.0, fwd / A));
+    const double a = 0.04 - s * 0.36 * sw, r = armLen * (0.972 - 0.07 * std::max(0.0, a) / 0.4);
+    const V3 o = sh(s);
+    V3 t(o.x + s * 0.04, o.y - r * std::cos(a), o.z + r * std::sin(a));
+    V3 f(0, -std::cos(a), std::sin(a) + 0.12), n(-s, 0, 0.1);
+    poseArm(s, t, V3(s * 0.35, 0, -1), &f, &n);
   }
   head(0.04, -0.06 * sw);
+  rotateWorld(B(neck), X_AXIS, (postureFix - walkPosture()) * 0.5);
 }
 FanKit::CarryLine FanKit::carryLine(const V3& s) const { return {s + V3(-0.015, 0.085 + height * 0.004, -0.035), carryDir()}; }
 void FanKit::measureCarry() {

@@ -1,5 +1,6 @@
 #include "player/player.h"
 #include "player/three_math.h"
+#include "core/log.h"
 #include "world/scenery.h"
 #include "world/world.h"
 #include <cstdlib>
@@ -13,8 +14,12 @@ const double G = 9.81;
 const double MU = 0.04;
 const double DRAG = (0.5 * 1.15) / 80;
 const double CDA_STAND = 0.42, CDA_TUCK = 0.2, CDA_AIR = 0.38;
-const double TURN_MAX = 1.6, A_TURN = 23, STEER_TAU = 0.1, STEER_TAU_OFF = 0.07, TUCK_TURN = 0.65, SKID_TURN = 1.6;
-const double A_GRIP = 30, CARVE_DRAG = 0.012;
+// (the carve, Dec 2026: a turn is the edge's, not a steering wheel's. The skis hold A_TURN of sideways pull (1.5 g, as a
+// good skier's legs do) however fast: the radius is the speed squared over it, 6 m at 30 km/h, 19 m at 60, 51 m at 100;
+// below 36 km/h the skis are pivoted, TURN_MAX. A held edge digs in and asks for a little more than the snow gives
+// (A_GRIP): the tails wash out, a skid, which scrubs speed (SKID_MU))
+const double TURN_MAX = 1.5, A_TURN = 15, STEER_TAU = 0.1, STEER_TAU_OFF = 0.07, TUCK_TURN = 0.8, SKID_TURN = 1.6;
+const double A_GRIP = 15.5, CARVE_DRAG = 0.012, SKID_MU = 0.5;
 const double AIR_STEER_MAX = 20 * DEG;
 const double STEER_HELD = 0.3;   // A / D held this long before Space is a turn, not a pre-wound spin (s)
 const double V_HOLD = 0.5, G_GO = 0.6;
@@ -84,7 +89,7 @@ void Player::teleport(double x, double z, double h) {
   prevVelYaw_ = h;
   air = ballistic = false; flip = yawFx = yawFxV = airSteer_ = 0; charging = false; charge = 0; popT_ = 1;
   tricks.cancel();
-  absorb = absorbV = 0; steer = edge = lean = skidAmt_ = skidYaw = turnRate_ = 0; wobble_ = 0; carveLoad_ = carvePop_ = 0;
+  absorb = absorbV = 0; steer = edge = lean = skidAmt_ = skidYaw = turnRate_ = 0; wobble_ = 0; carveLoad_ = carvePop_ = 0; floatT_ = carveSkid_ = 0; gLoad_ = 1;
   crouch = 0.2; plow = 0; sideslip = 0; tuck = false;
   footAir_ = false; footJumpY = footJumpV_ = 0; footWind_ = 0; walkSlip_ = 0; steepT_ = 0; brakeStopT_ = 0;
   parked = true;
@@ -184,8 +189,25 @@ void Player::skiTick(double h, const PlayerControls& c) {
 }
 
 void Player::steerToward(double target, double dt) {
-  double tau = std::fabs(target) < std::fabs(steer) || target * steer < 0 ? STEER_TAU_OFF : STEER_TAU;
+  if (air || mode != PlayerMode::Ski) {
+    double tau = std::fabs(target) < std::fabs(steer) || target * steer < 0 ? STEER_TAU_OFF : STEER_TAU;
+    steer += (target - steer) * (1 - std::exp(-dt / tau));
+    if (target == 0 && std::fabs(steer) < 1e-3) steer = 0;
+    return;
+  }
+  // The keys are on / off; the edge is not. Setting an edge takes a moment, longer the faster the run (a quick flick at
+  // 100 km/h is a twitch, not a turn); letting it go is quicker. Changing edges, the old one is let go, the skis run flat
+  // and light for an instant (the float), then the new edge bites.
+  const double fast = sstep(10, 30, speed());
+  const bool release = std::fabs(target) < std::fabs(steer) || target * steer < 0;
+  double tau = release ? 0.085 + 0.045 * fast : 0.15 + 0.13 * fast;
+  if (floatT_ > 0) { floatT_ -= dt; tau *= 3.5; }
+  const double was = steer;
   steer += (target - steer) * (1 - std::exp(-dt / tau));
+  if (was * steer < 0 && std::fabs(was) > 1e-4) {   // (through flat: the float, after a turn that was a turn)
+    steer = 0.02 * sign(target);
+    if (carveLoad_ > 0.2 || std::fabs(edge) > 0.25) floatT_ = 0.07 + 0.05 * fast;
+  }
   if (target == 0 && std::fabs(steer) < 1e-3) steer = 0;
 }
 
@@ -257,12 +279,15 @@ void Player::skiStep(double h) {
     const bool on = std::fabs(st) > 0.3 && !brake && sp > 4;
     const double side = st > 0 ? 1 : -1;
     if (on && side != carveSide_) {
-      if (carveLoad_ > 0.45 && sp > 6 && sp < 30) { carvePop_ = 0.55 * carveLoad_; fovKick_ = std::max(fovKick_, 0.25 * carveLoad_); }
+      // (the reward is for a clean, loaded carve let go in time: a skidded one gives nothing back)
+      const double clean = 1 - clamp(carveSkid_ * 1.6, 0, 1);
+      if (carveLoad_ > 0.45 && sp > 6 && sp < 34) { carvePop_ = 0.6 * carveLoad_ * clean; fovKick_ = std::max(fovKick_, 0.25 * carveLoad_ * clean); }
       carveSide_ = side; carveLoad_ *= 0.15;
     }
     carveLoad_ = clamp(carveLoad_ + (on ? h / 0.55 : -h / 0.3), 0.0, 1.0);
   }
-  heading += ctl_.steer * turnRateAt(sp, tk, brake) * (0.8 + 0.38 * carveLoad_) * h;
+  // (the turn starts gentle and tightens as the edge digs in: 0.72 of the full pull at first, 1.18 held half a second)
+  heading += ctl_.steer * turnRateAt(sp, tk, brake) * (0.72 + 0.46 * carveLoad_) * h;
   double sx = std::sin(heading), sz = std::cos(heading);
   dvec3 f = glm::normalize(dvec3(sx, -(n.x * sx + n.z * sz) / std::max(0.05, n.y), sz));
   dvec3 lat = glm::cross(n, f);
@@ -289,9 +314,18 @@ void Player::skiStep(double h) {
   if (push) a += f * push;
   v += a * h;
   if (carvePop_ > 0) { v += f * carvePop_; carvePop_ = 0; }
-  double grip = A_GRIP * skiGrip * (0.3 + 0.7 * std::min(1.0, ice));
+  // (what the edges hold: less on a steep face, less when the skis are light over a crest, more pressed into a dip)
+  const double steep = std::sqrt(std::max(0.0, 1 - n.y * n.y));
+  double grip = A_GRIP * skiGrip * (0.3 + 0.7 * std::min(1.0, ice)) * (1 - 0.22 * sstep(0.3, 0.7, steep)) * (0.5 + 0.5 * clamp(gLoad_, 0.3, 1.5));
   double vL = glm::dot(v, lat);
   v += lat * (-sign(vL) * std::min(std::fabs(vL), grip * h));
+  // (what they do not hold slides: the skis point one way and travel another, and the snow they push takes the speed)
+  {
+    const double left = std::fabs(glm::dot(v, lat)), s1 = glm::length(v);
+    const double slip = s1 > 2 ? clamp(left / s1 * 4, 0, 1) : 0;
+    carveSkid_ += (slip - carveSkid_) * (1 - std::exp(-h * 10));
+    if (!brake && s1 > 2 && slip > 0) v *= std::max(0.0, s1 - SKID_MU * G * n.y * slip * h) / s1;
+  }
   if (brake) {
     double s1 = glm::length(v);
     if (s1 < BRAKE_HOLD_V) v = dvec3(0);
@@ -301,9 +335,15 @@ void Player::skiStep(double h) {
     }
   }
   v -= n * glm::dot(v, n);
+  const dvec3 v0 = v;
+  // (debug shots: SKI_LEGACY_VMAX=<m/s>: never faster than that, to look at slow turns on a steep piste)
+  { static const double vmax = std::getenv("SKI_LEGACY_VMAX") ? std::atof(std::getenv("SKI_LEGACY_VMAX")) : 0; const double s1 = glm::length(v); if (vmax > 0 && s1 > vmax) v *= vmax / s1; }
   brakeStop(h, brake);
   p += v * h;
   followGround(h);
+  // (the snow's push on the skis, in g: over 1 in a dip, under 1 over a crest)
+  // (how fast the travel bends up or down, across the slope: speeding up along it is not weight)
+  if (!ballistic && h > 1e-6) gLoad_ += (clamp(1 + glm::dot(vel - v0, n) / h / (G * std::max(0.3, n.y)), 0.0, 2.5) - gLoad_) * (1 - std::exp(-h * 9)); else gLoad_ += (1 - gLoad_) * (1 - std::exp(-h * 9));
   if (mode == PlayerMode::Ski && !ballistic) collide(sp, p.y);
 }
 
@@ -798,7 +838,12 @@ void Player::animateSki(double dt) {
   }
   // pole plants (player.js): at turn initiation, or rhythmic double-poling when pushing off; holding W at speed now
   // and then a double-pole push
-  double sg = sign(std::round(steer * 1.5));
+  // (the plant belongs to the start of the edge change: off the key, not off the edge that follows it a moment later)
+  double sg = sign(std::round(ctl_.steerIn * 1.5));
+  if (static const bool dbg = std::getenv("SKI_LEGACY_SKILOG") != nullptr; dbg && !air) {
+    static double acc = 0; acc += dt;
+    if (acc > 0.2) { acc = 0; const double w = std::fabs(turnRate_); SL_INFO("[skiphys] %.1f km/h steer %+.2f load %.2f edge %+.2f radius %.0f m lat %.1f m/s2 skid %.2f g %.2f float %d", sp * 3.6, steer, carveLoad_, edge, w > 0.02 ? vh / w : 999.0, vh * w, carveSkid_, gLoad_, floatT_ > 0 ? 1 : 0); }
+  }
   if (sg != 0 && sg != lastSteerSign_ && sp > 3 && !air && !tuck && skidAmt_ < 0.3) polePlants.push_back(int8_t(sg > 0 ? 0 : 1));
   lastSteerSign_ = sg;
   if (sg != 0) lastTurnSide_ = sg;

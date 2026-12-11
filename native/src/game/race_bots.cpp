@@ -18,7 +18,8 @@ constexpr double V_MIN = 1.6;               // racers never stall below this (sk
 constexpr double RUNOUT = 90;               // run-out modelled past the finish line (m)
 constexpr double INF = 1e18;
 // player.js-equivalent physics of the reference run (bots.js PLAYER_PHYS) and the calibration ski (REF_SKI, GEAR_SHARE)
-struct { double mu = 0.04, cdaTuck = 0.2, cdaUp = 0.48, aGrip = 21, tuckA = 13.5, push = 2.6, pushMax = 9, brake = 7, reaction = 0.15, refScale = 1; } const PLAYER_PHYS{};
+// (Dec 2026: the player's skis hold 1.5 g in a carve, 0.8 of it in a tuck (player.cpp A_GRIP, TUCK_TURN): the field races the same snow)
+struct { double mu = 0.04, cdaTuck = 0.2, cdaUp = 0.48, aGrip = 15.5, tuckA = 12.4, push = 2.6, pushMax = 9, brake = 7, reaction = 0.15, refScale = 1; } const PLAYER_PHYS{};
 constexpr double REF_SKI_SPEED = 1.03, REF_SKI_GRIP = 1.08, GEAR_SHARE = 0.5;
 
 const char* BOT_NAMES[16] = {

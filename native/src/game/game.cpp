@@ -642,7 +642,7 @@ int runGame(const GameOptions& opt) {
   Player player(world, &scenery);
   player.steadyStraight = opt.autotest;
   PlayerSkier rig;
-  auto rigColour = [&]() { return save.character == "skier_red" ? std::string("red") : std::string("blue"); };
+  auto rigColour = [&]() { return save.character == "skier_red" ? std::string("drip") : std::string("blue"); };
   if (!rig.load(assets, rigColour())) SL_WARN("skier model missing: the player is invisible");
   memAt("skier rig");
   // (Phase 4) your garage: the cars you own stand in the Autohaus car park's bays

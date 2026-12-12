@@ -1590,6 +1590,7 @@ void SkierRig::updateGear(double dt, const RigState& st, const V3& fwd, const V3
       // (where a pole can be: outside a plant its tip trails behind the fist, and on the snow it neither digs in nor
       // waves in the air: the tip rides between the basket's depth in the snow and a hand's breadth over it)
       const bool planting = pl.t < 0.55 && !pl.rel && airW_ < 0.5;
+      const V3 dirFree = dir;
       if (!planting) { const double f = glm::dot(dir, tf); if (f > -0.8) dir = normalize(dir + tf * (2.2 * (-0.8 - f))); }   // (well back: never upright in front of the skier)
       {
         const double L = POLE_LEN - 0.08, w = airW_ * airW_ * (3 - 2 * airW_);
@@ -1600,6 +1601,13 @@ void SkierRig::updateGear(double dt, const RigState& st, const V3& fwd, const V3
           if (tip.y < lo) tip.y = lo; else if (tip.y > hi) tip.y = hi; else break;
           dir = normalize(tip - grip);
         }
+      }
+      // (a move has the arm - a save, a swing, a push: the pole is wherever the fist holds it, up in the air too)
+      if (const double fr = mvPoleW_[i]; fr > 0.002 && !planting) {
+        dir = normalize(vlerp(dir, dirFree, fr));
+        V3 tip = grip + dir * (POLE_LEN - 0.08);
+        const double g = ground(tip.x, tip.z, tip.y + 0.8);
+        if (tip.y < g - 0.1) { tip.y = g - 0.1; dir = normalize(tip - grip); }
       }
     } else if (st.tuck) {
       dir = normalize(-fwd + UP * (-0.18) + right * (s * 0.08));

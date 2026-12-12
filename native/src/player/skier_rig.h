@@ -258,6 +258,7 @@ private:
   /// (ski_clips_rig.cpp) the animator's clips over poseSki's pose: the carve by its lean, the idle, the jump's phases,
   /// the 360; the skis and so the feet stay poseSki's (the terrain, the edges)
   struct SkiLayerIn { V3 sf{0, 0, 1}, sr{-1, 0, 0}; double h = 0, weight = 0, tuck = 0, aw = 0, charge = 0, spd = 0, tl = 9, nf = 0, inc = 0, spinVel = 0; bool air = false; V3 pole[2]; };
+  double mvPoleW_[2]{0, 0};   // (a move has the arm: the pole goes where the fist takes it, up in the air too)
   three::V3 clipPole_[2]{three::V3(0, -1, 0), three::V3(0, -1, 0)}; double clipPoleW_ = 0;   // (the poles as the clip's fists hold them)
   void skiClipLayer(const RigState& st, const SkiLayerIn& in);
   void poseFootJump(double dt, const RigState& st, const V3& fwd, const V3& right);
@@ -311,7 +312,7 @@ private:
     bool wasAir = false, init = false, armInit = false;
     int frame = -10;
     // the clip layer (skiClipLayer): the carve's lean and way out, the jump clip's clock, the landing, the spin
-    double cu = 0, cOut = 0, cJt = 0, cLand = 9, cLandW = 0, cSpin = 0, cSpinDir = 1, cIdleT = 0, cAirMax = 0, cW = 0, cIncUp = 0, cHold = 0;
+    double cu = 0, cOut = 0, cJt = 0, cLand = 9, cLandW = 0, cSpin = 0, cSpinDir = 1, cIdleT = 0, cAirMax = 0, cW = 0, cIncUp = 0, cVar = 1, cVarT = 1, mvT = 0, mvDur = 1, mvSide = 1, mvAmp = 1, mvNext = 1.5, mvCool = 0, pushW = 0, pushPh = 0; int cSideWas = 0, mvType = -1; double cIncUp2 = 0, cHold = 0;
     bool cWasAir = false;
   } sk_;
   V3 torsoF_{0, 0, 1}, torsoR_{-1, 0, 0};

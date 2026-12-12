@@ -102,7 +102,13 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
   // (the lean's size rounded off about upright: |lean| has a corner where the edges change, and the whole body turned
   // that corner in one frame; and the two carves are mixed across it, so nothing steps from one clip to the other)
   auto soft = [](double x) { const double e = 0.07; return std::sqrt(x * x + e * e) - e; };
-  const double depth = 0.55 + 0.3 * smoothT(in.spd, 9, 27);
+  // (no two turns alike: each one a little deeper or shallower than the last)
+  {
+    const int sd = in.inc > 0.12 ? 1 : in.inc < -0.12 ? -1 : 0;
+    if (sd != 0 && sd != K.cSideWas) { K.cSideWas = sd; K.cVarT = 0.8 + 0.36 * rnd(); }
+    K.cVar += (K.cVarT - K.cVar) * ek(h, 4);
+  }
+  const double depth = (0.55 + 0.3 * smoothT(in.spd, 9, 27)) * K.cVar;
   auto carve = [&](double inc, double uu, double outW, F& o) {
     const double sw = smoothT(inc, -0.09, 0.09);   // (lean > 0: to the right)
     if (sw >= 0.999) C.sampleTurn(1, uu, outW, o);
@@ -259,6 +265,98 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
       aimHand(i, applyQ(C.refDir[k], mul(preArm, P.d[k])), applyQ(C.refNrm[k], mul(preArm, P.d[k])));
       setWorldQuat(b[k], three::slerp(was[k], wquat(b[k]), w * (1 - 0.9 * pw[i])));
     } else setWorldQuat(b[k], three::slerp(was[k], clipQ(k), w * (1 - 0.9 * pw[i])));
+  }
+  // ---- the moves a real skier makes besides the turn: caught off balance and saving it with the arms (the poles up
+  // in the air), thrown into the back seat by a bump, a pole swung forward, a look to the side, the arms shaken
+  // out, an arm thrown wide in a turn; pushing off with both poles when there is no speed yet (W)
+  mvPoleW_[0] = mvPoleW_[1] = 0;
+  if (!fp_) {
+    const double gq = w * gnd;
+    const bool moving = in.spd > 4 && !in.air && w > 0.5;
+    const double turnS = in.inc > 0 ? 1 : -1;
+    const bool turningNow = std::fabs(in.inc) > 0.25;
+    auto start = [&](int type, double side, double amp, double dur) { K.mvType = type; K.mvT = 0; K.mvDur = dur; K.mvSide = side; K.mvAmp = amp; K.mvCool = dur + 0.5; };
+    K.mvCool -= h;
+    if (K.mvType < 0 && K.mvCool <= 0) {
+      const bool landed = !in.air && K.cLand > 0 && K.cLand <= h * 1.01 && K.cLandW > 0.3;
+      if (landed) start(rnd() < 0.5 ? 0 : 1, rnd() < 0.5 ? -1 : 1, 0.5 + 0.5 * K.cLandW, 1.0);
+      else if (moving && std::fabs(K.ov) > 0.9) start(rnd() < 0.55 ? 1 : 0, rnd() < 0.5 ? -1 : 1, clamp(0.45 + 0.4 * std::fabs(K.ov), 0.5, 1), 0.9);
+      else if (moving) {
+        K.mvNext -= h * (0.7 + 0.7 * smoothT(in.spd, 6, 25));
+        if (K.mvNext <= 0) {
+          K.mvNext = 1.4 + 3.0 * rnd();
+          const double r = rnd(), amp = 0.5 + 0.5 * rnd(), sd = rnd() < 0.5 ? -1 : 1;
+          if (turningNow) {
+            if (r < 0.35) start(5, turnS, amp, 1.1);              // an arm thrown wide
+            else if (r < 0.65) start(0, -turnS, amp, 0.95);       // off balance to the outside
+            else if (r < 0.82) start(1, sd, amp * 0.8, 0.85);     // the back seat
+            else start(2, -turnS, amp, 0.65);                     // the outside pole swung forward
+          } else {
+            if (r < 0.28) start(3, sd, amp, 1.4);                 // a look to the side
+            else if (r < 0.52) start(2, sd, amp, 0.7);
+            else if (r < 0.72) start(4, sd, amp, 1.1);            // the arms shaken out
+            else if (r < 0.88) start(0, sd, amp * 0.8, 0.95);
+            else start(1, sd, amp * 0.7, 0.85);
+          }
+        }
+      }
+    }
+    double out[2] = {0, 0}, fw[2] = {0, 0}, eb[2] = {0, 0}, fr[2] = {0, 0}, roll = 0, pitch = 0, yaw = 0;
+    if (K.mvType >= 0) {
+      K.mvT += h;
+      const double ph = K.mvT / K.mvDur;
+      if (ph >= 1 || in.air) K.mvType = -1;
+      else {
+        const double e = smoothT(ph, 0, 0.22) * (1 - smoothT(ph, 0.5, 1)), a = K.mvAmp, s = K.mvSide;
+        switch (K.mvType) {
+          case 0: {   // falling to side s: the trunk goes over and comes back, the far arm flies up, the near one out
+            const int hi = s > 0 ? 0 : 1;
+            roll = s * a * 0.3 * std::sin(ph * 6.283) * (1 - ph);
+            pitch = 0.07 * a * e;
+            out[hi] = a * 0.95 * e; eb[hi] = 0.3 * a * e; fr[hi] = e;
+            out[1 - hi] = a * 0.4 * e; fr[1 - hi] = 0.6 * e;
+          } break;
+          case 1:     // the back seat: the trunk tips back, both arms come up ahead, then a bow forward to get over the skis again
+            pitch = a * (0.3 * e - 0.14 * smoothT(ph, 0.55, 0.8) * (1 - smoothT(ph, 0.8, 1)));
+            for (int i = 0; i < 2; i++) { fw[i] = a * 0.95 * e; out[i] = a * 0.35 * e; eb[i] = a * 0.5 * e; fr[i] = e; }
+            break;
+          case 2: { const int i = s > 0 ? 1 : 0; fw[i] = a * 0.8 * std::sin(ph * 3.1416); eb[i] = 0.35 * a * e; fr[i] = e; } break;
+          case 3: yaw = -s * a * 0.75 * e; break;
+          case 4:
+            for (int i = 0; i < 2; i++) { out[i] = a * (0.18 * e + 0.1 * e * std::sin(ph * 18.85 + i * 3.14)); fw[i] = -0.15 * a * e; fr[i] = 0.7 * e; }
+            pitch = 0.07 * a * e;
+            break;
+          case 5: {   // (s: the turn's side) the outside arm wide and high, the inside one back
+            const int o = s > 0 ? 0 : 1;
+            out[o] = a * 0.85 * e; eb[o] = 0.25 * a * e; fr[o] = e;
+            fw[1 - o] = -0.3 * a * e; fr[1 - o] = 0.5 * e;
+            roll = -s * 0.05 * a * e;
+          } break;
+        }
+      }
+    }
+    K.pushW += ((st.tuck && !in.air && in.spd < 4.5 ? 1 : 0) - K.pushW) * ek(h, 5);
+    if (K.pushW > 0.01) {
+      K.pushPh = std::fmod(K.pushPh + h / 1.05, 1.0);
+      const double p = K.pushPh, reach = smoothT(p, 0, 0.3) * (1 - smoothT(p, 0.3, 0.62)), push = smoothT(p, 0.35, 0.62) * (1 - smoothT(p, 0.75, 1));
+      for (int i = 0; i < 2; i++) { fw[i] += K.pushW * (0.85 * reach - 0.55 * push); eb[i] += K.pushW * 0.4 * reach; fr[i] = std::max(fr[i], K.pushW * 0.9); }
+      pitch -= K.pushW * (0.3 * push + 0.08 * reach);
+    } else K.pushPh = 0;
+    Q h0[2];
+    for (int i = 0; i < 2; i++) h0[i] = wquat(b[i == 0 ? RigModel::lHand : RigModel::rHand]);
+    if (roll != 0) rotateWorld(b[RigModel::spine1], in.sf, roll * gq);
+    if (pitch != 0) rotateWorld(b[RigModel::spine1], in.sr, pitch * gq);
+    if (yaw != 0) { rotateWorld(b[RigModel::neck], UP, yaw * 0.35 * gq); rotateWorld(b[RigModel::head], UP, yaw * 0.65 * gq); }
+    for (int i = 0; i < 2; i++) {
+      const double sd = i == 0 ? -1 : 1, pk = 1 - pw[i];
+      const int arm = b[i == 0 ? RigModel::lArm : RigModel::rArm], fore = b[i == 0 ? RigModel::lFore : RigModel::rFore];
+      if (out[i] != 0) rotateWorld(arm, in.sf, -sd * out[i] * gq * pk);
+      if (fw[i] != 0) rotateWorld(arm, in.sr, fw[i] * gq * pk);
+      if (eb[i] != 0) rotateWorld(fore, in.sr, eb[i] * gq * pk);
+      const Q h1 = wquat(b[i == 0 ? RigModel::lHand : RigModel::rHand]);
+      clipPole_[i] = normalize(applyQ(clipPole_[i], qnormalize(mul(h1, conj(h0[i])))));   // (the pole goes with the fist)
+      mvPoleW_[i] = clamp(fr[i] * gq * pk, 0, 1);
+    }
   }
   // (the tuck: the clip's arms hang to the boots; the fists come up ahead of the knees, the elbows in, the poles back
   // under the arms)

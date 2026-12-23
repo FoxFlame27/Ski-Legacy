@@ -68,6 +68,7 @@ std::shared_ptr<RigGear> rigGear(AssetManager& assets, const std::string& skiMod
 }
 
 bool PlayerSkier::load(AssetManager& assets, const std::string& colour, const std::string& skiModel) {
+  showT_ = 0;
   // (measured at the village plaza, like the JS's first rig at the origin)
   auto m = rigModel(assets, "skier_" + colour, [](double, double, double) { return 0.0; });
   if (!m) return false;
@@ -137,6 +138,7 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
   st.hasSeat = p.mode == PlayerMode::Sit;
   st.seat = V3(p.renderPos);
   if (p.mode == PlayerMode::Sit && sled) { st.hasSled = true; st.sled = sledShape; }
+  st.dangle = p.mode == PlayerMode::Sit && onChair && !sled && !car.on;
   st.carry = p.hasSkis && !p.skisOn;
   st.airY = p.mode == PlayerMode::Walk ? p.footJumpY : 0;
   st.footJump = p.mode == PlayerMode::Walk; st.footWind = p.footWindK();   // (the jump on foot: foot_jump.cpp)
@@ -153,16 +155,17 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
     rig.startPolePlant(side, fw, glm::cross(fw, UP));
   }
   p.polePlants.clear();
-  if (showcase) {   // (showcase.js update: the athletic ski stance, skis on, no poles, looking about)
+  if (showcase) {   // (the skier select: standing at ease in the village; a wave when you come in or change skier, then the
+                    // small gestures of somebody waiting. The web game's stance on skis held poles nobody could see)
     showT_ += dt;
     RigState sc;
-    sc.mode = RigMode::Ski; sc.heading = p.heading; sc.crouch = 0.15; sc.hasNormal = true; sc.normal = UP;
-    sc.lookYaw = std::sin(showT_ * 0.35) * 0.25;
+    sc.mode = RigMode::Idle; sc.heading = p.heading; sc.hasNormal = true; sc.normal = UP;
+    sc.wave = showT_ > 0.5 && showT_ < 3.4;
     st = sc;
     rig.setCarry(false);
-    rig.setSkisVisible(p.hasSkis);
+    rig.setSkisVisible(false);
     rig.setHeadHidden(false);
-  }
+  } else showT_ = 0;
   rig.polesHidden = showcase || bed.on;
   rig.rootPos = V3(p.renderPos);
   rig.update(dt, st);

@@ -71,6 +71,8 @@ struct RigState {
   /// Off: the web game's jump (the walk carries on in the air): --verify-poses' timelines
   bool footJump = false;
   double footWind = 0;
+  bool dangle = false; // (native) seated with nothing under the feet: a chairlift, the skis on (poseSitLive)
+  bool wave = false;   // (native) standing and waving (body_polish.cpp)
   int fp = -1;   // -1: undefined (NPCs), 0 / 1 (the player)
 };
 
@@ -254,10 +256,21 @@ private:
   void poseBench(double dt, const RigState& st, const V3& fwd, const V3& right);
   void poseSki(double dt, const RigState& st, const V3& fwd, const V3& right);
   void poseFall(double dt, const RigState& st, const V3& fwd, const V3& right);
+  // (body_polish.cpp) what the body does between the animator's clips
+  static constexpr V3 X_AXIS_{1, 0, 0};
+  enum { WarmHands, Goggles, HandsOnHips, LookRound, Stamp, Wave };
+  struct GestureS { int type = -1, last = -1; double t = 0, dur = 1, next = 3, w = 0; } ges_;
+  double legUp_ = 0, seatPh_ = -1;
+  bool live() const;
+  void gestureClock(double dt, double stand, bool wave);
+  void gestureLayer(const V3& fwd, const V3& right);
+  void straightLegs(double dt, double w, const V3& fwd);
+  void poseSitLive(double dt, const RigState& st, const V3& fwd, const V3& right);
+  void benchArmsLive(const RigState& st, const V3& fwd, const V3& right, double lean);
   void footJumpLayer(double dt, const RigState& st, const V3& fwd, const V3& right);   // (foot_jump.cpp)
   /// (ski_clips_rig.cpp) the animator's clips over poseSki's pose: the carve by its lean, the idle, the jump's phases,
   /// the 360; the skis and so the feet stay poseSki's (the terrain, the edges)
-  struct SkiLayerIn { V3 sf{0, 0, 1}, sr{-1, 0, 0}; double h = 0, weight = 0, tuck = 0, aw = 0, charge = 0, spd = 0, tl = 9, nf = 0, inc = 0, spinVel = 0; bool air = false; V3 pole[2]; };
+  struct SkiLayerIn { V3 sf{0, 0, 1}, sr{-1, 0, 0}; double h = 0, weight = 0, tuck = 0, plow = 0, aw = 0, charge = 0, spd = 0, tl = 9, nf = 0, inc = 0, spinVel = 0; bool air = false; V3 pole[2]; };
   double mvPoleW_[2]{0, 0};   // (a move has the arm: the pole goes where the fist takes it, up in the air too)
   three::V3 clipPole_[2]{three::V3(0, -1, 0), three::V3(0, -1, 0)}; double clipPoleW_ = 0;   // (the poles as the clip's fists hold them)
   void skiClipLayer(const RigState& st, const SkiLayerIn& in);
@@ -371,6 +384,7 @@ public:
   struct Cine { bool on = false, visible = true, skis = true, snap = false; RigState st; three::V3 pos{0}; double dtScale = 1; SkierRig::Ground ground; } cine;
   bool forceThird = false;   // (a race's intro: the racer is on show, never the first-person body)
   bool seatHeadHidden = false;   // (a bus / train seat view: your own seated body below the eye, the head folded away)
+  bool onChair = false;     // (native) on a chairlift: the legs hang (RigState::dangle)
   bool skisInRide = true;   // riding: skis on the feet (a chairlift) or in the cabin's outside rack (a gondola: hidden)
   /// (outfits.js) the shop's garments: jacket base / accent, trousers base / accent, helmet, lens (sRGB 0..1, a = 0:
   /// the original piece). Baked once into the albedo (UV space, like the JS bake), the texture's shading kept.

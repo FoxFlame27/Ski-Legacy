@@ -366,7 +366,7 @@ int runGame(const GameOptions& opt) {
   if (!opt.autotest && !mptest && !opt.verifyHeights) save.load(*plat);
 
   World world;
-  world.load(*plat, paths);
+  if (opt.rigShots.empty()) world.load(*plat, paths);   // (the characters on their own need no world)
   if (opt.verifyHeights) return verifyHeights(*plat, paths, world);
   if (opt.autotest) save.write(*plat);   // (a fresh autotest save on disk)
   if (mptest) { save.money = 1234; save.characterChosen = true; save.write(*plat); }   // (the single-player save the test checks comes back)
@@ -5214,7 +5214,10 @@ int runGame(const GameOptions& opt) {
     }
     rig.bed.on = ward.lying(); rig.bed.floor = ward.bedFloor(); rig.bed.hideHead = !ward.third();   // (lying in your hospital bed: hospitalroom.js poseBody)
     if (dvec3 podium; shopRoom.mannequin(podium, shopYaw)) rig.updateStanding(paused ? 0 : frameDt, podium, shopYaw, world);   // (your skier on the OUTFITS podium)
-    else rig.update(paused ? 0 : frameDt, player, world);
+    else {
+      rig.onChair = player.mode == PlayerMode::Sit && rideKind == Ride::None && lifts.rideLine() && !lifts.rideLine()->gondola;
+      rig.update(paused ? 0 : frameDt, player, world);
+    }
     if (rig.bed.on) ward.setBody(dvec3(rig.rig.bedEye), dvec3(rig.rig.bedBody));
     drive.setEyeRig(rig.eyeRigOk, dvec3(rig.eyeRig));
     scenery.dynamic.clear();

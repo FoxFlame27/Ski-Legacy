@@ -155,7 +155,7 @@ void People::submit(Renderer& r, const dvec3& cam, int maxDraw, double view) {
     rig.setCarry(p.pack);
     rig.setSkisVisible(p.skis || p.pack);
     switch (p.anim) {
-      case PAnim::Idle: case PAnim::Wave: st.mode = RigMode::Idle; break;
+      case PAnim::Idle: case PAnim::Wave: st.mode = RigMode::Idle; st.wave = p.anim == PAnim::Wave; break;
       case PAnim::Walk: st.mode = RigMode::Walk; st.speed = S.speed > 0.2 ? S.speed : 1.3; break;
       case PAnim::Run: st.mode = RigMode::Walk; st.speed = S.speed > 0.2 ? S.speed : 3.6; break;
       case PAnim::Ski: case PAnim::Tuck:
@@ -164,7 +164,7 @@ void People::submit(Renderer& r, const dvec3& cam, int maxDraw, double view) {
         st.hasNormal = true; st.normal = world_ ? three::normalize(V3(world_->groundNormal(p.pos.x, p.pos.z, p.pos.y + 0.5))) : three::UP;
         break;
       case PAnim::Sit:
-        st.mode = RigMode::Sit; st.hasSeat = true;
+        st.mode = RigMode::Sit; st.hasSeat = true; st.dangle = p.car.how == CarSeatRef::None && p.skis;
         if (p.car.how == CarSeatRef::Figure || p.car.how == CarSeatRef::Bench) { st.seat = V3(0); st.heading = 0; }   // (posed at the origin, as the bake)
         else st.seat = V3(p.pos) + three::UP * (p.car.how == CarSeatRef::Seated ? 0 : 0.45);
         break;

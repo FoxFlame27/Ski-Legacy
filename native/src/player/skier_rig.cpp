@@ -772,6 +772,7 @@ void SkierRig::poseFootClips(double dt, const RigState& st) {
       if (af > 1e-4) rotateWorld(M_->b[sd == 0 ? RigModel::lFore : RigModel::rFore], applyQ(rf * (1 / af), yaw), af);
     }
   }
+  if (live() && st.airY < 0.004) straightLegs(dt, clipW_[1] / (sum != 0 ? sum : 1), V3(std::sin(st.heading), 0, std::cos(st.heading)));
   V3 rp = rootPos;
   rp.y = ground(rp.x, rp.z, rp.y - st.airY + 0.4) + st.airY;
   rootPos = rp;   // (the root's matrix follows after the blend: nothing reads it before)
@@ -809,6 +810,8 @@ void SkierRig::poseFootClassic(double dt, const RigState& st, const V3& fwd, con
   if (I.t <= 0) { I.side = -I.side; I.t = 5 + rnd() * 6; }
   I.w += (I.side - I.w) * (1 - std::exp(-dt * 1.3));
   const double w = I.w * stand;
+  const bool lv = live();
+  if (lv) gestureClock(dt, stand, st.wave);
   struct FP { V3 fp; double pitch, ground; } footPos[2];
   for (int i = 0; i < 2; i++) {
     double side = i == 0 ? -1 : 1;
@@ -828,6 +831,7 @@ void SkierRig::poseFootClassic(double dt, const RigState& st, const V3& fwd, con
     along *= move; up *= move; pitch *= move;
     double fr = std::max(0.0, -side * w);
     along += 0.07 * fr; pitch -= 0.06 * fr;
+    if (lv && ges_.type == Stamp) up += 0.055 * ges_.w * std::max(0.0, std::sin(ges_.t * 9 + i * PI));   // (stamping the cold out)
     double lateral = side * lerp(0.1, 0.085, run) + side * (0.015 + 0.02 * fr) * (1 - move);
     V3 fp = root + fwd * along + right * lateral;
     double gr = ground(fp.x, fp.z, root.y - st.airY + 0.4) + st.airY;
@@ -842,7 +846,7 @@ void SkierRig::poseFootClassic(double dt, const RigState& st, const V3& fwd, con
   V3 hip = root;
   double ext = lerp(0.996 - 0.006 * std::fabs(w), lerp(0.93, 0.87, run), move);
   hip.y = groundY + R.ankleH + R.legLen * ext + R.upLegDrop + bob + breathe;
-  hip = hip + right * (sway + 0.03 * w) + fwd * (run * 0.04);
+  hip = hip + right * (sway + 0.03 * w) + fwd * (run * 0.04 + (lv ? 0.045 * stand : 0));   // (the weight over the middle of the feet, not behind the heels)
   setWorldPos(b[RigModel::hips], hip);
   double pelvisYaw = std::sin(phase * PI * 2) * lerp(0.1, 0.16, run) * move;
   rotateWorld(b[RigModel::hips], UP, pelvisYaw);
@@ -882,6 +886,7 @@ void SkierRig::poseFootClassic(double dt, const RigState& st, const V3& fwd, con
     solveTwoBone(arm, fore, hand, tgt, elbow);
     relaxHand(i, normalize(right * (-side) + fwd * (-0.3 * stand)), 0.1 + 0.06 * stand);
   }
+  if (lv) gestureLayer(fwd, right);
   double look = (1 - move) * (std::sin(g.t * 0.23) * 0.35 + std::sin(g.t * 0.61) * 0.12);
   rotateWorld(b[RigModel::head], UP, look - pelvisYaw * 0.5 + st.lookYaw * 0.7);
   rotateWorld(b[RigModel::neck], fwd, -0.025 * w);
@@ -896,6 +901,7 @@ void SkierRig::poseSit(double dt, const RigState& st, const V3& fwd, const V3& r
   if (!st.hasSeat) return;
   if (st.hasBench) { poseBench(dt, st, fwd, right); return; }
   if (st.hasSled) { poseSled(dt, st, fwd, right); return; }
+  if (live() && st.dangle) { poseSitLive(dt, st, fwd, right); return; }
   gait_.t += dt;
   const V3 seat = st.seat;
   V3 hip = seat + UP * 0.1;
@@ -1010,7 +1016,7 @@ void SkierRig::poseBench(double dt, const RigState& st, const V3& fwd, const V3&
     } else {
       double th, ph;
       legAngles(J.y - footY, th, ph);
-      knee = J + fwd * (Lt * std::cos(th)) + UP * (-Lt * std::sin(th)) + right * (side * 0.025);
+      knee = J + fwd * (Lt * std::cos(th)) + UP * (-Lt * std::sin(th)) + right * (side * (live() ? 0.055 : 0.025));
       ankle = knee + fwd * (Ls * std::sin(ph)) + UP * (-Ls * std::cos(ph)) + right * (side * 0.01);
       pole = normalize(knee - (J + ankle) * 0.5);
       pitch = clamp((ankle.y - footY) * 4, 0, 0.45);
@@ -1018,6 +1024,7 @@ void SkierRig::poseBench(double dt, const RigState& st, const V3& fwd, const V3&
     solveTwoBone(up, leg, foot, ankle, pole);
     setWorldQuat(foot, mul(mul(axisAngle(UP, st.heading + side * 0.07), axisAngle(X_AXIS, pitch)), R.footRest[i]));
   }
+  if (live()) { benchArmsLive(st, fwd, right, recline); return; }
   relaxShoulders();
   for (int i = 0; i < 2; i++) {
     int arm = b[i == 0 ? RigModel::lArm : RigModel::rArm], fore = b[i == 0 ? RigModel::lFore : RigModel::rFore], hand = b[i == 0 ? RigModel::lHand : RigModel::rHand];
@@ -1127,7 +1134,10 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
   }
   const double stance = 0.115 + plow * 0.13 + askid * 0.05 + 0.03 * al + 0.02 * smoothT(spd, 8, 20) * (1 - plow) - 0.015 * tk + (Y ? Y->stance : 0);
   const double liftBase = 0.05 + 0.2 * tuckA + 0.06 * cr01 * (1 - prep);
-  const double lift = liftBase + (gp ? std::max(0.0, gp->lift + 0.11 - liftBase) * grab : 0);
+  // (native) a grab leaves room for a body in a thick jacket over the skis; the grabbed ski comes up to the hand, the
+  // other leg stays longer. The web game's rig pulled both skis up through the folded trunk.
+  const bool lg = gp && live();
+  const double lift = liftBase + (gp ? std::max(0.0, (lg ? 0.3 : gp->lift + 0.11) - liftBase) * grab : 0);
   skiPosOk_ = true;
   V3* skiPos = skiPos_;
   const double tanS = std::min(1.5, std::hypot(n.x, n.z) / std::max(0.2, n.y));
@@ -1145,6 +1155,7 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
     if (gp) p = p + fwd * (gp->feetF * grab * aw);
     skiPos[i] = p;
   }
+  if (lg) { skiPos[gp->ski].y += (gp->hand == gp->ski ? 0.15 : 0.08) * grab * aw; skiPos[1 - gp->ski].y -= 0.05 * grab * aw; }
   // ---- hips
   const double nf = clamp(n.x * sf.x + n.z * sf.z, -0.6, 0.6);
   double hf = 1.01 - 0.2 * cr01 - 0.08 * std::max(0.0, crouch - 1) + 0.025 * relax + 0.06 * al + 0.03 * K.trans * (1 - al) + 0.05 * popEnv;
@@ -1171,7 +1182,7 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
   }
   setWorldPos(b[RigModel::hips], hip);
   // ---- torso
-  const double flex = 0.3 + 0.22 * cr01 + 0.08 * tk + (gp ? gp->flex * grab : 0) + 0.06 * aw + 0.12 * tuckA + 0.08 * prep + charge * 0.22
+  const double flex = 0.3 + 0.22 * cr01 + 0.08 * tk + (gp ? (lg ? 0.3 : gp->flex) * grab : 0) + 0.06 * aw + 0.12 * tuckA + 0.08 * prep + charge * 0.22
     - 0.1 * relax - 0.1 * al - K.o * 1.4 + std::asin(nf) * 0.5 * gw - 0.12 * popEnv + 0.06 * askid;
   double twT = incl * 0.18;
   const double sl = std::hypot(n.x, n.z);
@@ -1200,7 +1211,7 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
     const Q& q = skiQ_[i];
     V3 skiUp = applyQ(V3(0, 1, 0), q), skiF = applyQ(V3(0, 0, 1), q);
     V3 ankle = skiPos[i] + skiUp * (R.ankleH + 0.05) + skiF * (R.footFwd - 0.03);
-    V3 pole = normalize(sf + sr * (s * (0.12 + grab * 0.45 + 0.1 * aw * (1 - prep)) + lean * 0.75 - s * plow * 0.6) + UP * (grab * 0.25 + 0.2 * tuckA * aw));
+    V3 pole = normalize(sf + sr * (s * (0.12 + grab * (lg ? 0.22 : 0.45) + 0.1 * aw * (1 - prep)) + lean * 0.75 - s * plow * 0.6) + UP * (grab * 0.25 + 0.2 * tuckA * aw));
     legPole[i] = pole;
     solveTwoBone(up, leg, foot, ankle, pole);
     setWorldQuat(foot, mul(q, R.footRest[i]));
@@ -1213,15 +1224,16 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
     double ss = k == 0 ? -1 : 1;
     const Q& q = skiQ_[k];
     grabOn = skiPos[k] + applyQ(V3(0, 0, 1), q) * (gp->along + R.footFwd) + applyQ(V3(1, 0, 0), q) * (-ss * gp->out * 0.055) + applyQ(V3(0, 1, 0), q) * 0.07;
+    if (lg) grabOn = grabOn + applyQ(V3(0, 1, 0), q) * 0.06 + applyQ(V3(1, 0, 0), q) * (-ss * gp->out * 0.05);   // (the wrist: the glove itself reaches the edge)
     int arm = gp->hand == 0 ? b[RigModel::lArm] : b[RigModel::rArm];
-    for (int it = 0; it < 3; it++) {
+    for (int it = 0; it < (lg ? 2 : 3); it++) {
       V3 sh = wpos(arm), sp = wpos(b[RigModel::spine1]);
       double shrt = glm::distance(sh, grabOn) - R.armLen * 0.95;
       if (shrt <= 0.005) break;
       V3 a = sh - sp, t = grabOn - sp;
       V3 axis = glm::cross(a, t);
       if (lengthSq(axis) < 1e-8) break;
-      rotateWorld(b[RigModel::spine1], normalize(axis), std::min(0.35, shrt / glm::length(a)) * grab);
+      rotateWorld(b[RigModel::spine1], normalize(axis), std::min(lg ? 0.24 : 0.35, shrt / glm::length(a)) * grab);
     }
   }
   // chest frame
@@ -1290,7 +1302,7 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
     }
   }
   K.armInit = true;
-  rotateWorld(b[RigModel::neck], right, flex * 0.7 + grab * 0.3);
+  rotateWorld(b[RigModel::neck], right, flex * (lg ? 0.45 : 0.7) + grab * (lg ? 0.1 : 0.3));
   if (tk > 0.01) { rotateWorld(b[RigModel::neck], right, 0.2 * tk); rotateWorld(b[RigModel::head], right, 0.3 * tk); }
   if (spin != 0) rotateWorld(b[RigModel::head], UP, spin * 0.45);
   // ---- (native) the animator's clips over it: not in a tuck, a snowplough, a hockey stop or a grab (those poses are
@@ -1298,6 +1310,7 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
   if (R.ski) {
     SkiLayerIn L;
     L.sf = sf; L.sr = sr; L.h = h; L.aw = aw; L.charge = charge; L.spd = spd; L.tl = tl; L.nf = nf * gw; L.inc = K.inc * gw; L.spinVel = st.spinVel; L.air = air;
+    L.plow = plow;
     L.weight = 1 - grab;   // (a skid keeps the animator's body: the old hockey-stop crouch read as a squat in every hard turn)
     L.tuck = tk * (1 - smoothT(std::fabs(K.inc), 0.04, 0.2)) * smoothT(spd, 5, 12);   // (a tuck is for speed: pushing off it is the stance)
     L.pole[0] = legPole[0]; L.pole[1] = legPole[1];
@@ -1340,6 +1353,12 @@ void SkierRig::poseFall(double, const RigState& st, const V3& fwd, const V3& rig
     V3 ankle = root + fwd * (P.footF + R.footFwd) + right * (s * P.footW);
     ankle.y = ground(ankle.x, ankle.z, root.y + 0.5);
     ankle = ankle + n * (P.footH + R.ankleH + 0.03);
+    // (native) lying still, nobody is a plank: the upper knee falls forward onto the snow, the lower leg trails
+    if (live()) {
+      const double limp = (1 - ball) * (1 - smoothT(g, 0, 0.35));
+      if (s == side) ankle = ankle + fwd * (-0.1 * limp);
+      else ankle = ankle + (fwd * 0.2 + UP * 0.2 + right * (side * 0.1)) * limp;
+    }
     if (fl > 0.01) ankle = ankle + fwd * (std::sin(ft * 9.5 + i * 2.6) * 0.2 * fl) + UP * ((0.12 + std::sin(ft * 7.3 + i * 1.9) * 0.12) * fl) + right * (s * 0.1 * fl);
     V3 pole = normalize(fwd + right * (s * P.knee) + UP * (ball * 0.3));
     solveTwoBone(up, leg, foot, ankle, pole);
@@ -1509,8 +1528,13 @@ void SkierRig::updateGear(double dt, const RigState& st, const V3& fwd, const V3
     V3 ankle = wpos(foot);
     Q q;
     if (st.mode == RigMode::Sit) {
-      q = mul(skiQuat(fwd, UP, 0), axisAngle(X_AXIS, -0.35));
-      skis[i].p = ankle + UP * (-R.ankleH - 0.03);
+      if (live() && st.dangle) {   // (the ski is screwed to the boot: it hangs and swings with it)
+        q = mul(wquat(foot), R.footRestInv[i]);
+        skis[i].p = ankle + applyQ(V3(0, 1, 0), q) * (-R.ankleH - 0.04) + applyQ(V3(0, 0, 1), q) * 0.03;
+      } else {
+        q = mul(skiQuat(fwd, UP, 0), axisAngle(X_AXIS, -0.35));
+        skis[i].p = ankle + UP * (-R.ankleH - 0.03);
+      }
     } else if (st.mode == RigMode::Fall) {
       q = mul(wquat(foot), R.footRestInv[i]);
       skis[i].p = ankle + applyQ(V3(0, 1, 0), q) * (-R.ankleH - 0.03);
@@ -1544,7 +1568,7 @@ void SkierRig::updateGear(double dt, const RigState& st, const V3& fwd, const V3
     V3 dir;
     Plant& pl = plant_[i];
     if (st.mode == RigMode::Sit) {
-      dir = normalize(DOWN + fwd * 0.2);
+      dir = normalize(DOWN + fwd * (live() && st.dangle ? 0.1 : 0.2) + right * (live() && st.dangle ? s * 0.16 : 0));   // (past the outside of the skis)
     } else if (st.mode == RigMode::Fall) {
       dir = normalize(hd + fwd * (-0.4) + right * (s * 0.2));
       V3 tip = grip + dir * (POLE_LEN - 0.08);

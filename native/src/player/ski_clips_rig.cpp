@@ -193,10 +193,14 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
     const double hi = 0.94 - 0.02 * fast, kq = 0.4 + 0.17 * fast;
     const double rr = r < 0.9 ? hi - (0.9 - r) * kq : r + (hi - 0.9) * (1 - smoothT(r, 0.9, 1.0));
     if (r > 1e-3 && gw > 0) P.hip *= 1 + (rr / r - 1) * gw;
+    // (the snowplough has no clip of the animator's: the straight run's stance, sunk into the knees and pressed
+    // against the skis; nothing else is touched)
+    const double sink = clamp(in.plow, 0, 1) * 0.1;
+    if (sink > 1e-3) { P.hip *= 1 - sink * gw; P.hip.z -= sink * 0.3 * C.leg * gw; }
     if (static const bool dbg = std::getenv("SKI_LEGACY_SKILOG") != nullptr; dbg && frame_ % 10 == 0)
       SL_INFO("[skilog] f %d spd %.1f inc %.2f u %.2f r %.2f -> %.2f gw %.2f hip %.2f %.2f %.2f leg %.2f", frame_, in.spd, in.inc, u, r, glm::length(P.hip) / std::max(0.3, C.leg), gw, P.hip.x, P.hip.y, P.hip.z, C.leg);
     const V3 up = applyQ(V3(0, 1, 0), P.d[RigModel::spine2]);
-    sit = 0.75 * std::max(0.0, std::atan2(up.z, up.y) - 0.45) * gw;
+    sit = 0.75 * std::max(0.0, std::atan2(up.z, up.y) - 0.45) * gw - clamp(in.plow, 0, 1) * 0.14 * gw;
   }
   // (the slope under the skis: the body stays square to it, as poseSki's flex does)
   const Q pre = mul(axisAngle(in.sr, sit - std::asin(clamp(in.nf, -0.6, 0.6)) * 0.5), yawQ);

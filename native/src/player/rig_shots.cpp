@@ -144,6 +144,95 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
     }
     return 0;
   }
+  // ---- (SKI_LEGACY_RIGSHOTS=body) the poses that are not the animator's, close up, each over time and from two sides:
+  // standing about, walking, sitting on a chairlift / a bench / a snowmobile, the snowplough, a hockey stop, the three
+  // grabs, lying after a crash and getting up. SKI_LEGACY_BODY=sit,bench: only those. out_body_<name>.png
+  if (const char* only = std::getenv("SKI_LEGACY_RIGSHOTS"); only && std::string(only) == "body") {
+    const char* whoE = std::getenv("SKI_LEGACY_RIGCHAR");
+    const char* pickE = std::getenv("SKI_LEGACY_BODY");
+    const std::string pick = pickE ? "," + std::string(pickE) + "," : "";
+    auto M = rigModel(assets, whoE ? whoE : "skier_red", ground);
+    auto G = rigGear(assets, "ski_rental", true);
+    if (!M) return 1;
+    PeopleKind K;
+    K.rig = M; K.draw = M->body;
+    // name, the time of the first picture, the time between two, skis on the feet, carried, the state at time t
+    struct Seq { const char* name; double t0, every; bool skis, carry; std::function<void(double, RigState&, V3&)> f; };
+    const std::vector<Seq> seqs = {
+      {"stand", 1.5, 1.7, false, false, [](double, RigState& s, V3&) { s.mode = RigMode::Idle; }},
+      {"wave", 0.6, 0.12, false, true, [](double, RigState& s, V3&) { s.mode = RigMode::Idle; s.wave = true; }},
+      {"walk", 1.5, 0.14, false, false, [](double t, RigState& s, V3& p) { s.mode = RigMode::Walk; s.speed = 1.5; p.z = 1.5 * t; }},
+      {"jog", 1.5, 0.1, false, false, [](double t, RigState& s, V3& p) { s.mode = RigMode::Walk; s.speed = 4.2; p.z = 4.2 * t; }},
+      {"sit", 1.5, 1.9, true, false, [](double, RigState& s, V3& p) { s.mode = RigMode::Sit; s.dangle = true; s.hasSeat = true; p.y = 0.9; s.seat = p; }},
+      {"bench", 1.5, 1.9, false, false, [](double, RigState& s, V3& p) { s.mode = RigMode::Sit; s.hasSeat = true; p.y = 0.48; s.seat = p; s.hasBench = true; s.bench.back = -0.3; s.bench.front = 0.26; s.bench.floorY = 0; s.bench.recline = 0.15; }},
+      {"sled", 1.5, 1.9, false, true, [](double t, RigState& s, V3& p) { s.mode = RigMode::Sit; s.hasSeat = true; p.y = 0.75; s.seat = p; s.hasSled = true; s.sled.grip = V3(0.32, 0.3, 0.62); s.sled.foot = V3(0.24, -0.42, 0.22); s.sled.pivot = 0.55; s.sled.turn = 0.45; s.sled.steer = std::sin(t); }},
+      {"plow", 1.5, 0.6, true, false, [](double t, RigState& s, V3& p) { s.mode = RigMode::Ski; s.speed = 4; s.plow = 1; s.crouch = 0.3; s.hasEdge = true; p.z = 4 * t; }},
+      {"stop", 0.6, 0.15, true, false, [](double t, RigState& s, V3& p) { s.mode = RigMode::Ski; const double k = smoothT(t, 0.6, 0.85); s.speed = 9 * (1 - smoothT(t, 0.7, 1.7)); s.skid = 1.25 * k; s.hasEdge = true; s.edge = -0.45 * k; s.lean = s.edge; s.crouch = 0.2 + 0.2 * k; p.z = 6 * std::min(t, 1.2); }},
+      {"mute", 1.0, 0.14, true, false, [](double t, RigState& s, V3& p) { s.mode = RigMode::Ski; s.speed = 12; s.air = true; p.y = 2.5; s.grabType = GrabType::Mute; s.grab = smoothT(t, 1.0, 1.25) * (1 - smoothT(t, 1.7, 1.9)); }},
+      {"safety", 1.0, 0.14, true, false, [](double t, RigState& s, V3& p) { s.mode = RigMode::Ski; s.speed = 12; s.air = true; p.y = 2.5; s.grabType = GrabType::Safety; s.grab = smoothT(t, 1.0, 1.25) * (1 - smoothT(t, 1.7, 1.9)); }},
+      {"japan", 1.0, 0.14, true, false, [](double t, RigState& s, V3& p) { s.mode = RigMode::Ski; s.speed = 12; s.air = true; p.y = 2.5; s.grabType = GrabType::Japan; s.grab = smoothT(t, 1.0, 1.25) * (1 - smoothT(t, 1.7, 1.9)); }},
+      {"fall", 0.9, 0.25, true, false, [](double t, RigState& s, V3& p) { if (t < 0.9) { s.mode = RigMode::Ski; s.speed = 10; p.z = 0; return; }
+        const double u = t - 0.9; s.mode = RigMode::Fall; s.hasFall = true; s.fallSide = 1; s.fallT = u / 0.6; s.flail = 0.7 * (1 - smoothT(u, 0.2, 0.9)); s.fall.roll = PI / 2 * smoothT(u, 0, 0.6); }},
+      {"getup", 0.5, 0.2, true, false, [](double t, RigState& s, V3&) { s.mode = RigMode::Fall; s.hasFall = true; s.fallSide = 1; s.fallT = 3; const double g = std::min(1.0, std::max(0.0, (t - 0.5) / 1.3)); s.fall.getUp = g; s.fall.roll = PI / 2 * (1 - smoothT(g, 0.1, 0.75)); }},
+    };
+    int dw, dh;
+    plat.drawableSize(dw, dh);
+    renderer.resize(dw, dh);
+    const int cols = 8, cw = dh * 2 / 3, tw = cw / 2, th = dh / 2;   // (each picture the middle of the frame, halved)
+    bool warm = false;
+    for (const Seq& q : seqs) {
+      if (!pick.empty() && pick.find("," + std::string(q.name) + ",") == std::string::npos) continue;
+      RigInst x;
+      x.rig.init(M, G, true, true, ground);
+      x.rig.setSkisVisible(q.skis || q.carry);
+      x.rig.setCarry(q.carry);
+      const size_t rowB = size_t(tw) * cols * 4;
+      std::vector<uint8_t> sheet(rowB * size_t(th) * 2, 40);
+      const double dt = 1 / 120.0;
+      int shotN = 0;
+      for (double t = 0; shotN < cols; t += dt) {
+        RigState st;
+        V3 p(0);
+        st.hasNormal = true;
+        q.f(t, st, p);
+        x.rig.rootPos = p;
+        x.rig.update(dt, st);
+        if (t < q.t0 + shotN * q.every) continue;
+        x.pose_();
+        const dvec3 c(p.x, p.y > 1.5 ? p.y - 0.1 : p.y > 0.3 ? p.y - 0.75 : 0, p.z);
+        for (int view = 0; view < 2; view++) {
+          Camera cam;
+          cam.lookAt(c + (view == 0 ? dvec3(1.5, 1.35, 3.1) : dvec3(3.4, 1.1, 0.1)), c + dvec3(0, 0.88, 0));
+          cam.fovY = 38; cam.nearZ = 0.05f; cam.aspect = float(dw) / float(std::max(1, dh));
+          Lighting L;
+          for (int rep = 0; rep < (warm ? 1 : 6); rep++) {
+            renderer.beginFrame(cam, L, c);
+            renderer.submitModel(*floor, dvec3(0, 0, c.z), mat4(1), nullptr, false);
+            drawRig(renderer, x, K, G.get(), 1, true);
+            renderer.endFrame();
+          }
+          warm = true;
+          std::vector<uint8_t> px8;
+          renderer.readPixels(px8);
+          plat.swapBuffers();
+          const int x0 = (dw - cw) / 2;
+          for (int ty = 0; ty < th; ty++)
+            for (int tx = 0; tx < tw; tx++)
+              for (int k = 0; k < 4; k++) {
+                int sum = 0;
+                for (int oy = 0; oy < 2; oy++)
+                  for (int ox = 0; ox < 2; ox++) sum += px8[(size_t(dh - 1 - (ty * 2 + oy)) * size_t(dw) + size_t(x0 + tx * 2 + ox)) * 4 + size_t(k)];
+                sheet[(size_t(view * th + ty)) * rowB + size_t(shotN * tw + tx) * 4 + size_t(k)] = uint8_t(sum / 4);
+              }
+        }
+        shotN++;
+      }
+      const size_t dot = png.rfind('.');
+      const std::string out = (dot == std::string::npos ? png : png.substr(0, dot)) + "_body_" + q.name + ".png";
+      if (stbi_write_png(out.c_str(), tw * cols, th * 2, 4, sheet.data(), int(rowB))) SL_INFO("rig-shots: wrote %s", out.c_str());
+    }
+    return 0;
+  }
   // ---- (SKI_LEGACY_RIGSHOTS=jump) the jump on foot (foot_jump.cpp) as frame sequences every 0.1 s, a contact sheet per
   // jump (out_jump_<what>.png: a standing jump, a running jump, a sprinting jump, each with the layer and without it,
   // the web game's walk carried into the air), the Player's own timing: the load, then 4.4 m/s up under 9.81.

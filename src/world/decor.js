@@ -1,5 +1,6 @@
 // Village dressing: cobblestone paths across the plaza and Meshy decoration props
 // (Christmas tree, benches, market stalls, fire pit, cars, fences...). Missing models are skipped.
+import { cobblePixels } from './cobble.js';
 import * as THREE from 'three';
 import { world } from './world.js';
 import { layout } from './layout.js';
@@ -9,41 +10,15 @@ import { propSeats } from '../game/seating.js';
 import { busRoads, laneDistance, ROAD_HALF } from '../game/bus/roads.js';
 import { mouthLane } from '../game/bus/junctions.js'; // (a junction's rounded corners: road too)
 
-// Cobblestones with snow packed into the joints; edges of the strip fade into the snow (alpha).
+// The streets' granite setts (cobble.js), the sides of the strip running out under the snow (alpha).
 function cobbleTexture() {
-  const W = 512, H = 512;
+  const S = 1024;
   const c = document.createElement('canvas');
-  c.width = W; c.height = H;
+  c.width = S; c.height = S;
+  c.slExact = true;   // (native/tools/export_resort.mjs: the C++ port takes these very pixels)
   const g = c.getContext('2d');
-  g.fillStyle = '#e9eef5';
-  g.fillRect(0, 0, W, H);
-  let seed = 7;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  const rowH = 46;
-  for (let y = 0, r = 0; y < H; y += rowH, r++) {
-    let x = r % 2 ? -rowH * 0.5 : 0;
-    while (x < W) {
-      const w = rowH * (0.8 + rnd() * 0.6);
-      const v = 105 + rnd() * 55;
-      g.fillStyle = `rgb(${v + 14},${v + 6},${v - 4})`;
-      const pad = 4;
-      const rx = x + pad, ry = y + pad, rw = w - pad * 2, rh = rowH - pad * 2, rr = 9;
-      g.beginPath();
-      g.moveTo(rx + rr, ry); g.arcTo(rx + rw, ry, rx + rw, ry + rh, rr); g.arcTo(rx + rw, ry + rh, rx, ry + rh, rr);
-      g.arcTo(rx, ry + rh, rx, ry, rr); g.arcTo(rx, ry, rx + rw, ry, rr); g.closePath(); g.fill();
-      // worn highlight + light snow dusting on some stones
-      g.fillStyle = 'rgba(255,255,255,0.08)'; g.fillRect(rx + 3, ry + 3, rw - 6, rh * 0.35);
-      if (rnd() < 0.35) { g.fillStyle = `rgba(240,245,252,${0.4 + rnd() * 0.4})`; g.beginPath(); g.ellipse(rx + rw * rnd(), ry + rh * rnd(), 6 + rnd() * 10, 4 + rnd() * 6, 0, 0, 7); g.fill(); }
-      x += w;
-    }
-  }
-  // fade the sides of the strip into snow (texture u = across the path)
-  const img = g.getImageData(0, 0, W, H);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const u = Math.abs(x / W - 0.5) * 2;
-    const a = 1 - Math.min(1, Math.max(0, (u - 0.72) / 0.28));
-    img.data[(y * W + x) * 4 + 3] = Math.round(255 * a * a);
-  }
+  const img = g.createImageData(S, S);
+  img.data.set(cobblePixels(S));
   g.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;

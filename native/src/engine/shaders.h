@@ -122,8 +122,14 @@ float shadowCascade(int c, vec3 rel, vec3 n, float rot) {
   const vec2 D[12] = vec2[](vec2(-0.326, -0.406), vec2(-0.840, -0.074), vec2(-0.696, 0.457), vec2(-0.203, 0.621),
                             vec2(0.962, -0.195), vec2(0.473, -0.480), vec2(0.519, 0.767), vec2(0.185, -0.893),
                             vec2(0.507, 0.064), vec2(0.896, 0.412), vec2(-0.322, -0.933), vec2(-0.792, -0.598));
+#ifdef SL_PCSS
   float cs = cos(rot), sn = sin(rot);
   mat2 R = mat2(cs, sn, -sn, cs);
+#else
+  // (Dec 23) the narrow filter is not turned per pixel: its bilinear taps already overlap, and the turning drew a
+  // woven dither along every shadow edge on walls
+  const mat2 R = mat2(1.0);
+#endif
 #ifdef SL_PCSS
   // (Ultra and up) contact-hardening soft shadows, as the sun casts them: the penumbra widens with the distance
   // from the caster to the ground (the sun's disc is half a degree; the air's forward scattering widens it a
@@ -187,10 +193,22 @@ float shadowAt(vec3 rel, vec3 n) {
   for (int i = 0; i < SL_CASCADES - 1; i++) if (z >= uCascadeEnd[i]) c = i + 1;
   float e = uCascadeEnd[c];
   if (z >= e) return cs;
-  // dithered hand-over into the next cascade over the last 12 % (one lookup per pixel: smaller shaders, no seams)
   float b = (z - e * 0.88) / (e * 0.12);
+#ifdef SL_LOW
+  // dithered hand-over into the next cascade over the last 12 % (one lookup per pixel: smaller shaders, no seams)
   if (b > fract(rot * 0.618 + 0.31)) { c++; if (c >= SL_CASCADES) return cs; }
   return shadowCascade(c, rel, n, rot) * cs;
+#else
+  // (Dec 23) blended hand-over into the next cascade over the last 12 %: a second lookup in that band only (a dither
+  // there drew a weave on a wall facing you, all of it in the band at once). A loop, so the filter is compiled once
+  float s = 0.0;
+  for (int k = 0; k < 2; k++) {
+    float w = k == 0 ? 1.0 - saturate(b) : saturate(b);
+    if (w <= 0.0) continue;
+    s += w * (c + k < SL_CASCADES ? shadowCascade(c + k, rel, n, rot) : 1.0);
+  }
+  return s * cs;
+#endif
 }
 
 // ---- environment (image-based sky light), as three's PMREM IBL: irradiance from spherical harmonics, radiance

@@ -766,6 +766,7 @@ void Renderer::fitCascades(const dvec3& focus) {
 
 bool Renderer::inCascade(const Item& it, int c) const {
   if (it.cascade >= 0) return c == it.cascade;
+  if (it.cascade == -2) return true;   // (a building: into every cascade, see Resort::submit)
   if (it.sphere.w < 0) {
     if (it.kind == Item::Kind::Instanced) return c <= 1;
     if (it.kind == Item::Kind::InstMat) return c == 0 || (c == 1 && nCasc_ >= 3);
@@ -1046,7 +1047,8 @@ void Renderer::submitInstances(const MatrixInstanceBatch& b, const dvec3& origin
       it.vi = b.inputs()[k++];
       const auto& L = p.lods[size_t(std::min<int>(lod, int(p.lods.size()) - 1))];
       it.first = L.first; it.count = L.count; it.instances = b.count();
-      it.sFirst = L.first; it.sCount = L.count;
+      const auto& SL = p.lods[size_t(std::min<int>(cascade == -2 ? lod + 1 : lod, int(p.lods.size()) - 1))];   // (buildings: the light copy casts, as submitModel)
+      it.sFirst = SL.first; it.sCount = SL.count;
       it.mat = matOverride ? matOverride : &m.materialFor(p.material, std::min<int>(lod, int(p.lods.size()) - 1));
       it.model = g;
       it.origin = o;

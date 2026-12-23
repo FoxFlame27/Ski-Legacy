@@ -945,8 +945,12 @@ void Resort::submit(Renderer& r, bool props, bool meshes, bool view) {
       dvec3 mn = c.bmin - e, mx = c.bmax + e;
       bool vis = r.visible(mn, mx), cast = ps.shadow && r.castsShadow(mn, mx);
       if (!vis && !cast) continue;
-      if (c.lod[0].count()) r.submitInstances(c.lod[0], c.origin, 0, cast, nullptr, vis);   // (only shading the view: the shadow pass only)
-      if (c.lod[1].count() && vis) r.submitInstances(c.lod[1], c.origin, 1, false);
+      // (Dec 23) buildings cast into every cascade, near and far copies alike: small props stop at the near cascades, and
+      // with Balanced's two that left the houses unshadowed beyond ~17 m, with a half-lit weave of pixels where the near
+      // cascade hands over
+      const bool big = c.radius > 4;
+      if (c.lod[0].count()) r.submitInstances(c.lod[0], c.origin, 0, cast, nullptr, vis, big ? -2 : -1);   // (only shading the view: the shadow pass only)
+      if (c.lod[1].count() && (vis || (big && cast))) r.submitInstances(c.lod[1], c.origin, 1, big && cast, nullptr, vis, big ? -2 : -1);
     }
   if (meshes) {
     for (const Chunk& c : chunks_) {

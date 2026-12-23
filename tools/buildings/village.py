@@ -1143,7 +1143,7 @@ def retaining_wall(k):
     mat('core', 'rock', 1.2, (.20, .20, .20), rough=.95, lock=True); mat('rockb', 'stone', 2.3, rough=.92)
     pick = lambda: f'rk{k.r.choice(4, p=[t[1] for t in tones])}'
     X, Zf, H = 3.75, 1.30, 2.7; top = H - .17; c = .09
-    k.box('core', -X + c, X - c, 0, top, -Zf + c, Zf - c, skip='yY'); k.quad('rockb', (X - .05, 0, -Zf + .01), (-X + .05, 0, -Zf + .01), (-X + .05, top, -Zf + .01), (X - .05, top, -Zf + .01))
+    k.box('core', -X + c, X - c, 0, top + .04, -Zf + c, Zf - c, skip='y'); k.quad('rockb', (X - .05, 0, -Zf + .01), (-X + .05, 0, -Zf + .01), (-X + .05, top, -Zf + .01), (X - .05, top, -Zf + .01))
     rows = np.array([.55, .40, .46, .33, .40, .39]); rows = rows / rows.sum() * top
     for h, M in ((X, T(0, 0, Zf)), (Zf, T(X, 0, 0) @ RY(PI / 2)), (Zf, T(-X, 0, 0) @ RY(-PI / 2))):
         with k.at(M):
@@ -1165,12 +1165,10 @@ def retaining_wall(k):
                         t = r0 + k.r.uniform(-.07, .07); course(x, x + abs(w), y, y + t, .35, .95); course(x, x + abs(w), y + t, y + r0 + r1, .30, .85)
                     x += abs(w)
                 y += r0 + r1
-            if h > 2:   # snow caught on a few ledges
-                for _ in range(5): x = k.r.uniform(-h + .5, h - .5); yy = np.cumsum(rows)[k.r.integers(0, 4)]; w = k.r.uniform(.25, .6); k.loaf(x - w, x + w, -.09, .0, yy - .01, .05, lite=True)
     x = -X
     while x < X - .02:
         w = k.r.uniform(.8, 1.4); w = X - x if X - x - w < .6 else w
-        k.box(pick(), x + .008, x + w - .008, top, H, -Zf, Zf, bev=.03, skip='y'); x += w
+        k.box(pick(), x + .008, x + w - .008, top, H, -Zf, Zf, bev=.03); x += w
 
 
 @building(5)

@@ -650,8 +650,10 @@ function wallsAlong(ax, az, bx, bz, nx, nz) {   // n: toward the upper side
     props.push({ m: 'village/retaining_wall', x: r3(x), z: r3(z), yaw: r3(yaw), s: [r3(len / 1.899 * 1.04), r3(H / 0.666), r3(2.6 / 0.615)],
       ground: 'min', sink: 0.4, glow: 0, col: { k: 0.5, top: 'max', topAdd: 0.35 }, shadow: true });
     // its snow cap (the Meshy drift along its top: from above a white edge, not a dark band)
-    props.push({ m: 'snow/drift_long', x: r3(x), z: r3(z), yaw: r3(yaw), s: [r3(len * 1.03 / 1.898), r3(0.42 / 0.162), r3(2.9 / 0.5)],
-      ground: 'max', sink: -0.22, glow: 0, col: null, shadow: true });
+    // (Dec 2026: on the wall's own footprint and ground, so it lies on the top; from the ground's highest point it sat inside
+    // the wall and only its edges stuck out of the face, like paper)
+    props.push({ m: 'snow/drift_long', x: r3(x), z: r3(z), yaw: r3(yaw), s: [r3(len * 1.04 / 1.898), r3(0.42 / 0.162), r3(2.6 / 0.5)],
+      ground: 'min', sink: r3(0.4 - H + 0.04), glow: 0, col: null, shadow: true });
     nWalls++;
   }
 }

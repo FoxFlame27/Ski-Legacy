@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""The first-person hand (public/models/fp_glove.glb) and jacket sleeve (fp_sleeve.glb), sculpted by script: distance
+fields blended into a padded ski glove closed round a pole grip, meshed with surface nets and pulled exactly onto the
+surface. A left hand; the game mirrors it for the right one.
+Frame: the grip's axis +Y (the thumb's side up), +Z ahead over the knuckles, +X the back of the hand, metres.
+The sleeve: +Y from the wrist to the elbow, the wrist at the origin.
+The baked occlusion rides in the length of the normals (the game multiplies the colour by it); the textures are grain
+(leather, weave, knit) as small tiling normal maps laid on by the face's main direction.   python3 tools/gear/fp_glove.py"""
+import json, math, os, struct
+import numpy as np
+V = lambda *a: np.array(a, float)
+
+# ---- distance fields (p: N x 3)
+def cap(p, a, b, ra, rb=None):
+    rb = ra if rb is None else rb
+    pa, ba = p - a, b - a
+    h = np.clip(pa @ ba / (ba @ ba), 0, 1)
+    return np.linalg.norm(pa - h[:, None] * ba, axis=1) - (ra + (rb - ra) * h)
+def ell(p, c, r):
+    q = (p - c) / r; k0 = np.linalg.norm(q, axis=1); k1 = np.linalg.norm(q / r, axis=1)
+    return k0 * (k0 - 1) / np.maximum(k1, 1e-9)
+def smin(a, b, k):
+    h = np.clip(0.5 + 0.5 * (b - a) / k, 0, 1); return b * (1 - h) + a * h - k * h * (1 - h)
+def smax(a, b, k): return -smin(-a, -b, k)
+def frame(d, up):
+    d = d / np.linalg.norm(d); x = np.cross(up, d); x /= np.linalg.norm(x); return x, np.cross(d, x), d
+
+WRIST = V(0.020, -0.010, -0.083)
+ARM = V(0.10, -0.58, -0.81); ARM /= np.linalg.norm(ARM)      # the way the forearm leaves the wrist
+YS = [0.0345, 0.0118, -0.0112, -0.0325]; RS = [0.0128, 0.0134, 0.0130, 0.0115]
+def around(ang, r, y): a = math.radians(ang); return V(r * math.cos(a), y, r * math.sin(a))
+FINGERS = []
+for f, (y, r) in enumerate(zip(YS, RS)):
+    k = [1.0, 1.05, 1.0, 0.92][f]
+    FINGERS.append([around(-8, 0.035 * k, y * 1.04), around(62, 0.0445 * k, y), around(128, 0.0365 * k, y * 0.98), around(186, 0.0310, y * 0.97)])
+THUMB = [V(0.004, 0.030, -0.052), V(-0.022, 0.049, -0.026), V(-0.0315, 0.055, 0.004), V(-0.0235, 0.0535, 0.031)]
+
+def finger(p, f):
+    P, r = FINGERS[f], RS[f]
+    d = cap(p, P[0], P[1], r * 1.08, r * 1.04)
+    d = smin(d, cap(p, P[1], P[2], r * 1.05, r), 0.004)
+    d = smin(d, cap(p, P[2], P[3], r, r * 0.93), 0.004)
+    # the padding: a plump roll on the back of each joint, a crease between them
+    for a, b, s in ((P[0], P[1], 0.55), (P[1], P[2], 0.5)):
+        c = a + (b - a) * s; o = V(c[0], 0, c[2]); o /= np.linalg.norm(o)
+        d = smin(d, ell(p, c + o * r * 0.42, V(r * 0.95, r * 0.86, r * 0.95)), 0.005)
+    return d
+def glove(p):
+    d = None
+    for f in range(4):
+        q = finger(p, f); d = q if d is None else smin(d, q, 0.0028)
+    # the hand: from the wrist fanning out to the knuckles, the heel of the hand, the ball of the thumb
+    hand = None
+    for f in range(4):
+        q = cap(p, WRIST + V(0, YS[f] * 0.55, 0.004), FINGERS[f][0], 0.0215, 0.0142); hand = q if hand is None else smin(hand, q, 0.012)
+    hand = smin(hand, ell(p, V(-0.002, -0.022, -0.046), V(0.019, 0.026, 0.034)), 0.012)
+    hand = smin(hand, ell(p, V(-0.001, 0.021, -0.043), V(0.020, 0.024, 0.032)), 0.012)
+    d = smin(d, hand, 0.007)
+    t = cap(p, THUMB[0], THUMB[1], 0.0185, 0.0152)
+    t = smin(t, cap(p, THUMB[1], THUMB[2], 0.0150, 0.0142), 0.004)
+    t = smin(t, cap(p, THUMB[2], THUMB[3], 0.0142, 0.0126), 0.004)
+    t = smin(t, ell(p, (THUMB[1] + THUMB[2]) / 2 + V(-0.006, 0.006, 0), V(0.012, 0.010, 0.017)), 0.005)
+    d = smin(d, t, 0.006)
+    # into the cuff
+    d = smin(d, cap(p, WRIST + V(0, 0, 0.012), WRIST + ARM * 0.03, 0.0325, 0.0335), 0.014)
+    # the grip runs through
+    d = smax(d, -(np.hypot(p[:, 0], p[:, 2]) - 0.0150), 0.002)
+    # soft leather: broad creases across the hand's back towards the wrist, a fine unevenness
+    s = (p - WRIST) @ -ARM
+    d += 0.0009 * np.sin(s * 330 + 5 * np.sin(p[:, 1] * 60)) * np.exp(-((s - 0.012) / 0.022) ** 2)
+    d += 0.00035 * np.sin(p[:, 0] * 240 + 1.3) * np.sin(p[:, 1] * 210) * np.sin(p[:, 2] * 260 + 0.7)
+    return d
+def guard(p):
+    """the moulded shield over the knuckles and back of the hand"""
+    base = glove(p)
+    shell = np.abs(base - 0.0012) - 0.0021
+    c = V(0.044, 0.001, -0.012)
+    q = p - c
+    ang = q[:, 2] * 0.98 + q[:, 0] * 0.1
+    box = np.maximum(np.abs(q[:, 1]) - (0.037 - 0.10 * np.maximum(0, -ang)), np.abs(ang + 0.004) - 0.030)
+    box = smax(box, 0.022 - p[:, 0], 0.004)
+    d = smax(shell, box, 0.0045)
+    for k in (-1, 0, 1):  # raised ribs between the fingers' lines
+        d = smax(d, -(np.hypot(p[:, 1] - k * 0.0228 - 0.001, base - 0.0045) - 0.0021), 0.0015)
+    return d
+AX, AY, AZ = frame(ARM, V(0, 1, 0))
+def cuffco(p):
+    q = p - WRIST; s = q @ AZ; r = np.hypot((q @ AX), (q @ AY) * 0.96); a = np.arctan2(q @ AY, q @ AX); return s, r, a
+def cuff(p):
+    """the knitted gauntlet from the wrist back"""
+    s, r, a = cuffco(p)
+    R = 0.0365 + 0.09 * np.clip(s - 0.012, 0, 1) + 0.0010 * np.sin(s * 900)
+    return smax(r - R, np.abs(s - 0.045) - 0.033, 0.006)
+def strap(p):
+    s, r, a = cuffco(p)
+    d = np.maximum(np.abs(r - 0.0385) - 0.0022, np.abs(s - 0.019) - 0.0115)
+    tab = np.maximum(np.maximum(np.abs(r - 0.0415) - 0.0022, np.abs(s - 0.019) - 0.0095), np.abs(a - 0.35) * 0.04 - 0.024)
+    return np.minimum(smax(np.abs(r - 0.0385) - 0.0022, np.abs(s - 0.019) - 0.0115, 0.002), tab)
+
+L = 0.50
+def sleeve(p):
+    y = p[:, 1]; a = np.arctan2(p[:, 2], p[:, 0]); r = np.hypot(p[:, 0], p[:, 2])
+    R = 0.0485 + 0.020 * np.clip((y - 0.03) / 0.22, 0, 1) ** 0.8 + 0.008 * np.clip((y - 0.25) / 0.25, 0, 1)
+    # the quilting: soft tubes round the arm, sagging a little, and folds that wander
+    w = y + 0.006 * np.sin(a * 2 + 0.6) + 0.004 * np.sin(a * 3 + y * 20)
+    k = np.clip((y - 0.035) / 0.03, 0, 1)
+    ph = (w - 0.035) / 0.062
+    tube = (np.sin(math.pi * ph) ** 2 + 0.012) ** 0.3
+    R = R + k * (0.0085 * tube - 0.004)
+    R += k * 0.0011 * np.sin(a * 9 + 3 * np.sin(y * 45)) * (1 - tube) * 2.2 + k * 0.0016 * np.sin(a * 5 + y * 60 + 1) * tube
+    d = (r - R) * 0.8
+    d = smax(d, 0.024 - y, 0.003); d = smax(d, y - L, 0.004)
+    return d
+def hem(p):
+    y = p[:, 1]; a = np.arctan2(p[:, 2], p[:, 0]); r = np.hypot(p[:, 0], p[:, 2])
+    R = 0.0462 + 0.05 * np.clip(y - 0.012, 0, 1) + 0.0010 * np.sin(np.clip(y / 0.034, 0, 1) * math.pi)
+    d = smax(np.abs(r - R + 0.00035 * np.sin(a * 74)) - 0.0026, np.abs(y - 0.016) - 0.0175, 0.005)
+    return d
+
+# ---- surface nets, then Newton steps onto the surface; the normal is the field's gradient
+def grad(f, P, e=2e-4):
+    g = np.stack([f(P + e * np.eye(3)[k]) - f(P - e * np.eye(3)[k]) for k in range(3)], 1) / (2 * e)
+    return g
+def mesh(f, lo, hi, h):
+    n = np.ceil((np.array(hi) - lo) / h).astype(int) + 1
+    ax = [lo[k] + h * np.arange(n[k]) for k in range(3)]
+    G = np.stack(np.meshgrid(*ax, indexing='ij'), -1).reshape(-1, 3)
+    F = np.concatenate([f(c) for c in np.array_split(G, max(1, len(G) // 200000))]).reshape(n)
+    S = F < 0
+    cs = [S[i:n[0] - 1 + i, j:n[1] - 1 + j, k:n[2] - 1 + k] for i in (0, 1) for j in (0, 1) for k in (0, 1)]
+    cnt = sum(c.astype(int) for c in cs); act = (cnt > 0) & (cnt < 8)
+    idx = -np.ones(act.shape, int); idx[act] = np.arange(act.sum())
+    P = np.argwhere(act).astype(float); acc = np.zeros_like(P); num = np.zeros(len(P)); I = np.argwhere(act)
+    for axis in range(3):
+        o = [k for k in range(3) if k != axis]
+        for u in (0, 1):
+            for v in (0, 1):
+                a = I.copy(); a[:, o[0]] += u; a[:, o[1]] += v; b = a.copy(); b[:, axis] += 1
+                fa, fb = F[tuple(a.T)], F[tuple(b.T)]; x = (fa < 0) != (fb < 0)
+                t = np.where(x, fa / np.where(x, fa - fb, 1), 0); q = a.astype(float); q[:, axis] += t
+                acc[x] += q[x]; num[x] += 1
+    P = lo + h * acc / num[:, None]
+    T = []
+    for axis in range(3):
+        o = [(axis + 1) % 3, (axis + 2) % 3]
+        a = S[tuple(slice(0, n[k] - 1) if k == axis else slice(1, n[k] - 1) for k in range(3))]
+        b = S[tuple(slice(1, n[k]) if k == axis else slice(1, n[k] - 1) for k in range(3))]
+        E = np.argwhere(a != b); E[:, o[0]] += 1; E[:, o[1]] += 1
+        def at(u, v):
+            q = E.copy(); q[:, o[0]] -= u; q[:, o[1]] -= v; return idx[tuple(q.T)]
+        q0, q1, q2, q3 = at(0, 0), at(1, 0), at(1, 1), at(0, 1)
+        T += [np.stack([q0, q1, q2], 1), np.stack([q0, q2, q3], 1)]
+    T = np.concatenate(T)
+    for _ in range(3):
+        g = grad(f, P); d = f(P); step = d / np.maximum((g * g).sum(1), 0.05); P -= np.clip(step, -h * 0.5, h * 0.5)[:, None] * g
+    N = grad(f, P, 4e-4); N /= np.maximum(np.linalg.norm(N, axis=1), 1e-9)[:, None]
+    c = np.einsum('ij,ij->i', np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]), N[T].sum(1)); T[c < 0] = T[c < 0][:, ::-1]
+    return P, N, T
+def ao(P, N, fs, reach):
+    o = np.zeros(len(P))
+    for k in range(1, 6):
+        s = reach * k / 5; q = P + N * s; d = np.min([f(q) for f in fs], 0); o += np.clip(s - d, 0, s) / s * 0.75 ** k
+    return np.clip(1 - 0.62 * o, 0.22, 1)
+
+# ---- stitches: short threads lying on the surface along a line
+def stitches(f, line, n, lift=0.0004, ln=0.0026, r=0.00042):
+    P, N, T = [], [], []
+    line = np.array(line, float); seg = np.linalg.norm(np.diff(line, axis=0), axis=1); cum = np.r_[0, np.cumsum(seg)]
+    for i in range(n):
+        q = np.array([[np.interp((i + t) / n * cum[-1], cum, line[:, k]) for k in range(3)] for t in (0.18, 0.72)])
+        for _ in range(8): q -= np.clip(f(q), -0.002, 0.002)[:, None] * grad(f, q)
+        nn = grad(f, q); nn /= np.linalg.norm(nn, axis=1)[:, None]
+        a, b = q + nn * lift; d = b - a; l = np.linalg.norm(d)
+        if l < 1e-4 or l > 0.008: continue
+        d /= l; up = nn.mean(0); up -= d * (up @ d); up /= np.linalg.norm(up); sd = np.cross(d, up); o = len(P)
+        for t, k in ((0, 0.25), (0.18, 1), (0.82, 1), (1, 0.25)):
+            for j in range(6):
+                g = 2 * math.pi * j / 6; v = up * math.cos(g) + sd * math.sin(g); P.append(a + d * l * t + v * r * k); N.append(v)
+        for k in range(3):
+            for j in range(6):
+                u, w = o + k * 6 + j, o + k * 6 + (j + 1) % 6; T += [(u, w, u + 6), (w, w + 6, u + 6)]
+    P, N, T = np.array(P), np.array(N), np.array(T)
+    c = np.einsum('ij,ij->i', np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]]), N[T].sum(1)); T[c < 0] = T[c < 0][:, ::-1]
+    return P, N, T
+def merge(ms):
+    o, P, N, T = 0, [], [], []
+    for p, n, t in ms: P.append(p); N.append(n); T.append(t + o); o += len(p)
+    return np.concatenate(P), np.concatenate(N), np.concatenate(T)
+
+# ---- the grain: tiling height fields -> normal maps
+def png(h, depth):
+    import io
+    from PIL import Image
+    gx = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) * depth; gy = (np.roll(h, -1, 0) - np.roll(h, 1, 0)) * depth
+    n = np.stack([-gx, gy, np.ones_like(h)], -1); n /= np.linalg.norm(n, axis=-1, keepdims=True)
+    b = io.BytesIO(); Image.fromarray(((n * 0.5 + 0.5) * 255).round().astype('u1')).save(b, 'PNG', optimize=True); return b.getvalue()
+def leather(S=256, n=420):
+    rng = np.random.default_rng(7); c = rng.random((n, 2)) * S; y, x = np.mgrid[0:S, 0:S]
+    d1 = np.full((S, S), 1e9); d2 = d1.copy()
+    for cx, cy in c:
+        dx = (x - cx + S / 2) % S - S / 2; dy = (y - cy + S / 2) % S - S / 2; d = np.hypot(dx, dy); m = d < d1
+        d2 = np.where(m, d1, np.minimum(d2, d)); d1 = np.where(m, d, d1)
+    return np.clip((d2 - d1) / 5, 0, 1) ** 0.6
+def weave(S=128, k=16):
+    y, x = np.mgrid[0:S, 0:S] / S * k; a = np.abs(np.sin(math.pi * x)); b = np.abs(np.sin(math.pi * y)); over = (np.floor(x) + np.floor(y)) % 2
+    return np.where(over > 0, a ** 0.5 * (0.6 + 0.4 * b), b ** 0.5 * (0.6 + 0.4 * a))
+def knit(S=128, k=8):
+    y, x = np.mgrid[0:S, 0:S] / S * k; u = x % 1; v = (y + np.abs(u - 0.5) * 0.9) % 1
+    return np.sin(math.pi * v) ** 0.6 * np.sin(math.pi * ((u * 2) % 1)) ** 0.4
+GRAIN = {'leather': (lambda: png(leather(), 1.5), 0.030), 'weave': (lambda: png(weave(), 0.9), 0.016), 'knit': (lambda: png(knit(), 1.2), 0.022)}
+
+def boxuv(P, N, T, size):
+    """a corner per (vertex, main direction of its face)"""
+    ax = np.abs(N[T].sum(1)).argmax(1); key = T + len(P) * ax[:, None]
+    u, inv = np.unique(key.ravel(), return_inverse=True); v, a = u % len(P), u // len(P)
+    q = P[v]; uv = np.where((a == 0)[:, None], q[:, [2, 1]], np.where((a == 1)[:, None], q[:, [0, 2]], q[:, [0, 1]])) / size
+    return v, uv, inv.reshape(-1, 3)
+
+def write(name, parts):
+    bin_, views, acc, prims, mats, tris = b'', [], [], [], [], 0
+    def put(a, target, typ, ct, mm=False):
+        nonlocal bin_
+        bin_ += b'\0' * (-len(bin_) % 4)
+        views.append({'buffer': 0, 'byteOffset': len(bin_), 'byteLength': a.nbytes, 'target': target}); bin_ += a.tobytes()
+        d = {'bufferView': len(views) - 1, 'componentType': ct, 'count': len(a) if typ != 'SCALAR' else a.size, 'type': typ}
+        if mm: d['min'] = a.min(0).tolist(); d['max'] = a.max(0).tolist()
+        acc.append(d); return len(acc) - 1
+    images, texs = [], []; seen = {}
+    for m, (mn, hexc, rough, (P, N, T), o, gr) in enumerate(parts):
+        lin = [((int(hexc[i:i + 2], 16) / 255 + 0.055) / 1.055) ** 2.4 for i in (1, 3, 5)]
+        mats.append({'name': mn, 'pbrMetallicRoughness': {'baseColorFactor': lin + [1], 'roughnessFactor': rough, 'metallicFactor': 0}})
+        v, uv, T = boxuv(P, N, T, GRAIN[gr][1] if gr else 1); P, N = P[v], N[v] * o[v][:, None]; uv = uv.astype('<f4'); tris += len(T)
+        if gr:
+            if gr not in seen:
+                b = GRAIN[gr][0](); bin_ += b'\0' * (-len(bin_) % 4); views.append({'buffer': 0, 'byteOffset': len(bin_), 'byteLength': len(b)}); bin_ += b
+                seen[gr] = len(texs); images.append({'bufferView': len(views) - 1, 'mimeType': 'image/png'}); texs.append({'source': len(images) - 1, 'sampler': 0})
+            mats[-1]['normalTexture'] = {'index': seen[gr]}
+        prims.append({'attributes': {'POSITION': put(P.astype('<f4'), 34962, 'VEC3', 5126, True), 'NORMAL': put(N.astype('<f4'), 34962, 'VEC3', 5126), 'TEXCOORD_0': put(uv, 34962, 'VEC2', 5126)},
+                      'indices': put(T.astype('<u4').ravel(), 34963, 'SCALAR', 5125), 'material': m})
+    bin_ += b'\0' * (-len(bin_) % 4)
+    g = {'asset': {'version': '2.0', 'generator': 'tools/gear/fp_glove.py'}, 'scene': 0, 'scenes': [{'nodes': [0]}], 'nodes': [{'name': name, 'mesh': 0}], 'meshes': [{'primitives': prims}],
+         'materials': mats, **({'images': images, 'textures': texs, 'samplers': [{'magFilter': 9729, 'minFilter': 9987, 'wrapS': 10497, 'wrapT': 10497}]} if images else {}), 'accessors': acc, 'bufferViews': views, 'buffers': [{'byteLength': len(bin_)}]}
+    j = json.dumps(g, separators=(',', ':')).encode(); j += b' ' * (-len(j) % 4)
+    out = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'public', 'models', name + '.glb')
+    open(out, 'wb').write(struct.pack('<4sII', b'glTF', 2, 28 + len(j) + len(bin_)) + struct.pack('<I4s', len(j), b'JSON') + j + struct.pack('<I4s', len(bin_), b'BIN\0') + bin_)
+    print(name, tris, 'triangles', os.path.getsize(out) // 1024, 'KB')
+
+if __name__ == '__main__':
+    lo, hi = V(-0.065, -0.075, -0.19), V(0.085, 0.085, 0.075)
+    fs = [glove, cuff, strap, guard]
+    parts = []
+    for mn, col, ro, f, h, gr in (('glove', '#23262b', 0.66, glove, 0.0022, 'leather'), ('guard', '#3a3f47', 0.45, guard, 0.0014, None), ('knit', '#1a1c20', 0.95, cuff, 0.0019, 'knit'), ('strap', '#e8641e', 0.6, strap, 0.0015, 'weave')):
+        M = mesh(f, lo, hi, h); parts.append((mn, col, ro, M, ao(M[0], M[1], fs, 0.014), gr))
+    # the thread: round the guard, along both edges of the strap, down the thumb's seam
+    solid = lambda p: np.minimum(glove(p), guard(p))
+    edge = [V(0.05, y, z) for y, z in ((-0.0315, 0.012), (0.033, 0.012), (0.0335, -0.018), (0.031, -0.036), (-0.028, -0.036), (-0.0315, -0.018), (-0.0315, 0.012))]
+    st = [stitches(solid, edge, 58)]
+    for ds in (0.0105, 0.0275):
+        st.append(stitches(strap, [WRIST + AZ * ds + (AX * math.cos(a) + AY * math.sin(a)) * 0.041 for a in np.linspace(-1.9, 2.4, 60)], 46))
+    st.append(stitches(glove, [V(0.012, 0.046, -0.072), V(0.004, 0.052, -0.052), V(-0.006, 0.062, -0.032), V(-0.018, 0.070, -0.012)], 18))
+    M = merge(st); parts.append(('stitch', '#c9ccd1', 0.8, M, np.full(len(M[0]), 0.9), None))
+    write('fp_glove', parts)
+    lo, hi = V(-0.095, -0.012, -0.095), V(0.095, L + 0.012, 0.095)
+    parts = []
+    for mn, col, ro, f, h, gr in (('sleeve', '#1f6fd1', 0.7, sleeve, 0.0042, 'weave'), ('hem', '#16181c', 0.9, hem, 0.0017, 'knit')):
+        M = mesh(f, lo, V(0.095, 0.05, 0.095) if mn == 'hem' else hi, h); parts.append((mn, col, ro, M, ao(M[0], M[1], [sleeve, hem], 0.02), gr))
+    write('fp_sleeve', parts)

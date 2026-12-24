@@ -180,10 +180,11 @@ public:
 
   // ---- first person: the view model (skier.js buildFpView / updateFpView): the gloved hands holding their poles,
   // carried in the camera's frame. Per frame after the camera.
-  struct FpViewState { bool skiing = false, air = false; double speed = 0, absorb = 0, brake = 0, rough = 0.5; };
-  struct FpHand { three::V3 p{0}, v{0}, d{0}; bool init = false; three::V3 rootP{0}, cuffP{0}; three::Q rootQ{1, 0, 0, 0}, cuffQ{1, 0, 0, 0}; };
+  struct FpViewState { bool skiing = false, air = false; double speed = 0, absorb = 0, brake = 0, rough = 0.5; double edge = 0, tuck = 0, charge = 0; bool foot = false; };   // (foot: on foot in first person: the fists of a run)
+  struct FpHand { three::V3 p{0}, v{0}, d{0}, e{0}, ev{0}, dv{0}; bool init = false; three::V3 rootP{0}, cuffP{0}; three::Q rootQ{1, 0, 0, 0}, cuffQ{1, 0, 0, 0}; };
   struct FpView {
-    bool built = false, visible = false, arms = true;   // arms: the Meshy arms (driving_hand_c) on the fists, else the procedural fists
+    bool built = false, visible = false, arms = true, poles = true;   // arms: the glove and sleeve are loaded; poles: in the fists
+    double edge = 0, tuck = 0, air = 0, load = 0, foot = 0;           // (eased)
     three::V3 pos{0}; three::Q quat{1, 0, 0, 0};       // the group: the camera
     double t = 0, raise = 0; bool init = false;
     three::Q q{1, 0, 0, 0}; three::V3 e{0}, ev{0}, acc{0}, lag{0}, lagV{0}, w{0};
@@ -260,17 +261,19 @@ private:
   static constexpr V3 X_AXIS_{1, 0, 0};
   enum { WarmHands, Goggles, HandsOnHips, LookRound, Stamp, Wave };
   struct GestureS { int type = -1, last = -1; double t = 0, dur = 1, next = 3, w = 0; } ges_;
-  double legUp_ = 0, seatPh_ = -1;
+  double legUp_ = 0, seatPh_ = -1, runPh_ = 0;
+  std::vector<three::Q> runR_; std::vector<three::V3> runT_;
   bool live() const;
   void gestureClock(double dt, double stand, bool wave);
   void gestureLayer(const V3& fwd, const V3& right);
   void straightLegs(double dt, double w, const V3& fwd);
+  void runLive(double dt, double w, const RigState& st);
   void poseSitLive(double dt, const RigState& st, const V3& fwd, const V3& right);
   void benchArmsLive(const RigState& st, const V3& fwd, const V3& right, double lean);
   void footJumpLayer(double dt, const RigState& st, const V3& fwd, const V3& right);   // (foot_jump.cpp)
   /// (ski_clips_rig.cpp) the animator's clips over poseSki's pose: the carve by its lean, the idle, the jump's phases,
   /// the 360; the skis and so the feet stay poseSki's (the terrain, the edges)
-  struct SkiLayerIn { V3 sf{0, 0, 1}, sr{-1, 0, 0}; double h = 0, weight = 0, tuck = 0, plow = 0, aw = 0, charge = 0, spd = 0, tl = 9, nf = 0, inc = 0, spinVel = 0; bool air = false; V3 pole[2]; };
+  struct SkiLayerIn { V3 sf{0, 0, 1}, sr{-1, 0, 0}; double h = 0, weight = 0, tuck = 0, plow = 0, aw = 0, charge = 0, spd = 0, tl = 9, nf = 0, inc = 0, spinVel = 0, legLean = 0, tuckA = 0, pop = 0, prep = 0; bool air = false; V3 pole[2]; };
   double mvPoleW_[2]{0, 0};   // (a move has the arm: the pole goes where the fist takes it, up in the air too)
   three::V3 clipPole_[2]{three::V3(0, -1, 0), three::V3(0, -1, 0)}; double clipPoleW_ = 0;   // (the poles as the clip's fists hold them)
   void skiClipLayer(const RigState& st, const SkiLayerIn& in);
@@ -327,6 +330,7 @@ private:
     // the clip layer (skiClipLayer): the carve's lean and way out, the jump clip's clock, the landing, the spin
     double cu = 0, cOut = 0, cJt = 0, cLand = 9, cLandW = 0, cSpin = 0, cSpinDir = 1, cIdleT = 0, cAirMax = 0, cW = 0, cIncUp = 0, cVar = 1, cVarT = 1, mvT = 0, mvDur = 1, mvSide = 1, mvAmp = 1, mvNext = 1.5, mvCool = 0, pushW = 0, pushPh = 0; int cSideWas = 0, mvType = -1; double cIncUp2 = 0, cHold = 0;
     bool cWasAir = false;
+    three::V3 jArm[2]{}, jArmV[2]{}; bool jInit = false;   // (the arms of a jump: forward, up, out from the shoulder, in arm lengths)
   } sk_;
   V3 torsoF_{0, 0, 1}, torsoR_{-1, 0, 0};
   V3 poleDir_[2] = {V3(0, -1, 0), V3(0, -1, 0)};
@@ -416,6 +420,7 @@ private:
   int carFrames_ = 0;                  // (drive.js rigFrames: hidden until posed seated)
   OutfitLook look_;
   std::shared_ptr<class FpHands> fpHands_;
+  double fpBack_ = 0;
   std::string fpColourKey_;
 };
 

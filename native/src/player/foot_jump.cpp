@@ -32,8 +32,8 @@ void spring(V3& x, V3& v, const V3& target, double omega, double dt) {
   for (int k = 0; k < 3; k++) spring(x[k], v[k], target[k], omega, dt);
 }
 // the arms' targets: (forward, up, out) from the shoulder, in arm lengths
-const V3 A_REST(0.06, -0.96, 0.10), A_BACK(-0.7, -0.6, 0.16), A_UP(0.55, 0.45, 0.1), A_BAL(0.3, -0.22, 0.58),
-    A_FALL(0.22, 0.12, 0.78), A_LAND(0.5, -0.58, 0.26), A_RFWD(0.4, -0.2, 0.1), A_RBACK(-0.46, -0.6, 0.14),
+const V3 A_REST(0.06, -0.96, 0.10), A_BACK(-0.7, -0.6, 0.16), A_UP(0.62, 0.02, 0.24), A_BAL(0.3, -0.22, 0.58),
+    A_FALL(0.22, 0.12, 0.78), A_LAND(0.5, -0.58, 0.26), A_RFWD(0.56, -0.08, 0.16), A_RBACK(-0.52, -0.44, 0.3),
     A_RLAND(0.38, -0.7, 0.2);
 } // namespace
 
@@ -90,7 +90,10 @@ void SkierRig::footJumpLayer(double dt, const RigState& st, const V3& fwd, const
   for (int i : R.bones) { J.baseR[size_t(i)] = r_[size_t(i)]; J.baseT[size_t(i)] = t_[size_t(i)]; }
   setRoot(rootPos, st.heading);
   resetPose();
-  if (R.jump.ok) {
+  // (the characters' own jump clip is a leap that kicks one leg out ahead and lands on the other, from a stand too: it
+  // read as a stumble. The poses below come out of the stride and land back in it; the clip is for models without the
+  // animator's skeleton)
+  if (R.jump.ok && !live()) {
     // the character's own jump clip: its load (to 0.12 s), its flight (to 0.55 s) and its landing laid over this jump's
     // real load, flight (by the time left to touch down) and landing
     const double T0 = 0.12, T1 = 0.55, T2 = R.jump.clip.duration;

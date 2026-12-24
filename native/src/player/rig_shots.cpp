@@ -2,6 +2,7 @@
 // through the skier rig's poses (standing, walking, running, carving, the tuck, a snowplough, in the air, crashed,
 // seated on a chair / a bench / a snowmobile), the outfit bake, and every other character (the six skiers, the eight
 // townsfolk, the police officer) standing, walking and skiing, posed by their own rigs. Writes out_<name>.png.
+#include "player/fp_hands.h"
 #include "player/skier_rig.h"
 #include "player/fans_rig.h"
 #include "core/log.h"
@@ -60,8 +61,12 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
     const std::string vw = view ? view : "side";
     struct Seq { const char* name; double len, every; };
     const Seq seqs[] = {{"carve", 6.0, 0.25}, {"idle", 4.0, 0.5}, {"jump", 2.6, 0.1}, {"spin", 2.6, 0.1}, {"walk", 1.6, 0.1}, {"run", 0.8, 0.05}};
+    const bool fpv = vw == "fp";   // (through your own eyes, about as Player::updateFirstPerson frames it)
+    FpHands hands;
+    if (fpv) { hands.load(dev, assets); hands.setColours(vec3(0.02f, 0.022f, 0.026f), vec3(0.62f, 0.02f, 0.015f)); }
     for (const Seq& q : seqs) {
       const std::string nm = q.name;
+      if (const char* only2 = std::getenv("SKI_LEGACY_SEQ"); only2 && ("," + std::string(only2) + ",").find("," + nm + ",") == std::string::npos) continue;
       const bool onFoot = nm == "walk" || nm == "run";
       RigInst x;
       x.rig.init(M, G, true, true, ground);
@@ -90,10 +95,18 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
           st.heading = heading + spin;
         } else { st.mode = RigMode::Walk; speed = nm == "walk" ? 1.2 : 4.2; }
         st.speed = speed;
+        if (fpv) { st.fp = 1; x.rig.setHeadHidden(true); }
         px += speed * dt;
         x.rig.rootPos = V3(px, y, 0);
         x.rig.rootHeading = st.heading;
         x.rig.update(dt, st);
+        const three::Q fq = three::mul(three::mul(three::axisAngle(V3(0, 1, 0), st.heading + PI), three::axisAngle(V3(1, 0, 0), onFoot ? -0.05 : -0.367)), three::axisAngle(V3(0, 0, 1), std::clamp(-st.edge * 0.34, -0.28, 0.28)));
+        if (fpv) {
+          if (nm == "carve" && std::fabs(t - 3.3) < dt * 0.6) x.rig.startPolePlant(1, V3(1, 0, 0), V3(0, 0, 1));
+          SkierRig::FpViewState fs;
+          fs.skiing = !onFoot; fs.foot = onFoot; fs.air = air; fs.speed = speed; fs.edge = st.edge; fs.charge = st.charge; fs.rough = 0.25;
+          x.rig.updateFpView(dt, x.rig.eyeStable - (onFoot ? V3(0) : V3(std::sin(st.heading), 0, std::cos(st.heading)) * 0.42), fq, fs, hands.armsLoaded());
+        }
         t += dt;
         const double shotT = nextShot * q.every;
         if (t < shotT - 1e-6 || shotT > q.len + 1e-6) continue;
@@ -107,17 +120,20 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
         Camera cam;
         cam.lookAt(eye, c + dvec3(0, 0.95, 0));
         cam.fovY = 40; cam.nearZ = 0.05f; cam.aspect = float(dw) / float(std::max(1, dh));
+        if (fpv) { cam.pos = dvec3(x.rig.eyeStable) - (onFoot ? dvec3(0) : dvec3(std::sin(st.heading), 0, std::cos(st.heading)) * 0.42); cam.basis = mat3(glm::mat3_cast(fq)); cam.fovY = 78; }
         Lighting L;
         for (int rep = 0; rep < reps; rep++) {
           renderer.beginFrame(cam, L, c);
           renderer.submitModel(*floor, dvec3(0), mat4(1), nullptr, false);
-          drawRig(renderer, x, K, G.get(), 1, true);
+          if (!fpv) drawRig(renderer, x, K, G.get(), 1, true);
+          else for (int k = 0; k < 2 && !onFoot; k++) renderer.submitModel(*G->ski, dvec3(0), mat4(three::compose(x.rig.skis[k].p, x.rig.skis[k].q, V3(1)) * G->skiFit), nullptr, true);
+          if (fpv) hands.submit(renderer, x.rig.fpView, G.get());
           renderer.endFrame();
         }
         std::vector<uint8_t> px8;
         renderer.readPixels(px8);
         plat.swapBuffers();
-        const int x0 = dw / 4, cw = dw / 2;
+        const int x0 = fpv ? 0 : dw / 4, cw = fpv ? dw : dw / 2;
         tw = cw / 2; th = dh / 2;
         std::vector<uint8_t> tile(size_t(tw) * size_t(th) * 4);
         for (int ty = 0; ty < th; ty++)
@@ -130,7 +146,7 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
             }
         tiles.push_back(std::move(tile));
       }
-      const int cols = 9, rows = int((tiles.size() + cols - 1) / cols);
+      const int cols = fpv ? 5 : 9, rows = int((tiles.size() + cols - 1) / cols);
       const size_t rowB = size_t(tw) * cols * 4;
       std::vector<uint8_t> sheet(rowB * size_t(th) * size_t(rows), 40);
       for (size_t k = 0; k < tiles.size(); k++) {

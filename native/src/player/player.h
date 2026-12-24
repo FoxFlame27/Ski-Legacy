@@ -114,6 +114,7 @@ public:
   Tricks tricks;
   TrickResult lastTrick;             // the last judged landing with a name (a PlayerEvent::Trick says when)
   std::string trickName() const { return air ? tricks.describe() : std::string(); }
+  double fpBack = 0;   // (first person) how far the eye sits behind the posed head on skis
   double speed() const { return glm::length(vel); }
   // (the skier rig's feed, player.js update(): skier_rig / player_skier.cpp)
   std::vector<int8_t> polePlants;   // pole plants asked for this frame (0 left, 1 right), drained by the rig

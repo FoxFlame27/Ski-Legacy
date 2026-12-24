@@ -38,16 +38,16 @@ const double CRASH_HIT = 11;
 const double FOOT_SPEED = 4.2, SPRINT_K = 1.5;
 const double WALK_FULL = std::tan(30 * DEG), WALK_MAX = std::tan(50 * DEG);
 // ---- first person (player.js FP_*)
-const double FP_PITCH = -15 * DEG;     // default look-down while skiing
-const double FP_SLOPE_PITCH = 0.55;    // share of the snow's pitch the view follows (looks down a steep run)
+const double FP_PITCH = -21 * DEG;     // default look-down while skiing
+const double FP_SLOPE_PITCH = 0.7;     // share of the snow's pitch the view follows (looks down a steep run)
 const double FP_EYE_H = 1.26;          // eye over the snow in the athletic stance (m), until the rig has one
 const double FP_NEAR = 0.08;
 const double FP_FOV = 78;              // vertical field of view at rest (deg)...
 const double FP_FOV_SPEED = 0.35;      // ...+ this per m/s over 10 m/s (up to +10.5 deg)
 const double FP_LEAD = 0.13;           // the head looks this many seconds of turning ahead into a turn...
 const double FP_LEAD_MAX = 0.2;        // ...at most this far (rad)
-const double FP_BANK = 0.12;           // head roll per radian of body inclination...
-const double FP_BANK_MAX = 6 * DEG;    // ...at most (a steady horizon)
+const double FP_BANK = 0.34;           // head roll per radian of body inclination...
+const double FP_BANK_MAX = 16 * DEG;   // ...at most (the horizon tips as you lay a carve over: 6 degrees felt like sliding on rails)
 // player.js spring(): exact critically damped step of x (velocity v) toward target at angular frequency w
 void spring(double& x, double& v, double target, double w, double dt) {
   double d = x - target, e = std::exp(-w * dt), c = v + w * d;
@@ -1071,6 +1071,13 @@ void Player::updateFirstPerson(double dt, const PlayerFrameControls& f, double s
     double k = sstep(-0.55, -1.25, pitch), fy = yaw0 + S.lead + lookYaw_;
     eye.x += std::sin(fy) * 0.16 * k; eye.z += std::cos(fy) * 0.16 * k; eye.y -= 0.05 * k;
   }
+  // (native) looking ahead on skis the eye sits back over the heels: the ski tips are in the picture, at work under your
+  // hands; looking down it is over the boots again
+  if (skiing) {
+    const double back = 0.42 * (1 - sstep(0.5, 1.15, -pitch + 0.6 * fpSlope_));
+    eye.x -= std::sin(yaw0) * back; eye.z -= std::cos(yaw0) * back;
+    fpBack = back;
+  } else fpBack = 0;
   // speed: a fine buzz through the skis (more when skidding), and the shake of hard landings
   const double fast = skiing && !air ? sstep(14, 34, sp) : 0;
   const double chatter = skiing && !air ? clamp(sideslip, 0, 1) * sstep(5, 14, sp) : 0;

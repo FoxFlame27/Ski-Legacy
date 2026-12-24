@@ -776,6 +776,7 @@ void SkierRig::poseFootClips(double dt, const RigState& st) {
   V3 rp = rootPos;
   rp.y = ground(rp.x, rp.z, rp.y - st.airY + 0.4) + st.airY;
   rootPos = rp;   // (the root's matrix follows after the blend: nothing reads it before)
+  if (live()) runLive(dt, clipW_[2] / (sum != 0 ? sum : 1), st);
   skiPosOk_ = false;
   // (debug: SKI_LEGACY_NPCFEET=1: the first walking NPC's ankles along its heading, each pose: a planted foot stays put)
   static const bool dbgFeet = std::getenv("SKI_LEGACY_NPCFEET") != nullptr;
@@ -1121,19 +1122,25 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
   if (skid != 0) sf = applyAxisAngle(sf, UP, skid);
   const V3 sr = normalize(glm::cross(sf, UP));
   // ---- skis
-  const double edge = clamp(edgeIn * 1.15, -1.15, 1.15);
+  // (the skis are on edge because the legs lean, and by hardly more than they lean: knees and ankles add a few degrees.
+  // They stood at 60 degrees under legs at 25, and read as skis tipped over instead of a carve)
+  const bool carveLive = live() && R.ski;
+  const double legLean = 0.86 * std::tanh(edgeIn / 0.86);
+  const double edge = carveLive ? legLean + 0.13 * std::tanh(edgeIn * 4) : clamp(edgeIn * 1.15, -1.15, 1.15);
   for (int i = 0; i < 2; i++) {
     double s = i == 0 ? -1 : 1;
+    // (carving, the inside ski a touch less on edge than the outside one that carries the turn)
+    const double inside = carveLive && s == sgn(edge) ? 0.05 * al : 0;
     V3 f = applyAxisAngle(sf, UP, s * 0.3 * plow);
-    Q q = skiQuat(f, n, edge - s * 0.25 * plow);
+    Q q = skiQuat(f, n, edge - sgn(edge) * inside - s * 0.25 * plow);
     if (aw > 0) {
-      Q qa = mul(skiQuat(fwd, UP, 0), axisAngle(X_AXIS, -(0.1 * (1 - prep) + (gp ? gp->pitch * grab : 0))));
+      Q qa = mul(skiQuat(fwd, UP, 0), axisAngle(X_AXIS, -((carveLive ? 0.05 + 0.13 * (1 - smoothT(K.airT, 0.12, 0.45)) : 0.1) * (1 - prep) + (gp ? gp->pitch * grab : 0))));   // (native: the tips rise with the pop, then level out)
       q = three::slerp(q, qa, aw);
     }
     skiQ_[i] = q;
   }
-  const double stance = 0.115 + plow * 0.13 + askid * 0.05 + 0.03 * al + 0.02 * smoothT(spd, 8, 20) * (1 - plow) - 0.015 * tk + (Y ? Y->stance : 0);
-  const double liftBase = 0.05 + 0.2 * tuckA + 0.06 * cr01 * (1 - prep);
+  const double stance = 0.115 + plow * 0.13 + askid * 0.05 + (carveLive ? 0.065 : 0.03) * al + 0.02 * smoothT(spd, 8, 20) * (1 - plow) - 0.015 * tk + (Y ? Y->stance : 0);
+  const double liftBase = 0.05 + (carveLive ? 0.34 : 0.2) * tuckA + 0.06 * cr01 * (1 - prep);   // (native: the knees really come up under the body)
   // (native) a grab leaves room for a body in a thick jacket over the skis; the grabbed ski comes up to the hand, the
   // other leg stays longer. The web game's rig pulled both skis up through the folded trunk.
   const bool lg = gp && live();
@@ -1310,7 +1317,7 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
   if (R.ski) {
     SkiLayerIn L;
     L.sf = sf; L.sr = sr; L.h = h; L.aw = aw; L.charge = charge; L.spd = spd; L.tl = tl; L.nf = nf * gw; L.inc = K.inc * gw; L.spinVel = st.spinVel; L.air = air;
-    L.plow = plow;
+    L.plow = plow; L.legLean = legLean; L.tuckA = tuckA; L.pop = popEnv; L.prep = prep;
     L.weight = 1 - grab;   // (a skid keeps the animator's body: the old hockey-stop crouch read as a squat in every hard turn)
     L.tuck = tk * (1 - smoothT(std::fabs(K.inc), 0.04, 0.2)) * smoothT(spd, 5, 12);   // (a tuck is for speed: pushing off it is the stance)
     L.pole[0] = legPole[0]; L.pole[1] = legPole[1];

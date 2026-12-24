@@ -220,14 +220,18 @@ std::string PlayerSkier::zones() const { return model_ ? outfitZonesInfo(*model_
 void PlayerSkier::updateFpView(double dt, const Camera& cam, const Player& p, gfx::Device& dev, AssetManager& assets) {
   if (!rig.ready()) return;
   SkierRig::FpViewState o;
+  fpBack_ = rig.firstPerson() ? p.fpBack : 0;
   o.skiing = p.view == Player::View::First && p.mode == PlayerMode::Ski && !showcase && !cine.on && !forceThird;
   if (o.skiing) {
     o.speed = p.speed(); o.air = p.air; o.absorb = p.absorb; o.brake = p.skidAmt();
     o.rough = p.groomedAt(p.pos.x, p.pos.z) ? 0.25 : 1;   // (a groomed run is smooth; off it the snow is rough)
+    o.edge = p.edge; o.tuck = p.tuck ? 1 : 0; o.charge = p.charging ? p.charge : 0;
+  } else if (p.view == Player::View::First && p.mode == PlayerMode::Walk && !car.on && !showcase && !cine.on && !forceThird) {
+    o.foot = true; o.speed = p.speed(); o.air = state.airY > 0.02;
   }
-  // the Meshy arms in your colours: the sleeve your jacket (the outfit's jacket colour, else the character's own sleeve),
+  // the arms in your colours: the sleeve your jacket (the outfit's jacket colour, else the character's own sleeve),
   // the gloves the character's own; follows the shop
-  if (o.skiing && rig.firstPerson() && !fpHands_) {
+  if ((o.skiing || o.foot) && rig.firstPerson() && !fpHands_) {
     fpHands_ = std::make_shared<FpHands>();
     fpHands_->load(dev, assets);
   }
@@ -258,8 +262,12 @@ void PlayerSkier::submit(Renderer& r, bool hideBody) const {
   // (in the driver's seat: shown once posed seated, the skis stowed: drive.js rigFrames > 3, gear hidden)
   // (a passenger too: carride.js board, rig.gear.visible = false: your skis stay out of the cabin)
   const bool seated = car.on && (car.passenger || carFrames_ > 0);
-  if (!hideBody && rig.bodyVisible && (!car.on || car.passenger || carFrames_ > 3)) r.submitModel(body, o, B, &pose_, true);
-  if (fpHands_ && !hideBody) fpHands_->submit(r, rig.fpView);
+  // (first person: the body stands behind the eye, or its collar and shoulders stick into the view; its shadow with it.
+  // Looking down it is back in the bindings)
+  dvec3 bo = o;
+  if (fpBack_ > 0) { const double k = fpBack_ * 1.9; bo -= dvec3(std::sin(rig.rootHeading) * k, 0, std::cos(rig.rootHeading) * k); }
+  if (!hideBody && rig.bodyVisible && (!car.on || car.passenger || carFrames_ > 3)) r.submitModel(body, bo, B, &pose_, true);
+  if (fpHands_ && !hideBody) fpHands_->submit(r, rig.fpView, gear_.get());
   if (!rig.gearVisible || seated) return;
   if (rig.hasSkis())
     for (int s = 0; s < 2; s++) {

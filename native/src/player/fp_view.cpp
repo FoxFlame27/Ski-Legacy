@@ -1,41 +1,49 @@
-// First person on skis: the view model of gloved hands holding their poles (skier.js buildFpView / updateFpView),
-// carried in the camera's frame. Each glove and its pole are one rigid piece (no IK); in the rest pose (FP_POSE) the
-// arms and poles are fixed to the camera; a pole push (the rig's plant timer, one pole or both) pulls each whole arm
-// straight back along the body and returns it. They come up into the picture as they appear (clicking into the skis,
-// getting up after a fall), lift a little with a landing (the head's own bump spring, plus the absorb) and buzz with
-// the speed, more on rough off-piste snow than on a groomed run, and when skidding. The meshes: player_skier.cpp.
+// First person: the arms you see (native, Dec 2026; the web game's were two rigid pieces nailed to the camera). Two
+// gloved fists on their poles, carried in the camera's frame, each with a hand and an elbow on springs, so an arm is an
+// arm: the fists sit ahead and to the sides like a skier's, poles trailing back;
+//  - a turn: the outside hand comes up and forward, the inside one drops towards the snow, both trailing the head's roll;
+//  - a pole plant (the rig's own timer): the arm reaches forward, the pole swings to the snow, and falls back past you;
+//  - a jump: loaded low while it charges, thrown up with the pop, wide in the air, giving with the landing;
+//  - bumps, the wind's buzz at speed, breathing when you stand;
+//  - on foot at a run: the fists pump through the bottom corners of the view, without poles.
+// The meshes: player/fp_hands.cpp.
 #include "player/skier_rig.h"
 
 namespace sl {
 using namespace three;
 
 namespace {
-// skier.js FP_POSE: the fist (x, y, z) and the elbow its forearm runs off toward (ex, ey, ez), camera frame (x right,
-// y up, -z ahead; the left hand mirrored)
-constexpr double FP_X = 0.235, FP_Y = -0.255, FP_Z = -0.44, FP_EX = 0.33, FP_EY = -0.72, FP_EZ = 0.08;
-// FP_PULL: how far the whole arm is pulled back (+z) and down (-y) at the stroke's peak
-constexpr double FP_PULL_Y = 0.04, FP_PULL_Z = 0.12;
-const V3 FP_WRIST(0.024, -0.012, -0.068);   // the wrist joint in the fist's frame
-// push weight over the rig's plant timer (0..1 over 0.55 s): pulled back quickly, then returned
-double fpPush(double t) { return smoothT(t, 0, 0.3) * (1 - smoothT(t, 0.4, 0.95)); }
+const V3 FP_HAND(0.262, -0.262, -0.475), FP_ELBOW(0.375, -0.455, -0.02);   // (camera frame: x right, y up, -z ahead; the left mirrored)
+const V3 FP_POLE(0.20, -0.86, 0.47);                                       // the pole from the fist down
+const V3 G_ARM = normalize(V3(0.10, -0.58, -0.81)), G_WRIST(0.020, -0.010, -0.083);   // tools/gear/fp_glove.py ARM, WRIST (a left hand)
 // exact critically damped spring step of x (velocity v) toward t at angular frequency w (stable at any h)
 void springTo(V3& x, V3& v, const V3& t, double w, double h) {
-  double e = std::exp(-w * h);
+  const double e = std::exp(-w * h);
   for (int k = 0; k < 3; k++) {
-    double d = x[k] - t[k], c = v[k] + w * d;
+    const double d = x[k] - t[k], c = v[k] + w * d;
     x[k] = t[k] + (d + c * h) * e;
     v[k] = (v[k] - c * w * h) * e;
   }
 }
-V3 clampLength(const V3& v, double mx) { double l = glm::length(v); return l > mx ? v * (mx / l) : v; }   // (Vector3.clampLength(0, max))
+V3 clampLength(const V3& v, double mx) { double l = glm::length(v); return l > mx ? v * (mx / l) : v; }
+// the frame of a direction and a second one near it
+glm::dmat3 frame(const V3& a, const V3& b) {
+  const V3 z = normalize(a), x = normalize(glm::cross(b, z));
+  return glm::dmat3(x, glm::cross(z, x), z);
+}
 } // namespace
 
 void SkierRig::updateFpView(double dt, const V3& camPos, const Q& camQ, const FpViewState& st, bool armsLoaded) {
   FpView& S = fpView;
-  const bool show = fp_ && hasPoles_ && st.skiing && !fpGearHidden_ && (!hasSkis_ || skis[0].visible);
-  if (!show) { if (S.built) { S.visible = false; S.raise = 0; S.init = false; } return; }
-  if (!S.built) { S = FpView{}; S.built = true; }
+  double run = 0;
+  if (st.foot && fp_ && mode_ == Mode::Move && !st.air) { double sum = 0; for (double c : clipW_) sum += c; run = sum > 0 ? clipW_[2] / sum : 0; }
+  const bool ski = fp_ && hasPoles_ && st.skiing && !fpGearHidden_ && (!hasSkis_ || skis[0].visible);
   const double h = clamp(dt, 0, 0.05);
+  S.foot += ((ski ? 0 : run) - S.foot) * ek(h, 7);
+  const bool foot = !ski && st.foot && fp_ && armsLoaded && S.foot > 0.01;
+  if (!ski && !foot) { if (S.built) { S.visible = false; S.raise = 0; S.init = false; } return; }
+  if (!S.built) { S.built = true; S.t = 0; }
+  if (S.poles != ski) { S.poles = ski; S.init = false; S.raise = 0; }
   S.visible = true;
   S.arms = armsLoaded;
   S.pos = camPos;
@@ -46,62 +54,97 @@ void SkierRig::updateFpView(double dt, const V3& camPos, const Q& camQ, const Fp
     S.lag = V3(0); S.lagV = V3(0); S.w = V3(0);
     for (FpHand& H : S.hands) H.init = false;
   }
-  S.raise = std::min(1.0, S.raise + h / 0.4);
-  const double rise = 1 - S.raise * S.raise * (3 - 2 * S.raise);
-  // ---- inertia: the head's turn rate and acceleration in its own frame (the shared bump spring)
+  S.raise = std::min(1.0, S.raise + h / 0.45);
+  const double rise = foot ? 1 - S.foot : 1 - S.raise * S.raise * (3 - 2 * S.raise);
+  S.edge += (clamp(st.edge, -1, 1) * (st.air ? 0 : 1) - S.edge) * ek(h, 6);
+  S.tuck += (st.tuck * (st.air ? 0 : 1) - S.tuck) * ek(h, 5);
+  S.air += ((st.air ? 1 : 0) - S.air) * ek(h, st.air ? 9 : 12);
+  S.load += (st.charge - S.load) * ek(h, 14);
+  // ---- inertia: the head's turn rate and acceleration in its own frame
   if (h > 1e-4) {
     Q dq = mul(conj(S.q), camQ);
     if (dq.w < 0) { dq.x = -dq.x; dq.y = -dq.y; dq.z = -dq.z; dq.w = -dq.w; }
     const double k = 2 / h;
-    S.w = vlerp(S.w, V3(clamp(dq.x * k, -6, 6), clamp(dq.y * k, -6, 6), clamp(dq.z * k, -6, 6)), ek(h, 14));
+    S.w = vlerp(S.w, V3(clamp(dq.x * k, -6, 6), clamp(dq.y * k, -6, 6), clamp(dq.z * k, -6, 6)), ek(h, 10));
     V3 vel = (camPos - S.e) / h;
     V3 acc = (vel - S.ev) / h;
     if (lengthSq(vel) > 2500 || lengthSq(S.ev) > 2500) acc = V3(0);   // (a teleport, not a motion)
     S.ev = vel;
     acc = clampLength(applyQ(acc, conj(camQ)), 60);
     S.acc = vlerp(S.acc, acc, ek(h, 25));
-    // spring-damper on the shared hand offset, driven by the head's acceleration (bumps, landings, edge sets)
-    const double W = 12, Z = 0.55, g = 0.08;
+    const double W = 12, Z = 0.5, g = foot ? 0.02 : 0.09;
     const V3 a = S.acc;
-    S.lagV.x += (-W * W * S.lag.x - 2 * Z * W * S.lagV.x - a.x * g) * h;
-    S.lagV.y += (-W * W * S.lag.y - 2 * Z * W * S.lagV.y - a.y * g) * h;
-    S.lagV.z += (-W * W * S.lag.z - 2 * Z * W * S.lagV.z - a.z * g) * h;
-    S.lag = clampLength(S.lag + S.lagV * h, 0.07);
+    S.lagV += (S.lag * (-W * W) - S.lagV * (2 * Z * W) - a * g) * h;
+    S.lag = clampLength(S.lag + S.lagV * h, 0.075);
   }
   S.q = camQ; S.e = camPos;
+  // (the arms follow the head's turning a moment late)
+  const V3 swing(clamp(S.w.y * 0.016, -0.035, 0.035), clamp(-S.w.x * 0.016, -0.03, 0.03), 0);
+  const double al = std::fabs(S.edge), spd = smoothT(st.speed, 3, 20), still = 1 - smoothT(st.speed, 0.3, 3);
   for (int i = 0; i < 2; i++) {
     const double s = i == 0 ? -1 : 1, pt = plant_[i].t;
     FpHand& H = S.hands[i];
-    const double push = pt < 1 ? fpPush(pt) : 0;
-    // ---- where the hand wants to be (camera frame): the rest pose, pulled back
-    const V3 T(s * FP_X, FP_Y - FP_PULL_Y * push, FP_Z + FP_PULL_Z * push);
-    if (!H.init) { H.init = true; H.p = T; H.v = V3(0); }
-    springTo(H.p, H.v, T, 18, h);
-    H.p.x = s * FP_X;   // (never sideways, not even through the spring)
-    V3 p = H.p;
-    p.y -= 0.32 * rise; p.z += 0.06 * rise;
-    // a landing lifts them, and a buzz through the poles that grows with speed (rough snow, skidding)
-    const double land = clamp(-S.lag.y * 0.9, -0.025, 0.05) + 0.03 * st.absorb;
-    const double amp = st.air ? 0 : smoothT(st.speed, 2, 24) * (0.0012 + 0.0042 * st.rough) + 0.0025 * clamp(st.brake, 0, 1);
-    const double tt = S.t + i * 0.37;
-    p.y += land + amp * (std::sin(tt * 61) * 0.6 + std::sin(tt * 37.3 + 1.1) * 0.4);
-    p.z += amp * 0.5 * std::sin(tt * 47.1 + 2.3);
-    H.rootP = p;
-    // ---- the fist's orientation: fixed, from the rest pose (the pole angled back, the forearm toward the elbow)
-    const V3 D = normalize(V3(s * 0.2, -0.95, 0.24));
-    const V3 Y = -D;
-    V3 Zb = S.arms ? -(V3(s * FP_EX, FP_EY, FP_EZ) - V3(s * FP_X, FP_Y, FP_Z)) : V3(-s * 0.28, -0.2, -1);
-    Zb = normalize(Zb + Y * (-glm::dot(Zb, Y)));
-    const V3 X = glm::cross(Y, Zb);
-    H.rootQ = basisQuat(X, Y, Zb);
-    H.d = D;
-    // the cuff (procedural fists only): at the wrist, toward the elbow, which moves back with the hand
-    V3 wrist = FP_WRIST;
-    wrist.x *= -s;   // (the right fist is mirrored)
-    wrist = applyQ(wrist, H.rootQ) + p;
-    const V3 elbow = normalize(V3(s * FP_EX, FP_EY, FP_EZ) + (p - V3(s * FP_X, FP_Y, FP_Z)) - wrist);
+    V3 p, e, d;   // the hand, the elbow, the pole's way down: a right arm's
+    if (foot) {
+      const double duty = 0.28, sw = std::cos(2 * PI * (runPh_ - (duty + 0.68 * (1 - duty)))), k = 0.5 + 0.5 * s * sw;
+      p = vlerp(V3(0.30, -0.47, -0.20), V3(0.165, -0.235, -0.43), k);
+      e = vlerp(V3(0.36, -0.42, 0.16), V3(0.34, -0.50, -0.09), k);
+      d = V3(-0.25, -0.9, -0.25);
+    } else {
+      p = FP_HAND; e = FP_ELBOW; d = FP_POLE;
+      // the turn: s * edge > 0: this is the inside hand
+      const double in = std::max(0.0, s * S.edge), out = std::max(0.0, -s * S.edge);
+      p += V3(0.015 * in + 0.045 * out, -0.055 * in + 0.045 * out, 0.045 * in - 0.055 * out);
+      e += V3(0.05 * out, -0.03 * in + 0.05 * out, 0);
+      d += V3(0.25 * out - 0.06 * in, 0, 0.12 * al);
+      // speed: a little lower and closer, the poles laid back
+      p += V3(-0.018, -0.012, 0.01) * spd;
+      d += V3(0, 0.12, 0.2) * spd;
+      p = vlerp(p, V3(0.155, -0.235, -0.45), 0.6 * S.tuck); e = vlerp(e, V3(0.28, -0.43, -0.06), 0.6 * S.tuck); d = vlerp(d, V3(0.14, -0.42, 0.9), 0.6 * S.tuck);
+      // the plant: reach, the tip to the snow ahead, and the pole falls back as you go by
+      if (pt < 1) {
+        const double reach = smoothT(pt, 0, 0.24) * (1 - smoothT(pt, 0.34, 0.66)), past = smoothT(pt, 0.34, 0.6) * (1 - smoothT(pt, 0.68, 1));
+        p += V3(-0.01, 0.05, -0.12) * reach + V3(0.02, -0.075, 0.13) * past;
+        e += V3(-0.02, 0.05, -0.12) * reach + V3(0.03, -0.01, 0.13) * past;
+        d = vlerp(d, V3(0.16, -0.97, -0.24), reach); d = vlerp(d, V3(0.2, -0.62, 0.8), 0.7 * past);
+      }
+      // the jump
+      p += V3(0.02, -0.07, 0.06) * S.load; d += V3(0, 0.1, 0.3) * S.load;
+      p += V3(0.045, 0.06, -0.03) * S.air; e += V3(0.05, 0.06, 0) * S.air; d += V3(0.2, 0.12, 0.1) * S.air;
+      p.y -= 0.06 * st.absorb;
+      // breathing, and never quite still
+      p += V3(0.004 * std::sin(S.t * 1.1 + i * 2), (0.005 + 0.004 * still) * std::sin(S.t * 1.7 + i * 0.6), 0.004 * std::sin(S.t * 0.8 + i * 1.4));
+    }
+    p.x *= s; e.x *= s; d.x *= s;
+    p += S.lag * 0.55 + swing; e += S.lag * 0.3;
+    p.y -= 0.34 * rise; e.y -= 0.3 * rise;
+    d = normalize(d);
+    if (!H.init) { H.init = true; H.p = p; H.v = V3(0); H.e = e; H.ev = V3(0); H.d = d; H.dv = V3(0); }
+    springTo(H.p, H.v, p, foot ? 40 : 17, h);
+    springTo(H.e, H.ev, e, foot ? 32 : 12, h);
+    springTo(H.d, H.dv, d, 15, h);
+    V3 q = H.p;
+    if (!foot) {   // the buzz up the poles: with the speed, more on rough snow and when skidding
+      const double amp = st.air ? 0 : smoothT(st.speed, 2, 24) * (0.0010 + 0.0032 * st.rough) + 0.0022 * clamp(st.brake, 0, 1), tt = S.t + i * 0.37;
+      q.y += amp * (std::sin(tt * 61) * 0.6 + std::sin(tt * 37.3 + 1.1) * 0.4);
+      q.z += amp * 0.5 * std::sin(tt * 47.1 + 2.3);
+    }
+    // ---- the glove: its cuff towards the elbow, its grip as near the pole's line as a wrist lets it
+    const V3 fore = normalize(H.e - q), dn = normalize(H.d);
+    V3 cuff = fore;
+    {   // (the wrist gives up to a quarter of a radian towards the pole)
+      const V3 ax = glm::cross(fore, dn);
+      const double have = std::acos(clamp(glm::dot(fore, dn), -1, 1)), want = std::acos(-G_ARM.y);
+      if (lengthSq(ax) > 1e-6) cuff = applyAxisAngle(fore, normalize(ax), clamp(have - want, -0.42, 0.42));
+    }
+    const V3 arm(G_ARM.x * -s, G_ARM.y, G_ARM.z);
+    const glm::dmat3 M = frame(cuff, dn) * glm::transpose(frame(arm, V3(0, -1, 0)));
+    H.rootP = q;
+    H.rootQ = qnormalize(glm::quat_cast(M));
+    // ---- the sleeve: from inside the glove's cuff to the elbow
+    const V3 wrist = q + M * (V3(G_WRIST.x * -s, G_WRIST.y, G_WRIST.z) + arm * 0.05);
     H.cuffP = wrist;
-    H.cuffQ = fromUnitVectors(UP, elbow);
+    H.cuffQ = fromUnitVectors(UP, normalize(H.e + fore * 0.12 - wrist));
   }
 }
 

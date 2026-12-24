@@ -357,7 +357,7 @@ export class HUD {
     const pass = save.dayPass === save.day;
     this.open(`<h2>Lift Tickets</h2>
       <div class="sub">You have $${fmtMoney(save.money)}${pass ? ' · day pass active' : ''}</div>
-      <div class="row"><div class="grow"><div class="name">Gondola ride</div><div class="desc">Pay at the gondola</div></div><div class="price">$${PRICES.gondola}</div></div>
+      <div class="row"><div class="grow"><div class="name">Gondola ride</div><div class="desc">Every gondola</div></div><div class="price">Free</div></div>
       <div class="row"><div class="grow"><div class="name">Chairlift ride</div><div class="desc">Pay at any chairlift</div></div><div class="price">$${PRICES.chair}+</div></div>
       <div class="row"><div class="grow"><div class="name">Day pass</div><div class="desc">Unlimited rides until midnight</div></div><div class="price">$${PRICES.dayPass}</div>
         <button class="btn primary" data-buy="daypass" ${pass || save.money < PRICES.dayPass ? 'disabled' : ''}>${pass ? 'Active' : 'Buy'}</button></div>

@@ -2351,11 +2351,11 @@ TrailMap::Travel TrailMap::liftTravel(int line, bool pass, long long money) cons
   T.lines.push_back({dvec3(l.bottom.x, l.bottom.y, 0), dvec3(l.top.x, l.top.y, 0)});
   T.stops = {{botN, l.bottom.x, l.bottom.y, ""}, {l.midName, l.mid.x, l.mid.y, ""}, {topN, l.top.x, l.top.y, ""}};
   T.from = {l.midName, l.mid.x, l.mid.y, ""};
-  const int price = l.price > 0 ? l.price : 50;
+  const int price = l.price > 0 ? l.price : 20;
   TravelDest up;
   up.name = topN; up.x = l.top.x; up.z = l.top.y; up.id = 1; up.path = {l.mid, l.top};
   up.meta = fmtMin((l.L - l.midU) / l.speed / 60) + " \xC2\xB7 up";
-  if (pass) up.tag = "DAY PASS"; else { up.price = price; up.shortMoney = money < price; }
+  if (l.gondola) up.tag = "FREE"; else if (pass) up.tag = "DAY PASS"; else { up.price = price; up.shortMoney = money < price; }
   TravelDest down;
   down.name = botN; down.x = l.bottom.x; down.z = l.bottom.y; down.id = 0; down.path = {l.mid, l.bottom};
   down.meta = fmtMin(l.midU / l.speed / 60) + " \xC2\xB7 down"; down.tag = "FREE";

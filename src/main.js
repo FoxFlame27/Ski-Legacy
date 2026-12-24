@@ -1008,11 +1008,9 @@ function shopAction(t) {
 function talkToSeller() {
   const pass = hasPass();
   talk.say({ id: seller, anchor: seller.root.position, rig: seller }, { name: 'Ticket seller', role: 'Legacy Gondola' },
-    pass ? 'Your day pass is good until midnight. Enjoy the mountain!' : 'Grüezi! Where are you headed today?', [
+    pass ? 'Your day pass is good until midnight. Enjoy the mountain!' : 'Grüezi! The gondolas are free. For the chairlifts and trains, take a day pass.', [
     { label: 'Day pass', sub: pass ? 'active' : `$${PRICES.dayPass} · unlimited rides today`, disabled: pass || save.money < PRICES.dayPass,
       act: () => { if (spend(PRICES.dayPass)) { save.dayPass = save.day; writeSave(); hud.flash('Day pass active', 'gold'); } } },
-    { label: 'Gondola ticket', sub: `$${PRICES.gondola} · one ride to the summit`, state: pass ? 'Day pass' : '', disabled: pass || save.money < PRICES.gondola,
-      act: () => { if (spend(PRICES.gondola)) { save.tickets = (save.tickets || 0) + 1; writeSave(); hud.flash('Gondola ticket bought', 'gold'); } } },
     { label: 'Nothing, thanks' },
   ]);
 }
@@ -1022,10 +1020,9 @@ function boardLift(st) {
   const line = st.line;
   if (!player.hasSkis) { hud.flash('Buy skis first at the ski shop', 'bad'); audio.play('error'); return; }
   if (isMP() && !multiplayer.transit.liftGate(st, () => boardLift(st))) return; // (multiplayer: a seat in the next cabin, when it is there)
-  const useTicket = !hasPass() && st.up && line.spec.main && (save.tickets || 0) > 0;
-  const free = hasPass() || !st.up || useTicket; // riding the gondola down is free
+  const gondola = line.spec.type === 'gondola';
+  const free = gondola || hasPass() || !st.up; // gondolas are free; a chairlift costs its price going up
   const price = line.spec.price;
-  if (useTicket) { save.tickets--; writeSave(); }
   if (!free && !spend(price)) return;
   if (!player.skisOn) player.setSkisOn(true);
   const seat = lifts.board(line, st.up, st.stop || null);
@@ -1040,7 +1037,7 @@ function boardLift(st) {
   }
   if (line.spec.main) gondolaRides++;
   audio.play('board');
-  hud.flash(free ? `${line.spec.name}${hasPass() ? ' · Day pass' : ''}` : `${line.spec.name} · -$${price}`, 'good');
+  hud.flash(free ? `${line.spec.name}${gondola ? ' · Free' : hasPass() ? ' · Day pass' : ''}` : `${line.spec.name} · -$${price}`, 'good');
 }
 
 // step out of a cabin / chair at a station (or the mid-station) and carry on
@@ -1351,9 +1348,9 @@ function openBusMap(stop) {
     goLabel: (d) => `Ride to ${d.name.replace(/ Gondola$/, '')}`,
   });
 }
-// a gondola's mid-station: the line with its three stations, up (price / day pass) or down (free)
+// a gondola's mid-station: the line with its three stations, up or down (gondolas are free)
 function openLiftMap(st) {
-  const line = st.line, s = line.spec, m = line.mid, pass = hasPass();
+  const line = st.line, s = line.spec, m = line.mid, open = s.type === 'gondola', pass = open || hasPass();
   const base = s.name.replace(/ Gondola$/, '');
   const cap = (t) => t[0].toUpperCase() + t.slice(1);
   const top = { name: cap(s.topName || `${base} summit`), x: s.top.x, z: s.top.z }, bot = { name: cap(s.bottomName || `${base} base`), x: s.bottom.x, z: s.bottom.z };
@@ -1364,7 +1361,7 @@ function openLiftMap(st) {
     mode: 'route', title: s.name, kicker: 'MID-STATION', sub: `From <b>${m.name}</b> · up or down?`,
     lineStyle: 'lift', lines: [[[s.bottom.x, s.bottom.z], [s.top.x, s.top.z]]], stops: [bot, mid, top], from: mid,
     dests: [
-      { ...top, path: [[m.x, m.z], [top.x, top.z]], meta: `${fmtMin(time(m.u, line.L - m.u))} · up`, price: pass ? undefined : s.price, tag: pass ? 'DAY PASS' : undefined, short: !pass && save.money < s.price, act: go(true) },
+      { ...top, path: [[m.x, m.z], [top.x, top.z]], meta: `${fmtMin(time(m.u, line.L - m.u))} · up`, price: pass ? undefined : s.price, tag: open ? 'FREE' : pass ? 'DAY PASS' : undefined, short: !pass && save.money < s.price, act: go(true) },
       { ...bot, path: [[m.x, m.z], [bot.x, bot.z]], meta: `${fmtMin(time(2 * line.L - m.u, m.u))} · down`, tag: 'FREE', act: go(false) },
     ],
     go: 'RIDE', goLabel: (d) => `Ride to ${d.name.replace(/ Gondola$/, '')}`,
@@ -1756,7 +1753,7 @@ function findInteraction() {
   const st = lifts.nearestStation(p);
   if (st && st.dist < (st.line.spec.type === 'gondola' ? 20 : 13)) {
     const s = st.line.spec;
-    const price = hasPass() ? 'Day pass' : `$${s.price}`;
+    const price = s.type === 'gondola' ? 'Free' : hasPass() ? 'Day pass' : `$${s.price}`;
     if (chaseBlocked.on()) return chaseGate({ label: st.stop ? `${st.stop.name} · ${s.name}` : `Ride ${s.name}` });
     if (st.stop) {
       return {

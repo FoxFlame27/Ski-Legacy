@@ -1015,7 +1015,7 @@ int runGame(const GameOptions& opt) {
   std::function<void(const Lifts::Station&, bool)> boardLiftFn;
   auto boardLift = [&](const Lifts::Station& st, bool up) {
     LiftLine& line = *st.line;
-    // (Phase 4, main.js boardLift) skis first; a day pass or a gondola ticket, else the line's price; riding down free
+    // (Phase 4, main.js boardLift) skis first; gondolas are free, a chairlift costs its price (or a day pass); riding down free
     if (save.skis.empty()) { flash("Buy skis first - the ski shop in Legacy Village", Hud::Flash::Bad); return; }
     const bool mpPick = mp.active() && lifts.mp() && mpLift.ready && mpLift.st.line == &line && mpLift.up == up && mpLift.st.mid == st.mid;
     if (mp.active() && lifts.mp() && !mpPick) {
@@ -1041,11 +1041,9 @@ int runGame(const GameOptions& opt) {
       }, line.preferredSeat());
       return;
     }
-    bool useTicket = !save.hasPass() && up && line.main && save.tickets > 0;
-    bool free = save.hasPass() || !up || useTicket;
-    int price = line.price > 0 ? line.price : line.gondola ? Prices::gondola : Prices::chair;
+    const bool free = line.gondola || save.hasPass() || !up;
+    const int price = line.price > 0 ? line.price : Prices::chair;
     if (!free && !spend(price)) return;
-    if (useTicket) { save.tickets--; save.write(*plat); }
     strikes = 0;   // (a lift ride between two wipeouts: no rescue)
     if (!player.skisOn) player.setSkisOn(true);
     Seat seat = mpPick ? lifts.board(line, up, st.mid, mpLift.idx, mpLift.seat) : lifts.board(line, up, st.mid);
@@ -1055,7 +1053,7 @@ int runGame(const GameOptions& opt) {
     // skis ride in the gondola's outside rack; on chairlifts they stay on your feet; gondolas are ridden in 3rd person
     rig.skisInRide = !line.gondola;
     if (line.gondola) { viewBeforeRide = player.view; restoreView = true; player.view = Player::View::Third; }
-    toast = free ? line.name + (save.hasPass() ? " \xC2\xB7 Day pass" : useTicket ? " \xC2\xB7 ticket" : "") : line.name + " \xC2\xB7 -$" + std::to_string(price);
+    toast = free ? line.name + (line.gondola ? " \xC2\xB7 Free" : save.hasPass() ? " \xC2\xB7 Day pass" : "") : line.name + " \xC2\xB7 -$" + std::to_string(price);
     toastUntil = simTime + 2;
   };
   boardLiftFn = boardLift;
@@ -1401,20 +1399,15 @@ int runGame(const GameOptions& opt) {
     d.title = "Lift Tickets";
     d.rebuild = [&](Dialog& D) {
       bool pass = save.hasPass();
-      D.say = pass ? "Your day pass is good until midnight. Enjoy the mountain!" : "Gr\xC3\xBC" "ezi! Where are you headed today?";
+      D.say = pass ? "Your day pass is good until midnight. Enjoy the mountain!" : "Gr\xC3\xBC" "ezi! The gondolas are free. For the chairlifts and trains, take a day pass.";
       D.options.clear();
       DialogOption a;
-      a.label = "Day pass"; a.sub = pass ? "Unlimited rides until midnight" : "Unlimited rides today: every lift, the Wolkenspitzbahn and the Express";
+      a.label = "Day pass"; a.sub = pass ? "Unlimited rides until midnight" : "Unlimited rides today: every chairlift, the Wolkenspitzbahn and the Express";
       if (pass) a.state = "Active"; else a.price = Prices::dayPass;
       a.disabled = pass || save.money < Prices::dayPass;
       a.act = [&]() { if (spend(Prices::dayPass)) { save.dayPass = save.day; save.write(*plat); flash("Day pass active", Hud::Flash::Gold); } };
-      DialogOption b;
-      b.label = "Gondola ticket"; b.sub = "One ride to the summit" + (save.tickets > 0 ? " \xC2\xB7 you have " + std::to_string(save.tickets) : std::string());
-      if (pass) b.state = "Day pass"; else b.price = Prices::gondola;
-      b.disabled = pass || save.money < Prices::gondola;
-      b.act = [&]() { if (spend(Prices::gondola)) { save.tickets++; save.write(*plat); flash("Gondola ticket bought", Hud::Flash::Gold); } };
       DialogOption c; c.label = "Nothing, thanks"; c.secondary = true;
-      D.options = {a, b, c};
+      D.options = {a, c};
     };
     menus.openDialog(d);
   };
@@ -4759,9 +4752,10 @@ int runGame(const GameOptions& opt) {
       Lifts::Station st = lifts.nearestStation(player.pos);
       if (st.line && st.dist < (st.line->gondola ? 20 : 13)) {
         prompt = stationLabel(st);
+        if (st.up && !st.mid) prompt += st.line->gondola ? " \xC2\xB7 Free" : save.hasPass() ? " \xC2\xB7 Day pass" : " \xC2\xB7 $" + std::to_string(st.line->price > 0 ? st.line->price : Prices::chair);
         if (st.mid) prompt += "  (" + std::string(input.down(Action::Back) ? "down" : "up") + ")";
         // a mid-station serves both ways: up by default, down while holding back (S)
-        // a gondola's mid-station: the route picker (main.js openLiftMap): up (the price / the day pass) or down (free)
+        // a gondola's mid-station: the route picker (main.js openLiftMap): up or down (gondolas are free)
         if (st.mid && travelPick.kind == 4) { bool up = travelPick.up; travelPick = {}; boardLift(st, up); }
         else if (st.mid && interact) {
           int li = int(st.line - lifts.lines().data());
@@ -5708,7 +5702,7 @@ int runGame(const GameOptions& opt) {
         if (hf.location.empty()) hf.location = rideKind == Ride::Car || transport.laneDistance(player.pos.x, player.pos.z) < 6 ? "On the road" : "Backcountry";
       }
       if (save.skis.empty()) hf.objective = "Buy skis at the ski shop in Legacy Village";
-      else if (!save.hasPass() && save.tickets <= 0 && save.day == 1 && save.stats.distance < 200) hf.objective = "Buy a day pass or ride a lift";
+      else if (save.day == 1 && save.stats.distance < 200) hf.objective = "Ride the gondola up, it's free";
       if (tmap.mark.on) {
         hf.waypoint = true;
         hf.wpLabel = tmap.mark.label;
@@ -6055,7 +6049,7 @@ int runGame(const GameOptions& opt) {
         if (!boarded && player.mode == PlayerMode::Sit) {
           boarded = true; rideP0 = lifts.rideProgress();
           SL_INFO("[autotest] lift: boarded %s (%s, %.0f m, %.0f m/s, %zu cabins)", testLine->name.c_str(), testLine->type.c_str(), testLine->L, testLine->cfg.speed, testLine->s.size());
-          int price = testLine->price > 0 ? testLine->price : Prices::gondola;
+          int price = testLine->gondola ? 0 : testLine->price > 0 ? testLine->price : Prices::chair;
           bool paid = save.money == liftMoney0 - price;
           chargeOk = chargeOk && paid;
           SL_INFO("[autotest] lift ticket: $%lld -> $%lld (the %s's price $%d, no day pass) -> %s", (long long)liftMoney0, (long long)save.money, testLine->name.c_str(), price, paid ? "ok" : "FAILED");

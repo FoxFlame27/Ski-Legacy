@@ -105,7 +105,7 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
           if (nm == "carve" && std::fabs(t - 3.3) < dt * 0.6) x.rig.startPolePlant(1, V3(1, 0, 0), V3(0, 0, 1));
           SkierRig::FpViewState fs;
           fs.skiing = !onFoot; fs.foot = onFoot; fs.air = air; fs.speed = speed; fs.edge = st.edge; fs.charge = st.charge; fs.rough = 0.25;
-          x.rig.updateFpView(dt, x.rig.eyeStable - (onFoot ? V3(0) : V3(std::sin(st.heading), 0, std::cos(st.heading)) * 0.42), fq, fs, hands.armsLoaded());
+          x.rig.updateFpView(dt, x.rig.eyeStable - (onFoot ? V3(0) : V3(std::sin(st.heading), 0, std::cos(st.heading)) * 0.74), fq, fs, hands.armsLoaded());
         }
         t += dt;
         const double shotT = nextShot * q.every;
@@ -120,7 +120,7 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
         Camera cam;
         cam.lookAt(eye, c + dvec3(0, 0.95, 0));
         cam.fovY = 40; cam.nearZ = 0.05f; cam.aspect = float(dw) / float(std::max(1, dh));
-        if (fpv) { cam.pos = dvec3(x.rig.eyeStable) - (onFoot ? dvec3(0) : dvec3(std::sin(st.heading), 0, std::cos(st.heading)) * 0.42); cam.basis = mat3(glm::mat3_cast(fq)); cam.fovY = 78; }
+        if (fpv) { cam.pos = dvec3(x.rig.eyeStable) - (onFoot ? dvec3(0) : dvec3(std::sin(st.heading), 0, std::cos(st.heading)) * 0.74); cam.basis = mat3(glm::mat3_cast(fq)); cam.fovY = 78; }
         Lighting L;
         for (int rep = 0; rep < reps; rep++) {
           renderer.beginFrame(cam, L, c);

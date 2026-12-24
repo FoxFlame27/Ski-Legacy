@@ -262,11 +262,10 @@ void PlayerSkier::submit(Renderer& r, bool hideBody) const {
   // (in the driver's seat: shown once posed seated, the skis stowed: drive.js rigFrames > 3, gear hidden)
   // (a passenger too: carride.js board, rig.gear.visible = false: your skis stay out of the cabin)
   const bool seated = car.on && (car.passenger || carFrames_ > 0);
-  // (first person: the body stands behind the eye, or its collar and shoulders stick into the view; its shadow with it.
-  // Looking down it is back in the bindings)
-  dvec3 bo = o;
-  if (fpBack_ > 0) { const double k = fpBack_ * 1.9; bo -= dvec3(std::sin(rig.rootHeading) * k, 0, std::cos(rig.rootHeading) * k); }
-  if (!hideBody && rig.bodyVisible && (!car.on || car.passenger || carFrames_ > 3)) r.submitModel(body, bo, B, &pose_, true);
+  // (first person on skis: the eye sits back over the heels, so your own body would stand in the picture: only its
+  // shadow is drawn. Looking down, the eye is over the boots again and the body is there)
+  const bool shadowOnly = fpBack_ > 0.14;
+  if (!hideBody && rig.bodyVisible && (!car.on || car.passenger || carFrames_ > 3)) r.submitModel(body, o, B, &pose_, true, 0, !shadowOnly);
   if (fpHands_ && !hideBody) fpHands_->submit(r, rig.fpView, gear_.get());
   if (!rig.gearVisible || seated) return;
   if (rig.hasSkis())

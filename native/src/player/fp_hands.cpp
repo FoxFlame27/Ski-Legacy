@@ -121,7 +121,7 @@ void FpHands::setColours(const vec3& glove, const vec3& sleeve) {
   auto lum = [](const vec3& c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; };
   // (a glove is dark leather whatever the character's texture says: a white one was a blob on white snow)
   vec3 g = glove;
-  if (lum(g) > 0.09f) g *= 0.09f / lum(g);
+  if (lum(g) > 0.03f) g *= 0.03f / lum(g);
   g = glm::mix(g, vec3(lum(g)), 0.35f);
   g = glm::max(g, vec3(0.012f));
   vec3 acc = sleeve;
@@ -129,7 +129,7 @@ void FpHands::setColours(const vec3& glove, const vec3& sleeve) {
   for (auto& a : arm_)
     for (Material& m : a->materials) {
       if (m.name == "glove") m.baseColor = vec4(g, 1);
-      else if (m.name == "guard") m.baseColor = vec4(g * 1.9f + vec3(0.012f), 1);
+      else if (m.name == "guard") m.baseColor = vec4(g * 1.7f + vec3(0.01f), 1);
       else if (m.name == "strap") m.baseColor = vec4(acc, 1);
       else if (m.name == "sleeve") m.baseColor = vec4(glm::min(sleeve, vec3(0.8f)), 1);
     }

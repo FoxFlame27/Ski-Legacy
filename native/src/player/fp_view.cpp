@@ -14,8 +14,8 @@ using namespace three;
 
 namespace {
 const V3 FP_HAND(0.262, -0.262, -0.475), FP_ELBOW(0.375, -0.455, -0.02);   // (camera frame: x right, y up, -z ahead; the left mirrored)
-const V3 FP_POLE(0.20, -0.86, 0.47);                                       // the pole from the fist down
-const V3 G_ARM = normalize(V3(0.10, -0.58, -0.81)), G_WRIST(0.020, -0.010, -0.083);   // tools/gear/fp_glove.py ARM, WRIST (a left hand)
+const V3 FP_POLE(0.20, -0.93, 0.26);                                       // the pole from the fist down
+const V3 G_ARM = normalize(V3(0.06, -0.42, -0.90)), G_WRIST(0.020, -0.010, -0.083);   // tools/gear/fp_glove.py ARM, WRIST (a left hand)
 // exact critically damped spring step of x (velocity v) toward t at angular frequency w (stable at any h)
 void springTo(V3& x, V3& v, const V3& t, double w, double h) {
   const double e = std::exp(-w * h);
@@ -99,8 +99,8 @@ void SkierRig::updateFpView(double dt, const V3& camPos, const Q& camQ, const Fp
       d += V3(0.25 * out - 0.06 * in, 0, 0.12 * al);
       // speed: a little lower and closer, the poles laid back
       p += V3(-0.018, -0.012, 0.01) * spd;
-      d += V3(0, 0.12, 0.2) * spd;
-      p = vlerp(p, V3(0.155, -0.235, -0.45), 0.6 * S.tuck); e = vlerp(e, V3(0.28, -0.43, -0.06), 0.6 * S.tuck); d = vlerp(d, V3(0.14, -0.42, 0.9), 0.6 * S.tuck);
+      d += V3(0, 0.05, 0.16) * spd;
+      p = vlerp(p, V3(0.155, -0.235, -0.45), 0.6 * S.tuck); e = vlerp(e, V3(0.28, -0.47, -0.08), 0.6 * S.tuck); d = vlerp(d, V3(0.14, -0.72, 0.62), 0.6 * S.tuck);
       // the plant: reach, the tip to the snow ahead, and the pole falls back as you go by
       if (pt < 1) {
         const double reach = smoothT(pt, 0, 0.24) * (1 - smoothT(pt, 0.34, 0.66)), past = smoothT(pt, 0.34, 0.6) * (1 - smoothT(pt, 0.68, 1));
@@ -132,19 +132,19 @@ void SkierRig::updateFpView(double dt, const V3& camPos, const Q& camQ, const Fp
     // ---- the glove: its cuff towards the elbow, its grip as near the pole's line as a wrist lets it
     const V3 fore = normalize(H.e - q), dn = normalize(H.d);
     V3 cuff = fore;
-    {   // (the wrist gives up to a quarter of a radian towards the pole)
+    {   // (the wrist gives a little towards the pole, no further than one likes to bend)
       const V3 ax = glm::cross(fore, dn);
       const double have = std::acos(clamp(glm::dot(fore, dn), -1, 1)), want = std::acos(-G_ARM.y);
-      if (lengthSq(ax) > 1e-6) cuff = applyAxisAngle(fore, normalize(ax), clamp(have - want, -0.42, 0.42));
+      if (lengthSq(ax) > 1e-6) cuff = applyAxisAngle(fore, normalize(ax), 0.34 * std::tanh((have - want) / 0.34));
     }
     const V3 arm(G_ARM.x * -s, G_ARM.y, G_ARM.z);
     const glm::dmat3 M = frame(cuff, dn) * glm::transpose(frame(arm, V3(0, -1, 0)));
     H.rootP = q;
     H.rootQ = qnormalize(glm::quat_cast(M));
-    // ---- the sleeve: from inside the glove's cuff to the elbow
-    const V3 wrist = q + M * (V3(G_WRIST.x * -s, G_WRIST.y, G_WRIST.z) + arm * 0.05);
-    H.cuffP = wrist;
-    H.cuffQ = fromUnitVectors(UP, normalize(H.e + fore * 0.12 - wrist));
+    // ---- the sleeve with the glove's cuff: from the wrist joint to the elbow, so the bend is in the wrist
+    const V3 wrist = q + M * V3(G_WRIST.x * -s, G_WRIST.y, G_WRIST.z), up = normalize(H.e + fore * 0.12 - wrist);
+    H.cuffP = wrist + up * 0.05;
+    H.cuffQ = qnormalize(glm::quat_cast(frame(up, dn) * glm::transpose(frame(UP, V3(0, 0, 1)))));
   }
 }
 

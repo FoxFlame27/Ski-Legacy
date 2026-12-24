@@ -6,7 +6,7 @@
 // Both check the token exactly as a login does (timing-safe against the stored sha256), and a connection that is
 // logged in acts for its own account only (another name, even with its right token: not_yours). Rate-limited per
 // address and per account (ACCT_OPS in ACCT_WINDOW_MS; a wrong token counts too, so guessing is slow). The special
-// accounts (ADMIN_KEYS, Icey27) follow the same rules: only their owner (their token) renames or deletes them, and
+// accounts (ADMIN_KEYS: Icey27, Rafa) follow the same rules: only their owner (their token) renames or deletes them, and
 // nobody else may take their names (RESERVED) by a rename.
 // The player is signed out first wherever they are online (out of the world: everyone sees them leave; their chalet
 // plot freed; car rides / visits allowed and asked for dropped; their cars, parked ones too, gone from the world), then
@@ -20,10 +20,10 @@ export const RENAME_DAYS = 15;                         // (the user: "rename eve
 export const RENAME_MS = RENAME_DAYS * 24 * 3600 * 1000;
 const ACCT_OPS = 5, ACCT_IP_OPS = 20, ACCT_WINDOW_MS = 10 * 60 * 1000;
 // names a rename may not take: the admin accounts' (adminName: refused to a registration too while free, e.g. after a
-// deletion; only the Icey27 account itself takes another case of it, a rename of its own key) and words that would
+// deletion; only the admin account itself takes another case of it, a rename of its own key) and words that would
 // pass for staff
 const RESERVED = new Set(['admin', 'administrator', 'server', 'system', 'moderator', 'mod', 'staff', 'you']);
-export const adminName = (k) => k === 'icey27' || ADMIN_KEYS.has(k);
+export const adminName = (k) => ADMIN_KEYS.has(k);
 export const reservedName = (k) => RESERVED.has(k) || adminName(k);
 
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');

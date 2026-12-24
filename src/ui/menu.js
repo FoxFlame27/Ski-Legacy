@@ -1022,7 +1022,7 @@ export class Menu {
           <div class="mp-row" data-f data-row="rename"><span>New name</span>${days
             ? `<em class="acct-lock">You can rename again in ${days} day${days === 1 ? '' : 's'}</em>`
             : '<div class="acct-line"><input class="mpn-input acct-name" maxlength="16" spellcheck="false" autocomplete="off" placeholder="3-16 letters"><button class="mp-skier acct-rename" tabindex="-1">Rename</button></div>'}</div>
-          ${name.toLowerCase() === 'icey27' ? '<div class="acct-msg bad acct-admin">Renaming removes your admin access</div>' : ''}
+          ${['icey27', 'rafa'].includes(name.toLowerCase()) ? '<div class="acct-msg bad acct-admin">Renaming removes your admin access</div>' : ''}
           <div class="mp-row" data-f data-row="confirm"><span>Delete account</span><div class="acct-line"><input class="mpn-input acct-confirm" maxlength="16" spellcheck="false" autocomplete="off" placeholder="Type ${esc(name)}"><button class="mp-danger acct-delete" tabindex="-1" disabled>Delete account</button></div></div>
           <label class="mp-row acct-check" data-f data-row="spreset"><span>Also reset my single-player progress</span><input type="checkbox" class="acct-sp" tabindex="-1"></label>
           <div class="sc-note">A new name once every 15 days. Deleting removes your name, money, chalet, cars and prison visits from the server for good; your single-player save stays unless you tick the box.</div>`;

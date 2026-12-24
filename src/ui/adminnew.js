@@ -1,5 +1,5 @@
 // "Admin · new" (Oct 31 2026, the user: "can you add an admin panel, 'new', only for Icey27"). F10 or Ctrl+Shift+A
-// opens it, Esc / F10 / Ctrl+Shift+A closes it; for anyone but the account Icey27 the keys do nothing at all.
+// opens it, Esc / F10 / Ctrl+Shift+A closes it; for anyone but the accounts Icey27 and Rafa the keys do nothing at all.
 // Multiplayer (the old panel "reverted immediately": the server owns money, the clock, prison, the police, the tow
 // yard): every action is an 'admin' request the SERVER checks against your login (server.js adminOp / adminNew:
 // Icey27 only, else 'forbidden'; rate-limited; every action in its log), and the server applies it to its own records
@@ -30,21 +30,22 @@ import { isMP, MP } from '../net/mode.js';
 import { net } from '../net/client.js';
 import { loadAccount } from '../net/session.js';
 
-const ADMIN_NAME = 'icey27'; // (the name key; the server's ADMIN_KEYS is what counts in multiplayer)
+const ADMIN_NAMES = new Set(['icey27', 'rafa']); // (the name keys; Dec 24 2026, the user: "add admin panel for Rafa"; the server's ADMIN_KEYS is what counts in multiplayer)
 const WEATHERS = Object.keys(WEATHER || { clear: 1, cloudy: 1, light: 1, heavy: 1, mist: 1 });
 const money = (v) => `${v < 0 ? '-' : ''}$${Math.abs(Math.round(v || 0)).toLocaleString('en-US')}`;
 const hhmm = (h) => `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}`;
 const ERR = {
-  forbidden: 'not allowed (Icey27 only)', rate: 'too fast, wait a moment', no_player: 'no player by that name', not_online: 'not online',
+  forbidden: 'not allowed (admins only)', rate: 'too fast, wait a moment', no_player: 'no player by that name', not_online: 'not online',
   self: 'not on yourself', other_world: 'in another world', no_position: 'no position yet', inside: 'inside a building', bad_amount: 'bad amount',
   bad_value: 'bad value', confirm: 'type the name again to confirm', bad_op: 'the server needs an update', unknown_type: 'the server needs an update',
 };
 
-/** True when this game is Icey27's: logged in as Icey27 (multiplayer) or this computer's saved account (single player). */
+/** True when this game is an admin's (Icey27, Rafa): logged in as one (multiplayer) or this computer's saved account (single player). */
+export const isAdminName = (name) => !!name && ADMIN_NAMES.has(String(name).trim().toLowerCase());
 export function isAdminNew() {
   let name = isMP() ? MP.name : null;
   if (!name) { try { name = loadAccount()?.name || null; } catch { name = null; } }
-  return !!name && String(name).trim().toLowerCase() === ADMIN_NAME;
+  return isAdminName(name);
 }
 
 function container(id) {
@@ -328,7 +329,7 @@ export class AdminNew {
   }
   /** Every frame (main.js): off for any other account; the panel's switch. */
   update() {
-    if (this.freeCam && this.ctx.admin.flyBack && !isAdminNew()) this.camOff('Free camera off · Icey27 only');
+    if (this.freeCam && this.ctx.admin.flyBack && !isAdminNew()) this.camOff('Free camera off · admins only');
     this.syncCam();
   }
   syncCam() {

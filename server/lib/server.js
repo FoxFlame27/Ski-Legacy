@@ -100,7 +100,8 @@ const EARN_RULES = { job: 6000, secret: 10000, sell: 2000, race: 6000 };   // (r
 const EARN_HOURLY = 60000;
 // the in-game admin panel: these accounts (name keys) may send 'admin' requests (Oct 31 2026, the user: "can you add an
 // admin panel, 'new', only for Icey27": the account named Icey27 and nobody else; src/ui/adminnew.js "Admin · new")
-export const ADMIN_KEYS = new Set(['icey27']);
+// (Dec 24 2026, the user: "add admin panel for Rafa": the same rights for the account named Rafa)
+export const ADMIN_KEYS = new Set(['icey27', 'rafa']);
 // (Oct 31 2026) admin requests: at most ADMIN_RATE_CAP in a burst, ADMIN_RATE_HZ a second after (the time slider sends 5)
 const ADMIN_RATE_CAP = 30, ADMIN_RATE_HZ = 6, ADMIN_SAY_MAX = 140;
 const ADMIN_MONEY_MAX = 99999999; // (the panel's "set to" limit)
@@ -1008,7 +1009,7 @@ export class GameServer {
 
   // ---------------------------------------------------------------- the in-game admin panel (src/ui/admin.js)
   // Oct 30, the user: "the admin panel doesn't work on multiplayer, it reverts immediately". The panel is for the
-  // account named Icey27 only (Oct 31 2026: was Rafael's; ADMIN_KEYS); in multiplayer its server-owned actions come here: 'admin' { op, ... }, accepted only
+  // accounts in ADMIN_KEYS only (Icey27, Rafa); in multiplayer its server-owned actions come here: 'admin' { op, ... }, accepted only
   // from a connection LOGGED IN as an admin account (c.key: this server's own login, never a client flag).
   //   money { add } | { set }   your balance (a 'money' update follows, so the client's money guard takes it)
   //   unlock { what: 'skis' | 'outfits' }   every pair of skis / every outfit piece and kit in the catalog
@@ -1094,7 +1095,7 @@ export class GameServer {
   // ---------------------------------------------------------------- "Admin · new" (src/ui/adminnew.js; Oct 31 2026)
   // (Oct 31 2026, the user: "can you add an admin panel, 'new', only for Icey27"; the old one "reverted immediately" in
   // multiplayer): everything it changes is changed HERE, on the server's own records, and sent to whoever it concerns,
-  // so nothing reverts. Only after adminOp's checks (logged in as Icey27, rate). Every action goes to the log. No car,
+  // so nothing reverts. Only after adminOp's checks (logged in as one of ADMIN_KEYS, rate). Every action goes to the log. No car,
   // no helicopter is ever spawned (Oct 30, the user: "remove all admin spawned cars"). Targets by name (any case):
   //   players                      online players in your world: name, money, position, jailed / wanted / impounded
   //   give { name, amount }        money to (or, negative, from) anyone, online or not (never below 0 by it); told at once
@@ -1417,7 +1418,7 @@ export class GameServer {
     if (!validName(name)) return { err: 'name_invalid' };
     const k = nameKey(name), acc = this.store.accounts.data;
     if (acc[k]) return { err: 'name_taken' };
-    // (Icey27 can be registered while free, so its owner can claim it on a fresh server; ADMIN_REGISTER=0 locks it, and a
+    // (an admin name can be registered while free, so its owner can claim it on a fresh server; ADMIN_REGISTER=0 locks it, and a
     // rename can never take it: accounts.js, Oct 31 2026)
     if (adminName(k) && !(this.adminRegister ?? process.env.ADMIN_REGISTER !== '0')) return { err: 'name_reserved' };
     const now = Date.now(), list = (this.regByIp.get(c.ip) || []).filter((t) => now - t < 3600000);

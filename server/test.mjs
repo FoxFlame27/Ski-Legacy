@@ -1291,6 +1291,13 @@ try {
     ok(!nope.ok && nope.err === 'forbidden', "a non-Icey27 connection is refused ('forbidden')");
     const nope2 = await a.req('admin', { op: 'unlock', what: 'skis' });
     ok(!nope2.ok && nope2.err === 'forbidden', '...for every op (unlock too)');
+    // (Dec 24 2026, the user: "add admin panel for Rafa")
+    const rafa = new Fake(url);
+    await rafa.open();
+    const ra = await rafa.req('register', { name: 'Rafa' }), rl = await rafa.req('login', { v: PROTO, name: 'rafa', token: ra.d.token });
+    const rg = await rafa.req('admin', { op: 'money', add: 10000 });
+    ok(rl.ok && rg.ok && rg.d.money === rl.d.profile.money + 10000, `Rafa is an admin too (+10,000 -> ${rg.d?.money})`);
+    rafa.close();
     const anon = new Fake(url);
     await anon.open();
     const an = await anon.req('admin', { op: 'money', add: 100, name: 'Icey27', admin: true });

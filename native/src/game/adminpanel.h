@@ -1,7 +1,7 @@
 // "Admin · new" (src/ui/adminnew.js + adminnew.css / admin.css, Oct 31 2026: "an admin panel, 'new', only for
 // Icey27"), with the old panel's free camera it reuses (src/ui/admin.js startFly / stopFly / update / dropHere).
 //
-// F10 or Ctrl+Shift+A opens it, Esc / F10 / Ctrl+Shift+A closes it; for anyone but the account Icey27 the keys do
+// F10 or Ctrl+Shift+A opens it, Esc / F10 / Ctrl+Shift+A closes it; for anyone but the accounts Icey27 and Rafa the keys do
 // nothing at all (multiplayer: the name you are logged in with; single player: this computer's saved multiplayer
 // account, net/session.js loadAccount). (Native: a controller opens it from the pause menu, ADMIN, shown to Icey27
 // only: the JS has no controller binding for it.)

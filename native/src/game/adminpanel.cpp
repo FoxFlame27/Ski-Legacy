@@ -14,7 +14,7 @@ using Json = nlohmann::json;
 using platform::Key;
 
 namespace {
-const char* ADMIN_NAME = "icey27";   // (the name key; the server's ADMIN_KEYS is what counts in multiplayer)
+const char* ADMIN_NAMES[] = {"icey27", "rafa"};   // (the name keys; the server's ADMIN_KEYS is what counts in multiplayer)
 std::string lower(std::string s) { for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c))); return s; }
 std::string trim(const std::string& s) {
   size_t a = s.find_first_not_of(" \t"), b = s.find_last_not_of(" \t");
@@ -36,7 +36,7 @@ std::string hhmm(double h) {
 /// adminnew.js ERR: the server's refusals in words
 std::string errText(const std::string& code) {
   static const std::pair<const char*, const char*> E[] = {
-    {"forbidden", "not allowed (Icey27 only)"}, {"rate", "too fast, wait a moment"}, {"no_player", "no player by that name"},
+    {"forbidden", "not allowed (admins only)"}, {"rate", "too fast, wait a moment"}, {"no_player", "no player by that name"},
     {"not_online", "not online"}, {"self", "not on yourself"}, {"other_world", "in another world"}, {"no_position", "no position yet"},
     {"inside", "inside a building"}, {"bad_amount", "bad amount"}, {"bad_value", "bad value"}, {"confirm", "type the name again to confirm"},
     {"bad_op", "the server needs an update"}, {"unknown_type", "the server needs an update"}};
@@ -52,7 +52,8 @@ int64_t digitsOf(const std::string& s) {
 
 bool AdminPanel::allowed() const {
   const std::string n = h_.account ? lower(trim(h_.account())) : std::string();
-  return !n.empty() && n == ADMIN_NAME;
+  for (const char* a : ADMIN_NAMES) if (n == a) return true;
+  return false;
 }
 std::string AdminPanel::me() const {
   std::string n = h_.account ? trim(h_.account()) : std::string();
@@ -304,7 +305,7 @@ void AdminPanel::camFrame(const UiNav& navIn) {
   const UiNav nav = inject_ ? injected_ : navIn;
   inject_ = false;
   u_ = ui_.cssU();
-  if (!allowed()) { camOff("Free camera off \xC2\xB7 Icey27 only"); return; }
+  if (!allowed()) { camOff("Free camera off \xC2\xB7 admins only"); return; }
   bool back = false, off = false, drop = false, panel = false;
   const bool ctrl = plat_.keyDown(Key::ControlLeft) || plat_.keyDown(Key::ControlRight);
   const bool shift = plat_.keyDown(Key::ShiftLeft) || plat_.keyDown(Key::ShiftRight);

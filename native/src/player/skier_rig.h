@@ -147,6 +147,7 @@ public:
   bool hasStyle = false; Style style;
   three::V3 rootPos{0};        // the root (feet) position: set before update (poseFootClips moves it onto the ground)
   double rootHeading = 0;
+  three::V3 bonePos(RigModel::B k) const { return wpos(M_->b[k]); }
 
   // ---- results
   three::V3 eyeStable{0};
@@ -323,7 +324,7 @@ private:
   struct { double w = 0, side = 1, t = 5; } idle_;
   struct ArmS { double F = 0.26, U = -0.36, O = 0.2, vF = 0, vU = 0, vO = 0; } armS_[2];
   struct Sk {
-    double inc = 0, incV = 0, trans = 0, ab = 0, abv = 0, abVy = 0, pushC = 0, pushR = 0, low = 0, airP = 0, cr = 0.2, tk = 0, plow = 0, skid = 0, twist = 0, y = 0, vy = 0, o = 0, ov = 0;
+    double inc = 0, incV = 0, trans = 0, ab = 0, abv = 0, abVy = 0, pushC = 0, pushR = 0, low = 0, airP = 0, nx = 0, nz = 0, nInit = 0, jwS = 0, rS = 0.9, rV = 0, pwS[2]{0, 0}, cr = 0.2, tk = 0, plow = 0, skid = 0, twist = 0, y = 0, vy = 0, o = 0, ov = 0;
     double chg = 0, popT = 9, popS = 0, airT = 0, prep = 0, t = 0, spd = 0;
     bool wasAir = false, init = false, armInit = false;
     int frame = -10;

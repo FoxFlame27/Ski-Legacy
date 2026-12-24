@@ -166,7 +166,11 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
   K.cWasAir = in.air;
   if (K.cLand < 9) { K.cLand += h; if (K.cLand > J_END - J_TOUCH) K.cLand = 9; }
   const double landEnv = K.cLand < 9 ? K.cLandW * (1 - smoothT(K.cLand, 0.24, 0.66)) : 0;   // (absorbed and up again: nobody sits in the landing)
-  const double jw = std::max({in.aw, smoothT(in.charge, 0, 0.12), landEnv});
+  // (never in one frame: the charge is gone the moment he leaves the snow, before the air has him, and for that frame the
+  // body stood up straight again. A 20 cm skip at every take-off)
+  const double jwT = std::max({in.air ? 1.0 : 0.0, in.aw, smoothT(in.charge, 0, 0.12), landEnv});
+  K.jwS += clamp(jwT - K.jwS, -h * 6, h * 9);
+  const double jw = K.jwS * K.jwS * (3 - 2 * K.jwS);
   double jt = in.charge * J_CROUCH;
   if (in.air) jt = K.airT > 0.1 && in.tl < 0.35 ? J_TOUCH - clamp(in.tl, 0, 0.35) : std::min(J_OFF + K.airT, J_APEX);
   else if (K.cLand < 9) jt = J_TOUCH + K.cLand;
@@ -221,13 +225,17 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
       SL_INFO("[skilog] f %d spd %.1f inc %.2f u %.2f r %.2f -> %.2f gw %.2f hip %.2f %.2f %.2f leg %.2f", frame_, in.spd, in.inc, u, r, glm::length(P.hip) / std::max(0.3, C.leg), gw, P.hip.x, P.hip.y, P.hip.z, C.leg);
     // (a jump: long legs off the lip, the knees up under the body at the top, long again for the snow, and a landing
     // that gives as much as the drop asks for, not a squat after every hop)
-    if (jw > 0.002) {
+    if (jw <= 0.002) { K.rS = glm::length(P.hip) / std::max(0.3, C.leg); K.rV = 0; }
+    else {
       const double r1 = glm::length(P.hip) / std::max(0.3, C.leg);
       double want = r1;
       if (in.air) want = lerp(0.95, 0.6, in.tuckA * (1 - in.prep));
       else if (K.cLand < 9) want = std::max(r1, lerp(0.86, 0.66, K.cLandW));
       else want = std::max(r1, 0.66);
-      if (r1 > 1e-3) P.hip *= 1 + (want / r1 - 1) * jw * (1 - 0.5 * K.cSpin);
+      // (the legs push off and give over a tenth of a second, they do not switch)
+      const int n = std::max(1, int(std::ceil(h * 120)));
+      for (int i = 0; i < n; i++) { const double om = 24, hh = h / n; K.rV += ((want - K.rS) * om * om - 2 * om * 0.85 * K.rV) * hh; K.rS += K.rV * hh; }
+      if (r1 > 1e-3) P.hip *= 1 + (clamp(K.rS, 0.5, 0.98) / r1 - 1) * jw * (1 - 0.5 * K.cSpin);
     }
     const V3 up = applyQ(V3(0, 1, 0), P.d[RigModel::spine2]);
     sit = 0.75 * std::max(0.0, std::atan2(up.z, up.y) - 0.45) * gw - clamp(in.plow, 0, 1) * (0.16 + 0.02 * live2) * gw
@@ -286,7 +294,9 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
   double pw[2];
   for (int i = 0; i < 2; i++) {
     const Plant& pl = plant_[i];
-    pw[i] = pl.t < 0.55 && !pl.rel && !in.air ? smoothT(pl.t, 0, 0.1) * (1 - smoothT(pl.t, 0.36, 0.55)) : 0;
+    const double t = pl.t < 0.55 && !pl.rel && !in.air ? smoothT(pl.t, 0, 0.1) * (1 - smoothT(pl.t, 0.36, 0.55)) : 0;
+    K.pwS[i] += clamp(t - K.pwS[i], -h * 4.5, h * 9);   // (the pole pulled out of the snow: the arm comes back, it does not snap back)
+    pw[i] = K.pwS[i] * K.pwS[i] * (3 - 2 * K.pwS[i]);
   }
   for (int k : upper) {
     const int side = k == RigModel::lArm || k == RigModel::lFore ? 0 : k == RigModel::rArm || k == RigModel::rFore ? 1 : -1;

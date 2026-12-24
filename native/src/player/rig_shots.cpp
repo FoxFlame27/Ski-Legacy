@@ -80,6 +80,9 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
       const double heading = PI / 2, dt = 1 / 120.0;
       double t = -1.0, y = 0, vy = 0, px = 0, spin = 0;
       bool air = false, launched = false;
+      V3 popP[5], popV[5];
+      double popMax[5] = {0, 0, 0, 0, 0}, popT[5] = {0, 0, 0, 0, 0};
+      for (int k = 0; k < 5; k++) popP[k] = popV[k] = V3(0);
       std::vector<std::vector<uint8_t>> tiles;
       int tw = 0, th = 0, nextShot = 0;
       while (t < q.len + 1e-6) {
@@ -116,6 +119,22 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
         x.rig.rootPos = V3(px, y + gy, 0);
         x.rig.rootHeading = st.heading;
         x.rig.update(dt, st);
+        // (SKI_LEGACY_POPS: no pictures, but where a hand, the head or the hips change their speed in one frame by more
+        // than a body can: a pop in the animation. m/s per 1/120 s, against the skis)
+        static const bool pops = std::getenv("SKI_LEGACY_POPS") != nullptr;
+        if (pops) {
+          static const RigModel::B part[5] = {RigModel::hips, RigModel::head, RigModel::lHand, RigModel::rHand, RigModel::lLeg};
+          static const char* pn[5] = {"hips", "head", "left hand", "right hand", "left knee"};
+          for (int k = 0; k < 5; k++) {
+            const V3 at = x.rig.bonePos(part[k]) - x.rig.rootPos, v = (at - popP[k]) / dt;
+            const double j = t > -0.7 ? glm::length(v - popV[k]) : 0;
+            if (j > popMax[k]) { popMax[k] = j; popT[k] = t; }
+            popP[k] = at; popV[k] = v;
+            if (t + dt >= q.len + 1e-6) SL_INFO("[pops] %-6s %-10s %.3f m/s at %.2f s", q.name, pn[k], popMax[k], popT[k]);
+          }
+          t += dt;
+          continue;
+        }
         const three::Q fq = three::mul(three::mul(three::axisAngle(V3(0, 1, 0), st.heading + PI), three::axisAngle(V3(1, 0, 0), onFoot ? -0.05 : -0.367)), three::axisAngle(V3(0, 0, 1), std::clamp(-st.edge * 0.34, -0.28, 0.28)));
         if (fpv) {
           if (nm == "carve" && std::fabs(t - 3.3) < dt * 0.6) x.rig.startPolePlant(1, V3(1, 0, 0), V3(0, 0, 1));

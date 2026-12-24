@@ -1055,7 +1055,7 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
   const bool tuckIn = !air && st.tuck;
   const double inclT = clamp(st.hasEdge ? st.edge : st.lean * 0.6, -1, 1);
   if (!K.init || K.frame != frame_ - 1 || std::fabs(root.y - K.y) > 1.5) {
-    K.init = true; K.ab = K.abv = K.abVy = K.pushC = K.pushR = K.low = K.airP = 0; K.y = root.y; K.vy = 0; K.o = 0; K.ov = 0; K.cr = st.crouch; K.tk = 0; K.armInit = false;
+    K.init = true; K.ab = K.abv = K.abVy = K.pushC = K.pushR = K.nInit = K.low = K.airP = K.jwS = K.pwS[0] = K.pwS[1] = K.rV = 0; K.rS = 0.9; K.y = root.y; K.vy = 0; K.o = 0; K.ov = 0; K.cr = st.crouch; K.tk = 0; K.armInit = false;
     K.plow = st.plow; K.skid = st.skid; K.inc = inclT; K.incV = 0; K.trans = 0; K.twist = 0;
     K.wasAir = air; K.popT = 9; K.airT = air ? 1 : 0; K.prep = 0; K.chg = 0;
     K.cu = std::min(1.0, std::fabs(inclT)); K.cOut = 0; K.cJt = air ? 1.15 : 0; K.cLand = 9; K.cLandW = 0; K.cSpin = 0; K.cWasAir = air; K.cAirMax = 0; K.cW = -1; K.cHold = 0;
@@ -1104,7 +1104,14 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
   const double lean = clamp(incl / 0.8, -1, 1), al = std::fabs(lean);
   const double skid = K.skid * gw, askid = std::min(1.0, std::fabs(skid));
   const double plow = K.plow * gw;
-  const V3 n = st.hasNormal ? st.normal : UP;
+  V3 n = st.hasNormal ? st.normal : UP;
+  // (native) the slope under the body eased: off a lip it is gone from one frame to the next, and the whole skier swung
+  // upright and back by 10 cm with it; over rough snow the skis shook
+  if (live() && R.ski && n.y > 0.2) {
+    const double k = K.nInit > 0 ? ek(h, air ? 7 : 26) : 1;
+    K.nx += (n.x / n.y - K.nx) * k; K.nz += (n.z / n.y - K.nz) * k; K.nInit = 1;
+    n = normalize(V3(K.nx, 1, K.nz));
+  }
   const double spin = clamp(st.spinVel / 7, -1, 1) * aw;
   const double relax = (1 - smoothT(spd, 1.5, 8)) * (1 - 0.6 * plow) * gw;
   double tl = 9;

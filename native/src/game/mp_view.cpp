@@ -78,7 +78,7 @@ void MpView::addPeople(const Multiplayer& mp, People& people, const dvec3& cam, 
     if (kind < 0) kind = fallback;
     if (kind < 0) { trace += std::to_string(id) + ":nokind "; continue; }
     // their walk / ski cycle: advanced by their own speed here
-    auto it = std::find_if(phases_.begin(), phases_.end(), [&](auto& e) { return e.first == id; });
+    auto it = std::find_if(phases_.begin(), phases_.end(), [&, id = id](auto& e) { return e.first == id; });
     if (it == phases_.end()) { phases_.push_back({id, 0.0}); it = phases_.end() - 1; }
     double spd = std::hypot(r.vel.x, r.vel.z);
     Person p;

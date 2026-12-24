@@ -268,7 +268,7 @@ void Scenery::update(const dvec3& cam, bool force) {
     queued_.insert(k);
     int64_t kx = k >> 32, kz = int64_t(int32_t(k & 0xffffffff));
     std::weak_ptr<int> alive = alive_;
-    jobs_.push([this, k, kx, kz, alive] {
+    jobs_.push([this, k = k, kx, kz, alive] {
       if (alive.expired()) return;
       auto c = std::make_unique<Cell>();
       genCell(world_, railBed, kx, kz, *c, true);
@@ -312,7 +312,7 @@ void Scenery::updateFar(const dvec3& cam) {
     farQueued_.insert(k);
     int64_t kx = k >> 32, kz = int64_t(int32_t(k & 0xffffffff));
     std::weak_ptr<int> alive = alive_;
-    jobs_.push([this, k, kx, kz, alive] {
+    jobs_.push([this, k = k, kx, kz, alive] {
       if (alive.expired()) return;
       Cell c;
       genCell(world_, railBed, kx, kz, c, false);

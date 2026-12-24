@@ -240,7 +240,7 @@ void Heli::planner(TrailMap::Travel& T) {
     d.shortMoney = broke; d.disabled = broke;
     std::snprintf(b, sizeof b, "%.1f", km);
     d.plan = {{"DISTANCE", b, "KM"}, {"FLIGHT", std::to_string(std::max(1, int(std::lround(eta(km))))), "MIN"}};
-    d.act = [this, z]() { fly(z); };
+    d.act = [this, z = z]() { fly(z); };
     out.push_back(std::move(d));
   }
   if (hasFree) { freeD.act = [this]() { fly(nullptr); }; out.push_back(std::move(freeD)); }
@@ -285,7 +285,7 @@ void Heli::openDialog() {
       DialogOption o;
       o.label = z->name; o.sub = b; o.price = price_; o.disabled = broke;
       if (z->race) o.state = "RACE";
-      o.act = [fly, z]() { fly(z); };
+      o.act = [fly, z = z]() { fly(z); };
       D.options.push_back(o);
     }
     DialogOption fr;

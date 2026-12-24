@@ -1074,7 +1074,7 @@ void Player::updateFirstPerson(double dt, const PlayerFrameControls& f, double s
   // (native) looking ahead on skis the eye sits back over the heels: the ski tips are in the picture, at work under your
   // hands; looking down it is over the boots again
   if (skiing) {
-    const double back = 0.74 * (1 - sstep(0.5, 1.15, -pitch + 0.6 * fpSlope_));
+    const double back = 0.85 * (1 - sstep(0.5, 1.15, -pitch + 0.6 * fpSlope_));
     eye.x -= std::sin(yaw0) * back; eye.z -= std::cos(yaw0) * back;
     fpBack = back;
   } else fpBack = 0;

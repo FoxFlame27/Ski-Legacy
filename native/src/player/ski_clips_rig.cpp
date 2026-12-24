@@ -96,6 +96,19 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
   const double h = in.h;
   using F = SkiClips::Frame;
   (void)st;
+  // ---- the legs as suspension: over a bump the snow comes up and the knees fold, in the dip behind it they reach, and
+  // the head hardly moves. (a spring under the hips that is slower than the bumps are; a landing keeps its own give)
+  {
+    const double dv = clamp(K.vy - K.abVy, -2.5, 2.5);
+    K.abVy = K.vy;
+    if (!in.air) K.abv -= dv * (K.cLand < 9 ? 0.5 : 0.95);
+    const int n = std::max(1, int(std::ceil(h * 120)));
+    for (int i = 0; i < n; i++) { K.abv += (-70 * K.ab - 10 * K.abv) * h / n; K.ab += K.abv * h / n; }
+    if (K.ab < -0.22) { K.ab = -0.22; K.abv = std::max(K.abv, 0.0); } else if (K.ab > 0.1) { K.ab = 0.1; K.abv = std::min(K.abv, 0.0); }
+  }
+  // (how much of an athlete's stance: none standing about, all of it from 40 km/h, lower still at real speed or with W)
+  const double ath = smoothT(in.spd, 2.5, 11), fastS = smoothT(in.spd, 13, 27);
+  K.low += ((st.tuck && !in.air && in.spd > 7 ? 1 : 0) - K.low) * ek(h, 4);
   // ---- the carve by its lean: in on the way down into the turn, out on the way up
   // (the animator's carve is a racer's: at its deepest the seat is down at the boots and the fists are on the snow.
   // Skied that deep at every speed it reads as a squat, so only so much of it is used: more the faster the run)
@@ -190,12 +203,19 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
     // lower. The clip's hips-over-ankles distance (0.9 of the leg standing, 0.55 at its deepest) laid onto a skier's:
     // tall between turns, sinking into them)
     const double r = glm::length(P.hip) / std::max(0.3, C.leg), fast = smoothT(in.spd, 12, 27);
-    const double hi = 0.94 - 0.02 * fast, kq = 0.4 + 0.17 * fast;
+    // (running straight he rides low and springy over his boots, ready; the deeper a turn already has him, the less
+    // of this comes on top)
+    const double inTurn = clamp((0.9 - r) / 0.25, 0, 1), sinkS = (0.07 * ath + 0.055 * fastS + 0.05 * K.low) * (1 - 0.75 * inTurn);
+    const double hi = 0.94 - 0.02 * fast - sinkS + 0.007 * live * ath, kq = 0.4 + 0.17 * fast;
     const double rr = r < 0.9 ? hi - (0.9 - r) * kq : r + (hi - 0.9) * (1 - smoothT(r, 0.9, 1.0));
     if (r > 1e-3 && gw > 0) P.hip *= 1 + (rr / r - 1) * gw;
     // (the snowplough has no clip of the animator's: the straight run's stance, sunk into the knees and pressed
     // against the skis; nothing else is touched)
-    const double sink = clamp(in.plow, 0, 1) * 0.1;
+    // (pressing: the skis pushed out against the snow, eased, pushed again; a hockey stop sits down against its edges
+    // and shudders over the ridges it scrapes up; both poles pushing, the whole body drops onto them)
+    const double ask = clamp(std::fabs(K.skid), 0, 1);
+    const double sink = clamp(in.plow, 0, 1) * (0.13 + 0.022 * std::sin(K.t * 3.1) + 0.01 * live) + ask * (0.075 + 0.012 * std::sin(K.t * 27) * smoothT(in.spd, 2, 7))
+      + K.pushC * 0.1 - K.pushR * 0.015;
     if (sink > 1e-3) { P.hip *= 1 - sink * gw; P.hip.z -= sink * 0.3 * C.leg * gw; }
     if (static const bool dbg = std::getenv("SKI_LEGACY_SKILOG") != nullptr; dbg && frame_ % 10 == 0)
       SL_INFO("[skilog] f %d spd %.1f inc %.2f u %.2f r %.2f -> %.2f gw %.2f hip %.2f %.2f %.2f leg %.2f", frame_, in.spd, in.inc, u, r, glm::length(P.hip) / std::max(0.3, C.leg), gw, P.hip.x, P.hip.y, P.hip.z, C.leg);
@@ -205,12 +225,13 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
       const double r1 = glm::length(P.hip) / std::max(0.3, C.leg);
       double want = r1;
       if (in.air) want = lerp(0.95, 0.6, in.tuckA * (1 - in.prep));
-      else if (K.cLand < 9) want = std::max(r1, lerp(0.84, 0.6, K.cLandW));
+      else if (K.cLand < 9) want = std::max(r1, lerp(0.86, 0.66, K.cLandW));
       else want = std::max(r1, 0.66);
       if (r1 > 1e-3) P.hip *= 1 + (want / r1 - 1) * jw * (1 - 0.5 * K.cSpin);
     }
     const V3 up = applyQ(V3(0, 1, 0), P.d[RigModel::spine2]);
-    sit = 0.75 * std::max(0.0, std::atan2(up.z, up.y) - 0.45) * gw - clamp(in.plow, 0, 1) * 0.14 * gw;
+    sit = 0.75 * std::max(0.0, std::atan2(up.z, up.y) - 0.45) * gw - clamp(in.plow, 0, 1) * (0.16 + 0.02 * live2) * gw
+      - ((0.07 * ath + 0.1 * fastS + 0.07 * K.low) * (1 - smoothT(u, 0.08, 0.5) * 0.8) + 0.8 * std::max(0.0, -K.ab)) * gw;
   }
   // (the slope under the skis: the body stays square to it, as poseSki's flex does)
   const Q pre = mul(axisAngle(in.sr, sit - std::asin(clamp(in.nf, -0.6, 0.6)) * 0.5), yawQ);
@@ -251,7 +272,7 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
     ankle[i] = skiPos_[i] + applyQ(V3(0, 1, 0), q) * (R.ankleH + 0.05) + applyQ(V3(0, 0, 1), q) * (R.footFwd - 0.03);
   }
   // (up at the change of edges: the legs stretch as the body crosses over the skis, and fold again into the new turn)
-  V3 want = (ankle[0] + ankle[1]) * 0.5 + off + in.sf * (off.y * in.nf * 0.72) + UP * (K.o + R.legLen * 0.035 * K.trans * gnd * smoothT(in.spd, 3, 9));
+  V3 want = (ankle[0] + ankle[1]) * 0.5 + off + in.sf * (off.y * in.nf * 0.72) + UP * (lerp(K.ab, K.o, in.aw) + R.legLen * 0.055 * K.trans * gnd * smoothT(in.spd, 3, 9));
   const int ups[2] = {b[RigModel::lUp], b[RigModel::rUp]};
   V3 hip = wpos(b[RigModel::hips]) + (want - (wpos(ups[0]) + wpos(ups[1])) * 0.5);
   hip = vlerp(hipWas, hip, w);
@@ -278,8 +299,27 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
     for (int i = 0; i < 2; i++) {
       const int arm = b[i == 0 ? RigModel::lArm : RigModel::rArm];
       const double k = q * (1 - pw[i]) * smoothT(in.spd, 1, 6);
-      rotateWorld(arm, in.sr, (0.035 * std::sin(K.t * 1.3 + i * 2.1) + clamp(K.ov * 0.09, -0.1, 0.1)) * k);
+      rotateWorld(arm, in.sr, (0.035 * std::sin(K.t * 1.3 + i * 2.1) + clamp(K.abv * 0.09, -0.13, 0.13)) * k);
       rotateWorld(arm, in.sf, 0.025 * std::sin(K.t * 0.9 + i * 2.6) * k);
+    }
+    // (between turns the fists ride ahead of the knees and a little apart, the elbows off the ribs: ready for the next one,
+    // not hanging at the pockets)
+    const double rd = q * ath * (1 - smoothT(u, 0.1, 0.45)) * (1 - jw) * (1 - clamp(in.plow, 0, 1) * 0.5) * (1 - smoothT(K.trans, 0.08, 0.4));
+    for (int i = 0; i < 2; i++) {
+      const double sd = i == 0 ? -1 : 1, k = rd * (1 - pw[i]);
+      rotateWorld(b[i == 0 ? RigModel::lArm : RigModel::rArm], in.sr, (0.24 + 0.1 * fastS) * k);
+      rotateWorld(b[i == 0 ? RigModel::lArm : RigModel::rArm], in.sf, -sd * 0.13 * k);
+      rotateWorld(b[i == 0 ? RigModel::lFore : RigModel::rFore], in.sr, 0.2 * k);
+    }
+    // (coming out of a turn the animator's fist flies up to the chin: no higher than the ribs, eased into the limit)
+    for (int i = 0; i < 2; i++) {
+      const int arm = b[i == 0 ? RigModel::lArm : RigModel::rArm], hnd = b[i == 0 ? RigModel::lHand : RigModel::rHand];
+      const V3 a = wpos(hnd) - wpos(arm);
+      const double hi = a.y / R.armLen + 0.5, over = hi > 0 ? hi * hi / (hi + 0.08) : 0;
+      if (over <= 1e-4 || q <= 0) continue;
+      V3 ax = glm::cross(a, V3(0, -1, 0));
+      if (lengthSq(ax) < 1e-8) continue;
+      rotateWorld(arm, normalize(ax), std::min(0.7, over * 1.05) * q * (1 - pw[i]) * (1 - jw) * (1 - 0.7 * iw));
     }
     rotateWorld(b[RigModel::spine1], in.sf, 0.012 * live2 * q * smoothT(in.spd, 1, 6));
     const V3 hu = normalize(wpos(b[RigModel::head]) - wpos(b[RigModel::neck]));
@@ -366,9 +406,10 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
     if (K.pushW > 0.01) {
       K.pushPh = std::fmod(K.pushPh + h / 1.05, 1.0);
       const double p = K.pushPh, reach = smoothT(p, 0, 0.3) * (1 - smoothT(p, 0.3, 0.62)), push = smoothT(p, 0.35, 0.62) * (1 - smoothT(p, 0.75, 1));
-      for (int i = 0; i < 2; i++) { fw[i] += K.pushW * (0.85 * reach - 0.55 * push); eb[i] += K.pushW * 0.4 * reach; fr[i] = std::max(fr[i], K.pushW * 0.9); }
-      pitch -= K.pushW * (0.3 * push + 0.08 * reach);
-    } else K.pushPh = 0;
+      for (int i = 0; i < 2; i++) { fw[i] += K.pushW * (0.85 * reach - 0.5 * push); eb[i] += K.pushW * 0.4 * reach; fr[i] = std::max(fr[i], K.pushW * 0.9); }
+      pitch -= K.pushW * (0.42 * push + 0.06 * reach);
+      K.pushC = K.pushW * push; K.pushR = K.pushW * reach;
+    } else K.pushPh = K.pushC = K.pushR = 0;
     Q h0[2];
     for (int i = 0; i < 2; i++) h0[i] = wquat(b[i == 0 ? RigModel::lHand : RigModel::rHand]);
     if (roll != 0) rotateWorld(b[RigModel::spine1], in.sf, roll * gq);
@@ -383,6 +424,11 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
       const Q h1 = wquat(b[i == 0 ? RigModel::lHand : RigModel::rHand]);
       clipPole_[i] = normalize(applyQ(clipPole_[i], qnormalize(mul(h1, conj(h0[i])))));   // (the pole goes with the fist)
       mvPoleW_[i] = clamp(fr[i] * gq * pk, 0, 1);
+      // (pushed through, the pole still points down at the snow it came out of, not out level behind)
+      if (K.pushW > 0.01) {
+        const V3 d = normalize(in.sf * (-0.8) + UP * (-0.62) + in.sr * (sd * 0.1));
+        clipPole_[i] = normalize(vlerp(clipPole_[i], d, K.pushW * smoothT(K.pushPh, 0.38, 0.55) * (1 - smoothT(K.pushPh, 0.88, 1)) * gq));
+      }
     }
   }
   // (a jump's arms, for the clip's: loaded low and back while it charges, driven up and forward with the pop, then the

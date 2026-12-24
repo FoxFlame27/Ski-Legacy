@@ -1055,7 +1055,7 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
   const bool tuckIn = !air && st.tuck;
   const double inclT = clamp(st.hasEdge ? st.edge : st.lean * 0.6, -1, 1);
   if (!K.init || K.frame != frame_ - 1 || std::fabs(root.y - K.y) > 1.5) {
-    K.init = true; K.y = root.y; K.vy = 0; K.o = 0; K.ov = 0; K.cr = st.crouch; K.tk = 0; K.armInit = false;
+    K.init = true; K.ab = K.abv = K.abVy = K.pushC = K.pushR = K.low = K.airP = 0; K.y = root.y; K.vy = 0; K.o = 0; K.ov = 0; K.cr = st.crouch; K.tk = 0; K.armInit = false;
     K.plow = st.plow; K.skid = st.skid; K.inc = inclT; K.incV = 0; K.trans = 0; K.twist = 0;
     K.wasAir = air; K.popT = 9; K.airT = air ? 1 : 0; K.prep = 0; K.chg = 0;
     K.cu = std::min(1.0, std::fabs(inclT)); K.cOut = 0; K.cJt = air ? 1.15 : 0; K.cLand = 9; K.cLandW = 0; K.cSpin = 0; K.cWasAir = air; K.cAirMax = 0; K.cW = -1; K.cHold = 0;
@@ -1127,6 +1127,16 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
   const bool carveLive = live() && R.ski;
   const double legLean = 0.86 * std::tanh(edgeIn / 0.86);
   const double edge = carveLive ? legLean + 0.13 * std::tanh(edgeIn * 4) : clamp(edgeIn * 1.15, -1.15, 1.15);
+  // (native) in the air the skis tip over with the hill below, and by the touch-down they lie along it: landing them
+  // level on a slope, they snapped down to it on the snow
+  if (carveLive) {
+    double p = 0;
+    if (air && st.flip == 0) {
+      const double d = 0.7, g1 = ground(root.x + fwd.x * d, root.z + fwd.z * d, root.y + 0.3), g0 = ground(root.x - fwd.x * d, root.z - fwd.z * d, root.y + 0.3);
+      p = clamp(std::atan2(g0 - g1, 2 * d), -0.35, 0.6) * lerp(0.45, 1, prep);
+    }
+    K.airP += (p - K.airP) * ek(h, air ? 9 : 14);
+  }
   for (int i = 0; i < 2; i++) {
     double s = i == 0 ? -1 : 1;
     // (carving, the inside ski a touch less on edge than the outside one that carries the turn)
@@ -1134,7 +1144,7 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
     V3 f = applyAxisAngle(sf, UP, s * 0.3 * plow);
     Q q = skiQuat(f, n, edge - sgn(edge) * inside - s * 0.25 * plow);
     if (aw > 0) {
-      Q qa = mul(skiQuat(fwd, UP, 0), axisAngle(X_AXIS, -((carveLive ? 0.05 + 0.13 * (1 - smoothT(K.airT, 0.12, 0.45)) : 0.1) * (1 - prep) + (gp ? gp->pitch * grab : 0))));   // (native: the tips rise with the pop, then level out)
+      Q qa = mul(skiQuat(fwd, UP, 0), axisAngle(X_AXIS, -((carveLive ? 0.05 + 0.13 * (1 - smoothT(K.airT, 0.12, 0.45)) : 0.1) * (1 - prep) + (gp ? gp->pitch * grab : 0)) + (carveLive ? K.airP : 0)));   // (native: the tips rise with the pop, then level out)
       q = three::slerp(q, qa, aw);
     }
     skiQ_[i] = q;

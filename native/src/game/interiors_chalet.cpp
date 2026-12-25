@@ -178,6 +178,7 @@ void Interiors::chaletDraw(Renderer& r) {
   const ChaletRoomDef& d = *ch_;
   const dvec3 o = toWorld(0, -d.G, 0);   // (the house frame's origin: the ground outside)
   if (mesh_) r.submitModel(*mesh_, o, mat4(1), nullptr, true);
+  drawDecor(r, o);
   for (size_t i = 0; i < d.doors.size(); i++) {
     const ChaletRoomDef::Door& D = d.doors[i];
     if (!chDoors_[i].model) continue;

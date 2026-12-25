@@ -243,9 +243,12 @@ public:
   bool occlusionTag = false;
   int windowsSeen() const { return occSeen_; }
   /// the portal picture's size against the 3D resolution (liveportal.js: 0.4 in the chalets, the station and the ward;
-  /// here 0.75: at half the mountains' ridges and the roofs stair-stepped through the glass, and the pass is not bound by
-  /// its pixels)
-  float portalScale = 0.75f;
+  /// here 0.84 of a view 1.12 times as wide, WindowView, so 0.75 on the glass: at half the mountains' ridges and the
+  /// roofs stair-stepped through it, and the pass is not bound by its pixels)
+  float portalScale = 0.84f;
+  /// the see-through models submitted while this is set are drawn in this order first (low to high), then by their
+  /// distance: a polished floor over what stands mirrored under it, both before the glass above it
+  int blendLayer = 0;
   /// the portal view leaves out what stands inside this box (the house you are in, seen from within): its centre, half
   /// extents and heading; until the next endPortal
   void setClipBox(const dvec3& centre, const vec3& half, double yaw) { clipC_ = centre; clipH_ = half; clipYaw_ = yaw; }
@@ -277,6 +280,7 @@ private:
     vec3 origin{0};
     vec4 sphere{0, 0, 0, -1};   // camera-relative bounds (w < 0: unknown) for the per-cascade culling
     int8_t cascade = -1;        // >= 0: cast into this cascade only (its instances were culled to it)
+    int8_t layer = 0;           // (blendLayer)
     float height = 1;           // (pines) model height for the sway
   };
   struct Cascade { mat4 viewProj{1}, view{1}; float radius = 1, end = 1, texel = 1; vec4 rect{0, 0, 1, 1}; };

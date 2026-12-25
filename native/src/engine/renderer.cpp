@@ -852,7 +852,8 @@ void Renderer::fitCascades(const dvec3& focus) {
     float t = float(c + 1) / nCasc_;
     float fLog = n * std::pow(range / n, t), fLin = n + (range - n) * t;
     float fEnd = lambda * fLog + (1 - lambda) * fLin;
-    if (c == 0) fEnd = std::max(fEnd, 9.f);
+    if (c == 0) fEnd = std::max(fEnd, inPortal_ ? 32.f : 9.f);   // (a window's view draws this one only: the street in front of the glass, or its shadows came and went as you walked)
+    else if (inPortal_) fEnd = std::max(fEnd, casc_[c - 1].end * 1.1f);
     float nn = prev, ff = fEnd;
     float cd = std::min(ff, (ff + nn) * (1 + k2) * 0.5f);
     float R = std::sqrt((ff - cd) * (ff - cd) + ff * ff * k2);
@@ -1088,6 +1089,7 @@ void Renderer::submitModel(const Model& m, const dvec3& origin, const mat4& loca
       it.shadow = castShadow;
       it.main = visible;
       it.occl = occlusionTag;
+      it.layer = int8_t(blendLayer);
       items_.push_back(it);
     }
   }
@@ -1154,6 +1156,7 @@ void Renderer::submitInstances(const MatrixInstanceBatch& b, const dvec3& origin
       it.shadow = castShadow && it.mat->alpha != Material::Alpha::Blend;
       it.main = visible;
       it.cascade = int8_t(cascade);
+      it.layer = int8_t(blendLayer);
       items_.push_back(it);
     }
   }
@@ -1855,7 +1858,9 @@ void Renderer::scenePasses(bool portal) {
   // transparent meshes, back to front
   if (!blend_.empty()) {
     auto dist = [](const Item* it) { vec3 c = it->kind == Item::Kind::InstMat ? it->origin : vec3(it->model[3]); return glm::dot(c, c); };
-    std::sort(blend_.begin(), blend_.end(), [&](const Item* a, const Item* b) { return dist(a) > dist(b); });
+    // (a room's parts all have the room's own origin: equal distances keep the order they were given in, or its glass and
+    // its floor swapped places from one frame to the next)
+    std::stable_sort(blend_.begin(), blend_.end(), [&](const Item* a, const Item* b) { return a->layer != b->layer ? a->layer < b->layer : dist(a) > dist(b); });
     gfx::PipelineState ps;
     ps.blend = gfx::Blend::Alpha;
     ps.depthWrite = false;

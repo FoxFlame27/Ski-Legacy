@@ -4,6 +4,8 @@
 #include "engine/mesh_kit.h"
 #include "game/people.h"
 #include "game/play_data.h"
+#include "game/room_decor.h"
+#include "game/room_kit.h"
 #include "game/shapes.h"
 #include "player/player.h"
 #include "world/world.h"
@@ -17,11 +19,12 @@ const vec4 PLASTER(0.78f, 0.74f, 0.66f, 1), LARCH(0.42f, 0.24f, 0.11f, 1), STONE
 constexpr float ROOM_SUN = 1.0f, ROOM_SKY = 1.4f, ROOM_LAMP = 2.6f;
 // (the ski shop, matched to the web game's shots from the same spots: its lanterns, its hemisphere light, its
 // RoomEnvironment's radiance (three's studio averages ~3 at intensity 1))
+constexpr float HALL_LAMP = 0.55f;
 constexpr float SHOP_LAMP = 0.85f, SHOP_SKY = 0.55f, SHOP_ENV = 3.0f;
 const vec4 BLOCK(0.55f, 0.56f, 0.55f, 1), OAK(0.50f, 0.33f, 0.17f, 1), LINO(0.62f, 0.66f, 0.63f, 1), WHITE(0.86f, 0.87f, 0.86f, 1), CEIL(0.80f, 0.78f, 0.72f, 1);
 } // namespace
 
-Interiors::Interiors(PlayCtx& c) : c_(c) {}
+Interiors::Interiors(PlayCtx& c) : c_(c) { RoomKit::prepare(); }
 
 std::shared_ptr<Model> Interiors::model(const std::string& file, float, int) {
   for (auto& [n, m] : cache_) if (n == file) return m;
@@ -266,7 +269,7 @@ void Interiors::enter(Room r, std::function<void()> onLeave) {
   boxes.clear(); props.clear(); walls_.clear();
   dbg_ = false;
   def_ = nullptr; mesh_.reset(); meshLit_.reset(); ch_ = nullptr; pr_ = nullptr; chDoors_.clear(); furnitureLamps.clear();
-  clerkYaw = std::nan("");
+  clerkYaw = std::nan(""); decor.reset(); level_ = 0;
   origin_ = dvec3(r == Room::Prison ? -21000 : r == Room::Hospital ? -21100 : r == Room::Shop ? -21300 : r == Room::Autohaus ? -21400 : -21200, 0, -21000);
   floorY_ = c_.world->height(origin_.x, origin_.z) + 80;
   look_ = nullptr; shell_.reset();
@@ -282,6 +285,11 @@ void Interiors::enter(Room r, std::function<void()> onLeave) {
   else if (c_.data && c_.data->chaletRoom.ok && c_.roomModel && c_.roomModel("chalet")) buildChaletExported();   // (chaletroom.js's house)
   else buildChalet();
   if (!ch_ && !pr_) rebuild();
+  if (c_.dev && (def_ || ch_)) {
+    std::shared_ptr<RoomDecor>& d = decors_[ch_ ? 2 : r == Room::Shop ? 0 : 1];
+    if (!d) d = ch_ ? decorChalet(*c_.dev, c_.fonts, *ch_) : r == Room::Shop ? decorShop(*c_.dev, c_.fonts, *def_) : decorShowroom(*c_.dev, c_.fonts, *def_);
+    decor = d;
+  }
   c_.scenery->noTrees = true;
   Player& pl = *c_.player;
   prevView_ = int(pl.view);
@@ -299,7 +307,7 @@ void Interiors::leave() {
   def_ = nullptr; look_ = nullptr; shell_.reset(); walls_.clear(); ch_ = nullptr; pr_ = nullptr; chDoors_.clear();
   c_.scenery->noTrees = false;
   c_.player->view = Player::View(prevView_);
-  mesh_.reset(); meshLit_.reset();
+  mesh_.reset(); meshLit_.reset(); decor.reset();
   auto f = std::move(onLeave_);
   onLeave_ = nullptr;
   if (f) f();
@@ -353,6 +361,8 @@ void Interiors::fillColliders(std::vector<Collider>& out) const {
       }
     } else for (const auto& o : d.obstacles) circle(o);
   }
+  if (decor && level_ == 0)
+    for (const auto& q : decor->solids) { Collider c; c.x = origin_.x + (q[0] + q[1]) / 2; c.z = origin_.z + (q[2] + q[3]) / 2; c.hw = (q[1] - q[0]) / 2; c.hd = (q[3] - q[2]) / 2; c.rot = 0; out.push_back(c); }
   for (const Box& b : boxes) {
     if (!b.solid) continue;
     Collider c;
@@ -373,6 +383,20 @@ void Interiors::fillColliders(std::vector<Collider>& out) const {
   }
 }
 
+void Interiors::drawDecor(Renderer& r, const dvec3& o) {
+  if (!decor) return;
+  if (decor->model) r.submitModel(*decor->model, o, mat4(1), nullptr, true);
+  if (decor->small) r.submitModel(*decor->small, o, mat4(1), nullptr, false);
+  size_t lamps = decor->lamps.size();
+  if (def_) for (const RoomDef::Light& l : def_->lights) lamps += l.type == 0 || l.type == 1;
+  lampK_ = lamps ? std::min(1.f, float(r.settings().maxLights) / float(lamps)) : 1.f;
+  for (const RoomDecor::Lamp& l : decor->lamps) {
+    PointLight q;
+    q.pos = o + dvec3(l.pos); q.color = l.color; q.range = l.range; q.dir = l.dir; q.cosOuter = l.cosOuter; q.cosInner = l.cosInner;
+    r.addLight(q);
+  }
+}
+
 void Interiors::draw(Renderer& r) {
   if (room_ == Room::None) return;
   if (ch_) { chaletDraw(r); return; }
@@ -390,7 +414,8 @@ void Interiors::draw(Renderer& r) {
   }
   if (mesh_) r.submitModel(*mesh_, o, mat4(1), nullptr, true);
   if (meshLit_) r.submitModel(*meshLit_, o, mat4(1), nullptr, false);
-  const bool shop = def_ && c_.data && def_ == &c_.data->shop;
+  drawDecor(r, o);
+  const bool shop = def_ && c_.data && def_ == &c_.data->shop, hall = def_ && c_.data && def_ == &c_.data->autohaus;
   if (def_)
     for (const RoomDef::Light& l : def_->lights) {
       if (l.type != 0 && l.type != 1) continue;
@@ -407,6 +432,15 @@ void Interiors::draw(Renderer& r) {
         q.color = l.color * (l.intensity * roleScale(l) * 7.25f / std::pow(2.5f, l.decay) * SHOP_LAMP);
         if (l.type == 1 && l.angle > 0) { q.dir = l.dir; q.cosOuter = std::cos(l.angle); q.cosInner = std::cos(l.angle * (1 - l.penumbra)); }
       }
+      if (hall && l.type == 1 && l.angle > 0) {
+        // (the Autohaus: its spots under the roof as three's cones too, as bright on the floor and the cars as there
+        // (I / d^decay at the floor's distance), a little less for this renderer's exposure. Before, they shone all
+        // round and at a tenth of it: a dim, even brown with no pools of light on the cars)
+        const float d = float(std::max(1.5, l.p.y - (l.p.z < def_->MZ && l.p.y > def_->FL ? def_->FL : 0)));
+        q.color = l.color * (l.intensity * roleScale(l) * (d * d + 1) / std::pow(d, l.decay) * HALL_LAMP);
+        q.range = std::max(q.range, d * 2.2f);
+        q.dir = l.dir; q.cosOuter = std::cos(std::min(1.3f, l.angle * 1.25f)); q.cosInner = std::cos(l.angle * (1 - l.penumbra));
+      }
       r.addLight(q);
     }
   if (def_ && !def_->panes.empty() && c_.shapes) {
@@ -420,14 +454,18 @@ void Interiors::draw(Renderer& r) {
     quad(vec3(W / 2, H / 2 - 0.5f, 0), float(-PI / 2), D, H);
     quad(vec3(-W / 2, H / 2 - 0.5f, 0), float(PI / 2), D, H);
   }
-  if (def_ && def_->hasClock && c_.shapes) {
+  auto hands = [&](const mat4& clock) {
     // (interior.js wallClock / updateLight: the hour hand 0.008 x 0.12 x 0.016, the minute hand 0.006 x 0.18 x 0.01,
     // both from just below the middle, dark iron; the game's time)
     const double h = c_.hour;
     const float ah = float(-(std::fmod(h, 12.0) / 12) * 2 * PI), am = float(-(h - std::floor(h)) * 2 * PI);
     const vec4 ink(hexColor("#1a120b"), 1);
-    c_.shapes->oriented(r, Shapes::Kind::Box, o, def_->clock * glm::rotate(mat4(1), ah, vec3(0, 0, 1)) * glm::translate(mat4(1), vec3(0, -0.01f, 0)) * glm::scale(mat4(1), vec3(0.008f, 0.12f, 0.016f)), ink, 0, false);
-    c_.shapes->oriented(r, Shapes::Kind::Box, o, def_->clock * glm::rotate(mat4(1), am, vec3(0, 0, 1)) * glm::translate(mat4(1), vec3(0, -0.01f, -0.004f)) * glm::scale(mat4(1), vec3(0.006f, 0.18f, 0.01f)), ink, 0, false);
+    c_.shapes->oriented(r, Shapes::Kind::Box, o, clock * glm::rotate(mat4(1), ah, vec3(0, 0, 1)) * glm::translate(mat4(1), vec3(0, -0.01f, 0)) * glm::scale(mat4(1), vec3(0.008f, 0.12f, 0.016f)), ink, 0, false);
+    c_.shapes->oriented(r, Shapes::Kind::Box, o, clock * glm::rotate(mat4(1), am, vec3(0, 0, 1)) * glm::translate(mat4(1), vec3(0, -0.01f, -0.004f)) * glm::scale(mat4(1), vec3(0.006f, 0.18f, 0.01f)), ink, 0, false);
+  };
+  if (c_.shapes) {
+    if (def_ && def_->hasClock) hands(def_->clock);
+    if (decor) for (const mat4& clock : decor->clocks) hands(clock);
   }
   for (const Prop& p : props) {
     if (!p.model) continue;
@@ -485,6 +523,22 @@ Lighting Interiors::lighting(const Lighting& outside) const {
     // (the ski shop: interior.js scene.environment = RoomEnvironment at environmentIntensity 0.22: a neutral light
     // beside the lanterns' warm one, the wood brown rather than orange, the jackets' and skis' colours true)
     if (D == &c_.data->shop) L.roomEnv = 0.22f * SHOP_ENV;
+    // (the Autohaus on the lower presets: not all of its spots are lit at once, a brighter fill in their place)
+    if (D == &c_.data->autohaus) { const float k = 1 + 0.8f * (1 - lampK_); L.sky *= k; L.ground *= k; }
+    return L;
+  }
+  if (decor && decor->sun) {
+    // the medical centre: closed but for its windows, so the sun out there (turned into the room's frame) comes in through
+    // them, their bars on the floor; the ceiling's lamps make the rest, over a soft fill that follows the day
+    const vec3 s = glm::normalize(outside.sunDir);
+    const float cy = float(std::cos(decor->yaw)), sy = float(std::sin(decor->yaw)), day = 1 - clamp(outside.night, 0.f, 1.f);
+    L.sunDir = vec3(s.x * cy - s.z * sy, s.y, s.x * sy + s.z * cy);
+    L.sunIntensity = outside.sunIntensity * 0.8f;   // (through the glass)
+    const vec3 fill = lightTint * (0.24f + 0.42f * (1 - lampK_)) + vec3(0.86f, 0.95f, 1.06f) * (0.11f * day);   // (lamps left out: more of it)
+    L.sky = fill; L.ground = fill * 0.78f;
+    L.fogDensity = 0;
+    L.night = 1;
+    L.interior = true;
     return L;
   }
   L.sunDir = glm::normalize(vec3(0.3f, 0.9f, 0.2f));

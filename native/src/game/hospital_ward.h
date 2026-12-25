@@ -12,6 +12,7 @@
 #pragma once
 #include "game/interiors.h"
 #include "game/play.h"
+#include "game/room_decor.h"
 #include "game/window_view.h"
 #include <memory>
 #include <string>
@@ -68,6 +69,8 @@ private:
   struct Pane { mat4 m; float w, h; };
   struct Furn { std::shared_ptr<Model> model; mat4 m; };
   void build();
+  void makeBeds(int but);
+  void coverBeds();
   void enterNow();
   void outside();
   void getUp();
@@ -77,8 +80,11 @@ private:
   bool ok_ = false;
   std::shared_ptr<Model> mesh_;
   std::vector<Furn> furn_;
+  std::shared_ptr<RoomDecor> decor_;   // the room as it is built here (game/room_decor), in place of both
   std::shared_ptr<Model> blanket_;   // over whoever lies in bed: the folded sheet at the chest, the legs under it
   int blanketProp_ = -1;
+  std::vector<int> bedProp_;                // the made beds' quilts (-1: none), among the room's props
+  mutable std::vector<double> lain_;        // multiplayer: when somebody was last seen lying in each bed
   std::vector<Pane> panes_;
   std::vector<std::array<double, 4>> obstacles_;
   std::vector<Chair> chairs_;

@@ -2,6 +2,7 @@
 #include "core/log.h"
 #include "engine/asset_manager.h"
 #include "game/interiors.h"
+#include "game/room_decor.h"
 #include "game/scenefx.h"
 #include "engine/mesh_kit.h"
 #include "player/player.h"
@@ -21,7 +22,7 @@ constexpr double TOW_X = 7.6, TOW_Z[3] = {3.4, 6.9, 10.4}, TRUCK_S = 5.25 / 4.5,
 // carrentalshell.js LAYOUT / carrental.js YARD: the hall's middle in the lot's frame, its depth, the door's x
 constexpr double HALL_Z = -7.9, HALL_D = 17.5;
 // the hall's box in its own frame (carrentalshell.js: 32 m wide, 17.5 m deep): left out of its windows' view
-constexpr double HALL_HW = 16.0, HALL_TOP = 11.0;
+constexpr double HALL_HW = 16.0;
 // a display car's plate (carconfig.js setPlates: a random canton plate each): the same one every time for a model
 std::string showPlate(const std::string& id) {
   static const char* CANTONS[] = {"VS", "GR", "BE", "UR", "OW", "TI", "ZH", "LU"};
@@ -172,7 +173,7 @@ void Showroom::draw(Renderer& r, SceneFx& sfx, gfx::Device& dev, const Camera& c
   if (!floor_ && !d->floorModel.empty()) floor_ = part(d->floorModel);
   const bool mirror = bool(floor_);
   const glm::dmat4 FLIP = O * glm::scale(glm::dmat4(1), dvec3(1, -1, 1));
-  vd.begin();
+  vd.begin(); vdMirror_.begin();
   for (size_t i = 0; i < d->cars.size(); i++) {
     const RoomDef::Car& c = d->cars[i];
     const VehicleModel* vm = models_.car(c.id);
@@ -193,9 +194,9 @@ void Showroom::draw(Renderer& r, SceneFx& sfx, gfx::Device& dev, const Camera& c
     sfx.plates(vd, pose);
     if (mirror) {
       if (vm->split()) {
-        vd.add(twoSided(vm->body.get()), FLIP * c.M, 0, paint);
-        for (const auto& w : vm->wheels) vd.add(twoSided(w.model.get()), FLIP * c.M * glm::translate(glm::dmat4(1), dvec3(w.c)), 0, paint);
-      } else vd.add(twoSided(vm->model.get()), FLIP * c.M * glm::dmat4(vm->fit), 0, paint);
+        vdMirror_.add(twoSided(vm->body.get()), FLIP * c.M, 0, paint);
+        for (const auto& w : vm->wheels) vdMirror_.add(twoSided(w.model.get()), FLIP * c.M * glm::translate(glm::dmat4(1), dvec3(w.c)), 0, paint);
+      } else vdMirror_.add(twoSided(vm->model.get()), FLIP * c.M * glm::dmat4(vm->fit), 0, paint);
     }
     shown_++;
   }
@@ -214,11 +215,17 @@ void Showroom::draw(Renderer& r, SceneFx& sfx, gfx::Device& dev, const Camera& c
       if (auto m = part(d->markerRing))
         r.submitModel(*m, rooms_.toWorld(c.x, y0 + 0.2, c.z), glm::scale(mat4(1), vec3(c.up ? 1.05f : 1.12f, 1, c.up ? 1.05f : 1.12f)), nullptr, false);
     }
-  // (the windows: game/window_view draws them; here their mirror image in the floor)
+  // (the windows: game/window_view draws them; here their mirror image in the floor. What is seen through the floor
+  // first, then its tiles, then the glass standing on it: Renderer::blendLayer)
   if (mirror) {
+    r.blendLayer = -2;
+    vdMirror_.submit(r, dev, cam.pos);
     win_.draw(r, o, true);
     if (auto room = twoSided(rooms_.roomMesh())) r.submitModel(*room, o, glm::scale(mat4(1), vec3(1, -1, 1)), nullptr, false);
+    if (rooms_.decor && rooms_.decor->model) r.submitModel(*rooms_.decor->model, o, glm::scale(mat4(1), vec3(1, -1, 1)), nullptr, false);
+    r.blendLayer = -1;
     r.submitModel(*floor_, o, mat4(1), nullptr, false);
+    r.blendLayer = 0;
   }
 }
 
@@ -228,10 +235,22 @@ void Showroom::requestEnter(std::function<void()> enter) {
   const Transport* t = c_.transport;
   if (t && t->hasAutohaus && c_.data && !c_.data->autohaus.panes.empty()) {
     std::vector<WindowView::Pane> panes;
-    for (const RoomDef::Pane& p : c_.data->autohaus.panes) panes.push_back({p.m, p.w, p.h});
+    for (const RoomDef::Pane& p : c_.data->autohaus.panes) {
+      if (p.w < 20) { panes.push_back({p.m, p.w, p.h}); continue; }
+      // (the glass front: the web room's one plane 12 cm behind the beam and the piers, 5 cm higher than the beam's
+      // underside: within 13 m of it you looked over its top edge into the dark. Here a box closed all round behind the
+      // opening: from the floor to just over the beam's underside, its edges inside the beam and the piers)
+      constexpr float TOP = 7.12f, SILL = 0.004f, HALF = 15.32f, Z = 8.80f;
+      mat4 m = p.m;
+      m[3] = vec4(0, (TOP + SILL) / 2, Z, 1);
+      panes.push_back({m, HALF * 2, TOP - SILL, 0.5f});
+    }
     WindowView::Place P;
     P.frame = glm::translate(glm::dmat4(1), dvec3(t->autohaus)) * glm::rotate(glm::dmat4(1), std::atan2(t->autohausDir.x, t->autohausDir.y), dvec3(0, 1, 0)) * glm::translate(glm::dmat4(1), dvec3(0, 0, HALL_Z));
-    P.boxC = dvec3(0, HALL_TOP / 2 - 1, 0); P.boxH = vec3(float(HALL_HW + 0.7), float(HALL_TOP / 2 + 1), float(HALL_D / 2 + 0.7));
+    // (left out of the view: the hall from its floor up, over the ridge. Not below the floor: the paving in front of the
+    // glass lies within the box's depth, and a strip of it was missing along the sill)
+    constexpr double LOW = 0.05, HIGH = 14;
+    P.boxC = dvec3(0, (LOW + HIGH) / 2, 0); P.boxH = vec3(float(HALL_HW + 0.7), float((HIGH - LOW) / 2), float(HALL_D / 2 + 0.7));
     // (carrentalroom.js PORTAL_FRAG: the view x (0.94, 0.96, 0.97), a clean glass's faint cool tint)
     win_.begin(std::move(panes), [P](const dvec3&) { return P; }, vec3(0.94f, 0.96f, 0.97f));
     win_.rate = 2;   // (the glass front: the web game draws it every frame)

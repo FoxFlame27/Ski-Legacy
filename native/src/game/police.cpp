@@ -1,8 +1,10 @@
 #include "game/police.h"
+#include "game/police_tuning.h"
 #include "game/scenefx.h"
 #include "game/policehud.h"
 #include "core/log.h"
 #include "core/noise.h"
+#include "core/prompts.h"
 #include "engine/asset_manager.h"
 #include "engine/renderer.h"
 #include "engine/ui.h"
@@ -20,28 +22,13 @@
 #include <algorithm>
 
 namespace sl {
+using namespace police;
 
 namespace {
-// police.js TUNING / LEVELS
-constexpr double TRIGGER_KMH = 25, COP_RAM_KMH = 15, FINE = 1000, ARREST_FINE = 3000, FINE_STEP = 500, ARREST_STEP = 1000, JAIL_S = 45;
-constexpr double LOSE_S = 2.5, SEE_NEAR = 45, KEEP_ESC = 0.5, NO_SPOT_S = 75, HEAT_PER_S = 1.0 / 48, HEAT_HIT_COP = 0.3, HEAT_HIT = 0.15;   // (police.js 1/36, 0.35, 0.2: slower to five stars, the user)
-constexpr double STOP_R = 40, STOP_KMH = 3, STOP_S = 3, SPAWN_MIN = 260, SPAWN_MAX = 420, REACH_R = 60, GRACE_S = 6;
-// (on foot: police.js footRunV 6.9 m/s ran you down; the user: "only a bit slower ... not impossible to escape on foot,
-// but hard": 5.95 m/s, ~5 % under your sprint (player.cpp 4.2 x 1.5 = 6.3), caught within 1.2 m (1.5), and he gives up
-// once you are FOOT_LOSE_M further off than he ever got (police.js footLoseM 45; before: 105 m from him at all))
-constexpr double FOOT_CATCH_R = 1.2, FOOT_RUN_V = 5.95, FOOT_LOSE_M = 20, FOOT_AGAIN_S = 6, FOOT_LEASH_M = 400, FOOT_ESC_K = 2.2;
-constexpr double HOLD_R = 12, HOLD_S = 10, HOLD_MORE = 0.6, V_TOP = 250 / 3.6, LEN = 5.0, WALK_V = 1.6;
-[[maybe_unused]] constexpr double WB = 2.95;
-constexpr double V_OFF = 25;   // (police.js TUNING.vOff: m/s over the snow)
-constexpr double HELI_V = 64, HELI_A = 13, HELI_ALT = 72, HELI_SEE = 170, HELI_HIDE = 1.25, HELI_CALL_S = 45;
-struct Level { int cars; double reinS, vRoad, catchUp, ramGap, ramExtra, sightR, escS; bool heli; };
-const Level LEVELS[6] = {{0, 99, 0, 0, 0, 0, 0, 0, false},
-  {1, 99, 52, 0.34, 1.5, 10, 150, 14, false}, {2, 8, 54, 0.4, 1.1, 11, 175, 18, false}, {3, 8, 57, 0.45, 0.9, 12, 205, 24, false},
-  {4, 7, 60, 0.5, 0.75, 13, 235, 32, true}, {5, 7, 63, 0.55, 0.6, 14, 265, 42, true}};
+constexpr double LEN = 5.0;
 const char* COMPASS[8] = {"north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"};
 // vehiclehits.js / peoplehits.js
 constexpr double V_MIN = 10 / 3.6, SOFT = 35 / 3.6, HARD = 45 / 3.6, SAFE_S = 2, PERSON_R = 0.3;
-std::string mmss(double s) { int t = int(std::max(0.0, std::ceil(s))); char b[16]; std::snprintf(b, sizeof b, "%d:%02d", t / 60, t % 60); return b; }
 // a circle (player) against an oriented box: penetration and the push-out normal
 bool circleObb(double px, double pz, double r, double bx, double bz, double yaw, double hw, double hd, double& nx, double& nz, double& pen) {
   double c = std::cos(yaw), s = std::sin(yaw);
@@ -74,6 +61,8 @@ void Police::load(AssetManager& assets) {
         const size_t n = dropTriangles(*c_.dev, *m, c_.transport->policeFit, c_.transport->policePlateTris);
         SL_INFO("police: car1: %zu triangles of its own number plates left out", n);
       }
+      // (in pieces while its triangles are still at hand: the driver's door, the wheels)
+      if (c_.dev) model_.build(*c_.dev, m, c_.transport && c_.transport->hasPoliceFit ? glm::dmat4(c_.transport->policeFit) : glm::dmat4(m->fitTransform(float(LEN), 2)));
       for (auto& mesh : base->meshes) for (auto& p : mesh.primitives) { p.cpuVerts.reset(); p.cpuIdx.reset(); }
       for (auto& mesh : m->meshes) for (auto& p : mesh.primitives) { p.cpuVerts.reset(); p.cpuIdx.reset(); }
       base->images.clear(); m->images.clear();
@@ -85,6 +74,7 @@ void Police::load(AssetManager& assets) {
   if (car_) carFit_ = car_->fitTransform(float(LEN), 2);
   heliModel_ = assets.model("heli_body", o);
   if (heliModel_) heliFit_ = heliModel_->fitTransform(11.5f, 3, true);
+  if (c_.dev) props_.build(*c_.dev);
   station_ = assets.model("prison/prison_station", o);
   if (station_) stationFit_ = station_->fitTransform(18.0f, 3);
 }
@@ -94,28 +84,66 @@ int Police::arrests() const {
   return r.value("arrests", 0);
 }
 
-// ---------------------------------------------------------------- the chase
+// ---------------------------------------------------------------- somebody calls them
 void Police::callFor(const std::string& why, double kmh) {
-  if (kmh < TRIGGER_KMH || rooms_.inside() || jailed() || (!wanted_ && c_.now < coolUntil_)) return;
-  if (!wanted_) {
-    wanted_ = true; fleeing_ = false; heat_ = 1; wantedT_ = 0; spotted_ = false; reachT_ = -1; stopT_ = 0; escT_ = 0; searching_ = false;
-    lastSeen_ = c_.player->pos;
-    radio_ = "All units: " + why + " \xC2\xB7 suspect in a car near " + (std::hypot(lastSeen_.x, lastSeen_.z) < 400 ? std::string("Legacy Village") : std::string("the valley road"));
-    radioT_ = c_.now;
-    c_.flash("The police are on their way \xC2\xB7 stop and pay, or run", 1);
-    slam("PULL OVER", c_.driving ? "POLICE \xC2\xB7 STOP AT THE SIDE OF THE ROAD" : "POLICE \xC2\xB7 STAY WHERE YOU ARE", 0);
-    prevStars_ = 1;
-    SL_INFO("police: called (%s, %.0f km/h)", why.c_str(), kmh);
-  } else if (fleeing_ && c_.now - hitT_ > 1) { hitT_ = c_.now; heat_ = std::min(5.0, heat_ + HEAT_HIT); }   // (police.js reportHit: once a second)
+  if (kmh < TRIGGER_KMH || rooms_.inside() || jailed() || arrestT_ >= 0 || (!wanted_ && c_.now < coolUntil_)) return;
+  const bool again = c_.now - hitT_ < 1;   // (police.js reportHit: once a second)
+  hitT_ = c_.now;
+  if (wanted_) {
+    if (again || rideMirror_) return;
+    offence(why, kmh);
+    if (fleeing_) heat_ = std::min(5.0, heat_ + HEAT_HIT);
+    return;
+  }
+  // (a dented parked car calls nobody: somebody has to have seen it)
+  if (why.find("parked") != std::string::npos && !witness(you())) {
+    if (!again) c_.flash("Nobody saw that", 0);
+    return;
+  }
+  wanted_ = true; fleeing_ = false; heat_ = 1; wantedT_ = 0; spotted_ = false; reachT_ = -1; stopT_ = 0; escT_ = 0; searching_ = false; pulled_ = false;
+  askT_ = 0; asked_ = 0; reinT_ = 0; holdT_ = 0; unseenT_ = seenT_ = 0; witnessT_ = 0; talk_ = Talk::None; lead_ = -1; fineShutT_ = -1;
+  noticeAt_ = -100;
+  offences_.clear();
+  offence(why, kmh);
+  // the first small thing is let off with a warning
+  const nlohmann::json& r = c_.save->data("policeRecord");
+  warnOnly_ = offences_[0].minor && r.value("fines", 0) + r.value("arrests", 0) == 0 && c_.now - warnedAt_ > 600;
+  lastSeen_ = you();
+  for (Unit& u : units_) if (u.patrol && u.sees) { u.patrol = false; u.goal = -1; spotted_ = true; }
+  radio_ = "All units: " + why + " \xC2\xB7 near " + (std::hypot(lastSeen_.x, lastSeen_.z) < 400 ? std::string("Legacy Village") : std::string("the valley road"));
+  radioT_ = c_.now;
+  if (!spotted_) c_.flash("Somebody called the police", 1);
+  prevStars_ = 1;
+  SL_INFO("police: called (%s, %.0f km/h)", why.c_str(), kmh);
 }
 
 void Police::hitCop(int id, double kmh) {
-  if (kmh < COP_RAM_KMH) return;
+  if (kmh < COP_RAM_KMH || jailed() || arrestT_ >= 0) return;
+  Unit* u = id >= 0 && size_t(id) < units_.size() ? &units_[size_t(id)] : nullptr;
   // (a patrol car driving off after a stop (a fine paid) that brushes your car is no ram of yours: before, it made you
   // wanted and fleeing at once, stopped beside it: arrested right after paying, Nov 16 the user)
-  if (id >= 0 && size_t(id) < units_.size() && units_[size_t(id)].leaving) return;
-  if (!wanted_) { coolUntil_ = -1e9; callFor("a patrol car rammed", TRIGGER_KMH); if (!wanted_) return; fleeing_ = true; heat_ = 2; copHitT_ = c_.now; slam("WANTED", "YOU HIT A POLICE CAR", 0.4); prevStars_ = 2; }
-  else if (c_.now - copHitT_ > 1.5) { copHitT_ = c_.now; heat_ = std::min(5.0, heat_ + HEAT_HIT_COP); slam("WRECKED!", "POLICE CAR HIT \xC2\xB7 MORE HEAT", 0.15); }
+  if (u && u->leaving) return;
+  // (nor one that runs into the back of you as you pull over)
+  if (u && !fleeing_ && c_.driving) {
+    const dvec3 d = c_.drive->pos() - u->car.pos;
+    const double l = std::max(0.1, std::hypot(d.x, d.z)), it = u->car.v * (std::sin(u->car.yaw) * d.x + std::cos(u->car.yaw) * d.z) / l, me = -(c_.drive->vel().x * d.x + c_.drive->vel().y * d.z) / l;
+    if (it > me) return;
+  }
+  if (!wanted_) {
+    coolUntil_ = -1e9; hitT_ = -1e9;
+    callFor("a patrol car rammed", std::max(kmh, TRIGGER_KMH));
+    if (!wanted_) return;
+    if (u) { u->patrol = false; u->goal = -1; spotted_ = true; }
+    warnOnly_ = false; fleeing_ = true; heat_ = 2; copHitT_ = c_.now;
+    slam("WANTED", "YOU HIT A POLICE CAR", 0.3);
+    prevStars_ = 2;
+  } else if (c_.now - copHitT_ > 1.5) {
+    copHitT_ = c_.now;
+    warnOnly_ = false;
+    offence("a patrol car rammed", kmh);
+    if (!fleeing_) flee(true);
+    else { heat_ = std::min(5.0, heat_ + HEAT_HIT_COP); slam("PATROL CAR HIT", "", 0.15); }
+  }
 }
 
 void Police::clear(const char* why) {
@@ -123,11 +151,14 @@ void Police::clear(const char* why) {
   if (!wanted_) return;
   wanted_ = false; fleeing_ = false; searching_ = false; pulled_ = false; heat_ = 0;
   coolUntil_ = c_.now + 6;
-  const dvec3 you = c_.driving && c_.drive ? c_.drive->pos() : c_.player->pos;
+  if (fineCard_ && c_.menus && c_.menus->customOpen("ticket")) c_.menus->close();
+  fineOpen_ = fineCard_ = false;
+  talk_ = Talk::None; lead_ = -1; asked_ = 0; askT_ = 0; spotted_ = false;
+  offences_.clear();
   for (Unit& u : units_) {
-    // (driving off away from you: straight on from where it stood it could run into your car)
-    if (!u.leaving && glm::length(dvec2(u.pos.x - you.x, u.pos.z - you.z)) < 30) u.yaw = std::atan2(u.pos.x - you.x, u.pos.z - you.z);
-    u.leaving = true; u.out = false; u.offState = 0;
+    if (u.patrol) continue;
+    u.leaving = true; u.siren = false; u.goal = -1;
+    if (u.duty != Duty::Farewell) u.duty = Duty::Back;
   }
   heli_.on = false;
   SL_INFO("police: %s", why);
@@ -141,6 +172,10 @@ void Police::passenger(int ds, const std::string& driver) {
       radio_ = "All units: a passenger in the suspect's car"; radioT_ = c_.now;
       c_.flash("WANTED \xC2\xB7 you're riding with " + driver + " \xC2\xB7 caught, you go to prison too", 1);
       SL_INFO("police: wanted as %s's passenger (%d stars)", driver.c_str(), ds);
+    }
+    if (!rideMirror_) {   // (a stop of your own, the helicopter over you: theirs now)
+      if (fineCard_ && c_.menus && c_.menus->customOpen("ticket")) c_.menus->close();
+      fineOpen_ = fineCard_ = pulled_ = false; talk_ = Talk::None; lead_ = -1; heli_.on = false;
     }
     rideMirror_ = true; rideDriver_ = driver; fleeing_ = true; heat_ = ds; spotted_ = true; searching_ = false; unseenT_ = 0;
     lastSeen_ = c_.player->pos;
@@ -164,178 +199,48 @@ bool Police::snapshot(double& heat, double& esc, double& t, bool& fleeing) const
 void Police::resume(double heat, double esc, double t, bool fleeing) {
   if (wanted_ || jailed()) return;
   wanted_ = true; fleeing_ = fleeing; heat_ = std::clamp(heat, 1.0, 5.0); escT_ = esc; wantedT_ = t; spotted_ = true; searching_ = false; unseenT_ = 0;
-  reachT_ = -1; stopT_ = 0; reinT_ = 0; prevStars_ = stars(); lastSeen_ = c_.player->pos;
+  reachT_ = -1; stopT_ = 0; reinT_ = 0; askT_ = 0; asked_ = 0; pulled_ = false; talk_ = Talk::None; lead_ = -1; warnOnly_ = false;
+  prevStars_ = stars(); lastSeen_ = c_.player->pos;
+  offences_.clear();
+  offence("", 0);
   c_.flash("Still WANTED \xC2\xB7 the chase carries on", 1);
   SL_INFO("police: the chase resumed (%d stars, %s)", stars(), fleeing ? "fleeing" : "called");
 }
 
-void Police::spawnUnit() {
-  const Transport& T = *c_.transport;
-  const dvec3 p = c_.driving ? c_.drive->pos() : c_.player->pos;
-  double fwdX = std::sin(c_.driving ? c_.drive->yaw() : c_.player->heading), fwdZ = std::cos(c_.driving ? c_.drive->yaw() : c_.player->heading);
-  double best = -1e9;
-  int br = -1, bi = 0;
-  for (size_t ri = 0; ri < T.roads.size(); ri++) {
-    const Road& r = T.roads[ri];
-    for (int i = 0; i < r.n; i += 6) {
-      double dx = r.X[size_t(i)] - p.x, dz = r.Z[size_t(i)] - p.z, d = std::hypot(dx, dz);
-      if (d < SPAWN_MIN || d > SPAWN_MAX) continue;
-      double behind = -(dx * fwdX + dz * fwdZ) / d;
-      double sc = behind * 2 + rnd() * 0.5;
-      if (sc > best) { best = sc; br = int(ri); bi = i; }
-    }
+// ---------------------------------------------------------------- a patrol, or the car at the station, sees you speeding
+void Police::notice(double dt) {
+  if (wanted_ || !c_.driving || !c_.drive || rooms_.inside() || c_.now < coolUntil_) { seeSpeedT_ = 0; return; }
+  const dvec3 p = you();
+  const double kmh = c_.drive->speed() * 3.6;
+  const int lim = std::abs(c_.transport->speedLimitAt(p.x, p.z));
+  const double over = lim ? kmh - lim : 0;
+  bool seen = false;
+  for (const Unit& u : units_) seen = seen || (!u.leaving && u.sees);
+  if (!seen && c_.data && c_.data->prison.ok) {
+    const Site& P = c_.data->prison;
+    seen = std::hypot(p.x - P.ex, p.z - P.ez) < 80;
   }
-  Unit u;
-  if (br >= 0) {
-    const Road& r = T.roads[size_t(br)];
-    u.road = br; u.s = r.S[size_t(bi)];
-    RoadPoint q = roadAt(r, u.s);
-    u.pos = dvec3(q.x, q.y, q.z);
-    u.yaw = std::atan2(q.dx, q.dz);
-  } else {   // (off the network: behind you over the snow)
-    u.pos = dvec3(p.x - fwdX * SPAWN_MIN, 0, p.z - fwdZ * SPAWN_MIN);
-    u.pos.y = c_.world->groundHeight(u.pos.x, u.pos.z, p.y + 50);
-    u.yaw = std::atan2(fwdX, fwdZ);
-  }
-  u.v = 20;
-  SL_INFO("police: unit %zu out %s at (%.0f, %.0f), %.0f m from you at (%.0f, %.0f)%s", units_.size() + 1, br >= 0 ? "on the roads" : "over the snow (no road point 260-420 m away)",
-          u.pos.x, u.pos.z, std::hypot(u.pos.x - p.x, u.pos.z - p.z), p.x, p.z, T.roads.empty() ? " - NO ROADS LOADED" : "");
-  while (slotPlates_.size() <= units_.size()) slotPlates_.push_back("VS " + std::to_string(11700 + (plateN_++ * 37) % 300));   // (police.js policePlate)
-  u.plate = slotPlates_[units_.size()];
-  units_.push_back(u);
-}
-
-bool Police::canSee(const Unit& u, const dvec3& p, double range) const {
-  double d = glm::length(p - u.pos);
-  if (d < SEE_NEAR) return true;
-  if (d > range) return false;
-  // line of sight through the terrain (a bump, a ridge, the mountain)
-  for (int i = 1; i < 8; i++) {
-    dvec3 q = glm::mix(u.pos + dvec3(0, 1.5, 0), p + dvec3(0, 1.2, 0), i / 8.0);
-    if (c_.world->height(q.x, q.z) > q.y + 0.5) return false;
-  }
-  return !c_.transport->inRoadTunnel(p.x, p.z, p.y + 1);
-}
-
-void Police::driveUnit(Unit& u, double dt, const dvec3& target, double want) {
-  const Transport& T = *c_.transport;
-  double dist = std::hypot(target.x - u.pos.x, target.z - u.pos.z);
-  u.v += std::clamp(want - u.v, -9 * dt, 6 * dt);
-  // (not getting any closer along the roads for a while: straight over the snow instead)
-  if (dist < u.bestD - 3) { u.bestD = dist; u.stuckT = 0; } else u.stuckT += dt;
-  if (u.stuckT > 3 && u.road >= 0) { u.road = -1; u.stuckT = 0; u.bestD = dist; }   // (a road that only runs round you: over the snow at you)
-  // along the roads while far (the lane ahead toward you), straight at you when close or off the roads
-  if (dist > 110 && u.road >= 0) {
-    const Road& r = T.roads[size_t(u.road)];
-    RoadPoint a = roadAt(r, std::clamp(u.s + 25, 0.0, r.length)), b = roadAt(r, std::clamp(u.s - 25, 0.0, r.length));
-    double da = std::hypot(target.x - a.x, target.z - a.z), db = std::hypot(target.x - b.x, target.z - b.z);
-    // neither way along this road gets nearer you (it runs past you, it ends here): off it, straight at you. Before,
-    // a unit at speed never turned (only under 12 m/s) and drove its road away from you for good (Nov 2026)
-    if (std::min(da, db) > dist - 2) u.road = -1;
-    else {
-      int want_dir = da < db ? 1 : -1;
-      if (want_dir != u.dir) { if (u.v < 12) u.dir = want_dir; else u.v = std::max(0.0, u.v - 25 * dt); }   // (it brakes and turns round)
-      u.s += u.dir * u.v * dt;
-      if (u.s < 0 || u.s > r.length) {
-        // the road ends: onto another road nearer you, or over the snow
-        Transport::RoadHit h = T.nearestRoad(u.pos.x, u.pos.z, 30);
-        u.road = (h.road >= 0 && h.road != u.road) ? h.road : -1;
-        u.s = h.s;
-      }
-      if (u.road >= 0) {
-        const Road& r2 = T.roads[size_t(u.road)];
-        RoadPoint q = roadAt(r2, std::clamp(u.s, 0.0, r2.length));
-        double lane = 1.6 * u.dir;
-        u.pos = dvec3(q.x - q.dz * lane, 0, q.z + q.dx * lane);
-        u.yaw = std::atan2(q.dx * u.dir, q.dz * u.dir);
-        u.pos.y = c_.world->groundHeight(u.pos.x, u.pos.z, q.y + 1);
-        return;
-      }
-    }
-  }
-  double tgtYaw = std::atan2(target.x - u.pos.x, target.z - u.pos.z);
-  double rate = 1.4 * std::min(1.0, u.v / 6 + 0.2);
-  u.yaw += std::clamp(wrapPi(tgtYaw - u.yaw), -rate * dt, rate * dt);
-  u.pos.x += std::sin(u.yaw) * u.v * dt + u.kvx * dt;
-  u.pos.z += std::cos(u.yaw) * u.v * dt + u.kvz * dt;
-  u.kvx *= std::exp(-dt * 2); u.kvz *= std::exp(-dt * 2);
-  u.pos.y = c_.world->groundHeight(u.pos.x, u.pos.z, u.pos.y + 1.5);
-  if (dist < 60 && u.road >= 0) u.road = -1;
-  else if (u.road < 0 && dist > 160 && u.stuckT < 3) {   // (back onto a road under it, when that road leads toward you)
-    Transport::RoadHit h = T.nearestRoad(u.pos.x, u.pos.z, 8);
-    if (h.road >= 0) {
-      const Road& r = T.roads[size_t(h.road)];
-      RoadPoint a = roadAt(r, std::clamp(h.s + 25, 0.0, r.length)), b = roadAt(r, std::clamp(h.s - 25, 0.0, r.length));
-      const double da = std::hypot(target.x - a.x, target.z - a.z), db = std::hypot(target.x - b.x, target.z - b.z);
-      if (std::min(da, db) < dist - 10) { u.road = h.road; u.s = h.s; u.dir = da < db ? 1 : -1; }
-    }
-  }
-}
-
-void Police::arrest(const char* how) {
-  if (arrestT_ >= 0) return;
-  arrestT_ = 0;
-  arrestHow_ = how;
-  nlohmann::json& r = c_.save->data("policeRecord");
-  int n = r.value("arrests", 0);
-  int fine = int(ARREST_FINE + ARREST_STEP * n);
-  r["arrests"] = n + 1;
-  r["fined"] = r.value("fined", 0) + fine;
-  c_.charge(fine);
-  c_.save->markDirty();
-  c_.flash(std::string("ARRESTED \xC2\xB7 ") + how + " \xC2\xB7 -" + fmtMoney(fine), 1);
-  SL_INFO("police: arrested (%s), fine $%d", how, fine);
-}
-
-void Police::openFine() {
-  fineOpen_ = true;
-  nlohmann::json& r = c_.save->data("policeRecord");
-  int n = r.value("fines", 0) + r.value("arrests", 0);
-  int fine = int(FINE + FINE_STEP * n);
-  Dialog d;
-  d.kicker = "Polizei \xC2\xB7 traffic stop";
-  d.title = "License and registration";
-  d.say = "License and registration, please... That's a fine of " + fmtMoney(fine) + ". Drive safely.";
-  DialogOption pay; pay.label = "Pay the fine"; pay.price = fine;
-  pay.act = [this, fine]() {
-    nlohmann::json& rr = c_.save->data("policeRecord");
-    rr["fines"] = rr.value("fines", 0) + 1; rr["fined"] = rr.value("fined", 0) + fine;
-    c_.charge(fine);
-    c_.flash("Fined " + fmtMoney(fine) + " \xC2\xB7 the police drive off", 1);
-    fineOpen_ = false; fineCard_ = false;
-    for (Unit& u : units_) { u.out = false; u.offState = 0; }
-    clear("fined");
+  auto stop = [&]() {
+    noticeKmh_ = std::max(noticeKmh_, int(std::lround(kmh))); noticeLim_ = lim ? lim : noticeLim_; seeSpeedT_ = 0;
+    callFor("speeding", TRIGGER_KMH);
   };
-  DialogOption run; run.label = "Drive off"; run.sub = "Run: they come after you (wanted)"; run.secondary = false;
-  run.act = [this]() { fineCard_ = false; flee(true); };
-  d.options = {pay, run};
-  fineCard_ = true; fineShutT_ = -1;
-  c_.menus->openDialog(d);
-}
-
-// fleeing (driving / running off a stop, or past the grace): the stop is over, the fine card shut (before, it stayed up
-// and the HUD said "Press E to pay the fine" while they were after you: paid or not, you were arrested)
-void Police::flee(bool dropOfficers) {
-  const bool wasStop = pulled_ || fineOpen_;
-  pulled_ = false; fineOpen_ = false; fleeing_ = true; heat_ = std::max(heat_, 2.0);
-  if (dropOfficers) for (Unit& u : units_) if (u.offState != 3) { u.out = false; u.offState = 0; }
-  if (fineCard_) { fineCard_ = false; if (c_.menus && c_.menus->dialogOpen()) c_.menus->close(); }
-  if (wasStop) c_.flash(std::string(c_.driving ? "You drove off" : "You ran off") + " \xC2\xB7 WANTED \xC2\xB7 escape or you'll be arrested", 1);
-}
-
-void Police::update(double dt) {
-  // ---- the arrest moment: the banner, then the cell
-  if (arrestT_ >= 0) {
-    arrestT_ += dt;
-    if (c_.player->mode != PlayerMode::Sit) c_.player->vel = dvec3(0);
-    if (arrestT_ > 3.2) {
-      arrestT_ = -1;
-      clear("arrested");
-      units_.clear();
-      jail(JAIL_S, arrestHow_);
-    }
+  if (c_.now - noticeAt_ < 7) {   // (told a moment ago: time enough to brake)
+    if (c_.now - noticeAt_ > 3.8 && seen && over > 14) stop();
     return;
   }
+  seeSpeedT_ = seen && over > 20 && c_.now - noticeAt_ > 20 ? seeSpeedT_ + dt : std::max(0.0, seeSpeedT_ - dt * 2);
+  if (seeSpeedT_ < 0.9) return;
+  noticeKmh_ = int(std::lround(kmh)); noticeLim_ = lim;
+  if (over > 60) { stop(); return; }   // (that is past any warning)
+  noticeAt_ = c_.now; seeSpeedT_ = 0;
+}
+
+// ---------------------------------------------------------------- the frame
+void Police::update(double dt) {
+  guard(dt);
+  if (dt <= 0) return;
+  if (arrestT_ >= 0) { arrestStep(dt); return; }
+  poseYouEnd();
   // ---- the prison sentence
   if (jailLeft_ > 0) {
     jailLeft_ -= dt;
@@ -348,210 +253,183 @@ void Police::update(double dt) {
     }
     return;
   }
-  // ---- units leaving after it's over (driving off, gone out of sight)
-  for (size_t i = 0; i < units_.size();) {
-    Unit& u = units_[i];
-    if (u.leaving) {
-      u.out = false;
-      u.v = std::min(u.v + 4 * dt, 18.0);
-      u.pos.x += std::sin(u.yaw) * u.v * dt; u.pos.z += std::cos(u.yaw) * u.v * dt;
-      u.pos.y = c_.world->groundHeight(u.pos.x, u.pos.z, u.pos.y + 1.5);
-      if (glm::length(u.pos - c_.player->pos) > 350) { units_.erase(units_.begin() + long(i)); continue; }
-    }
-    i++;
+  const double got = std::hypot(c_.player->pos.x - youWas_.x, c_.player->pos.z - youWas_.z) / dt;
+  youWas_ = c_.player->pos;
+  if (got < 40) youV_ += (got - youV_) * (1 - std::exp(-dt * 8));
+  looks(dt);
+  if (!wanted_) {
+    notice(dt);
+    // now and then a patrol on its round (not in the tests: nothing there may come by chance; nor online, where the
+    // others would not see it)
+    size_t rounds = 0;
+    for (const Unit& u : units_) rounds += u.patrol;
+    if (!c_.autotest && !c_.online && !rounds && !rooms_.inside() && !aboard() && (patrolT_ -= dt) <= 0) { patrolT_ = 45; spawnPatrol(); }
   }
-  if (!wanted_) return;
-  if (rooms_.inside()) return;
-  if (rideMirror_) { wantedT_ += dt; return; }   // (a passenger in a wanted car: the driver's patrol cars chase it)
-  wantedT_ += dt;
-  const Level& L = LEVELS[stars()];
-  bool onFoot = !c_.driving;
-  dvec3 you = c_.driving ? c_.drive->pos() : c_.player->pos;
-  double yourV = c_.driving ? c_.drive->speed() : c_.player->speed();
-  // ---- reinforcements up to the level's cars
-  int active = 0;
-  for (auto& u : units_) active += !u.leaving;
-  reinT_ -= dt;
-  if (active < L.cars && (active == 0 || reinT_ <= 0) && units_.size() < 8) { spawnUnit(); reinT_ = L.reinS; }
-  else if (active < L.cars && units_.size() >= 8 && logT_ <= 0) SL_WARN("police: no unit sent: %zu units still out (leaving)", units_.size());
-  if ((logT_ -= dt) <= 0) {   // (where the chase stands, every 5 s: the user saw no patrol car come)
-    logT_ = 5;
-    double nd = 1e9;
-    for (const Unit& u : units_) if (!u.leaving) nd = std::min(nd, glm::length(u.pos - you));
-    SL_INFO("police: %s %.0f s, %d of %d units out, nearest %.0f m%s", status().c_str(), wantedT_, active, L.cars, nd, heli_.on ? ", the helicopter up" : "");
-  }
-  // ---- who sees you
-  bool seen = false;
-  double nearest = 1e9;
-  int nearI = -1;
-  for (size_t i = 0; i < units_.size(); i++) {
-    const Unit& u = units_[i];
-    if (u.leaving) continue;
-    double d = glm::length(u.pos - you);
-    if (d < nearest) { nearest = d; nearI = int(i); }
-    if (canSee(u, you, L.sightR) || (u.out && glm::length(u.off - you) < 60)) seen = true;
-  }
-  // the helicopter (police.js heliStep): flies in, then keeps 72 m over you with its light on
-  if ((L.heli || (fleeing_ && fleeT_ > HELI_CALL_S)) && !heli_.on) {
+  if (wanted_ && rideMirror_) {   // (a passenger in a wanted car: the driver's patrol cars chase it, none of yours)
+    wantedT_ += dt;
+    for (Unit& u : units_) if (!u.patrol && !u.leaving) { u.leaving = true; u.goal = -1; if (u.duty != Duty::None) u.duty = Duty::Back; }
+  } else if (wanted_) think(dt);
+  if (arrestT_ < 0) stepUnits(dt);
+}
+
+// the helicopter (police.js heliStep): flies in, then keeps 72 m over you with its light on
+void Police::helicopter(double dt, const dvec3& p, bool& seen) {
+  if ((level(stars()).heli || (fleeing_ && fleeT_ > HELI_CALL_S)) && !heli_.on) {
     heli_.on = true;
     heli_.pos = lastSeen_ + dvec3(-600, 0, -400);
     heli_.pos.y = c_.world->height(heli_.pos.x, heli_.pos.z) + HELI_ALT + 40;
     heli_.vel = dvec3(0);
     radio_ = "Air support on the way"; radioT_ = c_.now;
   }
-  if (heli_.on) {
-    dvec3 aim = (spotted_ && !searching_ ? you : lastSeen_) + dvec3(0, 0, 0);
-    dvec3 goal(aim.x - std::sin(heli_.yaw) * 22, std::max(c_.world->height(aim.x, aim.z), c_.world->height(heli_.pos.x, heli_.pos.z)) + HELI_ALT, aim.z - std::cos(heli_.yaw) * 22);
-    dvec3 dv = goal - heli_.pos;
-    double dl = glm::length(dv);
-    dvec3 want = dl > 1 ? dv / dl * std::min(HELI_V, dl * 0.6) : dvec3(0);
-    dvec3 acc = want - heli_.vel;
-    double al = glm::length(acc);
-    if (al > HELI_A * dt) acc *= HELI_A * dt / al;
-    heli_.vel += acc;
-    heli_.pos += heli_.vel * dt;
-    if (glm::length(dvec2(heli_.vel.x, heli_.vel.z)) > 2) heli_.yaw = dampAngle(heli_.yaw, std::atan2(heli_.vel.x, heli_.vel.z), dt * 2);
-    heli_.rotor += dt * 40;
-    double hd = std::hypot(heli_.pos.x - you.x, heli_.pos.z - you.z);
-    bool hidden = c_.transport->inRoadTunnel(you.x, you.z, you.y + 1);
-    bool inView = hd < HELI_SEE && !hidden;
-    heli_.hideT = inView ? 0 : heli_.hideT + dt;
-    heli_.sees = heli_.hideT < HELI_HIDE && hd < 400;
-    if (heli_.sees && inView) seen = true;
+  if (!heli_.on) return;
+  const dvec3 aim = spotted_ && !searching_ ? p : lastSeen_;
+  const dvec3 goal(aim.x - std::sin(heli_.yaw) * 22, std::max(c_.world->height(aim.x, aim.z), c_.world->height(heli_.pos.x, heli_.pos.z)) + HELI_ALT, aim.z - std::cos(heli_.yaw) * 22);
+  const dvec3 dv = goal - heli_.pos;
+  const double dl = glm::length(dv);
+  dvec3 acc = (dl > 1 ? dv / dl * std::min(HELI_V, dl * 0.6) : dvec3(0)) - heli_.vel;
+  const double al = glm::length(acc);
+  if (al > HELI_A * dt) acc *= HELI_A * dt / al;
+  heli_.vel += acc;
+  heli_.pos += heli_.vel * dt;
+  if (glm::length(dvec2(heli_.vel.x, heli_.vel.z)) > 2) heli_.yaw = dampAngle(heli_.yaw, std::atan2(heli_.vel.x, heli_.vel.z), dt * 2);
+  heli_.rotor += dt * 40;
+  const double hd = std::hypot(heli_.pos.x - p.x, heli_.pos.z - p.z);
+  const bool inView = hd < HELI_SEE && !rooms_.inside() && !c_.transport->inRoadTunnel(p.x, p.z, p.y + 1);
+  heli_.hideT = inView ? 0 : heli_.hideT + dt;
+  heli_.sees = heli_.hideT < HELI_HIDE && hd < 400;
+  if (heli_.sees && inView) seen = true;
+}
+
+// ---- while they are after you: who sees you, what stage it has come to
+void Police::think(double dt) {
+  wantedT_ += dt;
+  const Level& L = level(stars());
+  const bool inside = rooms_.inside(), onFoot = !c_.driving, away = inside || aboard();
+  const dvec3 p = you();
+  const double v = yourSpeed();
+  if (c_.driving != wasDriving_) { wasDriving_ = c_.driving; swapT_ = c_.now; }
+  // ---- the level's cars: a patrol out there anyway comes first
+  int active = 0;
+  for (const Unit& u : units_) active += !u.leaving && !u.patrol;
+  for (Unit& u : units_) if (u.patrol && active < L.cars && glm::length(u.car.pos - p) < 420) { u.patrol = false; u.goal = -1; active++; reinT_ = L.reinS; }
+  reinT_ -= dt;
+  if (!inside && active < L.cars && (active == 0 || reinT_ <= 0) && units_.size() < 8) { spawnUnit(); reinT_ = L.reinS; }
+  else if (active < L.cars && units_.size() >= 8 && logT_ <= 0) SL_WARN("police: no unit sent: %zu units still out (leaving)", units_.size());
+  // ---- who sees you
+  bool seen = false;
+  double nearest = 1e9, nearSees = 1e9, foot = 1e9;
+  int nearI = -1, seesI = -1;
+  for (size_t i = 0; i < units_.size(); i++) {
+    const Unit& u = units_[i];
+    if (u.leaving || u.patrol) continue;
+    const double d = std::hypot(u.car.pos.x - p.x, u.car.pos.z - p.z);
+    if (d < nearest) { nearest = d; nearI = int(i); }
+    if (u.sees && d < nearSees) { nearSees = d; seesI = int(i); }
+    if (u.sees && u.man->onFoot()) foot = std::min(foot, glm::length(u.man->pos - p));
+    seen = seen || u.sees;
+  }
+  if (away) seen = false;
+  helicopter(dt, p, seen);
+  if ((logT_ -= dt) <= 0) {   // (where the chase stands, every 5 s: the user saw no patrol car come)
+    logT_ = 5;
+    SL_INFO("police: %s %.0f s, %d of %d units out, nearest %.0f m, %s%s", status().c_str(), wantedT_, active, L.cars, nearest, seen ? "they see you" : "nobody sees you", heli_.on ? ", the helicopter up" : "");
   }
   if (seen) {
-    if (searching_) { escT_ *= KEEP_ESC; searching_ = false; radio_ = "Suspect spotted again!"; radioT_ = c_.now; }
-    spotted_ = true; unseenT_ = 0; lastSeen_ = you; seenT_ += dt;
+    if (searching_) { escT_ *= KEEP_ESC; searching_ = false; radio_ = "There they are!"; radioT_ = c_.now; }
+    spotted_ = true; unseenT_ = 0; lastSeen_ = p; seenT_ += dt;
     if (fleeing_) heat_ = std::min(5.0, heat_ + HEAT_PER_S * dt);
   } else {
     unseenT_ += dt;
-    if (unseenT_ > LOSE_S && spotted_ && !searching_) { searching_ = true; radio_ = "We lost them \xC2\xB7 searching the area"; radioT_ = c_.now; }
+    if (unseenT_ > LOSE_S && spotted_ && !searching_ && !pulled_) { searching_ = true; radio_ = "We lost them \xC2\xB7 searching the area"; radioT_ = c_.now; }
+    // (before they have found you: people along the road tell them where you went)
+    if (!spotted_ && !away && (witnessT_ += dt) > 9) { witnessT_ = 0; if (witness(p)) { lastSeen_ = p; for (Unit& u : units_) u.goal = -1; radio_ = "Somebody saw them go by"; radioT_ = c_.now; } }
   }
-  if (searching_ && fleeing_) {
-    escT_ += dt / (onFoot ? FOOT_ESC_K : 1);
-    if (escT_ >= L.escS) { c_.flash("You escaped the police", 2); clear("escaped"); return; }
+  if (searching_) {
+    escT_ += dt / (inside ? 1.8 : onFoot ? FOOT_ESC_K : fleeing_ ? 1.0 : 1.6);
+    if (escT_ >= L.escS) { c_.flash(fleeing_ ? "You got away" : "They gave up looking for you", 2); clear("escaped"); return; }
   }
-  if (!spotted_ && wantedT_ > NO_SPOT_S) { clear("gave up"); return; }
+  if ((!spotted_ && wantedT_ > NO_SPOT_S) || (!fleeing_ && !pulled_ && wantedT_ > 240)) { c_.flash("The police did not find you", 0); clear("gave up"); return; }
   if (fleeing_) fleeT_ += dt; else fleeT_ = 0;
   footAgainT_ = std::max(0.0, footAgainT_ - dt);
-  // ---- reached you: the grace to pull over; still moving after it: fleeing
-  if (nearest < REACH_R && reachT_ < 0) reachT_ = 0;
-  if (reachT_ >= 0) reachT_ += dt;
-  bool stoppedNow = yourV * 3.6 < STOP_KMH;
-  stopT_ = stoppedNow ? stopT_ + dt : 0;
-  if (!fleeing_ && !pulled_) {
-    if (stopT_ > STOP_S && nearest < STOP_R) {
-      pulled_ = true;
-      if (nearI >= 0) { Unit& u = units_[size_t(nearI)]; u.stopped = true; u.out = true; u.offState = 1; u.off = u.pos + dvec3(std::cos(u.yaw) * 1.2, 0, -std::sin(u.yaw) * 1.2); u.offT = 0; }
-      radio_ = "Pulling the suspect over"; radioT_ = c_.now;
-    } else if (reachT_ > GRACE_S && !stoppedNow) {
-      flee(false);
-      radio_ = std::string("Suspect fleeing ") + COMPASS[int(std::fmod(std::atan2(c_.player->vel.x, -c_.player->vel.z) / TAU * 8 + 8.5, 8.0))] + "!"; radioT_ = c_.now;
-      c_.flash("You are fleeing \xC2\xB7 WANTED", 1);
+  const bool stands = !away && v * 3.6 < STOP_KMH;
+  stopT_ = stands ? stopT_ + dt : 0;
+  // ---- asked to stop: over the loudspeaker, three times; you stand: the stop
+  if (!fleeing_ && !pulled_ && !away) {
+    const bool close = nearSees < STOP_R || (seesI >= 0 && nearSees < STOP_FAR && units_[size_t(seesI)].car.there());
+    if (stopT_ > 0.8 && close) {
+      pulled_ = true; lead_ = seesI; next(Talk::Coming);
+      units_[size_t(lead_)].sided = false;
+      asked_ = std::max(asked_, 1);
+    } else if (nearSees < ASK_R && !stands) {
+      const double was = askT_;
+      askT_ += dt * (v * 3.6 < 14 ? 0.5 : 1.0);   // (you are braking, or walking up to them)
+      Unit* w = &units_[size_t(seesI)];
+      if (asked_ == 0) { asked_ = 1; say(w, c_.driving ? "Police. Pull over at the side of the road." : "Police. Stop where you are, please.", 3.0); }
+      else if (was < 4.6 && askT_ >= 4.6) say(w, c_.driving ? "You there in front: pull over and stop." : "You there: stand still.", 2.8);
+      else if (was < 8.6 && askT_ >= 8.6) say(w, "Last warning. Stop now.", 2.4);
+      if (askT_ > GRACE_S) {
+        flee(false);
+        const dvec2 g = c_.driving ? c_.drive->vel() : dvec2(c_.player->vel.x, c_.player->vel.z);
+        radio_ = std::string("They will not stop, heading ") + COMPASS[int(std::fmod(std::atan2(g.x, -g.y) / TAU * 8 + 8.5, 8.0))]; radioT_ = c_.now;
+      }
     }
   }
+  // ---- the stop
   // (police.js: driving off > 4.5 m/s, running off > 4 m/s; getting in / out of the car is not running off (2.5 s);
-  // on foot only a run counts (sprint: walking up to the officer to pay is not fleeing))
-  if (c_.driving != wasDriving_) { wasDriving_ = c_.driving; swapT_ = c_.now; }
-  const bool runOff = c_.now - swapT_ > 2.5 && (c_.driving ? yourV > 4.5 : yourV > 4.8);
-  if (pulled_ && !fleeing_ && runOff) flee(true);
-  // the card dismissed (Esc) while the officer waits: in the car it comes back, on foot E at him opens it (interact)
-  if (fineOpen_ && fineCard_ && c_.menus && !c_.menus->dialogOpen()) { fineCard_ = false; fineShutT_ = c_.now; }
-  if (fineOpen_ && !fineCard_ && c_.driving && fineShutT_ >= 0 && c_.now - fineShutT_ > 2 && c_.menus && !c_.menus->isOpen()) openFine();
-  // ---- arrest: boxed in, stopped while fleeing
-  if (fleeing_) {
-    int close = 0;
-    for (auto& u : units_) close += !u.leaving && glm::length(u.pos - you) < HOLD_R;
-    if (close >= 2) holdT_ += dt * (1 + HOLD_MORE * (close - 2)); else holdT_ = std::max(0.0, holdT_ - dt * 0.5);
-    if (holdT_ > HOLD_S) { arrest("boxed in by the police"); return; }
-    if (c_.driving && stopT_ > STOP_S && nearest < 15) { arrest("caught fleeing the police"); return; }
+  // on foot only a run counts (sprint: walking up to the officer to pay is not fleeing), or walking well away from him)
+  if (pulled_) {
+    // (rolling on at a crawl: told once to stay, then it counts as driving off)
+    const double crept = creepT_;
+    creepT_ = c_.driving && !stands ? creepT_ + dt : 0;
+    if (crept < 2.5 && creepT_ >= 2.5 && lead_ >= 0) say(&units_[size_t(lead_)], "Stay where you are.", 1.8);
+    const bool runOff = inside || creepT_ > 8 || (c_.now - swapT_ > 2.5 && (c_.driving ? v > 4.5 : v > 4.8 || aboard() || (talk_ > Talk::Greet && lead_ >= 0 && units_[size_t(lead_)].man->onFoot() && glm::length(units_[size_t(lead_)].man->pos - p) > 24)));
+    if (runOff) flee(true);
+    else {
+      // the ticket put aside (Esc) while the officer waits: in the car it comes back, on foot E opens it (interact)
+      if (fineOpen_ && fineCard_ && c_.menus && !c_.menus->customOpen("ticket")) { fineCard_ = false; fineShutT_ = c_.now; }
+      if (fineOpen_ && !fineCard_ && c_.driving && fineShutT_ >= 0 && c_.now - fineShutT_ > 6 && c_.menus && !c_.menus->isOpen()) openFine();
+      stop(dt);
+    }
+    if (!wanted_) return;
   }
-  // ---- the units
-  for (size_t i = 0; i < units_.size(); i++) {
-    Unit& u = units_[i];
-    if (u.leaving) continue;
-    u.flash += dt;
-    u.ramT -= dt;
-    double d = glm::length(u.pos - you);
-    if (u.out) {
-      // the officer on foot (walks to your window when pulled over; runs after you on foot when you flee)
-      u.offT += dt;
-      dvec3 tgt = u.offState == 1 ? (c_.driving ? you + dvec3(std::cos(c_.drive->yaw()) * 1.6, 0, -std::sin(c_.drive->yaw()) * 1.6) : you) : u.offState == 3 ? c_.player->pos : u.pos;
-      double sp = u.offState == 3 ? FOOT_RUN_V : WALK_V;
-      if (u.offState == 3) {   // slowed by steep ground as you are
-        double gx = c_.world->height(u.off.x + 1, u.off.z) - c_.world->height(u.off.x - 1, u.off.z), gz = c_.world->height(u.off.x, u.off.z + 1) - c_.world->height(u.off.x, u.off.z - 1);
-        sp *= clamp(1.2 - std::hypot(gx, gz) * 0.9, 0.35, 1);
-      }
-      dvec3 dv = tgt - u.off;
-      double dl = glm::length(dvec2(dv.x, dv.z));
-      if (dl > 0.2) { u.off.x += dv.x / dl * std::min(dl, sp * dt); u.off.z += dv.z / dl * std::min(dl, sp * dt); u.offYaw = std::atan2(dv.x, dv.z); }
-      u.off.y = c_.world->groundHeight(u.off.x, u.off.z, u.off.y + 1);
-      if (u.offState == 1 && dl < (c_.driving ? 1.0 : 1.8)) { u.offState = 2; if (!fineOpen_) openFine(); }
-      if (u.offState == 3) {
-        double dp = std::hypot(c_.player->pos.x - u.off.x, c_.player->pos.z - u.off.z);
-        if (dp < FOOT_CATCH_R) { arrest("caught on foot"); return; }
-        u.offBest = std::min(u.offBest, dp);
-        if (dp > u.offBest + FOOT_LOSE_M || glm::length(u.off - u.pos) > FOOT_LEASH_M) { u.offState = 4; footAgainT_ = FOOT_AGAIN_S; }
-        if (c_.driving) u.offState = 4;
-      }
-      if (u.offState == 4 && glm::length(dvec2(u.off.x - u.pos.x, u.off.z - u.pos.z)) < 1.5) { u.out = false; u.offState = 0; }
-      if (u.offState == 4) { dvec3 b = u.pos - u.off; double bl = glm::length(dvec2(b.x, b.z)); if (bl > 0.1) { u.off.x += b.x / bl * std::min(bl, 5 * dt); u.off.z += b.z / bl * std::min(bl, 5 * dt); } }
-      continue;
-    }
-    if (pulled_ && !fleeing_) { u.v = std::max(0.0, u.v - 8 * dt); continue; }
-    // (one officer after you on foot at a time, as police.js has one scene: two were out at once, the second one ahead)
-    if (onFoot && d < 22 && fleeing_ && int(i) == nearI && !u.out && footAgainT_ <= 0 && footGap() < 0) {
-      // out of the car and after you on foot
-      u.v = 0; u.out = true; u.offState = 3; u.offBest = 1e18; u.off = u.pos + dvec3(std::cos(u.yaw) * 1.2, 0, -std::sin(u.yaw) * 1.2); u.offT = 0;
-      continue;
-    }
-    if (!fleeing_ && !onFoot && d < STOP_R) { u.v = std::max(0.0, std::min(u.v, yourV + 1) - 2 * dt); driveUnit(u, dt, you, std::max(0.0, yourV)); continue; }
-    // the chase: road speed far, the rubber band closing in, rams when close (a PIT at the rear quarter)
-    // (police.js chase: the road speed with the rubber band (boost: far behind you, faster), V_OFF over the snow; close
-    // in, the speed it needs to stop by you: it never crawled in at your speed from 200 m away, Nov 2026 the user:
-    // "I waited 1 min and didn't see them")
-    const double boost = 1 + L.catchUp * std::clamp((d - 90) / 220, 0.0, 1.0);
-    double want = u.road >= 0 ? std::min(V_TOP, L.vRoad * boost) : V_OFF;
-    if (d < 60) want = std::min(want, yourV + (fleeing_ ? L.ramExtra : 3) + std::sqrt(10 * std::max(0.0, d - 8)));
-    if (onFoot && d < 30) want = std::min(want, d < 12 ? 0.0 : 6.0);   // (not into you on foot: it ran the runner over)
-    dvec3 aim = you;
-    if (fleeing_ && c_.driving && d < 25 && u.ramT <= 0) {
-      double yy = c_.drive->yaw();
-      aim = you - dvec3(std::sin(yy), 0, std::cos(yy)) * 1.6 + dvec3(std::cos(yy), 0, -std::sin(yy)) * ((i % 2) ? 1.2 : -1.2);
-      if (d < 6) {
-        u.ramT = L.ramGap; slam("RAMMED!", "MORE HEAT", 0.25 + 0.75 * std::clamp(u.v / 30.0, 0.0, 1.0));
-        // (police.js impact: a big one, k = (v - 8) / 26 > 0.38: a short slow motion, single player only)
-        if (!c_.online && std::clamp((u.v - 8) / 26.0, 0.0, 1.0) > 0.38 && c_.now - slowT_ > 5 && c_.slowMo && c_.slowMo(0.3, 0.03, 0.25, 0.22, "police")) slowT_ = c_.now;
-      }
-    }
-    driveUnit(u, dt, aim, want);
+  if (!fleeing_ || away) return;
+  // ---- the arrest: boxed in, or stopped with them right there
+  int close = 0;
+  for (const Unit& u : units_) close += !u.leaving && !u.patrol && std::hypot(u.car.pos.x - p.x, u.car.pos.z - p.z) < HOLD_R;
+  if (close >= 2 && v < 6) holdT_ += dt * (1 + HOLD_MORE * (close - 2)) * (onFoot ? 0.5 : 1); else holdT_ = std::max(0.0, holdT_ - dt * 0.5);
+  if (holdT_ > HOLD_S) { arrest("boxed in by the police"); return; }
+  if (c_.driving && stopT_ > 3 && nearSees < 15) { arrest("caught fleeing the police"); return; }
+  // ---- on foot: an officer after you (one at a time, as police.js has one scene: two were out at once, the second ahead)
+  if (onFoot && nearI >= 0 && seen && footAgainT_ <= 0) {
+    bool out = false;
+    for (const Unit& u : units_) out = out || u.duty == Duty::Run;
+    Unit& u = units_[size_t(nearI)];
+    if (!out && u.sees && (!c_.sledding || v < 6) && u.car.stopped() && u.man->inCar() && (nearest < 24 || (u.car.there() && nearest < STOP_FAR))) sendRunner(u);
   }
 }
 
+// ---------------------------------------------------------------- the cars in the world
 void Police::others(std::vector<OtherBody>& out, const dvec3& near) const {
   for (size_t i = 0; i < units_.size(); i++) {
-    const Unit& u = units_[i];
-    if (glm::length(u.pos - near) > 30) continue;
+    const PatrolCar& q = units_[i].car;
+    if (glm::length(q.pos - near) > 30) continue;
     OtherBody o;
-    o.box = {u.pos.x, u.pos.z, u.yaw, 0.97, LEN / 2};
-    o.vx = std::sin(u.yaw) * u.v; o.vz = std::cos(u.yaw) * u.v;
+    o.box = {q.pos.x, q.pos.z, q.yaw, 0.97, LEN / 2};
+    o.vx = std::sin(q.yaw) * q.v; o.vz = std::cos(q.yaw) * q.v;
     o.mass = 1900; o.kind = 3; o.id = int(i);
     out.push_back(o);
   }
 }
 
-double Police::footGap() const {
-  double d = -1;
-  for (const Unit& u : units_)
-    if (u.out && u.offState == 3) { const double q = std::hypot(u.off.x - c_.player->pos.x, u.off.z - c_.player->pos.z); d = d < 0 ? q : std::min(d, q); }
-  return d;
+void Police::boxes(std::vector<Obb>& out) const {
+  for (const Unit& u : units_) {
+    out.push_back({u.car.pos.x, u.car.pos.z, u.car.yaw, 0.97, LEN / 2});
+    if (u.man->away()) out.push_back({u.man->pos.x, u.man->pos.z, 0, 0.45, 0.45});
+  }
 }
 
 void Police::knockUnit(int id, double vx, double vz) {
-  if (id < 0 || id >= int(units_.size())) return;
-  Unit& u = units_[size_t(id)];
-  u.kvx += vx; u.kvz += vz;
-  u.v *= 0.6;
+  if (id >= 0 && id < int(units_.size())) units_[size_t(id)].car.knock(vx, vz);
 }
 
 void Police::fillColliders(std::vector<Collider>& out) const {
@@ -564,63 +442,66 @@ void Police::fillColliders(std::vector<Collider>& out) const {
       out.push_back(c);
     }
   for (const Unit& u : units_) {
-    if (glm::length(u.pos - c_.player->pos) > 40) continue;
+    if (glm::length(u.car.pos - c_.player->pos) > 40 && !u.man->away()) continue;
     Collider c;
-    c.x = u.pos.x; c.z = u.pos.z; c.hw = 0.97; c.hd = LEN / 2; c.rot = -u.yaw; c.top = u.pos.y + 1.6;
+    c.x = u.car.pos.x; c.z = u.car.pos.z; c.hw = 0.97; c.hd = LEN / 2; c.rot = -u.car.yaw; c.top = u.car.pos.y + 1.6;
     out.push_back(c);
   }
 }
 
 std::vector<std::array<double, 5>> Police::mpCars() const {
   std::vector<std::array<double, 5>> out;
-  for (const Unit& u : units_) if (out.size() < 8) out.push_back({u.pos.x, u.pos.y, u.pos.z, u.yaw, std::clamp(u.v, -75.0, 75.0)});
+  for (const Unit& u : units_) if (!u.patrol && out.size() < 8) out.push_back({u.car.pos.x, u.car.pos.y, u.car.pos.z, u.car.yaw, std::clamp(u.car.v, -75.0, 75.0)});
   return out;
-}
-
-void Police::addDrawAt(VehicleDraw& vd, const dvec3& pos, double yaw, double dist) const {
-  if (!car_ || dist > 600) return;
-  vd.add(car_.get(), glm::translate(glm::dmat4(1), pos) * glm::rotate(glm::dmat4(1), yaw, dvec3(0, 1, 0)) * carFit(), dist > 70 ? 1 : 0);
 }
 
 glm::dmat4 Police::carFit() const { return car1_ && c_.transport && c_.transport->hasPoliceFit ? glm::dmat4(c_.transport->policeFit) : glm::dmat4(carFit_); }
 
+void Police::addDrawAt(VehicleDraw& vd, const dvec3& pos, double yaw, double dist) const {
+  if (!car_ || dist > 600) return;
+  const glm::dmat4 M = glm::translate(glm::dmat4(1), pos) * glm::rotate(glm::dmat4(1), yaw, dvec3(0, 1, 0));
+  if (model_.ok()) model_.add(vd, M, dist, 0, 0, 0); else vd.add(car_.get(), M * carFit(), dist > 70 ? 1 : 0);
+}
+
+namespace {
+/// where the patrol car stands parked at the station (prisonoutside.js: built with the world, in the first bay)
+bool stationCar(const PlayCtx& c, dvec3& p, double& yaw) {
+  if (!c.data || !c.data->prison.ok) return false;
+  const Site& P = c.data->prison;
+  p = dvec3(P.ex + (P.x - P.ex) * 0.35 + P.dirx * 6, 0, P.ez + (P.z - P.ez) * 0.35 + P.dirz * 6);
+  yaw = std::atan2(P.dirx, P.dirz);
+  if (c.data->prisonDef.hasPatrol) { p = dvec3(c.data->prisonDef.patrolX, 0, c.data->prisonDef.patrolZ); yaw = c.data->prisonDef.patrolYaw + PI; }   // (its nose to the house)
+  p.y = c.world->groundHeight(p.x, p.z, P.y + 2);
+  return true;
+}
+}
+
 void Police::carPoses(std::vector<CarPose>& out, const dvec3& cam) const {
   if (!plateVm_.hasPlates && c_.transport && !c_.transport->policePlates.empty()) { plateVm_.hasPlates = true; plateVm_.plates = c_.transport->policePlates; }
   if (!car_ || !car1_ || !plateVm_.hasPlates) return;
-  auto add = [&](const dvec3& p, double yaw, const std::string& plate) {
-    if (glm::length(p - cam) > 45) return;   // (as the other cars' plates: scenefx.cpp)
+  auto add = [&](const glm::dmat4& M, const std::string& plate) {
+    if (glm::length(dvec3(M[3]) - cam) > 45) return;   // (as the other cars' plates: scenefx.cpp)
     CarPose c;
-    c.vm = &plateVm_; c.plate = plate;
-    c.M = glm::translate(glm::dmat4(1), p) * glm::rotate(glm::dmat4(1), yaw, dvec3(0, 1, 0));
+    c.vm = &plateVm_; c.plate = plate; c.M = M;
     out.push_back(c);
   };
-  for (const Unit& u : units_) add(u.pos, u.yaw, u.plate);
-  // the patrol car parked at the station (prisonoutside.js: built with the world, the first plate)
-  if (c_.data && c_.data->prison.ok && c_.data->prisonDef.hasPatrol) {
-    dvec3 p(c_.data->prisonDef.patrolX, 0, c_.data->prisonDef.patrolZ);
-    p.y = c_.world->groundHeight(p.x, p.z, c_.data->prison.y + 2);
-    add(p, c_.data->prisonDef.patrolYaw + PI, "VS 11700");
-  }
+  for (const Unit& u : units_) add(u.car.matrix(), u.plate);
+  dvec3 p;
+  double yaw = 0;
+  if (c_.data && c_.data->prisonDef.hasPatrol && stationCar(c_, p, yaw)) add(glm::translate(glm::dmat4(1), p) * glm::rotate(glm::dmat4(1), yaw, dvec3(0, 1, 0)), "VS 11700");
 }
 
 void Police::addDraw(VehicleDraw& vd, const dvec3& cam) const {
   if (!car_) return;
   for (const Unit& u : units_) {
-    double d = glm::length(u.pos - cam);
+    const double d = glm::length(u.car.pos - cam);
     if (d > 600) continue;
-    glm::dmat4 M = glm::translate(glm::dmat4(1), u.pos) * glm::rotate(glm::dmat4(1), u.yaw, dvec3(0, 1, 0)) * carFit();
-    vd.add(car_.get(), M, d > 70 ? 1 : 0);
+    if (model_.ok()) model_.add(vd, u.car.matrix(), d, u.man->door() * OfficerPose::DOOR_OPEN, u.car.spin, u.car.steer);
+    else vd.add(car_.get(), u.car.matrix() * carFit(), d > 70 ? 1 : 0);
   }
-  // the patrol car parked at the station
-  if (c_.data && c_.data->prison.ok) {
-    const Site& P = c_.data->prison;
-    dvec3 p(P.ex + (P.x - P.ex) * 0.35 + P.dirx * 6, 0, P.ez + (P.z - P.ez) * 0.35 + P.dirz * 6);
-    double pyaw = std::atan2(P.dirx, P.dirz);
-    // (prisonoutside.js: the patrol car parked in the station's first bay)
-    if (c_.data->prisonDef.hasPatrol) { p = dvec3(c_.data->prisonDef.patrolX, 0, c_.data->prisonDef.patrolZ); pyaw = c_.data->prisonDef.patrolYaw + PI; }   // (its nose to the house)
-    p.y = c_.world->groundHeight(p.x, p.z, P.y + 2);
-    if (glm::length(p - cam) < 500) vd.add(car_.get(), glm::translate(glm::dmat4(1), p) * glm::rotate(glm::dmat4(1), pyaw, dvec3(0, 1, 0)) * carFit(), glm::length(p - cam) > 70 ? 1 : 0);
-  }
+  dvec3 p;
+  double yaw = 0;
+  if (stationCar(c_, p, yaw) && glm::length(p - cam) < 500) addDrawAt(vd, p, yaw, glm::length(p - cam));
 }
 
 void Police::draw(Renderer& r, const dvec3& cam) {
@@ -639,15 +520,25 @@ void Police::draw(Renderer& r, const dvec3& cam) {
     if (glm::length(p - cam) < 1500 && r.visible(p - dvec3(12, 0, 12), p + dvec3(12, 14, 12)))
       r.submitModel(*station_, p, glm::rotate(mat4(1), float(std::atan2(P.ex - P.x, P.ez - P.z)), vec3(0, 1, 0)) * stationFit_, nullptr, glm::length(p - cam) < 300);
   }
-  // the roof bars' blue lights flashing
-  for (const Unit& u : units_) {
-    if (glm::length(u.pos - cam) > 400) continue;
-    bool a = std::fmod(u.flash * 4, 1.0) < 0.5;
-    for (int s = -1; s <= 1; s += 2) {
-      dvec3 p = u.pos + dvec3(std::cos(u.yaw) * 0.3 * s, 1.63, -std::sin(u.yaw) * 0.3 * s);
-      bool on = (s < 0) == a;
-      sh.box(r, p, u.yaw, vec3(0.42f, 0.09f, 0.22f), on ? vec4(0.15f, 0.3f, 1.0f, 1) : vec4(0.05f, 0.08f, 0.25f, 1), on ? 9.f : 0.f, false);
-    }
+  // the patrol cars' lamps, the officers
+  if (out) for (const Unit& u : units_) {
+    PatrolModel::Lamps l;
+    l.blue = u.blue; l.head = c_.night > 0.2f || c_.snowing > 0.3f; l.brake = u.car.braking() > 0 || (u.car.stopped() && u.man->inCar()); l.t = u.flash;
+    model_.lamps(r, sh, u.car.matrix(), cam, c_.night, l);
+    u.man->draw(r, props_, cam);
+  }
+  // the guard in the station
+  if (guard_ && guard_->ready() && rooms_.prisonExported() && !win_.outdoors() && c_.people->kindOf(c_.people->officer).draw) {
+    const three::Q q = guard_->rootQuat();
+    auto put = [&](const std::shared_ptr<Model>& m, const glm::dmat4& M) {
+      if (!m) return;
+      glm::dmat4 L0 = M;
+      L0[3] = glm::dvec4(0, 0, 0, 1);
+      r.submitModel(*m, dvec3(M[3]), mat4(L0), nullptr, false);
+    };
+    r.submitModel(*c_.people->kindOf(c_.people->officer).draw, guard_->rootPos(), glm::mat4_cast(quat(float(q.w), float(q.x), float(q.y), float(q.z))), &guard_->pose(), true);
+    if (guard_->writing() > 0.35) put(props_.pad, guard_->pad() * glm::translate(glm::dmat4(1), dvec3(0, 0, 0.004)));
+    if (guard_->writing() > 0.5) put(props_.pen, guard_->hand(1) * glm::translate(glm::dmat4(1), dvec3(0, 0.050, 0.012)) * glm::rotate(glm::dmat4(1), 0.75 - PI, dvec3(1, 0, 0)));
   }
   // the helicopter and its searchlight
   if (heli_.on && heliModel_) {
@@ -660,22 +551,15 @@ void Police::draw(Renderer& r, const dvec3& cam) {
   }
 }
 
-void Police::addPeople(People& p, const dvec3& cam) const {
-  int k = p.officer >= 0 ? p.officer : p.kind("skier_black");
-  for (const Unit& u : units_) {
-    if (!u.out || glm::length(u.off - cam) > 200) continue;
-    Person q;
-    q.kind = k; q.pos = u.off; q.yaw = u.offYaw;
-    q.anim = u.offState == 3 ? PAnim::Run : u.offState == 2 ? PAnim::Idle : PAnim::Walk;
-    q.phase = u.offT * (u.offState == 3 ? 1.6 : 1.1);
-    p.add(q);
-  }
-  // the desk officer and the guard inside the prison
+void Police::addPeople(People& p, const dvec3&) const {
+  // (the officers draw themselves: draw())
+  const int k = p.officer >= 0 ? p.officer : p.kind("skier_black");
   if (rooms_.prisonExported()) {
-    // (prison.js: the guard is the plain black-suited figure, makeRig('skier_black'))
-    Person q; q.kind = p.kind("skier_black") >= 0 ? p.kind("skier_black") : k; q.anim = PAnim::Idle; q.phase = c_.now;
+    if (guard_) return;
+    Person q; q.kind = k; q.anim = PAnim::Idle; q.phase = c_.now;
     if (rooms_.prisonGuard(q.pos, q.yaw)) p.add(q);
   } else if (rooms_.room() == Interiors::Room::Prison) {
+    // the desk officer and the guard inside the plain station
     Person q; q.kind = k; q.pos = rooms_.toWorld(13 - 5.8, 0, -1.6 - 0.8); q.yaw = 0; q.anim = PAnim::Idle; q.phase = c_.now; p.add(q);
     Person g = q; g.pos = rooms_.toWorld(7.4 - 5.8, 0, 2.0 - 0.8); g.yaw = PI; p.add(g);
   }
@@ -686,7 +570,13 @@ bool Police::interact(std::string& prompt, bool pressed) {
     // prison.js frame(): the way out (a visitor), your cell's door
     const int t = rooms_.prisonTarget(camPos_, camDir_);
     if (t == 1 && !jailed()) { prompt = "Leave the prison"; if (pressed) rooms_.leave(); return true; }
-    if (t == 2) { prompt = "Cell door \xC2\xB7 locked"; if (pressed) c_.flash("Locked \xC2\xB7 " + mmss(jailLeft_) + " to go", 1); return true; }
+    if (t == 2 && jailed()) {
+      if (c_.online) { prompt = "Cell door \xC2\xB7 locked"; if (pressed) c_.flash("Locked \xC2\xB7 " + mmss(jailLeft_) + " to go", 1); return true; }   // (the server keeps the time)
+      const int b = bail();
+      prompt = "Pay " + fmtMoney(b) + " bail and leave";
+      if (pressed && c_.spend && c_.spend(b)) { c_.flash("Bail paid \xC2\xB7 " + fmtMoney(b), 0); jailLeft_ = 1e-6; }
+      return true;
+    }
     return false;
   }
   if (rooms_.room() == Interiors::Room::Prison) {
@@ -694,9 +584,8 @@ bool Police::interact(std::string& prompt, bool pressed) {
     if (rooms_.atExit(c_.player->pos)) { prompt = "Leave the police station"; if (pressed) rooms_.leave(); return true; }
     return false;
   }
-  if (wanted_ && fineOpen_ && !fleeing_ && !fineCard_ && !c_.driving) {   // (the fine's card dismissed: E opens it again)
-    const nlohmann::json& rec = c_.save->data("policeRecord");
-    prompt = "Pay the " + fmtMoney(int(FINE + FINE_STEP * (rec.value("fines", 0) + rec.value("arrests", 0)))) + " fine";
+  if (wanted_ && fineOpen_ && !fleeing_ && !fineCard_ && !c_.driving) {   // (the ticket put aside: E takes it out again)
+    prompt = "Pay the " + fmtMoney(fineTotal()) + " fine";
     if (pressed) openFine();
     return true;
   }
@@ -735,6 +624,10 @@ bool Police::interact(std::string& prompt, bool pressed) {
 }
 
 void Police::jail(double seconds, const std::string& reason) {
+  // (the server's sentence can come in the middle of a chase, a stop or an arrest of your own: all that is over)
+  if (arrestT_ >= 0) { poseYouEnd(); arrestT_ = cuffT_ = bannerT_ = -1; cuffer_ = -1; }
+  if (wanted_) { clear("in prison"); units_.clear(); }
+  if (c_.leaveRide) c_.leaveRide();   // (else your seat would hold on to you, out there)
   jailLeft_ = jailTotal_ = std::clamp(seconds, 1.0, 300.0);
   jailReason_ = reason;
   if (c_.data->prisonDef.ok && c_.data->prisonDef.hasOutside) {
@@ -795,19 +688,18 @@ void Police::enterStation(bool jailed) {
       win_.clear();
       if (c_.fade) c_.fade();
       c_.teleport(P.doorX, P.doorZ, P.doorYaw, false);
-      if (jailed) c_.flash("Released", 0);
+      if (jailed) c_.flash("Released \xC2\xB7 the village is down the road", 0);
     });
-    if (jailed) c_.flash("In prison \xC2\xB7 " + mmss(jailLeft_) + " \xC2\xB7 " + jailReason_, 1);
   }
 }
 
 std::string Police::objective() const {
-  if (jailLeft_ > 0) return "In prison \xC2\xB7 " + mmss(jailLeft_) + " \xC2\xB7 " + jailReason_;
+  if (jailLeft_ > 0) return c_.online || !rooms_.prisonExported() ? "Wait in the cell until your time is up" : "Wait until your time is up, or pay the bail at the cell door";
   if (rooms_.room() == Interiors::Room::Prison) return "Visiting the prison \xC2\xB7 the way out: the front door past the counter";
-  if (!wanted_) return "";
-  if (pulled_) return "Pulled over \xC2\xB7 wait for the officer";
-  if (!fleeing_) return "The police are coming \xC2\xB7 stop to pay the fine";
-  return "";
+  if (!wanted_ || fleeing_) return "";
+  if (fineOpen_) return "Pay the ticket and you can go";
+  if (pulled_) return "Stay where you are \xC2\xB7 the officer comes to you";
+  return spotted_ ? "Stop and wait for the police" : "The police are on their way";
 }
 
 std::string Police::status() const {
@@ -819,7 +711,7 @@ std::string Police::status() const {
 
 std::vector<Police::MapMark> Police::mapMarks() const {
   std::vector<MapMark> out;
-  if (wanted_) for (const Unit& u : units_) if (!u.leaving) out.push_back({u.pos.x, u.pos.z, false, false});
+  if (wanted_) for (const Unit& u : units_) if (!u.leaving && !u.patrol) out.push_back({u.car.pos.x, u.car.pos.z, false, u.sees});
   if (heli_.on) out.push_back({heli_.pos.x, heli_.pos.z, true, heli_.sees});
   return out;
 }
@@ -828,59 +720,98 @@ void Police::hud(Ui& ui, float) {
   // the wanted level going up (police.js: the stars slam in with what it brings)
   if (wanted_ && stars() > prevStars_) {
     prevStars_ = stars();
-    if (prevStars_ == 3) slam("\xE2\x98\x85\xE2\x98\x85\xE2\x98\x85", "MORE UNITS \xC2\xB7 ROADBLOCKS", 0);
-    else if (prevStars_ == 4) slam("\xE2\x98\x85\xE2\x98\x85\xE2\x98\x85\xE2\x98\x85", "HELICOPTER \xC2\xB7 SPIKE STRIPS", 0);
-    else if (prevStars_ == 5) slam("\xE2\x98\x85\xE2\x98\x85\xE2\x98\x85\xE2\x98\x85\xE2\x98\x85", "MAXIMUM RESPONSE", 0);
+    if (prevStars_ == 3) slam("\xE2\x98\x85\xE2\x98\x85\xE2\x98\x85", "MORE PATROL CARS", 0);
+    else if (prevStars_ == 4) slam("\xE2\x98\x85\xE2\x98\x85\xE2\x98\x85\xE2\x98\x85", "HELICOPTER", 0);
+    else if (prevStars_ == 5) slam("\xE2\x98\x85\xE2\x98\x85\xE2\x98\x85\xE2\x98\x85\xE2\x98\x85", "EVERY CAR THEY HAVE", 0);
   }
   if (!wanted_) prevStars_ = 0;
+  if (jailLeft_ > 0) {
+    if (rooms_.room() != Interiors::Room::Prison) return;
+    JailView J;
+    J.left = mmss(jailLeft_); J.reason = jailReason_.empty() ? "Arrested" : std::string(1, char(std::toupper(static_cast<unsigned char>(jailReason_[0])))) + jailReason_.substr(1);
+    J.frac = jailTotal_ > 0 ? 1 - jailLeft_ / jailTotal_ : 1; J.age = jailTotal_ - jailLeft_;
+    J.tip = "You are let out when the time is up.";
+    if (!c_.online && rooms_.prisonExported()) J.tip += " Sooner: " + fmtMoney(bail()) + " bail, at the cell door.";
+    drawJail(ui, J);
+    return;
+  }
   if (c_.now - slamAt_ < 1.7 && arrestT_ < 0) drawPoliceSlam(ui, slamText_, slamSub_, c_.now - slamAt_, slamK_);
-  if (wanted_) {
-    // the WANTED box (police.js hudFrame / setHud)
-    const Level& L = LEVELS[stars()];
+  if (c_.now - sayAt_ < sayS_) drawSaid(ui, sayWho_, sayText_, c_.now - sayAt_, sayS_);
+  if (!wanted_ && c_.driving && c_.now - noticeAt_ < 7) {
+    const double age = c_.now - noticeAt_, kmh = c_.drive->speed() * 3.6;
+    drawSpeedNotice(ui, int(std::lround(kmh)), noticeLim_, kmh < noticeLim_ + 14, age, 7 - age);
+  }
+  if (fineCard_ && c_.menus && c_.menus->customOpen("ticket")) {
+    TicketView T;
+    int more = 0;
+    const int sum = fineTotal(&more);
+    for (const Offence& o : offences_) T.lines.push_back({o.text, fmtMoney(o.fine)});
+    if (more) T.lines.push_back({"Not the first time", fmtMoney(more)});
+    T.total = fmtMoney(sum);
+    char clock[8];
+    std::snprintf(clock, sizeof clock, "%02d:%02d", int(c_.hour) % 24, int((c_.hour - std::floor(c_.hour)) * 60));
+    T.when = clock;
+    if (c_.save->money < sum) T.note = "You have " + fmtMoney(c_.save->money) + ": the rest goes on your account.";
+    T.run = c_.driving ? "Drive off" : "Run off";
+    T.runSub = "They come after you. Caught, it is prison.";
+    T.focus = ticketFocus_; T.age = c_.now - ticketAt_;
+    T.selectKey = prompts::K(*c_.input, "confirm"); T.laterKey = prompts::K(*c_.input, "cancel");
+    drawTicket(ui, T);
+    ticketBtn_[0] = T.btn[0]; ticketBtn_[1] = T.btn[1];
+  } else if (wanted_ && arrestT_ < 0) {
+    // the WANTED box (police.js hudFrame / setHud); before a chase: how far it has come
+    const Level& L = level(stars());
     PoliceHudState H;
     H.now = c_.now; H.shownFor = wantedT_;
     H.t = mmss(wantedT_);
     H.stars = stars();
-    for (const Unit& q : units_) H.cars += !q.leaving;
+    for (const Unit& q : units_) H.cars += !q.leaving && !q.patrol;
     H.air = heli_.on;
     H.heli = !heli_.on ? "" : heli_.sees ? "Police helicopter is tracking you" : heli_.hideT > 0 ? "The helicopter lost you" : "Police helicopter on its way";
     H.heliCls = !heli_.on || heli_.sees ? "" : heli_.hideT > 0 ? "lost" : "come";
     if (!radio_.empty() && c_.now - radioT_ < 5.2) { H.radio = radio_; H.radioAge = c_.now - radioT_; }
-    const nlohmann::json& rec = c_.save->data("policeRecord");
-    const std::string fine = fmtMoney(int(FINE + FINE_STEP * (rec.value("fines", 0) + rec.value("arrests", 0))));
-    const bool foot = !c_.driving;
-    bool officer = false;
-    for (const Unit& q : units_) officer = officer || q.offState == 3;
-    if (rideMirror_) { H.msg = "You're riding with " + rideDriver_ + " \xC2\xB7 wanted too"; H.tip = "Caught, you go to prison with them.\nOut of the car you stay wanted."; H.state = "PURSUIT"; H.stateCls = "hot"; H.hot = true; }
-    else if (fineOpen_) { H.msg = fineCard_ ? "Pay the " + fine + " fine on the card" : foot ? "Press " + c_.K(Action::Interact) + " to pay the " + fine + " fine" : "The officer is at your window \xC2\xB7 the " + fine + " fine"; H.tip = std::string(foot ? "Run" : "Drive") + " off instead and it's a chase \xC2\xB7 jail if caught."; H.state = "PULLED OVER"; }
-    else if (officer) { H.msg = "An officer is running after you!"; H.tip = "Outrun him, or he arrests you."; H.state = "FOOT CHASE"; H.hot = true; }
-    else if (searching_) { H.msg = "They lost you \xC2\xB7 stay out of sight"; H.tip = "Stay hidden until the bar fills to escape."; H.state = "SEARCHING"; H.stateCls = "lost"; }
-    else if (fleeing_) {
-      bool seen = seenT_ > 0 && unseenT_ <= 0;
-      H.msg = seen ? "You're fleeing \xC2\xB7 escape or you'll be arrested" : "Out of sight \xC2\xB7 keep going";
-      H.tip = seen ? (heli_.on && heli_.sees ? "Lose the helicopter: a tunnel, a bridge, buildings or thick forest." : "Break their line of sight to escape.") : "Stay hidden until the bar fills to escape.";
-      H.state = "PURSUIT"; H.stateCls = "hot"; H.hot = true;
-    } else if (pulled_) { H.msg = std::string(foot ? "Stopped" : "Pulled over") + " \xE2\x9C\x93 \xC2\xB7 wait for the officer"; H.tip = "Stay put: it's just a " + fine + " fine."; H.state = "PULL OVER"; }
-    else {
-      H.msg = std::string("Police \xC2\xB7 ") + (foot ? "stay where you are" : "pull over");
-      H.tip = foot ? "Stand still and wait for the officer.\nStay put and you only pay the " + fine + " fine.\nRun off and they'll chase you \xC2\xB7 jail if caught."
-                   : "Pull over at the side of the road and stop.\nStay put and you only pay the " + fine + " fine.\nDrive off and they'll chase you \xC2\xB7 jail if caught.";
-      H.state = "PULL OVER";
-    }
-    H.search = searching_; H.gain = searching_;
-    if ((fleeing_ || searching_) && !fineOpen_) { H.esc = mmss(escT_); H.escOf = "/ " + mmss(L.escS) + " \xC2\xB7 out of sight"; H.frac = L.escS > 0 ? escT_ / L.escS : 0; }
+    const bool foot = !c_.driving, runs = footGap() >= 0;
     double nearest = 1e9;
-    for (auto& q : units_) nearest = std::min(nearest, glm::length(q.pos - c_.player->pos));
-    if (nearest > 1e8) H.near = "NO POLICE NEAR";
-    else H.near = std::string(searching_ ? "LOST YOU" : unseenT_ <= 0 ? "SEEN" : "OUT OF SIGHT") + " \xC2\xB7 " + std::to_string(int(std::lround(nearest / 5)) * 5) + " M";
+    for (const Unit& q : units_) if (!q.leaving && !q.patrol) nearest = std::min(nearest, glm::length(q.car.pos - you()));
+    const std::string m = nearest > 1e8 ? "" : std::to_string(int(std::lround(nearest / 5)) * 5) + " m";
+    if (rideMirror_) { H.msg = "You're riding with " + rideDriver_ + " \xC2\xB7 wanted too"; H.tip = "Caught, you go to prison with them.\nOut of the car you stay wanted."; H.state = "PURSUIT"; H.stateCls = "hot"; H.hot = true; }
+    else if (!fleeing_) {
+      H.stage = fineOpen_ ? 2 : pulled_ || asked_ ? 1 : 0;
+      H.near = m;
+      H.state = fineOpen_ ? "TICKET" : pulled_ ? "STOPPED" : asked_ ? "ASKED TO STOP" : searching_ ? "LOOKING FOR YOU" : "NOTICED";
+      if (searching_) { H.msg = "They lost sight of you"; H.tip = "Keep out of sight and they give up."; }
+      else if (fineOpen_) { H.msg = foot ? "Press " + c_.K(Action::Interact) + " to pay the " + fmtMoney(fineTotal()) + " ticket" : "The officer is at your window"; H.tip = foot ? "Running off makes it a chase." : "Driving off makes it a chase."; }
+      else if (pulled_) {
+        const bool here = talk_ >= Talk::Greet;
+        H.msg = here ? "The officer is talking to you" : "Good. The officer comes to you";
+        H.tip = here ? "" : foot ? "Stay where you are." : "Stay in the car, or get out and wait beside it.";
+      } else if (asked_) {
+        H.msg = foot ? "Stand still" : "Pull over and stop";
+        H.tip = askT_ > 8.6 ? "Last warning: go on and it's a chase." : foot ? "Wait for the officer." : "At the side of the road. Go on and it's a chase.";
+        H.hot = askT_ > 8.6;
+      } else { H.msg = "The police are on their way"; H.tip = "Wait for them, or be gone before they come."; }
+    } else {
+      H.near = nearest > 1e8 ? "NO POLICE NEAR" : std::string(searching_ ? "LOST YOU" : unseenT_ <= 0 ? "SEEN" : "OUT OF SIGHT") + " \xC2\xB7 " + std::to_string(int(std::lround(nearest / 5)) * 5) + " M";
+      if (runs && !searching_) { H.msg = "An officer is running after you"; H.tip = "Outrun him, or he arrests you."; H.state = "ON FOOT"; H.hot = true; }
+      else if (searching_) { H.msg = "They lost you \xC2\xB7 stay out of sight"; H.tip = "Hidden until the bar is full, and you are away."; H.state = "SEARCHING"; H.stateCls = "lost"; }
+      else {
+        const bool seen = unseenT_ <= 0;
+        H.msg = seen ? "Get out of their sight" : "Out of sight \xC2\xB7 keep going";
+        H.tip = !seen ? "" : heli_.on && heli_.sees ? "The helicopter only loses you in a tunnel or indoors." : "Behind a ridge, houses or a wood they lose you.";
+        H.state = "CHASE"; H.stateCls = "hot"; H.hot = true;
+      }
+      H.search = H.gain = searching_;
+      H.esc = mmss(L.escS - escT_); H.escOf = ""; H.frac = L.escS > 0 ? escT_ / L.escS : 0;
+    }
     drawPoliceHud(ui, H);
   }
   // the ARRESTED moment (police.js bustedBanner)
-  if (arrestT_ >= 0) drawBusted(ui, "ARRESTED", "You were " + arrestHow_, arrestT_);
+  if (arrestT_ >= 0 && bannerT_ >= 0) drawBusted(ui, "ARRESTED", "You were " + arrestHow_, bannerT_);
 }
 
 // ---------------------------------------------------------------- getting hit (vehiclehits.js), hitting people (peoplehits.js)
 void Police::vehicleHits(double dt, const std::vector<Obb>& buses) {
+  buses_ = buses;
   Player& pl = *c_.player;
   if (c_.driving || c_.riding || rooms_.inside() || pl.mode == PlayerMode::Sit || pl.mode == PlayerMode::Fall || c_.now < safeUntil_) {
     busPrev_.clear();
@@ -904,8 +835,9 @@ void Police::vehicleHits(double dt, const std::vector<Obb>& buses) {
   busPrev_.clear();
   for (auto& b : buses) busPrev_.push_back(dvec2(b.x, b.z));
   for (const Unit& u : units_) {
-    if (std::hypot(u.pos.x - pl.pos.x, u.pos.z - pl.pos.z) > 15) continue;
-    vs.push_back({{u.pos.x, u.pos.z, u.yaw, 0.97, LEN / 2}, std::sin(u.yaw) * u.v, std::cos(u.yaw) * u.v, "police car", u.v < 3 || arrestT_ >= 0});
+    const PatrolCar& q = u.car;
+    if (std::hypot(q.pos.x - pl.pos.x, q.pos.z - pl.pos.z) > 15) continue;
+    vs.push_back({{q.pos.x, q.pos.z, q.yaw, 0.97, LEN / 2}, std::sin(q.yaw) * q.v, std::cos(q.yaw) * q.v, "police car", std::fabs(q.v) < 3 || arrestT_ >= 0});
   }
   for (const V& v : vs) {
     double nx, nz, pen;
@@ -929,8 +861,8 @@ void Police::vehicleHits(double dt, const std::vector<Obb>& buses) {
     return;
   }
 }
-
-void Police::peopleHits(double dt) {
+// (they call the police, and what it costs stands on the ticket)
+void Police::peopleHits(double) {
   if (!c_.driving || !c_.folk) return;
   Drive& d = *c_.drive;
   double sp = d.speed();
@@ -945,20 +877,10 @@ void Police::peopleHits(double dt) {
     c_.folk->knock(i, v.x * 0.8 + nx * 2, v.y * 0.8 + nz * 2);
     if (c_.now - fineT_ > 5) {
       fineT_ = c_.now;
-      int fine = int(std::round(clamp(12 * kmh, 200, 1500) / 10) * 10);
-      c_.charge(fine);
-      c_.flash("You knocked somebody over \xC2\xB7 fine " + fmtMoney(fine), 1);
-      callFor("a pedestrian was hit", kmh);
+      c_.flash("You knocked somebody over", 1);
+      hitT_ = -1e9;
+      callFor("a pedestrian was hit", std::max(kmh, TRIGGER_KMH));
     }
-  }
-  // speeding hard past the police station (its patrol car): they come after you
-  if (c_.data && c_.data->prison.ok && !wanted_) {
-    const Site& P = c_.data->prison;
-    double dd = std::hypot(d.pos().x - P.ex, d.pos().z - P.ez);
-    int lim = c_.transport->speedLimitAt(d.pos().x, d.pos().z);
-    bool fast = lim != 0 && sp * 3.6 > std::abs(lim) + 40;
-    speedT_ = dd < 90 && fast ? speedT_ + dt : 0;
-    if (speedT_ > 0.5) { speedT_ = 0; callFor("speeding past the station", TRIGGER_KMH); }
   }
 }
 

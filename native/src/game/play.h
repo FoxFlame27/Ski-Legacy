@@ -45,7 +45,8 @@ struct PlayCtx {
   double now = 0;               // simulation time (s)
   bool autotest = false;
   bool driving = false;         // in your car (game.cpp rideKind == Car)
-  bool riding = false;          // a lift, bus or train
+  bool riding = false;          // a lift, bus or train (anything you sit on but your car)
+  bool sledding = false;        // ... a snowmobile: out in the open, unlike those
   float night = 0;              // village.js nightUniform: 0 by day .. 1 at night (lamps)
   double hour = 10;             // the game's clock (sky.js env.hour, 0 .. 24)
   float snowing = 0;            // how hard it snows, 0..1 (the helicopter's landing light beam shows in it)
@@ -59,6 +60,7 @@ struct PlayCtx {
   std::function<void(double x, double z, const std::string& label)> mark;   // the HUD's waypoint (trail map mark)
   std::function<void()> unmark;
   std::function<std::shared_ptr<Model>(const std::string& id)> roomModel;   // a walk-in room's exported model (Resort::roomModel)
+  std::function<void()> leaveRide;                                  // out of your car / off the snowmobile, where it stands
   std::function<void()> fade;                                       // a short fade to dark (covers a teleport)
   /// presentation.slowMo({ scale, easeIn, hold, easeOut, reason }) / presentation.cancel() (game/presentation.h)
   std::function<bool(double scale, double easeIn, double hold, double easeOut, const char* reason)> slowMo;

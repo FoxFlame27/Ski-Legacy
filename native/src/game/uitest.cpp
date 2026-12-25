@@ -13,7 +13,7 @@
 namespace sl {
 
 const std::vector<std::string>& uiTestScreens() {
-  static const std::vector<std::string> names = {"racehud", "race_count3", "race_go", "race_notice", "car_paint", "car_wheels", "car_plate", "car_sum", "car_full", "race_third", "race_podium", "race_sting", "race_replay", "race_trick", "race_trick_free", "race_results", "race_results15", "race_results_dnf", "police_pursuit", "police_pullover", "police_search", "police_slam", "police_busted", "build", "build_deny", "shop", "shop_broke", "jobboard", "jobboard_detail", "jobboard_current", "racestand", "dialog", "dialog_long", "menu_pause", "menu_controls", "menu_stats", "menu_settings", "menu_play", "menu_mp"};
+  static const std::vector<std::string> names = {"racehud", "race_count3", "race_go", "race_notice", "car_paint", "car_wheels", "car_plate", "car_sum", "car_full", "race_third", "race_podium", "race_sting", "race_replay", "race_trick", "race_trick_free", "race_results", "race_results15", "race_results_dnf", "police_pursuit", "police_pullover", "police_search", "police_slam", "police_busted", "police_ticket", "police_jail", "build", "build_deny", "shop", "shop_broke", "jobboard", "jobboard_detail", "jobboard_current", "racestand", "dialog", "dialog_long", "menu_pause", "menu_controls", "menu_stats", "menu_settings", "menu_play", "menu_mp"};
   return names;
 }
 
@@ -122,10 +122,10 @@ void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& na
     PoliceHudState H;
     H.now = now; H.t = "1:23"; H.stars = 3; H.cars = 3;
     if (name == "police_pullover") {
-      H.stars = 1; H.cars = 1; H.t = "0:07"; H.state = "PULL OVER";
-      H.msg = "Police \xC2\xB7 pull over";
-      H.tip = "Pull over at the side of the road and stop.\nStay put and you only pay the $250 fine.\nDrive off and they'll chase you \xC2\xB7 jail if caught.";
-      H.radio = "All units: speeding \xC2\xB7 suspect in a car near Legacy Village"; H.near = "SEEN \xC2\xB7 45 M";
+      H.stars = 1; H.cars = 1; H.t = "0:07"; H.stage = 1; H.state = "ASKED TO STOP";
+      H.msg = "Pull over and stop";
+      H.tip = "At the side of the road. Go on and it's a chase.";
+      H.radio = "All units: speeding \xC2\xB7 near Legacy Village"; H.near = "45 m";
     } else if (name == "police_search") {
       H.search = H.gain = true; H.state = "SEARCHING"; H.stateCls = "lost"; H.air = true; H.tyres = "2 TYRES FLAT"; H.rb = "ROADBLOCK \xC2\xB7 120 M";
       H.msg = "They lost you \xC2\xB7 stay out of sight"; H.tip = "Stay hidden until the bar fills to escape.";
@@ -136,6 +136,21 @@ void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& na
       H.msg = "You're fleeing \xC2\xB7 escape or you'll be arrested"; H.tip = "Break their line of sight to escape.";
       H.heli = "Police helicopter is tracking you"; H.radio = "Suspect fleeing north-east on the Panoramastrasse!";
       H.esc = "0:04"; H.escOf = "/ 0:30 \xC2\xB7 out of sight"; H.frac = 0.13; H.near = "SEEN \xC2\xB7 35 M";
+    }
+    if (name == "police_ticket") {
+      TicketView T;
+      T.when = "14:32"; T.lines = {{"Ran into a car at 40 km/h", "$800"}, {"84 km/h in a 50 zone", "$410"}, {"Not the first time", "$120"}};
+      T.total = "$1,330"; T.note = "You have $500: the rest goes on your account."; T.run = "Drive off"; T.runSub = "They come after you. Caught, it is prison.";
+      T.selectKey = "ENTER"; T.laterKey = "ESC"; T.age = 2;
+      drawTicket(ui, T);
+      drawSaid(ui, "OFFICER", "I'm writing you a ticket.", 1, 3);
+      return;
+    }
+    if (name == "police_jail") {
+      JailView J;
+      J.left = "0:32"; J.reason = "Caught fleeing the police"; J.frac = 0.3; J.tip = "You are let out when the time is up. Sooner: $320 bail, at the cell door.";
+      drawJail(ui, J);
+      return;
     }
     if (name != "police_busted") drawPoliceHud(ui, H);
     if (name == "police_slam") drawPoliceSlam(ui, "PIT!", "THEY SPUN YOU ROUND", 0.45, 0.8);

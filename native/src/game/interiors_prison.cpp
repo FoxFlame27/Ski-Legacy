@@ -71,7 +71,8 @@ void Interiors::prisonStep(double dt) {
   }
 }
 
-// prison.js update: the way out in front of a visitor (within 2 m, looking its way), your cell's door (within 1.5 m)
+// prison.js update: the way out in front of a visitor (within 2 m, looking its way), your cell's door (from the bars, or
+// looking at it: prison.js 1.5 m was easy to miss)
 int Interiors::prisonTarget(const dvec3& eye, const vec3& dir) const {
   if (!pr_) return 0;
   const PrisonDef& d = *pr_;
@@ -80,7 +81,9 @@ int Interiors::prisonTarget(const dvec3& eye, const vec3& dir) const {
     const double dx = d.exitX - p.x, dz = d.exitZ - p.z, dd = std::hypot(dx, dz);
     return dd < 2.0 && dd > 1e-6 && (dx * double(dir.x) + dz * double(dir.z)) / dd > 0.4 ? 1 : 0;
   }
-  if (size_t(prCell_) < d.cellDoors.size() && std::hypot(d.cellDoors[size_t(prCell_)].x - p.x, d.cellDoors[size_t(prCell_)].y - p.z) < 1.5) return 2;
+  if (size_t(prCell_) >= d.cellDoors.size()) return 0;
+  const double dx = d.cellDoors[size_t(prCell_)].x - p.x, dz = d.cellDoors[size_t(prCell_)].y - p.z, dd = std::hypot(dx, dz);
+  if (dd < 1.5 || (dd < 3.0 && (dx * double(dir.x) + dz * double(dir.z)) / dd > 0.75)) return 2;
   return 0;
 }
 

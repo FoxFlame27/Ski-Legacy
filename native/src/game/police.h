@@ -1,27 +1,30 @@
-// POLICE (Phase 5, game/police.js condensed), the PRISON (prison.js), getting hit by vehicles (vehiclehits.js) and
-// knocking people over (peoplehits.js).
-//   Wanted       hitting a car or a person with your car at 25+ km/h (or a patrol car at 15+), speeding hard past
-//                the police station: the WANTED level (1-5 stars: called, fleeing, then up with the time they have
-//                you in sight, every patrol car you hit); each level brings more patrol cars (police.js LEVELS: cars,
-//                road speed, ram gaps, sight, the time to lose them)
-//   Patrol cars  car1.glb in the POLIZEI livery with the flashing roof bar, spawned out of sight 260-420 m away on
-//                the roads (behind you), along the roads while far, straight at you when close, ramming you while you
-//                flee (the impacts are drive.js's: knocks, crashes, damage)
-//   Helicopter   at 3+ stars or 45 s into fleeing: heli_body.glb 72 m up with its searchlight on you; while it sees
-//                you the escape clock stops (a road tunnel hides you)
-//   Pull over    stop (< 3 km/h for 3 s) with them within 40 m: the officer walks to your window: the fine ($1,000
-//                +$500 for every earlier one), or drive off (fleeing)
-//   Escape       out of every patrol car's sight (line of sight through the terrain, their range) and the
-//                helicopter's: SEARCHING after 2.5 s, escaped after the level's time (x2.2 on foot)
-//   Arrest       boxed in (two cars within 12 m for 10 s), stopped while fleeing, caught on foot by the officer
-//                (he runs 6.9 m/s): the ARRESTED banner, the fine ($3,000 +$1,000 each time), 45 s in a cell
-//   Prison       the cell behind the bars ("In prison · 0:45"), released out of the station's door; E at the door
-//                visits it (the visitors' book: a local leaderboard of jail visits, arrests and fines)
+// POLICE, the PRISON (prison.js), getting hit by vehicles (vehiclehits.js) and knocking people over (peoplehits.js).
+//   Noticed      somebody has to have seen it: the driver you hit, a passer-by, a patrol car. A patrol on its round (or
+//                the car at the station) that sees you well over the limit gives you a moment to slow down first
+//   Asked to     they come along the roads from out of sight; near you with a clear view they ask you over the loud-
+//   stop         speaker to pull over: three times, twelve seconds. Going on counts as running away
+//   The stop     you stand: the car pulls up a few metres behind you, the officer gets out, walks to your window (or up
+//                to you on foot), greets, says what it is about. A small thing the first time stays a warning; else he
+//                writes the ticket ($ by what you did), hands it over once it is paid, walks back and drives on. Getting
+//                out of your car is no running off; driving off is
+//   Chase        the WANTED level (1-5 stars) goes up with the time they have you in sight and with every patrol car
+//                you hit; each level brings more cars (LEVELS). On foot one officer runs after you. At 3+ stars or 45 s
+//                into it the helicopter, 72 m up with its searchlight; a road tunnel hides you from it
+//   Escape       out of everybody's sight (their range, less by night and in snowfall; hills, houses and forest are
+//                between you): SEARCHING after 2.5 s, escaped after the level's time (x 2.2 on foot)
+//   Arrest       boxed in (two cars within 12 m for 10 s), stopped while fleeing, caught on foot: he turns you round,
+//                the handcuffs click, then the cell: the fine is what you did plus running away ($8,000 at most), 45 s
+//   Prison       the cell behind the bars; out when the time is up, or at the cell's door for bail. E at the station's
+//                door visits it (the visitors' book: a local leaderboard of jail visits, arrests and fines)
 //   Hits         a car / bus / patrol car into you on foot or on skis: under 35 km/h just knocked over (a bump),
 //                35-45 km/h a strike (two: the rescue helicopter), 45+ km/h the rescue at once; your car into the
-//                village's people: thrown along your line, they lie a while and get up, a fine ($12 per km/h)
+//                village's people: thrown along your line, they lie a while and get up; they call the police
+// The officers: game/officer (player/officer_pose); how the cars drive: game/patrol_drive; the car: game/patrol_car
 #pragma once
 #include "game/interiors.h"
+#include "game/officer.h"
+#include "game/patrol_car.h"
+#include "game/patrol_drive.h"
 #include "game/window_view.h"
 #include "game/play.h"
 #include "game/vehicles.h"
@@ -36,6 +39,7 @@ class People;
 class Shapes;
 struct OtherBody;
 class Interiors;
+struct UiNav;
 
 class Police {
 public:
@@ -97,39 +101,104 @@ public:
   Hit takeHit() { Hit h = hit_; hit_ = Hit{}; return h; }
   int arrests() const;
   // (autotest)
-  size_t units() const { return units_.size(); }
+  size_t units() const { size_t n = 0; for (const Unit& u : units_) n += !u.patrol; return n; }
   /// (debug, poltest) the nearest officer running after you on foot: his distance (-1: none), the fine's card up
   double footGap() const;
   bool fineAsked() const { return fineOpen_; }
   std::string status() const;
   bool heliUp() const { return heli_.on; }
-  /// (Phase 7, audio) the nearest patrol car sounding its siren (in a chase) and the helicopter
+  /// (Phase 7, audio) the nearest patrol car sounding its siren (on its way to you, in a chase; off at a stop) and the
+  /// helicopter
   bool sirenNear(const dvec3& p, dvec3& out) const {
     double best = 1e18;
-    for (const Unit& u : units_) if (wanted_ && !u.leaving) { double d = glm::length(u.pos - p); if (d < best) { best = d; out = u.pos; } }
+    for (const Unit& u : units_) if (wanted_ && u.siren) { double d = glm::length(u.car.pos - p); if (d < best) { best = d; out = u.car.pos; } }
     return best < 1e17;
   }
+  /// the patrol cars and the officers on foot as boxes: the traffic waits behind one that stands on the road
+  void boxes(std::vector<Obb>& out) const;
   bool heliAt(dvec3& out) const { if (!heli_.on) return false; out = heli_.pos; return true; }
   void skipJail(double left) { if (jailLeft_ > left) jailLeft_ = left; }
 private:
+  /// what an officer is busy with
+  enum class Duty : uint8_t { None, Stop, Run, Cuffs, Farewell, Back };
   struct Unit {
-    dvec3 pos{0};
-    double yaw = 0, v = 0, ramT = 0, kvx = 0, kvz = 0, flash = 0;
-    int road = -1, dir = 1;
-    double s = 0, bestD = 1e18, stuckT = 0;
-    bool stopped = false, leaving = false;
+    PatrolCar car;
+    std::unique_ptr<Officer> man;
     std::string plate;   // (police.js policePlate: a Swiss plate of its own for every patrol car built)
-    // its officer on foot
-    bool out = false;
-    dvec3 off{0};
-    double offYaw = 0, offT = 0, offBest = 1e18;   // (offBest: the nearest he got to you, running after you)
-    int offState = 0;   // 0 in the car, 1 walking to your window, 2 at the window (the fine), 3 running after you, 4 back
+    int id = 0;
+    bool leaving = false, patrol = false, siren = false, blue = false, sees = false;
+    bool front = false, sided = false;    // (the stop: it came towards you, so it stands in front of you)
+    bool gone = false;                    // (driven off out of sight)
+    double flash = 0, ramT = 0, losT = 0;
+    Duty duty = Duty::None;
+    double dutyT = 0, runBest = 1e18;     // (runBest: the nearest he got to you, running after you)
+    double backT = 0;                     // (how long he has been on his way back to the car)
+    int goal = -1;                        // (a point of the road net: searching, on its round, driving off)
+    double goalT = 0;
   };
+  // ---- the units
+  void addUnit(const dvec3& p, double yaw, double v, bool patrol);
   void spawnUnit();
+  void spawnPatrol();
+  void ensureNet();
+  int randomNode(const dvec3& p, double dMin, double dMax, const dvec3* away);
+  void stepUnits(double dt);
+  void drive(Unit& u, size_t i, int rank, double dt);
+  void pullUp(Unit& u, double dt);
+  void leave(Unit& u, double dt);
+  void round(Unit& u, double dt);
+  void blockers(const Unit& me, bool withYou, std::vector<Blocker>& out) const;
+  void looks(double dt);
+  void think(double dt);
+  void helicopter(double dt, const dvec3& p, bool& seen);
+  void to(Unit& u, const PatrolCar::Order& o, double dt, bool withYou);
   bool canSee(const Unit& u, const dvec3& p, double range) const;
+  bool clearLine(const dvec3& a, const dvec3& b) const;
+  bool witness(const dvec3& p) const;
+  bool inView(const dvec3& p) const;    // (on your screen: nothing appears or vanishes there)
+  void notice(double dt);
+  bool offRoad() const;                 // (you, more than a verge away from any road)
+  void sendRunner(Unit& u);
+  dvec3 you() const;
+  double yourYaw() const, yourSpeed() const;
+  bool aboard() const { return c_.riding && !c_.sledding; }   // (in a gondola, a bus, a train: nobody sees you; on a snowmobile they do)
+  bool besideYou(dvec3& at, double& half) const;              // (seated in your car / on your snowmobile: where he stands, how wide it is)
+  void runner(Unit& u, double dt);
+  void farewell(Unit& u, double dt);
+  // ---- what you did
+  struct Offence { std::string text; int fine = 0; bool minor = false; };
+  std::vector<Offence> offences_;
+  void offence(const std::string& why, double kmh);
+  int fineTotal(int* extra = nullptr) const;
+  int arrestFine() const { return std::min(8000, fineTotal() + 1500 + 500 * std::max(1, stars())); }
+  // ---- the stop: the officer who comes over, and what he is doing
+  enum class Talk : uint8_t { None, Coming, Greet, Reason, Warn, Write, Ask };
+  Talk talk_ = Talk::None;
+  int lead_ = -1;
+  double talkT_ = 0;
+  bool warnOnly_ = false;
+  double warnedAt_ = -1e9;
+  void stop(double dt);
+  void next(Talk t) { talk_ = t; talkT_ = 0; }
+  void paid(int fine);
+  /// somebody says something: under the picture, and his lips and hands move with it
+  void say(Unit* who, const std::string& text, double s);
+  std::string sayText_, sayWho_;
+  double sayAt_ = -100, sayS_ = 0;
+  // ---- the arrest: he takes hold of you, turns you round, the handcuffs
+  int cuffer_ = -1;
+  double cuffT_ = -1, bannerT_ = -1, youYaw_ = 0;
+  double armK_ = 0;
+  bool cineOn_ = false;
+  void arrestStep(double dt);
+  void poseYou(double dt, bool cuffed);
+  void poseYouEnd();
   void arrest(const char* how);
-  void driveUnit(Unit& u, double dt, const dvec3& target, double want);
   void openFine();
+  void ticketFrame(const UiNav& nav, double now);
+  int ticketFocus_ = 0, ticketFrames_ = 0;
+  double ticketAt_ = -1;
+  vec4 ticketBtn_[2] = {vec4(0), vec4(0)};
   PlayCtx& c_;
   Interiors& rooms_;
   WindowView& win_;
@@ -144,6 +213,10 @@ private:
   /// the patrol car's fit: car1 as the web game's car template fits it (Transport::policeFit), else measured here
   glm::dmat4 carFit() const;
   std::vector<Unit> units_;
+  PatrolModel model_;
+  OfficerProps props_;
+  RoadNet net_;
+  mutable std::vector<Blocker> near_;
   bool rideMirror_ = false;
   std::string rideDriver_;
   double logT_ = 0;
@@ -154,7 +227,13 @@ private:
   double swapT_ = -1e9, fineShutT_ = -1;
   void flee(bool dropOfficers);
   double coolUntil_ = -1e9;   // (police.js cool / cooldownS: no new chase for 6 s after one ends (a fine paid, escaped))
-  double footAgainT_ = 0;   // (police.js footT: after an officer gave up on foot, s before the next one gets out)
+  double footAgainT_ = 0, askT_ = 0, patrolT_ = 25, seeSpeedT_ = 0, noticeAt_ = -100;
+  double witnessT_ = 0, creepT_ = 0;
+  dvec3 youWas_{0};
+  double youV_ = 0;                     // (how fast you really get along, measured)
+  int asked_ = 0, noticeKmh_ = 0, noticeLim_ = 0, unitId_ = 0;
+  // (footAgainT_: after an officer gave up on foot, s before the next one gets out; askT_: how long you went on after
+  // they asked you to stop; seeSpeedT_: how long a patrol has watched you speeding; creepT_: rolling on at the stop)
   double hitT_ = -1e9, copHitT_ = -1e9;   // (police.js w.hitT / w.copHitT: the same hit's next frames add no heat)
   double heat_ = 0, wantedT_ = 0, seenT_ = 0, unseenT_ = 0, escT_ = 0, stopT_ = 0, reachT_ = -1, holdT_ = 0, reinT_ = 0, arrestT_ = -1, fleeT_ = 0;
   dvec3 lastSeen_{0};
@@ -164,11 +243,16 @@ private:
   double jailLeft_ = 0, jailTotal_ = 0, saveT_ = 0;
   std::string jailReason_;
   bool visiting_ = false;
+  std::unique_ptr<OfficerPose> guard_;   // (the guard at his desk: the uniform, eyes on whoever comes in)
+  double guardT_ = 0;
+  void guard(double dt);
+  int bail() const { return std::max(50, int(std::ceil(jailLeft_)) * 10); }
   // hits
   Hit hit_;
-  double safeUntil_ = -1e9, fineT_ = -1e9, speedT_ = 0;
+  double safeUntil_ = -1e9, fineT_ = -1e9;
   std::vector<dvec2> busPrev_;
-  std::vector<int> nearTmp_;
+  std::vector<Obb> buses_;      // (where the buses are: the patrol cars drive round them)
+  mutable std::vector<int> nearTmp_;
   std::string radio_;
   // the big word on the screen for a moment (police.js slam): the text, the line under it, the flash's strength
   std::string slamText_, slamSub_;

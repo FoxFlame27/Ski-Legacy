@@ -1250,6 +1250,11 @@ int runGame(const GameOptions& opt) {
     rideKind = Ride::None;
     toast = what; toastUntil = simTime + 2.5;
   };
+  pc.leaveRide = [&]() {   // (to prison out of your car / off the snowmobile: it stays where it stands)
+    if (rideKind == Ride::Car) { drive.stopNow(); dvec3 ex; if (!drive.exit(ex)) ex = dvec3(player.pos.x, player.pos.z, player.heading); standOff(ex, ""); }
+    else if (rideKind == Ride::Sled) { sleds.abort(); standOff(dvec3(player.pos.x, player.pos.z, player.heading), ""); }
+    toastUntil = 0;
+  };
 
   // ---------------------------------------------------------------- (Phase 4) the shops and counters (card dialogs)
   auto equipSkis = [&](const std::string& id) {
@@ -3865,6 +3870,7 @@ int runGame(const GameOptions& opt) {
         if (cockpitHold > -5) { di.throttle = 0; di.brake = 0; di.steer = float(cockpitHold); }   // (debug cockpittest: parked, the wheel as asked)
         di.handbrake = input.down(Action::Jump);
         if (werk.servicing()) { di.throttle = 0; di.brake = 1; di.handbrake = true; }   // (the car is held while it is repaired)
+        if (police.arrestedNow()) { di = DriveInput{}; di.handbrake = true; }   // (engine off: no driving away from the handcuffs)
         di.lookBack = input.down(Action::LookBack);
         di.horn = input.down(Action::Horn);
         drive.fixedUpdate(STEP, di, simTime);
@@ -3977,6 +3983,7 @@ int runGame(const GameOptions& opt) {
     // (Phase 5) the gameplay systems' frame
     pc.now = simTime;
     pc.driving = rideKind == Ride::Car;
+    pc.sledding = rideKind == Ride::Sled;
     pc.riding = rideKind == Ride::Bus || rideKind == Ride::Rail || rideKind == Ride::Express || (player.mode == PlayerMode::Sit && !heli.riding() && !ward.seated());
     if (started && !rescueResumed) { rescueResumed = true; if (!opt.autotest && !mp.active()) heli.rescue.resume(); }   // (a rescue under way when you left: rescue.js resume)
     if (started && !jailResumed) {
@@ -4062,7 +4069,10 @@ int runGame(const GameOptions& opt) {
     busBoxes.clear();
     buses.boxes(busBoxes);
     drive.setIcy(weather.icy); drive.setHour(hour); traffic.setIcy(weather.icy);   // (icy roads: the same grip for you and the traffic)
-    traffic.update(vdt, worldPos, &drive, busBoxes, viewCam);
+    static std::vector<Obb> stopBoxes;
+    stopBoxes = busBoxes;
+    police.boxes(stopBoxes);   // (the traffic waits behind a patrol car, and for an officer on the road)
+    traffic.update(vdt, worldPos, &drive, stopBoxes, viewCam);
     if (vdt > 0) breakFx.sweepTraffic(traffic, simTime, &audio, viewCam.pos);   // (breakables.js update: the traffic knocks poles too)
     if (opt.autotest && at == AT::Ski && off("werktest") && werk.available()) {
       // (debug: a damaged car of yours standing in the Werkstatt's box, you at the workbench: the prompt, E, the repair;
@@ -4393,7 +4403,8 @@ int runGame(const GameOptions& opt) {
       drive.seat(sp, sf);
       player.setSeat(sp, sf);
       rideLine = drive.label() + "   " + std::to_string(int(std::round(drive.speed() * 3.6))) + " km/h";
-      if (drive.speed() < 2.0) prompt = "Get out";
+      if (police.arrestedNow()) interact = false;   // (the officer gets you out)
+      else if (drive.speed() < 2.0) prompt = "Get out";
       dvec3 ex;
       std::string werkQ;   // (stopped in the Werkstatt's box, damaged: E repairs (werk.interact below), it does not get you out)
       if (interact && !(werk.available() && werk.interact(werkQ, false)) && drive.exit(ex)) { interact = false; standOff(ex, "Parked"); }   // (E used: not also back in at once below)
@@ -4445,7 +4456,8 @@ int runGame(const GameOptions& opt) {
     } else if (rideKind == Ride::Sled) {
       // (Phase 5) the snowmobile (snowmobile.js)
       Snowmobiles::In si;
-      if (!paused) {
+      if (police.arrestedNow()) { si.handbrake = true; interact = false; }
+      else if (!paused) {
         si.throttle = (input.down(Action::Forward) || input.moveY() > 0.5f) ? 1.f : 0.f;
         si.brake = (input.down(Action::Back) || input.down(Action::Brake) || input.moveY() < -0.5f) ? 1.f : 0.f;
         si.steer = -input.moveX();

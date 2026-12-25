@@ -1,8 +1,8 @@
-// The AUTOHAUS configurator (src/ui/carrental.js + carrental.css, the data of src/game/carconfig.js): the outfit
-// designer's layout (shopui.*) with the car's own bits: the four numbered steps PAINT / WHEELS / PLATE / SUMMARY, the
-// paint swatches by finish, the rim swatches, the number plate you type on (RANDOM gives a local one), the summary
-// with the bill, the terms and MY CARS (take one out, SELL: click twice), and the card: the step's title, the bill,
-// YOUR MONEY, BACK and NEXT / BUY $N / NOT ENOUGH MONEY / GARAGE FULL / PLATE TAKEN.
+// The AUTOHAUS configurator (the data of src/game/carconfig.js), the shop's glass pane (shopui.*) with the car's own
+// bits: the four numbered steps Paint / Wheels / Plate / Summary, the paint swatches by finish, the rim swatches, the
+// number plate you type on (Random gives a local one), the summary with every choice, the terms and My cars (take one
+// out, Sell: click twice), and at the foot the step's choice, the bill, Back and Next / Buy $N / Not enough money /
+// Garage full / Plate taken.
 // Only the UI layer: what a purchase does is the caller's (buy / takeOut / sell); preview(cfg, step) and drag(dx, dy)
 // are the hooks for a showroom's live car (the walk-in Autohaus), optional.
 #pragma once

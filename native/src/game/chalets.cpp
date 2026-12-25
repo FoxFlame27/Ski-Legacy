@@ -9,6 +9,7 @@
 #include "game/menus.h"
 #include "game/play_data.h"
 #include "game/shapes.h"
+#include "game/ui_widgets.h"
 #include "player/player.h"
 #include "world/world.h"
 #include <nlohmann/json.hpp>
@@ -644,10 +645,11 @@ void Chalets::hud(Ui& ui, float) {
       else if (bm_.itemSpan[i].second > bmTarget_ + bm_.viewH - 30 * u) bmTarget_ = bm_.itemSpan[i].second - bm_.viewH + 30 * u;
     }
   }
-  // the aim: #build-cross (a white dot in a blue ring), or the virtual mouse's cursor
+  // the aim: a white dot (red where the piece does not fit), or the virtual mouse's cursor
   const float d = ui.dpr();
-  if (vmouse_) { ui.circle(cursor_.x, cursor_.y, 7 * d, ui_color::white); ui.circle(cursor_.x, cursor_.y, 4 * d, ui_color::blue); }
-  else { ui.circle(W / 2, H / 2, 6 * d, ui_color::blue); ui.circle(W / 2, H / 2, 4 * d, ghostOn_ && !ghostOk_ ? ui_color::red : ui_color::white); }
+  const vec2 c = vmouse_ ? cursor_ : vec2(W / 2, H / 2);
+  ui.circle(c.x, c.y, (vmouse_ ? 6.5f : 5.f) * d, vec4(0.02f, 0.05f, 0.1f, 0.45f));
+  ui.circle(c.x, c.y, (vmouse_ ? 5.f : 3.5f) * d, !vmouse_ && ghostOn_ && !ghostOk_ ? uiw::tone::accent : ui_color::white);
 }
 
 std::string Chalets::location() const {

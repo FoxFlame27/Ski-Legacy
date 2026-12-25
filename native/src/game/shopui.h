@@ -1,9 +1,9 @@
-// The walk-in shop's catalogue screen (src/ui/outfitshop.js + outfitshop.css): the menus' brush paper over the dimmed
-// left of the view: the title stroke and its line, the categories as brush tabs, the catalogue as paper strips (a
-// swatch, the name, a note, the price or OWNED / WEARING; the selected one painted blue with the red marker), the
-// selected item's card (kicker, name, notes, the BUY $N / WEAR / WEARING stroke and YOUR MONEY) and the key hints.
+// The walk-in shop's catalogue screen, in the glass family (game/ui_widgets.h): one dark pane down the left of the view,
+// the skier on the right: the shop's name and your money, the categories as a row of tabs, the catalogue (a swatch, the
+// name, a note, the price or OWNED / WEARING; the selected one lit), under it the selected item with its notes and the
+// button (Buy $N / Wear / Wearing), the key hints below.
 // Left / right switch the category, up / down choose, Enter / Space / E buy or wear, Esc closes; the mouse clicks a
-// tab, a row (twice: buy / wear) or the stroke, the wheel / right stick scroll.
+// tab, a row (twice: buy / wear) or the button, the wheel / right stick scroll.
 #pragma once
 #include "engine/ui.h"
 #include "game/menus.h"
@@ -25,7 +25,7 @@ struct ShopRow {
 };
 struct ShopView {
   std::string title = "OUTFITS", sub = "Make your skier yours";
-  int titleSeed = 4321;
+  int titleSeed = 4321;             // (kept for the callers: the title is plain lettering)
   struct Tab { std::string label, one; };   // JACKETS / JACKET
   std::vector<Tab> tabs;
   int tab = 0, focus = 0;
@@ -37,7 +37,7 @@ struct ShopView {
   std::function<void(float dx)> drag;       // a drag across the free right half (CSS px): turns the skier on the podium
   std::string dragHint;                     // its key hint (keyboard / mouse only): "DRAG TO TURN"
   float dragX = -1;
-  bool fitTabs = true;                      // a row of tabs wider than the column is scaled to it (false: it runs on)
+  bool fitTabs = true;                      // (kept for the callers: a row of tabs wider than the pane is always scaled to it)
   // state
   float scroll = 0, scrollTarget = 0;
   double openedAt = -1, popAt = -10, nopeAt = -10, swapAt = -10, lastClickAt = -10;

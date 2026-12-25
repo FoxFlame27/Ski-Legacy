@@ -108,17 +108,18 @@ void NightRuns::build(gfx::Device& dev, AssetManager& assets, World& world, cons
     std::vector<dvec2> dir(static_cast<size_t>(N));
     for (int i = 0; i < N; i++) {
       const CorridorHit h = world.corridorAt(P[size_t(i)].x, P[size_t(i)].y);
-      hw[size_t(i)] = h.any && h.w > 4 ? std::min(h.w, 26.0) : 14;
+      hw[size_t(i)] = h.any && h.w > 4 ? std::min(h.w, 60.0) : 14;
       const dvec2 t = P[size_t(std::min(N - 1, i + 5))] - P[size_t(std::max(0, i - 5))];
       dir[size_t(i)] = t / std::max(1e-6, glm::length(t));
     }
     // (free ground: no other run, no tree trunk, nothing standing there)
+    int why[3] = {0, 0, 0};
     auto clear = [&](const dvec2& q, double r) {
       const CorridorHit h = world.corridorAt(q.x, q.y);
-      if (h.any && h.d < h.w - 0.6) return false;
-      if (scenery.treeAt(q.x, q.y, r, false)) return false;
+      if (h.any && h.d < h.w - 0.6) { why[0]++; return false; }
+      if (scenery.treeAt(q.x, q.y, r, false)) { why[1]++; return false; }
       if (const auto* near = scenery.collidersNear(q.x, q.y))
-        for (int c : *near) { const Collider& k = scenery.colliders()[size_t(c)]; if (std::hypot(k.x - q.x, k.z - q.y) < (k.r >= 0 ? k.r : std::max(k.hw, k.hd)) + r) return false; }
+        for (int c : *near) { const Collider& k = scenery.colliders()[size_t(c)]; if (std::hypot(k.x - q.x, k.z - q.y) < (k.r >= 0 ? k.r : std::max(k.hw, k.hd)) + r) { why[2]++; return false; } }
       return true;
     };
     auto at = [&](int i, int side, double off) { const dvec2 d = dir[size_t(i)]; return P[size_t(i)] + dvec2(d.y, -d.x) * (double(side) * (hw[size_t(i)] + off)); };
@@ -126,7 +127,12 @@ void NightRuns::build(gfx::Device& dev, AssetManager& assets, World& world, cons
     int side = 1;
     for (int i = 14; i < N - 12; i += int(MAST_GAP), side = -side) {
       dvec2 q(0); bool ok = false;
-      for (int k = 0; k < 14 && !ok; k++) { const int j = std::clamp(i + (k % 7) * 3 - 9, 0, N - 1); q = at(j, k < 7 ? side : -side, 2.6); ok = clear(q, 0.7); if (ok && k >= 7) side = -side; }
+      for (int k = 0; k < 56 && !ok; k++) {   // (its place at the edge, or a few metres along, further out, on the other side)
+        static constexpr double OFF[4] = {1.6, 2.6, 4.2, 6.0};
+        const int j = std::clamp(i + (k % 7) * 3 - 9, 0, N - 1), sd = k % 14 < 7 ? side : -side;
+        q = at(j, sd, OFF[k / 14]); ok = clear(q, 0.5);
+        if (ok) side = sd;
+      }
       if (!ok) continue;
       const dvec2 to = P[size_t(std::min(N - 1, i + 6))] - q;
       const double y = world.height(q.x, q.y), yaw = std::atan2(to.x, to.y);
@@ -138,6 +144,8 @@ void NightRuns::build(gfx::Device& dev, AssetManager& assets, World& world, cons
       lamps_.push_back(l);
       Collider c; c.x = q.x; c.z = q.y; c.r = 0.3; c.top = y + MAST_H; cols_.push_back(c);
     }
+    SL_INFO("floodlit run %s: %d m, half width %.0f..%.0f m, places refused: %d on a run, %d a tree, %d something standing there", run.name.c_str(), N,
+            *std::min_element(hw.begin(), hw.end()), *std::max_element(hw.begin(), hw.end()), why[0], why[1], why[2]);
     // ---- the nets: along the edges the ground falls away from, and down both sides of the finish
     const int FIN = run.finish ? N - 46 : -1;
     for (int sd : {-1, 1}) {
@@ -272,8 +280,11 @@ void NightRuns::submit(Renderer& r, const dvec3& cam, float night) {
   if (near.size() > 9) near.resize(9);
   for (const auto& n : near) {
     PointLight l;
-    l.pos = n.second->pos; l.dir = n.second->dir; l.color = vec3(1.0f, 0.91f, 0.78f) * (460.f * std::min(1.f, night * 1.4f) * float(1 - smoothstep(330.0, 420.0, n.first)));
-    l.range = 52; l.cosOuter = 0.34f; l.cosInner = 0.78f;
+    // (a real floodlight's optics spread its light evenly down the run: an even pool, as from a lamp standing higher)
+    l.pos = n.second->pos + dvec3(n.second->dir.x * 5.0, 15.0, n.second->dir.z * 5.0);
+    l.dir = glm::normalize(vec3(n.second->dir.x * 0.35f, -1.f, n.second->dir.z * 0.35f));
+    l.color = vec3(1.0f, 0.92f, 0.80f) * (2600.f * std::min(1.f, night * 1.4f) * float(1 - smoothstep(330.0, 420.0, n.first)));
+    l.range = 120; l.cosOuter = 0.30f; l.cosInner = 0.86f;
     r.addLight(l);
   }
 }

@@ -2528,7 +2528,8 @@ int runGame(const GameOptions& opt) {
     input.update(*plat, ev);
     double now = plat->timeSeconds();
     const double ptFrame = perfMs();
-    double frameDt = opt.autotest && !(hitchTest && at != AT::Menu) ? (at == AT::Ski ? 1.0 / 60.0 : at == AT::Race ? 0.05 : at == AT::Heli ? 1.0 / 30.0 : 0.1) : std::min(0.25, now - last);
+    static const double testStep = [] { const char* e = std::getenv("SKI_LEGACY_STEP"); return e ? std::clamp(std::atof(e), 0.001, 0.1) : 1.0 / 60.0; }();   // (the tests' frame, s)
+    double frameDt = opt.autotest && !(hitchTest && at != AT::Menu) ? (at == AT::Ski ? testStep : at == AT::Race ? 0.05 : at == AT::Heli ? 1.0 / 30.0 : 0.1) : std::min(0.25, now - last);
     last = now;
     UiNav nav = navBuilder.build(ev, *plat, input, now);
     if ((opt.autotest && !atRealKeys) || mptest) { float wheel = nav.wheel; nav = UiNav{}; nav.mouse = vec2(-1); nav.wheel = wheel; }   // (the wheel stays real: pushWheel)

@@ -69,7 +69,7 @@ void SnowDrifts::build(gfx::Device& dev, const std::vector<Collider>& cols, cons
           G.second.pos.push_back(vec3(dvec3(w.x, y, w.y) - G.first));
           G.second.nor.push_back(vec3(0, 1, 0));
           G.second.uv.push_back(vec2(0));
-          G.second.col.push_back(vec3(0.86f, 0.885f, 0.92f));
+          G.second.col.push_back(vec3(0.90f, 0.888f, 0.87f));
         }
       }
       for (int i = 0; i < N; i++) {
@@ -83,7 +83,7 @@ void SnowDrifts::build(gfx::Device& dev, const std::vector<Collider>& cols, cons
     }
   }
   Material m;
-  m.baseColor = vec4(1); m.vertexColor = true; m.roughness = 0.82f; m.metallic = 0; m.shading = 7; m.doubleSided = true;
+  m.baseColor = vec4(1); m.vertexColor = true; m.roughness = 0.82f; m.metallic = 0; m.shading = 10; m.doubleSided = true;
   for (auto& kv : geo) {
     Geo& g = kv.second.second;
     if (g.idx.empty()) continue;

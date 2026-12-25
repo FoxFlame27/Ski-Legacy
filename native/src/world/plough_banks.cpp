@@ -20,7 +20,9 @@ constexpr int R = 14;
 constexpr double OUT[R] = {0.0, 0.06, 0.15, 0.27, 0.42, 0.60, 0.82, 1.06, 1.34, 1.66, 2.04, 2.50, 3.05, 3.80};
 constexpr double UP[R] = {0.0, 0.30, 0.58, 0.80, 0.94, 1.0, 0.95, 0.84, 0.68, 0.50, 0.33, 0.18, 0.07, 0.0};
 // broken snow: lumps with creases between them (0 in a crease, 1 on a lump's top)
-double clods(double x, double z) {
+double clods(double x0, double z0) {
+  // (turned and bent, so the lumps never line up with a wall or a street)
+  const double x = x0 * 0.79 - z0 * 0.61 + 0.8 * wave(x0 * 0.45 + 3, z0 * 0.45), z = x0 * 0.61 + z0 * 0.79 + 0.8 * wave(x0 * 0.45 - 9, z0 * 0.45 + 5);
   const double a = std::fabs(wave(x, z) * 2 - 1), b = std::fabs(wave(x * 2.3 + 7.7, z * 2.3 - 3.1) * 2 - 1);
   return clamp(std::sqrt(a) * 0.62 + std::sqrt(b) * 0.38, 0, 1);
 }
@@ -69,13 +71,15 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
         const double h = H[size_t(i)];
         const int base = int(G->second.pos.size());
         // (each push of the plough leaves it a little wider or narrower)
-        const double wide = 0.30 + (0.55 + 0.75 * wave(f.x * 0.16 - 11, f.y * 0.16)) * h;
+        const double wide = 0.30 + (0.50 + 0.75 * wave(f.x * 0.16 - 11, f.y * 0.16) + 0.35 * wave(f.x * 0.47 + 21, f.y * 0.47)) * h;
         for (int j = 0; j < R; j++) {
           const double reach = OUT[j] * wide;
           const dvec2 p = f + o * reach;
           // broken lumps on the cut side and the top, long since smoothed towards the back
-          const double k = double(j) / (R - 1), rough = j == 0 || j == R - 1 ? 0 : k < 0.5 ? 1 : 1 - smoothstep(0.5, 1.0, k);
-          const double lump = (clods(p.x * 1.25, p.y * 1.25) - 0.55) * 0.42 + (clods(p.x * 3.1 + 5, p.y * 3.1) - 0.55) * 0.15;
+          const double k = double(j) / (R - 1), rough = j == 0 || j == R - 1 ? 0 : k < 0.5 ? 1 : 1 - 0.75 * smoothstep(0.5, 0.95, k);
+          // (never finer than the mesh's own steps: finer relief is the shader's, shaders.h kind 10)
+          const double lump = ln.half < 3 ? (clods(p.x * 0.55, p.y * 0.55) - 0.55) * 0.34 + (wave(p.x * 1.1 + 5, p.y * 1.1) - 0.5) * 0.12
+                                          : (wave(p.x * 0.38 - p.y * 0.12, p.y * 0.38 + p.x * 0.12) - 0.5) * 0.44 + (wave(p.x * 0.74 + 5, p.y * 0.74) - 0.5) * 0.20;
           const double up = h < 0.02 ? -0.3 : UP[j] * h + lump * rough * std::min(1.0, h * 1.25) + (j == 0 ? -0.06 : j == R - 1 ? -0.12 : 0);
           const double g = ground(p.x, p.y);
           G->second.pos.push_back(vec3(dvec3(p.x, g + up, p.y) - G->first));
@@ -83,7 +87,7 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
           G->second.uv.push_back(vec2(0));
           // the road's grit in its foot
           const float dirt = float(j < 5 ? (0.55 - 0.11 * j) * (0.4 + 0.6 * wave(p.x * 0.8, p.y * 0.8)) * std::min(1.0, ln.half / 3.4) : 0);
-          G->second.col.push_back(glm::mix(vec3(0.86f, 0.885f, 0.92f), vec3(0.50f, 0.48f, 0.46f), dirt * 0.75f));
+          G->second.col.push_back(glm::mix(vec3(0.90f, 0.888f, 0.87f), vec3(0.50f, 0.48f, 0.46f), dirt * 0.75f));
           if (up > 0.03 && j > 0) {
             // (between this point and the one before it across the bank)
             const double r0 = OUT[j - 1] * wide;
@@ -124,7 +128,7 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
     }
   }
   Material m;
-  m.baseColor = vec4(1); m.vertexColor = true; m.roughness = 0.82f; m.metallic = 0; m.shading = 7; m.doubleSided = true;
+  m.baseColor = vec4(1); m.vertexColor = true; m.roughness = 0.82f; m.metallic = 0; m.shading = 10; m.doubleSided = true;
   for (auto& kv : geo) {
     Geo& g = kv.second.second;
     if (g.idx.empty()) continue;

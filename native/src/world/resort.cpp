@@ -373,6 +373,7 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
     // (Nov 17, the user: "all buildings glitch and overlap when you're far away") the native village's Meshy houses:
     // their far copy at 8% fell to the sloppy simplifier (the UV seams stop the clean one) and melted into shards;
     // a gentler copy by the clean simplifier only
+    if (name.rfind("trees/", 0) == 0) { ModelLoadOptions t; t.maxTextureSize = 2048; return t; }   // (as world/scenery loads them)
     if (name == "village/clinic") { o.lodRatios = {0.3f, 0.08f}; o.colorTextureSize = 4096; }   // (modelled, baked at 4096)
     for (const VillageBuilding& b : world_.village().buildings())
       if (b.id == name) {
@@ -387,6 +388,39 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
   };
   // (Nov 2026) the native village's own layout over the exported one (world/village.h)
   world_.village().applyToPack(name, j, bin, world_, [&](const std::string& m) { return assets_.model(m, optFor(m)); });
+
+  // ---- the villages' garden trees: the forest's own spruces (tools/trees/make_trees.py) in the places of the old models
+  if (j.contains("props")) {
+    std::map<std::string, nlohmann::json> grown;
+    nlohmann::json kept = nlohmann::json::array();
+    for (auto& p : j["props"]) {
+      const std::string m = p["model"].get<std::string>();
+      if ((m != "pine_tree" && m != "pine_tree2") || !p.contains("inst")) { kept.push_back(p); continue; }
+      auto old = assets_.model(m, optFor(m));
+      const dvec3 lo = old ? dvec3(old->bmin) : dvec3(-0.5, -0.94, -0.5), hi = old ? dvec3(old->bmax) : dvec3(0.5, 0.94, 0.5);
+      for (auto& r : p["inst"]) {
+        double e[12];
+        for (int k = 0; k < 12; k++) e[k] = r[size_t(k)].get<double>();
+        const double cx = (lo.x + hi.x) * 0.5, cz = (lo.z + hi.z) * 0.5;
+        const dvec3 foot(e[0] * cx + e[1] * lo.y + e[2] * cz + e[3], e[4] * cx + e[5] * lo.y + e[6] * cz + e[7], e[8] * cx + e[9] * lo.y + e[10] * cz + e[11]);
+        const double tall = std::hypot(e[1], e[5], e[9]) * (hi.y - lo.y), yaw = std::atan2(e[2], e[0]);
+        const double pick = std::fabs(std::sin(foot.x * 12.9898 + foot.z * 78.233) * 43758.5453), u = pick - std::floor(pick);
+        const char* kind = tall < 4.5 ? "trees/young" : u < 0.34 ? "trees/spruce_a" : u < 0.62 ? "trees/spruce_b" : u < 0.82 ? "trees/laden" : "trees/fir";
+        glm::dmat4 T = glm::scale(glm::rotate(glm::translate(glm::dmat4(1), foot + dvec3(0, tall * 0.012, 0)), yaw, dvec3(0, 1, 0)), dvec3(tall));
+        auto& g = grown[kind];
+        if (g.is_null()) g = {{"model", kind}, {"glow", 0}, {"inst", nlohmann::json::array()}};
+        nlohmann::json row = nlohmann::json::array();
+        for (int a = 0; a < 3; a++) for (int b = 0; b < 4; b++) row.push_back(T[b][a]);
+        g["inst"].push_back(row);
+      }
+    }
+    if (!grown.empty()) {
+      size_t n = 0;
+      for (auto& kv : grown) { n += kv.second["inst"].size(); kept.push_back(kv.second); }
+      j["props"] = std::move(kept);
+      SL_INFO("%s: %zu garden trees grown from the forest's spruces", name.c_str(), n);
+    }
+  }
 
   // (debug) SKI_LEGACY_GROUNDCHECK: everything laid on the ground (paving, lots, roads: flat see-through or road-snow
   // meshes) and every prop's foot against the ground it stands on, over the whole map: what hovers or is buried
@@ -494,6 +528,8 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
   // ---- instanced sets (GLB props and repeated procedural pieces), split into 512 m cells
   auto addSet = [&](std::shared_ptr<Model> model, const std::vector<glm::dmat4>& inst, float glow, bool shadow) {
     if (!model) return;
+    if (model->name.find("spruce") != std::string::npos || model->name.find("young") != std::string::npos || model->name.find("laden") != std::string::npos || model->name == "fir" || model->name == "trees/fir")
+      for (auto* mats : {&model->materials, &model->lodMaterials}) for (Material& m : *mats) { m.shading = 1; m.lumNorm = 1.f / 0.08f; m.emissive = vec3(0); m.emissiveTex = {}; m.metallic = 0; }
     // (the modelled houses' panes: see-through, with the sky in them; the lit rooms and curtains are behind)
     for (Material& q : model->materials) if (q.name.rfind("glass", 0) == 0) {
       q.baseColor = vec4(0.30f, 0.38f, 0.42f, 0.34f); q.roughness = 0.05f; q.metallic = 0.05f; q.shading = 7; q.alpha = Material::Alpha::Blend; q.doubleSided = true;

@@ -840,8 +840,7 @@ for (const R of VROADS) {
       for (const sd of [1, -1]) {
         const off = R.half + 3.2, x = ax + dx * t - dz * off * sd, z = az + dz * t + dx * off * sd;
         if (insideBuilding(x, z, 1.2) || nearOldRoad(x, z, R.half + 5) || inYard(x, z) || inRPark(x, z, 2) || (++bankN % 3 === 0)) continue;
-        prop('snow/drift_long', x, z, facing(dx, dz) + PI / 2, { s: [3.2 / 1.898, 0.45 / 0.162, 1.0 / 0.5], sink: 0.12, ground: 'center', col: null, shadow: false });
-        nRoadBanks++;
+        // (the banks themselves: world/plough_banks, one unbroken bank instead of the same drift every 9 m)
       }
     }
     bankAcc = (bankAcc - L) % 9; if (bankAcc < 0) bankAcc += 9;
@@ -907,8 +906,7 @@ for (const s of streets) {
       const side = ((q + Math.round(t)) % 2) ? 1 : -1, off = s.w / 2 + 1.3;
       const x = ax + dx * t - dz * off * side, z = az + dz * t + dx * off * side;
       if (insideBuilding(x, z, 1.2) || inPoly(x, z, [[-24, -38], [40, -38], [40, 24], [-24, 24]])) continue;
-      prop('snow/drift_long', x, z, facing(dx, dz) + PI / 2, { s: [3.6 / 1.898, 0.55 / 0.162, 1.1 / 0.5], sink: 0.12, ground: 'center', col: null, shadow: false });
-      nSnow++;
+      // (likewise)
     }
   }
 }

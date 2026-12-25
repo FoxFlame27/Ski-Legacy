@@ -81,7 +81,9 @@ export function shellMaterials() {
     oak: new THREE.MeshStandardMaterial({ color: 0xc2925e, roughness: 0.5 }),
     railGlass: new THREE.MeshPhysicalMaterial({ color: 0xd8ecf2, roughness: 0.05, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }),
     // the upper side windows: from outside a warm lit glass, from inside (no view given) a painted sky
-    winOut: new THREE.MeshStandardMaterial({ color: 0x9fb4c4, emissive: 0xffe6c0, emissiveIntensity: 0.55, roughness: 0.12, metalness: 0.2 }),
+    winOut: globalThis.SL_NO_DRIFTS // (the C++ version: dark panes with the sky in them by day, warmly lit at night)
+      ? Object.assign(new THREE.MeshStandardMaterial({ color: 0x1b242b, emissive: 0xffdcae, emissiveIntensity: 1, roughness: 0.06, metalness: 0.1, transparent: true, opacity: 0.96 }), { userData: { slNight: [0.012, 0.6] } })
+      : new THREE.MeshStandardMaterial({ color: 0x9fb4c4, emissive: 0xffe6c0, emissiveIntensity: 0.55, roughness: 0.12, metalness: 0.2 }),
     winIn: new THREE.MeshBasicMaterial({ map: canvasTex(512, 512, (c, w, h) => {
       const sky = c.createLinearGradient(0, 0, 0, h); sky.addColorStop(0, '#6fa3d8'); sky.addColorStop(0.7, '#d9e8f4'); sky.addColorStop(1, '#eef4f8');
       c.fillStyle = sky; c.fillRect(0, 0, w, h);

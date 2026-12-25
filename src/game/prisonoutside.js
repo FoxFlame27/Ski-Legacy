@@ -205,6 +205,7 @@ export function snowDriftMaterial(fb = false) {
  */
 export function snowDrift(kind, len, wid, h, { mat = snowDriftMaterial(), sink = 0.14, shadow = false } = {}) {
   const g = new THREE.Group();
+  if (globalThis.SL_NO_DRIFTS) return g; // (the C++ version heaps its own snow: world/snow_drifts, plough_banks)
   const fb = new THREE.Mesh(new THREE.SphereGeometry(0.5, 22, 10, 0, Math.PI * 2, 0, Math.PI / 2), mat.vertexColors ? snowDriftMaterial(true) : mat);
   fb.scale.set(len, h * 2, wid); fb.position.y = -sink * h; fb.receiveShadow = true; fb.castShadow = false; g.add(fb);
   fb.userData.noMerge = true; // (swapped out once the drift loads: never welded into a merged mesh, where it would stay)

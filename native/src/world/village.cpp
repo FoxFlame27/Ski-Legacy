@@ -698,8 +698,24 @@ void Village::addRoads(nlohmann::json& j, std::vector<uint8_t>& bin, World& worl
     old.push_back(std::move(pts));
   }
   auto nearOld = [&](const dvec2& p, double d) {
-    for (auto& pts : old) for (const dvec2& q : pts) if (glm::length(q - p) < d) return true;
+    // (beside one of its stretches, not just short of its end: there ours carries it on, and left out there was a gap)
+    for (auto& pts : old) for (size_t i = 0; i + 1 < pts.size(); i++) {
+      const dvec2 a = pts[i], e = pts[i + 1] - a;
+      const double L2 = std::max(1e-9, glm::dot(e, e)), t = glm::dot(p - a, e) / L2;
+      if (t < 0 || t > 1) continue;
+      if (glm::length(a + e * t - p) < d) return true;
+    }
     return false;
+  };
+  // where one of ours carries on an exported road's end: the direction that end is cut square to
+  auto endDir = [&](const dvec2& p, const dvec2& d) {
+    for (auto& pts : old) if (pts.size() > 1) for (int e = 0; e < 2; e++) {
+      const dvec2 a = e ? pts.back() : pts.front(), b = e ? pts[pts.size() - 2] : pts[1];
+      if (glm::length(a - p) > 0.6) continue;
+      const dvec2 t = glm::normalize(a - b);
+      if (std::fabs(glm::dot(t, d)) > 0.5) return glm::dot(t, d) < 0 ? -t : t;
+    }
+    return d;
   };
   auto put = [&](const void* data, size_t bytes) {
     while (bin.size() % 4) bin.push_back(0);
@@ -786,13 +802,16 @@ void Village::addRoads(nlohmann::json& j, std::vector<uint8_t>& bin, World& worl
         const int k = i + e;
         dvec2 d = p[size_t(std::min(n - 1, k + 1))] - p[size_t(std::max(0, k - 1))];
         d /= std::max(1e-6, glm::length(d));
+        if (k == 0 || k == n - 1) d = endDir(p[size_t(k)], d);
         const dvec2 rgt(-d.y, d.x);
         for (int a = 0; a < 7; a++) {
           const dvec2 q = p[size_t(k)] + rgt * ((a - 3) / 3.0 * half);
           const float pos[3] = {float(q.x - origin.x), float(y[size_t(k)] + 0.035 - origin.y), float(q.y - origin.z)};
           const int8_t nrm[4] = {0, 127, 0, 0};
           const float uv[2] = {float(a / 6.0), float(S[size_t(k)] * 0.0754)};
-          const uint8_t col[4] = {255, 189, 255, 0};
+          // (as snowy as the valley road where the two meet, cleared a little further into the village)
+          const uint8_t kept = uint8_t(std::lround(255 - 66 * std::clamp((double(S[size_t(k)]) - 6) / 45, 0.0, 1.0)));
+          const uint8_t col[4] = {255, kept, 255, 0};
           uint8_t raw[28];
           std::memcpy(raw, pos, 12); std::memcpy(raw + 12, nrm, 4); std::memcpy(raw + 16, uv, 8); std::memcpy(raw + 24, col, 4);
           vb.insert(vb.end(), raw, raw + 28);

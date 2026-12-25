@@ -24,6 +24,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeData } from './datafile.mjs';
+globalThis.SL_NO_DRIFTS = true;   // (no modelled snow drifts, the same one over and over: the game heaps its own along the walls and roads)
 globalThis.SL_FOREST_RUNS = true;   // (layout.js: this version's narrower runs, without fences where they lead through the woods)
 import './alps_dem.mjs';   // (SL_ALPS: this version's mountains)
 
@@ -393,7 +394,7 @@ function geoArrays(geo, M, ox, oy, oz, uvx = null) {
     nor[i * 3] = _n.x; nor[i * 3 + 1] = _n.y; nor[i * 3 + 2] = _n.z;
     uv[i * 2] = U ? U.getX(i) : 0; uv[i * 2 + 1] = U ? U.getY(i) : 0;
     if (uvx) { uv[i * 2] = uv[i * 2] * uvx[0] + uvx[2]; uv[i * 2 + 1] = uv[i * 2 + 1] * uvx[1] + uvx[3]; }
-    if (col) { col[i * 3] = C.getX(i); col[i * 3 + 1] = C.getY(i); col[i * 3 + 2] = C.getZ(i); }
+    if (col) { col[i * 3] = C.getX(i); col[i * 3 + 1] = C.itemSize === 4 ? C.getW(i) : C.getY(i); col[i * 3 + 2] = C.getZ(i); }   // (a junction mouth's soft rim: its alpha travels in the green, shaders.h kind 8)
   }
   let idx;
   if (geo.index) idx = Array.from(geo.index.array);

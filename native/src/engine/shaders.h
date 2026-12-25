@@ -572,7 +572,7 @@ void main() {
     if (ld >= vLodFade.x || ld < vLodFade.y) discard;
   }
 #endif
-  if (SHK > 8.5 && uMat.x > 0.5) {
+  if (SHK > 8.5 && SHK < 9.5 && uMat.x > 0.5) {
     // a room's misty window (below High): grey frosted glass seen from inside, the hour's soft light (uEmissive)
     // coming through, brighter toward the top, a mottled mist and frost creeping in from the frame (vColor.xy: the
     // pane's size in metres)
@@ -586,7 +586,7 @@ void main() {
     oColor = vec4(c, 1.0);
     return;
   }
-  if (SHK > 8.5) {
+  if (SHK > 8.5 && SHK < 9.5) {
     // a room's window (liveportal.js): the world as the portal pass drew it, by the pixel's place on the screen
     // (on the screen of the frame it was drawn in: it is drawn every other frame)
     vec4 pc = uPortalVP * vec4(vRel + uPortalEye.xyz, 1.0);
@@ -652,7 +652,7 @@ void main() {
   if (uFlags.y > 0.5) { vec4 mr = texture(uMR, vUV); rough *= mr.g; metallic *= mr.b; }
   // (shading 6: the gondola cabin, whose windows become tinted, reflecting glass)
   float pane = 0.0;
-  if (SHK > 5.5) {
+  if (SHK > 5.5 && SHK < 6.5) {
     // (the cabin's windows are painted into its colour map — pale lilac panes with the seats behind them — on the
     // upright sides between the sills and the roof: the texels that are not the red paint there are glass)
     float redSat = texel.r - max(texel.g, texel.b);
@@ -691,6 +691,7 @@ void main() {
     // noise, no repeating tile) of packed snow, slush and bare asphalt. u across the strip (0..1), v = metres / 13.5.
     // uFlags4.w: 1 a road (its aEnd in the vertex colour: 0 where it runs into a car park), 2 a car park / a mouth
     bool lot = uFlags4.w > 1.5;
+    if (lot) base.a *= vColor.g * vColor.g;   // (a junction's surface fades into the roads it joins)
     float roadEnd = lot ? 0.0 : vColor.r * vColor.r;
     if (!lot) base.rgb = mix(uBaseColor.rgb * texture(uBase, vec2(0.3, vUV.y)).rgb, base.rgb, roadEnd);   // (markings fade out into a car park)
     vec2 Wp = vRel.xz + uCamPos.xz;
@@ -717,6 +718,16 @@ void main() {
     base.rgb = mix(base.rgb, vec3(0.30, 0.29, 0.28) * (0.85 + 0.3 * fine), slush * 0.75);
     base.rgb = mix(base.rgb, vec3(0.80, 0.84, 0.89) * (0.88 + 0.16 * fine), snow * (0.7 + 0.3 * fine));
     rough *= 1.0 - 0.4 * slush;
+  }
+  if (kind == 10) {
+    // heaped snow (a wall's drift, the plough's bank): the ground's own snow, grain and crumbs (shaders_terrain.h)
+    vec2 Wp = vRel.xz + uCamPos.xz;
+    float ns = 1.0 - smoothstep(18.0, 70.0, dist);
+    vec4 a = texture(uNoise, Wp * 0.21), b = texture(uNoise, mat2(0.6, -0.8, 0.8, 0.6) * Wp * 0.62 + 0.37), c = texture(uNoise, Wp.yx * 2.1 + 0.11);
+    vec2 g = (a.gb - 0.5) * 0.85 + ((b.gb - 0.5) * 0.65 + (c.gb - 0.5) * 0.32 * (1.0 - smoothstep(6.0, 22.0, dist))) * ns;
+    n = normalize(n + vec3(-g.x, 0.0, -g.y));
+    base.rgb *= mix(vec3(0.93, 0.955, 0.985), vec3(1.05, 1.035, 1.01), smoothstep(0.3, 0.7, a.a)) * (0.96 + 0.08 * b.r);
+    rough = 0.86;
   }
   if (kind == 1) {
     // pine: dark green needles, snow on needles facing the sky
@@ -786,6 +797,15 @@ void main() {
   if (uFlags3.x > 2.5 && vTint.a > 0.0 && vTint.a < 0.75) rough = min(rough, 0.3);   // (carconfig.js: gloss black rims)
   rough = clamp(rough, 0.04, 1.0);
   Lit L = lightSurface(base.rgb, metallic, rough, n, v, sh, gn);
+  if (kind == 10) {
+    // lit as the ground's snow is (shaders_terrain.h): blue sky light in its shade, light wrapping round the lumps
+    float sunK = smoothstep(0.4, 2.8, dot(uSunColor.rgb / max(uHemiGround.w, 0.05), vec3(0.3333)) * uHemiGround.w);
+    float ndl = dot(n, uSunDir.xyz);
+    L.iDiff *= mix(vec3(0.95, 0.96, 0.98), vec3(0.7, 0.79, 0.94), sunK);
+    L.dDiff *= mix(vec3(1.0), mix(vec3(0.82, 0.91, 1.04), vec3(1.0), smoothstep(0.15, 1.0, ndl)) * vec3(0.90, 0.885, 0.86), sunK);
+    L.dSpec *= 0.35; L.iSpec *= 0.55;
+    L.dDiff += L.sunE * (saturate((ndl + 0.4) / 1.4) - saturate(ndl)) * vec3(0.66, 0.82, 1.0) * 0.5 * base.rgb * RECIPROCAL_PI;
+  }
   if (kind == 1) {
     // crown self-shadow, the sky hardly reaching into the crown, translucent needles against the sun
     float hy = clamp(vObj.y, 0.0, 1.0);

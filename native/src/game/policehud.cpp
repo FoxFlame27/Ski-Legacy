@@ -188,7 +188,7 @@ void drawTicket(Ui& ui, TicketView& v) {
   ui.popAlpha();
 }
 
-// The cell: the time that is left, in the middle at the top; under it what for, and the way out.
+// The cell, where the wanted card was (the messages come up in the middle): the time that is left, what for, the way out.
 void drawJail(Ui& ui, const JailView& v) {
   const float u = std::max(ui.dpr() * 0.92f, ui.cssU()), W = float(ui.width());
   const vec4 dim = hex(0xffffff, 0.72f), amber = hex(0xffb347);
@@ -197,7 +197,7 @@ void drawJail(Ui& ui, const JailView& v) {
   const std::vector<std::string> why = uiw::wrap(ui, v.reason, 13 * u, UiFont::BodyMed, in - tw - 44 * u);
   const std::vector<std::string> tip = uiw::wrap(ui, v.tip, 12 * u, UiFont::BodyMed, in);
   const float top = std::max(40 * u, 17 * u + float(why.size()) * 17.5f * u), h = 14 * u + top + 11 * u + 4 * u + 10 * u + float(tip.size()) * 16.5f * u + 13 * u;
-  const float e = easeOut(v.age / 0.5), x = (W - w) / 2, y = 22 * u - 26 * u * (1 - e);
+  const float e = easeOut(v.age / 0.5), x = W - 22 * u - w + 34 * u * (1 - e), y = 22 * u;
   ui.pushAlpha(e);
   uiw::glass(ui, x, y, w, h, 12 * u, u);
   const float lx = x + pad;

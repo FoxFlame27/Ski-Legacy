@@ -79,7 +79,7 @@ void Police::stop(double dt) {
     at = p + left(Y) * (hw + 0.55) + ahead(Y) * 0.05;
     face = p + ahead(Y) * 0.12; eyes = p + left(Y) * 0.36 + ahead(Y) * 0.05 + dvec3(0, 1.12, 0);
     near = 0.28;
-  }
+  } else if (double hw = 0; besideYou(at, hw)) { near = 0.28; eyes.y = p.y + 1.35; }
   u.duty = Duty::Stop;
   if (talk_ == Talk::Coming) {
     if (m.inCar()) {
@@ -231,7 +231,7 @@ void Police::flee(bool dropOfficers) {
   talk_ = Talk::None;
   for (Unit& u : units_) if (u.duty == Duty::Stop) {
     // (you run and he stands there: after you; you drive off: back to his car)
-    if (!c_.driving && u.man->onFoot()) { u.duty = Duty::Run; u.runBest = 1e18; u.dutyT = -1.3; }   // (the pad away first: a head start)
+    if (!c_.driving && !c_.sledding && u.man->onFoot()) { u.duty = Duty::Run; u.runBest = 1e18; u.dutyT = -1.3; }   // (the pad away first: a head start)
     else u.duty = Duty::Back;
     if (dropOfficers) say(&u, "Hey! Stop!", 1.4);
   }
@@ -260,15 +260,15 @@ void Police::sendRunner(Unit& u) {
 void Police::runner(Unit& u, double dt) {
   Officer& m = *u.man;
   if (m.inCar()) { m.getOut(true); return; }
-  const dvec3 p = c_.player->pos;
+  const dvec3 p = you();
   m.look(p + dvec3(0, 1.3, 0));
   if (!m.onFoot()) return;
   if ((u.dutyT += dt) < 0) { m.stay(); m.face(p); m.hands(OfficerHands::Free); m.bend(0); return; }
   const double d = flat(m.pos, p);
-  if (d < FOOT_CATCH_R && !c_.driving && !c_.riding) { m.v = std::min(m.v, 2.2); arrest("caught on foot"); return; }
+  if (d < (c_.sledding && youV_ < 3 ? 2.0 : FOOT_CATCH_R) && !c_.driving && !aboard()) { m.v = std::min(m.v, 2.2); arrest("caught on foot"); return; }
   u.runBest = std::min(u.runBest, d);
   const bool lost = searching_ && unseenT_ > 5;
-  if (d > u.runBest + FOOT_LOSE_M || flat(m.pos, u.car.pos) > FOOT_LEASH_M || c_.driving || c_.riding || lost || !fleeing_ || rooms_.inside()) {
+  if (d > u.runBest + FOOT_LOSE_M || flat(m.pos, u.car.pos) > FOOT_LEASH_M || c_.driving || aboard() || lost || !fleeing_ || rooms_.inside()) {
     u.duty = Duty::Back; footAgainT_ = FOOT_AGAIN_S;
     m.hands(OfficerHands::Free); m.noFace();
     return;
@@ -315,24 +315,26 @@ void Police::arrestStep(double dt) {
   arrestT_ += dt;
   if (c_.player->mode != PlayerMode::Sit) c_.player->vel = dvec3(0);
   const dvec3 p = you();
-  const bool car = c_.driving && c_.drive;
+  dvec3 beside(0);
+  double hw = 0;
+  const bool car = besideYou(beside, hw);
   if (cuffer_ < 0 || size_t(cuffer_) >= units_.size()) { if (bannerT_ < 0) bannerT_ = 0; }
   else {
     Unit& u = units_[size_t(cuffer_)];
     Officer& m = *u.man;
     m.look(p + dvec3(0, car ? 1.1 : 1.45, 0));
+    if (m.at() == Officer::At::ToDoor || m.at() == Officer::At::Open) m.getOut(true);   // (on his way back into the car: round he turns)
     if (m.inCar()) { if (u.car.stopped()) m.getOut(true); }
     else if (m.onFoot() && car) {
       // at your window: the engine off, and out
-      const double Y = c_.drive->yaw();
-      const dvec3 at = p + left(Y) * (c_.drive->halfWidth() + 0.58) + ahead(Y) * 0.05;
-      m.go(at, flat(m.pos, at) > 4 ? 3.8 : 1.6, 0.3);
+      const double Y = yourYaw();
+      m.go(beside, flat(m.pos, beside) > 4 ? 3.8 : 1.6, 0.3);
       m.face(p);
       if (m.there() && cuffT_ < 0) { cuffT_ = 0; say(&u, "Engine off. You are under arrest.", 2.2); }
       if (cuffT_ >= 0) {
         cuffT_ += dt;
         if (cuffT_ < 1.0) m.hands(OfficerHands::Stop);
-        else m.hands(OfficerHands::Reach, p + left(Y) * (c_.drive->halfWidth() + 0.03) + dvec3(0, 1.0, 0));
+        else m.hands(OfficerHands::Reach, p + left(Y) * (c_.sledding ? 0.18 : hw + 0.03) + dvec3(0, c_.sledding ? 1.1 : 1.0, 0));
         m.bend(three::smoothT(cuffT_, 0.8, 1.6) * 0.5);
         if (cuffT_ > 1.7 && bannerT_ < 0) bannerT_ = 0;
       } else m.hands(OfficerHands::Free);

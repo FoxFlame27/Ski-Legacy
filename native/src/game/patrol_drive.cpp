@@ -242,7 +242,7 @@ void PatrolCar::hold(double dt, World& world) {
   yaw = wrapPi(yaw + yr * dt);
   settle(dt, world, yr);
   there_ = std::fabs(v) < 0.1;
-  route_.clear();
+  route_.clear(); routeT_ = 0;   // (setting off again it looks for its way at once, not across the fields first)
 }
 
 void PatrolCar::drive(double dtAll, const Order& o, const RoadNet& net, World& world, const Scenery& scenery, const std::vector<Blocker>& near) {

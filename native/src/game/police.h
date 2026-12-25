@@ -161,6 +161,8 @@ private:
   void sendRunner(Unit& u);
   dvec3 you() const;
   double yourYaw() const, yourSpeed() const;
+  bool aboard() const { return c_.riding && !c_.sledding; }   // (in a gondola, a bus, a train: nobody sees you; on a snowmobile they do)
+  bool besideYou(dvec3& at, double& half) const;              // (seated in your car / on your snowmobile: where he stands, how wide it is)
   void runner(Unit& u, double dt);
   void farewell(Unit& u, double dt);
   // ---- what you did

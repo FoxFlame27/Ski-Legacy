@@ -173,6 +173,10 @@ void Police::passenger(int ds, const std::string& driver) {
       c_.flash("WANTED \xC2\xB7 you're riding with " + driver + " \xC2\xB7 caught, you go to prison too", 1);
       SL_INFO("police: wanted as %s's passenger (%d stars)", driver.c_str(), ds);
     }
+    if (!rideMirror_) {   // (a stop of your own, the helicopter over you: theirs now)
+      if (fineCard_ && c_.menus && c_.menus->customOpen("ticket")) c_.menus->close();
+      fineOpen_ = fineCard_ = pulled_ = false; talk_ = Talk::None; lead_ = -1; heli_.on = false;
+    }
     rideMirror_ = true; rideDriver_ = driver; fleeing_ = true; heat_ = ds; spotted_ = true; searching_ = false; unseenT_ = 0;
     lastSeen_ = c_.player->pos;
     return;
@@ -259,7 +263,7 @@ void Police::update(double dt) {
     // others would not see it)
     size_t rounds = 0;
     for (const Unit& u : units_) rounds += u.patrol;
-    if (!c_.autotest && !c_.online && !rounds && !rooms_.inside() && !c_.riding && (patrolT_ -= dt) <= 0) { patrolT_ = 45; spawnPatrol(); }
+    if (!c_.autotest && !c_.online && !rounds && !rooms_.inside() && !aboard() && (patrolT_ -= dt) <= 0) { patrolT_ = 45; spawnPatrol(); }
   }
   if (wanted_ && rideMirror_) {   // (a passenger in a wanted car: the driver's patrol cars chase it, none of yours)
     wantedT_ += dt;
@@ -300,7 +304,7 @@ void Police::helicopter(double dt, const dvec3& p, bool& seen) {
 void Police::think(double dt) {
   wantedT_ += dt;
   const Level& L = level(stars());
-  const bool inside = rooms_.inside(), onFoot = !c_.driving, away = inside || c_.riding;
+  const bool inside = rooms_.inside(), onFoot = !c_.driving, away = inside || aboard();
   const dvec3 p = you();
   const double v = yourSpeed();
   if (c_.driving != wasDriving_) { wasDriving_ = c_.driving; swapT_ = c_.now; }
@@ -378,7 +382,7 @@ void Police::think(double dt) {
     const double crept = creepT_;
     creepT_ = c_.driving && !stands ? creepT_ + dt : 0;
     if (crept < 2.5 && creepT_ >= 2.5 && lead_ >= 0) say(&units_[size_t(lead_)], "Stay where you are.", 1.8);
-    const bool runOff = inside || creepT_ > 8 || (c_.now - swapT_ > 2.5 && (c_.driving ? v > 4.5 : v > 4.8 || c_.riding || (talk_ > Talk::Greet && lead_ >= 0 && units_[size_t(lead_)].man->onFoot() && glm::length(units_[size_t(lead_)].man->pos - p) > 24)));
+    const bool runOff = inside || creepT_ > 8 || (c_.now - swapT_ > 2.5 && (c_.driving ? v > 4.5 : v > 4.8 || aboard() || (talk_ > Talk::Greet && lead_ >= 0 && units_[size_t(lead_)].man->onFoot() && glm::length(units_[size_t(lead_)].man->pos - p) > 24)));
     if (runOff) flee(true);
     else {
       // the ticket put aside (Esc) while the officer waits: in the car it comes back, on foot E opens it (interact)
@@ -400,7 +404,7 @@ void Police::think(double dt) {
     bool out = false;
     for (const Unit& u : units_) out = out || u.duty == Duty::Run;
     Unit& u = units_[size_t(nearI)];
-    if (!out && u.sees && u.car.stopped() && u.man->inCar() && (nearest < 24 || (u.car.there() && nearest < STOP_FAR))) sendRunner(u);
+    if (!out && u.sees && (!c_.sledding || v < 6) && u.car.stopped() && u.man->inCar() && (nearest < 24 || (u.car.there() && nearest < STOP_FAR))) sendRunner(u);
   }
 }
 
@@ -620,6 +624,10 @@ bool Police::interact(std::string& prompt, bool pressed) {
 }
 
 void Police::jail(double seconds, const std::string& reason) {
+  // (the server's sentence can come in the middle of a chase, a stop or an arrest of your own: all that is over)
+  if (arrestT_ >= 0) { poseYouEnd(); arrestT_ = cuffT_ = bannerT_ = -1; cuffer_ = -1; }
+  if (wanted_) { clear("in prison"); units_.clear(); }
+  if (c_.leaveRide) c_.leaveRide();   // (else your seat would hold on to you, out there)
   jailLeft_ = jailTotal_ = std::clamp(seconds, 1.0, 300.0);
   jailReason_ = reason;
   if (c_.data->prisonDef.ok && c_.data->prisonDef.hasOutside) {

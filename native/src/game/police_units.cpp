@@ -21,9 +21,16 @@ dvec3 ahead(double yaw) { return dvec3(std::sin(yaw), 0, std::cos(yaw)); }
 dvec3 left(double yaw) { return dvec3(std::cos(yaw), 0, -std::sin(yaw)); }
 }
 
-dvec3 Police::you() const { return c_.driving && c_.drive ? c_.drive->pos() : c_.player->pos; }
+dvec3 Police::you() const { return c_.driving && c_.drive ? c_.drive->pos() : c_.player->pos - dvec3(0, c_.sledding ? 0.55 : 0, 0); }   // (on the ground: on a snowmobile your place is the seat)
 double Police::yourYaw() const { return c_.driving && c_.drive ? c_.drive->yaw() : c_.player->heading; }
-double Police::yourSpeed() const { return c_.driving && c_.drive ? c_.drive->speed() : c_.riding ? 0 : c_.player->speed(); }
+double Police::yourSpeed() const { return c_.driving && c_.drive ? c_.drive->speed() : c_.sledding ? youV_ : c_.riding ? 0 : c_.player->speed(); }
+bool Police::besideYou(dvec3& at, double& half) const {
+  const bool car = c_.driving && c_.drive;
+  if (!car && !c_.sledding) return false;
+  half = car ? c_.drive->halfWidth() : 0.55;
+  at = you() + left(yourYaw()) * (half + 0.55) + ahead(yourYaw()) * 0.05;
+  return true;
+}
 bool Police::offRoad() const { const dvec3 p = you(); return net_.nearest(p.x, p.z, 20) < 0; }
 
 // ------------------------------------------------------------------- what they see
@@ -66,7 +73,7 @@ bool Police::canSee(const Unit& u, const dvec3& p, double range) const {
 }
 
 void Police::looks(double dt) {
-  const bool away = rooms_.inside() || c_.riding;   // (in a house, a gondola, a train: out of sight)
+  const bool away = rooms_.inside() || aboard();   // (in a house, a gondola, a train: out of sight)
   const dvec3 p = you();
   for (Unit& u : units_) {
     if ((u.losT -= dt) > 0) continue;
@@ -227,7 +234,8 @@ void Police::blockers(const Unit& me, bool withYou, std::vector<Blocker>& out) c
   }
   if (c_.driving && c_.drive) {
     if (withYou) { const dvec3 p = c_.drive->pos(); out.push_back({p.x, p.z, c_.drive->yaw(), c_.drive->halfWidth(), c_.drive->halfLen(), c_.drive->speed()}); }
-  } else if (!c_.riding && !rooms_.inside()) out.push_back({c_.player->pos.x, c_.player->pos.z, 0, 0.4, 0.4, 0, true});
+  } else if (c_.sledding) out.push_back({c_.player->pos.x, c_.player->pos.z, yourYaw(), 0.55, 1.5, youV_, true});
+  else if (!c_.riding && !rooms_.inside()) out.push_back({c_.player->pos.x, c_.player->pos.z, 0, 0.4, 0.4, 0, true});
   if (c_.folk) {
     c_.folk->near(o, 40, nearTmp_);
     for (int i : nearTmp_) if (!c_.folk->down(i)) out.push_back({c_.folk->pos(i).x, c_.folk->pos(i).z, 0, 0.3, 0.3, 0, true});
@@ -388,13 +396,14 @@ void Police::stepUnits(double dt) {
   std::vector<int> rank(units_.size(), 9);
   for (size_t k = 0; k < by.size(); k++) rank[by[k].second] = int(k);
   Collider mine;
+  if (c_.sledding) { mine.x = p.x; mine.z = p.z; mine.hw = 0.55; mine.hd = 1.4; mine.rot = -yourYaw(); mine.top = p.y + 1.1; }
   if (c_.driving && c_.drive) { mine.x = p.x; mine.z = p.z; mine.hw = c_.drive->halfWidth(); mine.hd = c_.drive->halfLen(); mine.rot = -c_.drive->yaw(); mine.top = p.y + 1.5; }
   for (size_t i = 0; i < units_.size(); i++) {
     Unit& u = units_[i];
     u.flash += dt;
     drive(u, i, rank[i], dt);
     u.man->car(u.car.matrix(), u.car.yaw, u.car.steer);
-    u.man->yours(c_.driving ? &mine : nullptr);
+    u.man->yours(c_.driving || c_.sledding ? &mine : nullptr);
     if (u.duty == Duty::Run) runner(u, dt);
     if (arrestT_ >= 0 && u.duty != Duty::Cuffs && u.man->onFoot()) { u.man->stay(); u.man->look(p + dvec3(0, 1.3, 0)); u.man->hands(OfficerHands::Belt); }
     else if (u.duty == Duty::Farewell) farewell(u, dt);

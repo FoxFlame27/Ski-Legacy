@@ -52,7 +52,7 @@ public:
   void look(const dvec3& p) { hasLook_ = true; look_ = p; }
   void noLook() { hasLook_ = false; }
   void hands(OfficerHands h) { hands_ = h; hasHandAt_ = false; }
-  void hands(OfficerHands h, const dvec3& where) { hands_ = h; hasHandAt_ = true; handAt_ = where; }
+  void hands(OfficerHands h, const dvec3& where) { hands_ = h; hasHandAt_ = true; handAt_ = where; if (h == OfficerHands::Cuff) cuffAt_ = where; }
   void bend(double b) { bend_ = b; }
   /// he talks for so long
   void speak(double s) { speakT_ = s; }
@@ -97,7 +97,7 @@ private:
   double vmax_ = 1.5, stop_ = 0.4, yawV_ = 0, planT_ = 0, planLeft_ = 0, stuck_ = 0, dodge_ = 0, dodgeS_ = 1;
   dvec3 planGoal_{0}, corner_{0};
   bool hasFace_ = false, hasLook_ = false, hasHandAt_ = false;
-  dvec3 face_{0}, look_{0}, handAt_{0};
+  dvec3 face_{0}, look_{0}, handAt_{0}, cuffAt_{0};
   OfficerHands hands_ = OfficerHands::Free;
   double bend_ = 0, speakT_ = 0;
 };

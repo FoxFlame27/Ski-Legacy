@@ -129,7 +129,8 @@ dvec3 Officer::way(const dvec3& goal, double& left) {
   constexpr double G = 0.34;
   auto open = [&](const dvec2& p, const dvec2& q, bool fromHim) {
     for (int i = 0; i < nb; i++) {
-      const double in = fromHim && crosses(bx[i], p, p, G) ? 0.0 : G;   // (he stands close to it already: only not through it)
+      // (he stands close to it already, or the way ends close to it, at his own car's door: only not through it)
+      const double in = (fromHim && crosses(bx[i], p, p, G)) || crosses(bx[i], q, q, G) ? 0.0 : G;
       if (crosses(bx[i], p, q, in)) return false;
     }
     return true;
@@ -373,7 +374,8 @@ void Officer::draw(Renderer& r, const OfficerProps& P, const dvec3& cam) const {
     put(P.pen, R * glm::translate(glm::dmat4(1), dvec3(0, 0.050, 0.012)) * glm::rotate(glm::dmat4(1), 0.75 - PI, dvec3(1, 0, 0)));
   if (giving && slip) put(P.slip, R * glm::translate(glm::dmat4(1), dvec3(0, 0.045, 0.006)));
   if (cuffs && P.cuffs) {
-    if (hands_ == OfficerHands::Cuff) put(P.cuffs, glm::translate(glm::dmat4(1), handAt_) * glm::rotate(glm::dmat4(1), yaw, dvec3(0, 1, 0)));
+    // (once they are on they stay on your wrists)
+    if (hands_ == OfficerHands::Cuff || hands_ == OfficerHands::Hold) put(P.cuffs, glm::translate(glm::dmat4(1), cuffAt_) * glm::rotate(glm::dmat4(1), yaw, dvec3(0, 1, 0)));
     else put(P.cuffs, R * glm::translate(glm::dmat4(1), dvec3(0, 0.03, 0.02)) * glm::rotate(glm::dmat4(1), PI / 2, dvec3(0, 0, 1)));
   }
 }

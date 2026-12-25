@@ -53,7 +53,7 @@ struct RampSurface {
   double over(double x, double z) const;
 };
 
-struct CorridorHit { double d = 1e9; CorridorKind kind = CorridorKind::Piste; bool any = false; double dx = 0, dz = 1, lat = 0; bool groomed = false, island = false; };
+struct CorridorHit { double d = 1e9; CorridorKind kind = CorridorKind::Piste; bool any = false; double dx = 0, dz = 1, lat = 0; bool groomed = false, island = false; double w = 0; };   // (w: half its width here)
 /// A stand of trees in the middle of a run, which splits in two round it: a lens half a length L long, half a width B wide.
 struct RunIsland { double x, z, dx, dz, L, B, H; };
 
@@ -68,8 +68,6 @@ public:
   double baseHeight(double x, double z, double spacing = 0) const;
   double height(double x, double z, double spacing = 0) const;
   double groomedRise(double x, double z) const;
-  /// how much of its laid-out width a run has here (0.52 .. 1: it narrows in the woods and opens again)
-  double runWidth(double x, double z) const;
   void planIslands();
   /// The physics surface: world.js meshHeight (2 m grid, same triangulation as the near terrain mesh).
   double meshHeight(double x, double z);
@@ -144,6 +142,8 @@ private:
   std::unordered_map<int64_t, std::vector<int>> islandGrid_;   // 64 m cells
   std::unordered_map<int64_t, std::vector<int>> corridorGrid_;  // 64 m cells
 
+  struct Dem { double x0 = 0, z0 = 0, cell = 32; int nx = 0, nz = 0; std::vector<uint16_t> v; } dem_;   // (decimetres)
+  double demHeight(double x, double z, double spacing) const;
   struct Crag { double x0 = 0, z0 = 0, cell = 10; int nx = 0, nz = 0; std::vector<float> d; } crag_;
   struct CutTile { float scale; std::vector<int16_t> v; };
   struct RegTile { float scale; std::vector<int16_t> v; std::vector<uint8_t> f; };

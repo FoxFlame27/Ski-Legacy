@@ -8,6 +8,7 @@ import { buildSectors } from './sectors.js';
 import { gradePistes } from './pistegrade.js';
 import { expressNearest } from './expressroute.js';
 import { railNearest } from './railroute.js';
+import { designRun } from './rundesign.js';
 
 export const DIFFICULTY = [
   { key: 'easy', label: 'Easy', color: '#2fbf5b', maxSlope: 0.30, length: 520, gates: 34, reward: 600, botSkill: 0.78, entry: 0 },
@@ -407,7 +408,12 @@ function addLift(spec) {
 
 function addPiste(name, diff, pts, extra = {}) {
   const piste = { name, diff, pts, ...OPEN_RUN[name], ...extra };
-  world.addCorridor(pts, halfWidth(piste), 'piste', piste);
+  if (globalThis.SL_FOREST_RUNS && !piste.lane) {
+    // (drawn afresh: rundesign.js; `widths`: the groomed half-width at every point)
+    const d = designRun(name, diff, pts, halfWidth(piste), layout.pistes.map((p) => ({ pts: p.pts, hw: halfWidth(p) })), layout.lifts);
+    piste.pts = d.pts; piste.widths = d.w;
+    for (let i = 0; i + 1 < d.pts.length; i++) world.addCorridor([d.pts[i], d.pts[i + 1]], (d.w[i] + d.w[i + 1]) / 2, 'piste', piste);
+  } else world.addCorridor(pts, halfWidth(piste), 'piste', piste);
   layout.pistes.push(piste);
   layout.emit('piste', piste);
   return piste;
@@ -1648,6 +1654,7 @@ export function planPisteFences() {
         // (and, as in the user's video, one red net beside the valley run's long straight, and on the outside of its bends)
         const shown = p.name === 'Legacy Valley Run' && ((side === 1 && S[i].s > 130 && S[i].s < 290) || c.bend);
         if (globalThis.SL_FOREST_RUNS && !shown && !(probe.drop > 7 || (p.diff >= 2 && c.bend))) on[i] = 0;
+        if (p.widths && p.widths[Math.round((i / (n - 1)) * (p.widths.length - 1))] < w * 0.8) on[i] = 0;   // (a lane through the forest: the trees are its edge)
         hard[i] = c.hz >= 1 || c.bend || probe.drop > 3 || probe.forest >= 0.28 || (!open) || (p.diff >= 2 && !probe.bowl) ? 1 : 0;
       }
       // B-net stretches grow 16 m each way; rope stretches under 40 m become B-net

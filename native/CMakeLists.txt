@@ -97,7 +97,7 @@ endif()
 # and the repository's node_modules (npm install in the repo root). SL_EXPORT_DATA=OFF skips the step (data provided).
 option(SL_EXPORT_DATA "Regenerate native/data with Node when it is missing or out of date" ON)
 set(SL_DATA_DIR ${CMAKE_CURRENT_SOURCE_DIR}/data)
-set(SL_DATA_FILES world.json crag.bin cuts.bin regions.bin resort.json resort.bin transport.json transport.bin play.json play.bin rocks_ref.json map.json)
+set(SL_DATA_FILES world.json crag.bin alps.bin cuts.bin regions.bin resort.json resort.bin transport.json transport.bin play.json play.bin rocks_ref.json map.json)
 set(SL_FONT_FILES barlow-condensed-500.ttf barlow-condensed-600.ttf barlow-condensed-700.ttf barlow-condensed-700-italic.ttf
   barlow-condensed-800-italic.ttf inter.ttf)
 set(SL_DATA_OUTPUTS)
@@ -124,7 +124,7 @@ if(SL_EXPORT_DATA)
     endif()
   else()
     file(GLOB_RECURSE SL_JS_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/../src/*.js)
-    file(GLOB SL_TOOL_SCRIPTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/*.mjs)
+    file(GLOB SL_TOOL_SCRIPTS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/*.mjs ${CMAKE_CURRENT_SOURCE_DIR}/tools/alps_dem.bin.gz)
     add_custom_command(OUTPUT ${SL_DATA_OUTPUTS}
       COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR}/.. -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckNodeModules.cmake
       COMMAND ${SL_NODE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/export_world.mjs

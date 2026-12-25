@@ -13,7 +13,7 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 globalThis.SL_FOREST_RUNS = true;   // (layout.js: this version's narrower runs, without fences where they lead through the woods)
-globalThis.SL_ALPS = true;
+import './alps_dem.mjs';   // (SL_ALPS: this version's mountains)
 
 export async function exportPlay({ THREE, SRC, world, L, busRoads, skibus, models, freeMod, loadGLB, makePack, cols, log, r4, village }) {
   const imp = (p) => import(pathToFileURL(path.join(SRC, p)));

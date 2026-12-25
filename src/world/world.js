@@ -42,20 +42,9 @@ export const MASSIFS = [
   { id: 'sonnenkopf', name: 'Sonnenkopf', base: { x: 505, z: 1545 }, top: { x: 2330, z: 2290 },
     h: 760, rFace: 1700, rBack: 740, rLeft: 820, rRight: 1000, horn: { back: 340, h: 420, r: 400 }, crown: 270, bowl: 400, apron: 0, foot: 0.44 },
 ];
-// The C++ version's own mountains (Dec 25 2026, "i rlly want a different mountain layout"): alpine summits round the
-// resort, each a pyramid of n ridges and as many hollowed faces with gullies running down them:
-//   x, z, h, face / ridge  how far its faces and its ridges reach (m), n, turn (rad)
+// The C++ version's own mountains (Dec 25 2026, "i rlly want a different mountain layout", "look up how real mountains look
+// in the distance"): real ones, a height map its exporters hand over (native/tools/alps_dem.mjs)
 const ALPS_ON = !!globalThis.SL_ALPS;
-export const ALPS = [
-  // the Wetterwand, the wall in the west and north-west behind the Silberhorn
-  [-3850, -700, 1750, 1250, 2000, 3, 0.35], [-3050, -1950, 2050, 1350, 2100, 4, 0.75], [-1850, -2500, 1650, 1050, 1650, 3, 2.3],
-  // the Zwölfer group in the south-west, over the valley
-  [-2350, 1750, 1350, 1050, 1750, 3, 0.2], [-1900, 3500, 1200, 1050, 1600, 4, 0.5], [-3800, 3000, 1600, 1250, 2000, 3, 1.0],
-  // the Drei Schwestern between the main mountain and the Wolkenspitze
-  [1900, -1950, 1750, 1000, 1500, 3, 0.9], [2080, -3150, 1950, 1050, 1500, 4, 0.2],
-  // the Ostgrat behind the Hochalm, and the south-east
-  [5050, -700, 1900, 1250, 1900, 3, 2.7], [5250, 1500, 1650, 1200, 1800, 4, 0.6], [3900, 3900, 1500, 1150, 1700, 3, 0.4], [2050, 3750, 1250, 1000, 1500, 3, 1.6],
-].map(([x, z, h, face, ridge, n, turn], i) => ({ x, z, h, face, ridge, n, turn, seed: i * 3.7 + 1.3 }));
 // what they keep clear of: the runs and lifts laid out by hand on the ground as it was [ax, az, bx, bz, r]
 const ALPS_KEEP = [[2430, -455, 2905, 150, 560], [2905, 150, 3070, 930, 700], [3740, 1010, 3880, 150, 620], [3462, 2396, 3300, 950, 420], [1386, -1053, 2430, -455, 420], [1500, 1900, 2330, 2290, 500], [3000, -3500, 4000, -4200, 1500]];
 function alpsFree(x, z) {
@@ -86,42 +75,17 @@ function pyramid(dx, dz, h, face, ridge, n, turn, seed, spacing) {
   if (crest > 0.4) g += h * 0.055 * N.noise(r * 0.0045 + seed * 5, seed) * smoothstep(0.4, 0.85, crest) * smoothstep(0.05, 0.25, t) * (1 - t);
   return Math.max(0, g);
 }
-// The Hauptkamm: the long white range right across the valley's far end, its crest in teeth and saddles, spurs and gullies
-// running down from it, the dark wooded Vorberge in front of it (the user's video)
-function hauptkamm(x, z) {
-  const end = 1 - smoothstep(7800, 9800, Math.abs(x));
-  if (z < 6700 || z > 14200 || end <= 0) return 0;
-  let g = 0;
-  {
-const wx = x + N2.fbm(x * 0.0005, z * 0.0005 + 3, 3) * 420, wz = z + N.fbm(x * 0.0005 - 6, z * 0.0005, 3) * 420;
-    const dz = z - (10900 + N.fbm(x * 0.00021 + 3.1, 7.7, 3) * 1100 + N2.fbm(x * 0.0009, 1.9, 3) * 420), t = Math.abs(dz) / (dz < 0 ? 3500 : 3300);
-    if (t < 1) {
-      // the crest: broad massifs, on them summits and saddles; below it the spurs stand out from the gullies between them
-      const m = N.fbm(x * 0.00033 + 12.4, 3.3, 2), p = N2.fbm(x * 0.0011 - 4.2, 1.1, 4), top = 2850 + 900 * m + 620 * p;
-      const spur = N.ridged(wx * 0.00062 + 4.4, wz * 0.00030 - 2.9, 4, 2.0, 0.5, 4), rock = N2.ridged(wx * 0.0019 + 1.3, wz * 0.0019 + 8.1, 3, 2.0, 0.5, 3);
-      g = top * Math.pow(1 - t, 1.55 - 0.75 * spur) + (rock - 0.45) * 300 * smoothstep(0, 0.12, t) * (1 - t);
-    }
-  }
-  {
-    const dz = z - (8650 + N2.fbm(x * 0.0003 - 8, 2.4, 3) * 450), t = Math.abs(dz) / 1650;
-    if (t < 1) {
-      const top = 1080 + 620 * N.fbm(x * 0.00055 + 20, 5.5, 3), spur = 1 - Math.abs(N2.noise(x * 0.0013 + 3, z * 0.0003)), w = (1 - t * t) * (1 - t * t);
-      g = Math.max(g, top * w * (0.72 + 0.28 * spur));
-    }
-  }
-  return Math.max(0, g) * end;
-}
-function alpsHeight(x, z, spacing) {
-  let top = 0;
-  const wx = x + N.fbm(x * 0.0011 + 4.1, z * 0.0011 - 2.7, 2) * 70, wz = z + N.fbm(x * 0.0011 - 9.3, z * 0.0011 + 6.2, 2) * 70;
-  for (const p of ALPS) {
-    const dx = wx - p.x, dz = wz - p.z;
-    if (Math.abs(dx) > p.ridge || Math.abs(dz) > p.ridge) continue;
-    const g = pyramid(dx, dz, p.h, p.face, p.ridge, p.n, p.turn, p.seed, spacing);
-    if (g <= 0) continue;
-    const k = Math.max(0, 60 - Math.abs(g - top)); top = Math.max(top, g) + (top > 0 ? k * k / 240 : 0);
-  }
-  return Math.max(top, hauptkamm(x, z));
+// the height map (smooth between its points), broken rock on the high faces, finer than the map's 32 m
+function demHeight(x, z, spacing) {
+  const D = globalThis.SL_DEM, u = (x - D.x0) / D.cell, w = (z - D.z0) / D.cell, i = Math.floor(u), j = Math.floor(w);
+  if (i < 1 || j < 1 || i > D.nx - 3 || j > D.nz - 3) return 0;
+  const f = u - i, g = w - j, q = [];
+  const cr = (a, b, c, d, t) => b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
+  for (let k = -1; k < 3; k++) { const o = (j + k) * D.nx + i; q.push(cr(D.v[o - 1], D.v[o], D.v[o + 1], D.v[o + 2], f)); }
+  const h = cr(q[0], q[1], q[2], q[3], g) * 0.1;
+  if (h <= 0) return 0;
+  const steep = Math.hypot(q[2] - q[1], D.v[j * D.nx + i + 1] - D.v[j * D.nx + i]) * 0.1 / D.cell;
+  return h + (N.ridged(x * 0.0052 + 1.7, z * 0.0052 - 8.3, Math.max(1, oct(190, 4, spacing)), 2.1, 0.5, 4) - 0.55) * 26 * smoothstep(0.35, 0.95, steep) * smoothstep(80, 420, h);
 }
 
 const Q_CUT = 4.6; // a massif's influence ends where its dome has fallen to 1% (exactly zero beyond)
@@ -355,7 +319,7 @@ class World {
     if (ALPS_ON) {
       const keep = alpsFree(x, z), free = keep * range * (1 - inZone) * (1 - valley) * (1 - smoothstep(0.10, 0.34, mainG)) * (1 - pkBowl);
       const low = lerp(mountains, (Math.pow(rid, 1.9) * 480 + big * 420) * range * (1 - 0.82 * inZone) * (1 - 0.985 * valley), keep);   // (the forested foothills between them)
-      const al = free > 0 ? alpsHeight(x, z, spacing) * free : 0, k = 120, m = Math.max(0, k - Math.abs(al - low));
+      const al = free > 0 ? demHeight(x, z, spacing) * free : 0, k = 120, m = Math.max(0, k - Math.abs(al - low));
       mountains = al > 0 ? Math.max(al, low) + m * m * 0.25 / k * Math.min(1, al / 60) : low;
     }
     if (pkCalm > 0) mountains *= 1 - 0.88 * pkCalm;

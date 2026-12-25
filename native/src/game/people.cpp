@@ -332,11 +332,14 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
     s.vel = dvec3(std::sin(s.heading) * s.v, 0, std::cos(s.heading) * s.v);
     return;
   }
+  // (in a lane through the forest they swing no wider than it is)
+  const dvec2 mid = P[size_t(std::clamp(int(s.u + 6), 0, n - 1))];
+  const double rw = world_->corridorAt(mid.x, mid.y).w, amp = rw > 4 ? std::min(s.amp, std::max(1.5, rw - 4.5)) : s.amp;
   auto line = [&](double u, double off) {
     const int i = std::clamp(int(u), 0, n - 2);
     const dvec2 a = P[size_t(i)], b = P[size_t(i + 1)], t = b - a;
     const double l = std::max(1e-6, glm::length(t));
-    return a + t * clampd(u - i, 0, 1) + dvec2(-t.y, t.x) / l * (std::sin(u / s.wave * 6.283 + s.phase) * s.amp + off);
+    return a + t * clampd(u - i, 0, 1) + dvec2(-t.y, t.x) / l * (std::sin(u / s.wave * 6.283 + s.phase) * amp + off);
   };
   const dvec2 p(s.pos.x, s.pos.z), f(std::sin(s.heading), std::cos(s.heading)), rt(f.y, -f.x);   // (rt: toward +heading)
   // whoever is downhill has right of way: slow down behind them and pass wide
@@ -441,7 +444,7 @@ void Npcs::spawnSkier(const dvec3& p, bool filling) {
     const bool rest = what < 0.20, lesson = !rest && what < 0.30;
     const int n = lesson ? 5 : rest ? 2 + int(rnd() * 2.5) : what < 0.62 ? 1 : what < 0.88 ? 2 : 3;
     const double v = 3 + rnd() * 4, amp = lesson ? 6 : 4 + rnd() * 8, wave = lesson ? 34 : 26 + rnd() * 30, phase = rnd() * 6.28, maxV = lesson ? 5.5 : 7 + rnd() * 9;
-    const double side = rnd() < 0.5 ? -1 : 1, edge = 9 + rnd() * 3;
+    const double side = rnd() < 0.5 ? -1 : 1, rw = world_->corridorAt(q.x, q.y).w, edge = rw > 4 ? std::max(3.0, rw - 1.4 - rnd() * 1.4) : 9 + rnd() * 3;
     for (int k = 0; k < n; k++) {
       Skier s;
       s.R = takeRig(int(rnd() * 6), s.gear);

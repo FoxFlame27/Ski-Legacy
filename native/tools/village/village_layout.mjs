@@ -28,7 +28,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const native = path.resolve(here, '..', '..'), root = path.resolve(native, '..');
 const DATA = path.join(native, 'data');
 globalThis.SL_FOREST_RUNS = true;   // (this version's runs and mountains: layout.js, world.js)
-globalThis.SL_ALPS = true;
+import '../alps_dem.mjs';   // (SL_ALPS: this version's mountains)
 const { world } = await import(pathToFileURL(path.join(root, 'src', 'world', 'world.js')).href);
 const { writeData } = await import(pathToFileURL(path.join(native, 'tools', 'datafile.mjs')).href);
 const readJ = (n) => {

@@ -112,7 +112,8 @@ void Scenery::genCell(const World& wd, const RailBedFn& rb, int64_t cx, int64_t 
       if (tree) {
         if (c.d < 2.4 + r1 * 3) continue;   // (the wood stands right at the run's edge)
         if (wd.nearPad(x, z)) continue;
-        const double s = (7 + r1 * 9 + f * 5) * (0.78 + 0.34 * r6), k = hash2(gx, gz, 8) + (h > 520 ? 0.14 : 0);
+        const double lane = c.any && c.kind == CorridorKind::Piste && c.w > 8 && c.w < 14 && c.d < 14 ? 1.18 : 1;   // (tall ones beside a lane)
+        const double s = (7 + r1 * 9 + f * 5) * (0.78 + 0.34 * r6) * lane, k = hash2(gx, gz, 8) + (h > 520 ? 0.14 : 0);
         const uint8_t type = k < 0.32 ? 0 : k < 0.56 ? 1 : k < 0.80 ? 2 : 3;
         out.trees.push_back({float(x), float(h - 0.05), float(z), float(s), float(r2 * 6.283), float(0.13 + s * 0.011), float(std::max(0.6, s * TREES[type].crown)), type});
       } else if (r6 > 0.52 && c.any && c.kind != CorridorKind::Lift && c.d > 2 && c.d < 34 && r3 < 0.82 && slope < 1) {

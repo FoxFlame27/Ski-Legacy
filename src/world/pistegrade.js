@@ -20,17 +20,24 @@ export const GRADE_CAP = [0.18, 0.25, 0.40, 0.60];
 // (the C++ version, Dec 25 2026, the user: "some parts steep etc, ours is just always the same, that's boring") every run
 // has a character of its own: steep pitches and flats in turn, rollers, banked bends and side hills. The steepest pitch
 // by colour, and how much of a flat's grade is left:
-const CHARACTER = !!globalThis.SL_ALPS, PITCH_CAP = [0.24, 0.36, 0.52, 0.70], FLAT = 0.38, DEV_C = 16;
+const CHARACTER = !!globalThis.SL_ALPS, PITCH_CAP = [0.27, 0.43, 0.60, 0.75], FLAT = 0.38, DEV_C = 16;
 const rng = (seed) => { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
 function character(P, S, Y, lock, r) {
   const n = P.length, L = S[n - 1], T = new Float64Array(n);
   let seed = 7; for (const c of r.name || '') seed = (seed * 31 + c.charCodeAt(0)) | 0;
   const rnd = rng(seed ^ (n * 131)), M = new Float64Array(n).fill(1), roll = [], capG = PITCH_CAP[r.diff];
+  // where it bends: the middle of every bend of more than some 35 degrees
+  const bends = [], tn = (i) => { const a = P[i - 5], b = P[i], c = P[i + 5]; if (!a || !c) return 0; const ax = b[0] - a[0], az = b[1] - a[1], bx = c[0] - b[0], bz = c[1] - b[1]; return Math.abs(Math.atan2(ax * bz - az * bx, ax * bx + az * bz)); };
+  for (let i = 6; i < n - 6; i++) { const t = tn(i); if (t > 0.36 && t >= tn(i - 1) && t > tn(i + 1) && (!bends.length || S[i] - bends.at(-1) > 60)) bends.push(S[i]); }
   // pitches and flats in turn, 70 to 190 m each, eased into one another over some 30 m
   let steep = rnd() < 0.5;
   for (let s = 50; s < L - 90;) {
-    const l = steep ? 70 + rnd() * 110 : 55 + rnd() * 95, m = steep ? 1.5 + rnd() * 0.7 : FLAT + rnd() * 0.3;
-    for (let i = 0; i < n; i++) { const k = Math.min(smoothstep(s - 16, s + 16, S[i]), 1 - smoothstep(s + l - 16, s + l + 16, S[i])); if (k > 0) M[i] += (m - 1) * k; }
+    // (the user, of the video: "look how steep it gets all of a sudden around the corner") a pitch waits for the next
+    // bend and drops away right behind it
+    let brk = 16;
+    if (steep) { const b = bends.find((q) => q > s - 20 && q < s + 130); if (b !== undefined) { const s1 = Math.max(s, b + 10); for (let i = 0; i < n; i++) if (S[i] > s && S[i] < s1) M[i] *= 0.7; s = s1; brk = 8; } }
+    const l = steep ? 70 + rnd() * 90 : 55 + rnd() * 95, m = steep ? (brk < 16 ? 1.9 : 1.5) + rnd() * 0.6 : FLAT + rnd() * 0.3;
+    for (let i = 0; i < n; i++) { const k = Math.min(smoothstep(s - brk, s + brk, S[i]), 1 - smoothstep(s + l - 16, s + l + 16, S[i])); if (k > 0) M[i] += (m - 1) * k; }
     if (!steep && l > 90 && rnd() < 0.6) roll.push([s + 12, s + l - 12, 26 + rnd() * 14, 0.35 + rnd() * 0.4]);
     if (steep && rnd() < 0.35) roll.push([s + l * 0.2, s + l, 34 + rnd() * 16, 0.4 + rnd() * 0.5]);
     s += l; steep = !steep;

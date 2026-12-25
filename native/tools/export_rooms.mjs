@@ -4,8 +4,10 @@
 // props with their own materials, the canvas textures replayed) together with what the C++ needs to walk about in it:
 // the room's size, the eye height, where you come in, the furniture's circles and the counter's box (the room's own
 // collision), the things you can aim at (their boxes, kind, id, name), the clerk, the lights.
+import fsNH from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+const NEW_HOUSE = (id) => fsNH.existsSync(new URL(`../../public/models/village/${id}.glb`, import.meta.url));
 
 export async function exportRooms({ THREE, SRC, models, loadGLB, pack, log, r4, village, world }) {
   globalThis.slSysFonts = true; // (text fitted to a width is measured in the serif the C++ draws these canvases with)
@@ -261,6 +263,10 @@ async function build({ THREE, SRC, models, loadGLB, pack, log, r4, village, worl
         for (const c of [...scene.children]) if (c !== all) all.attach(c);
         scene.updateMatrixWorld(true);
         const house = o3.house;
+        if (NEW_HOUSE('police_station')) {   // (the house itself is a model now, public/models/village/police_station.glb: only the lettering stays)
+          for (const c of [...house.children]) house.remove(c);
+          const s = PO.polizeiSign(4.0, 0.56); s.position.set(-3.2, 3.385, 5.215); house.add(s);
+        }
         const cells = new THREE.Object3D(), office = new THREE.Object3D();
         cells.position.set(3.9, 0, 1.0); cells.rotation.y = Math.PI;
         office.position.set(-0.6, 0, -12.0); office.rotation.y = -Math.PI / 2;

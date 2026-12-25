@@ -373,13 +373,14 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
     // (Nov 17, the user: "all buildings glitch and overlap when you're far away") the native village's Meshy houses:
     // their far copy at 8% fell to the sloppy simplifier (the UV seams stop the clean one) and melted into shards;
     // a gentler copy by the clean simplifier only
+    if (name == "village/clinic") { o.lodRatios = {0.3f, 0.08f}; o.colorTextureSize = 4096; }   // (modelled, baked at 4096)
     for (const VillageBuilding& b : world_.village().buildings())
       if (b.id == name) {
         o.lodRatios = {0.4f}; o.lodSloppy = false;
         // (Nov 19, the user: "big models from Meshy look not HD") their 2048 px maps were cut to 1024 px: a 20 m
         // house got 50 px a metre; full size now (under the preset's own cap)
         o.colorTextureSize = 2048;
-        if (name == "village/chalet_classic") { o.lodRatios = {0.3f, 0.08f}; o.colorTextureSize = 4096; }   // (modelled, baked at 4096)
+        if (name == "village/chalet_classic" || name == "village/skischool" || name == "village/fire_station" || name == "village/schirmbar") { o.lodRatios = {0.3f, 0.08f}; o.colorTextureSize = 4096; }   // (modelled, baked at 4096)
         break;
       }
     return o;

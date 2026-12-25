@@ -220,7 +220,11 @@ export class Hospital {
     });
     const letterMat = new THREE.MeshStandardMaterial({ map: canopyLetter, emissiveMap: canopyLetter, emissive: 0xffffff, emissiveIntensity: 0.08, roughness: 0.5 });
     const colliders = [];
-    { const { hw, z1, posts, h, rise, eave } = CAN, zc = (FRONT + z1) / 2, cl = z1 - FRONT;
+    const NEW = !!globalThis.SL_CLINIC_MODEL; // (the C++ version draws the house and its canopy as one model: public/models/village/clinic.glb)
+    if (NEW) {
+      for (const z of CAN.posts) for (const sx of [-1, 1]) { const p = w(sx * 3.3, z); colliders.push({ x: p.x, z: p.z, r: 0.24 }); }
+      add(new THREE.PlaneGeometry(LW * 0.8, LH * 0.8), letterMat, 0, 4.12, BZ + 14.06, g, false);
+    } else { const { hw, z1, posts, h, rise, eave } = CAN, zc = (FRONT + z1) / 2, cl = z1 - FRONT;
       for (const z of posts) for (const sx of [-1, 1]) {
         const x = sx * hw;
         B(0.24, h, 0.24, darkWood, x, h / 2 - 0.1, z); B(0.42, 0.3, 0.42, M.stone, x, 0.05, z);
@@ -390,6 +394,7 @@ export class Hospital {
 
     // (performance pass: the house and the forecourt's boxes welded per material; the walls keep their own mesh: their
     // onBeforeRender drives the night lighting below)
+    if (NEW) { for (const c of [...house.children]) house.remove(c); walls.scale.setScalar(0.001); walls.position.set(0, 0.5, 0); house.add(walls); } // (the walls only carry the night hook)
     try { const keep = new Set([walls]); mergeStatic(house, { keep }); mergeStatic(g, { keep, skip: [house, drifts] }); } catch (e) { console.warn('medical centre: merge', e); }
     // (the ~30 drifts: one mesh once the Meshy drifts have swapped in)
     driftsReady().then(() => { try { mergeStatic(drifts); } catch (e) { console.warn('medical centre: drifts merge', e); } });

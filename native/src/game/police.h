@@ -207,7 +207,7 @@ private:
   bool entering_ = false;
   dvec3 camPos_{0};
   vec3 camDir_{0, 0, 1};
-  std::shared_ptr<Model> car_, heliModel_, station_;
+  std::shared_ptr<Model> car_, heliModel_, station_, house_;
   mat4 carFit_{1}, heliFit_{1}, stationFit_{1};
   bool car1_ = false;   // car_ is car1 (police.js car1Template), not the fallback model
   /// the patrol car's fit: car1 as the web game's car template fits it (Transport::policeFit), else measured here

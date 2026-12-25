@@ -739,7 +739,7 @@ function makePack(name, opt = {}) {
     log(`wrote ${name}.json`, (js.length / 1024).toFixed(0), `KB (${(zj / 1024).toFixed(0)} KB packed), ${name}.bin`, (off / 1048576).toFixed(1), `MB (${(zb / 1048576).toFixed(1)} MB packed);`,
       mats.length, 'materials,', Object.keys(canvasOut).length, 'canvases; models used:', [...new Set(propsOut.map((p) => p.model))].join(' '));
   }
-  return { capture, localModel, sampleSurfaces, colliderOut, finish, blob, matKey, imIndex, packGeo };
+  return { place: (model, glow, M) => addProp(model, glow, M), capture, localModel, sampleSurfaces, colliderOut, finish, blob, matKey, imIndex, packGeo };
 }
 
 // ================================================================ pack 1: the resort (Phase 2)
@@ -843,6 +843,7 @@ await tryStep('Autohaus hall', async () => {
   o.yaw0 = Math.atan2(o.L.dirx, o.L.dirz);
   o.buildOutside();
 });
+globalThis.SL_CLINIC_MODEL = fs.existsSync(new URL('../../public/models/village/clinic.glb', import.meta.url));
 await tryStep('medical centre', async () => new (await import(pathToFileURL(path.join(SRC, 'game/hospital.js')))).Hospital({ scene: tScene, models, colliders: tCols }));
 
 if (process.env.SL_STATS) {
@@ -853,6 +854,11 @@ if (process.env.SL_STATS) {
 }
 const transport = makePack('transport');
 transport.capture(tScene);
+if (globalThis.SL_CLINIC_MODEL && busRoads.hospital) { // (the clinic's house: a model of its own, on the lot where game/hospital.js stands its shell)
+  const L = busRoads.hospital, yaw = Math.atan2(L.dirx, L.dirz), { HOUSE } = await import(pathToFileURL(path.join(SRC, 'game/hospital.js')));
+  const { HOSPITAL_LOT } = await import(pathToFileURL(path.join(SRC, 'game/bus/roads.js')));
+  transport.place('village/clinic', 3, new THREE.Matrix4().makeRotationY(yaw).setPosition(L.x, L.y, L.z).multiply(new THREE.Matrix4().makeTranslation(0, 0, HOSPITAL_LOT.front - HOUSE.D / 2)));
+}
 {
   const surfSet = new Set();
   for (const arr of world.surfaceGrid.values()) for (const s of arr) if (!surfBeforeT.has(s) && !s.roadTunnel) surfSet.add(s);

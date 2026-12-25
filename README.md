@@ -17,3 +17,7 @@ The Windows version is one file, `Ski Legacy.exe`: a portable app (64-bit, Windo
 1. Download `Ski Legacy.exe` (or `Ski-Legacy.exe`) and double-click it. The first start takes a few seconds while it unpacks.
 2. The game is not code-signed, so Windows SmartScreen may say **"Windows protected your PC"**. Click **More info**, then **Run anyway**. Windows only asks the first time.
 3. The game opens fullscreen. Press **F11** for a window, and **Alt+F4** (or Quit in the game menu) to close it. Saves and settings stay on the PC (in `%APPDATA%\Ski Legacy`), and multiplayer works the same as on the Mac.
+
+## Terrain data
+
+The mountains around the ski area are shaped from the Copernicus DEM GLO-30: © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA; all rights reserved.

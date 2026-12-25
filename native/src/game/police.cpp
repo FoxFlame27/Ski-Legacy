@@ -77,6 +77,13 @@ void Police::load(AssetManager& assets) {
   if (c_.dev) props_.build(*c_.dev);
   station_ = assets.model("prison/prison_station", o);
   if (station_) stationFit_ = station_->fitTransform(18.0f, 3);
+  {
+    // the station's house (made in metres, its origin the lot's): the exported yard keeps only the ground and the sign
+    ModelLoadOptions h;
+    h.colorTextureSize = 4096; h.lodRatios = {0.3f, 0.08f};
+    house_ = assets.model("village/police_station", h);
+    if (house_) { auto lit = std::make_shared<Model>(*house_); for (auto& mt : lit->materials) mt.glow = 3; house_ = lit; }
+  }
 }
 
 int Police::arrests() const {
@@ -513,7 +520,10 @@ void Police::draw(Renderer& r, const dvec3& cam) {
     // (the alpine POLIZEI house on its lot as the web game builds it; left out of its own windows' view)
     const dvec3 p = c_.data->prisonDef.outsideAt;
     if (!(rooms_.room() == Interiors::Room::Prison && win_.outdoors()) && glm::length(p - cam) < 1500 && r.visible(p - dvec3(30, 2, 30), p + dvec3(30, 16, 30)))
+    {
       r.submitModel(*outside_, p, glm::rotate(mat4(1), float(c_.data->prisonDef.outsideRot), vec3(0, 1, 0)), nullptr, glm::length(p - cam) < 300);
+      if (house_) r.submitModel(*house_, p, glm::rotate(mat4(1), float(c_.data->prisonDef.doorYaw), vec3(0, 1, 0)), nullptr, glm::length(p - cam) < 300);
+    }
   } else if (station_ && c_.data && c_.data->prison.ok && out) {
     const Site& P = c_.data->prison;
     dvec3 p(P.x, c_.world->height(P.x, P.z), P.z);

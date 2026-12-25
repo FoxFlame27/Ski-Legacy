@@ -1,9 +1,10 @@
-// The small cards in the top-right corner (src/ui/racehud.js trick() / best(), style.css .tp; src/game/bests.js):
-//   the trick popup      the trick's name, +points, how it was landed (CLEAN green / SKETCHY amber / BAILED red: the
-//                        bar on its left in that colour) and the running SCORE; under the race info panel in a race
-//   the personal best    PERSONAL BEST / MILESTONE, the title and the value with its unit (free ride only), announced
-//                        once: a new top speed (from 50 km/h, 2 km/h over the old one, once you are 4 km/h off the
-//                        peak), the longest jump (10 m, +1 m), the biggest air (1.2 s, +0.15 s), distance milestones
+// What the picture says about your skiing (src/ui/racehud.js trick() / best(), src/game/bests.js), in the glass family:
+//   the trick popup      the trick's name alone, white lettering in the upper middle ("360 Switch"); no points, and
+//                        nothing at all after a fall
+//   the personal best    a glass card at the right: PERSONAL BEST / MILESTONE, what it is and the value with its unit
+//                        (free ride only), announced once: a new top speed (from 50 km/h, 2 km/h over the old one, once
+//                        you are 4 km/h off the peak), the longest jump (10 m, +1 m), the biggest air (1.2 s, +0.15 s),
+//                        distance milestones
 #pragma once
 #include "core/math.h"
 #include "engine/ui.h"

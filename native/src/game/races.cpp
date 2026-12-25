@@ -1503,7 +1503,7 @@ void Races::hud(Ui& ui, float) {
       h.hasNext = true;
       h.nextDist = std::max(0.0, ts - s.prevS);
       double a = std::atan2(tx - c_.player->pos.x, tz - c_.player->pos.z) - c_.player->heading;
-      h.nextAngle = std::atan2(std::sin(a), std::cos(a)) * 180 / PI;
+      h.nextAngle = -std::atan2(std::sin(a), std::cos(a)) * 180 / PI;   // (screen: + = right)
     }
   }
   // the standings: the finished by their times, the rest by how far down the course they are

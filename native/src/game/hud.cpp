@@ -23,17 +23,44 @@ void Hud::flash(const std::string& text, Flash kind, double now, double ms) {
 
 void Hud::controlsHint(double now, double secs) { hintAt_ = now; hintUntil_ = now + secs; }
 
-// Every length is in CSS px (x s: the display's pixel ratio times SETTINGS - HUD size).
+namespace {
+/// "250 m", "1.4 km": in steps that do not flicker
+std::string wayDist(double m) {
+  char b[32];
+  if (m < 995) std::snprintf(b, sizeof b, "%d m", int(m < 100 ? std::round(m / 5) * 5 : std::round(m / 10) * 10));
+  else std::snprintf(b, sizeof b, "%.1f km", m / 1000);
+  return b;
+}
+/// a cabin on its rope (the guide: ride this lift)
+void liftSign(Ui& ui, float cx, float cy, float s, const vec4& c) {
+  ui.capsule(vec2(cx - s * 0.44f, cy - s * 0.26f), vec2(cx + s * 0.44f, cy - s * 0.42f), s * 0.07f, c);
+  ui.capsule(vec2(cx, cy - s * 0.34f), vec2(cx, cy - s * 0.1f), s * 0.07f, c);
+  ui.roundRectStroke(cx - s * 0.3f, cy - s * 0.1f, s * 0.6f, s * 0.5f, s * 0.12f, s * 0.085f, c);
+  ui.rect(cx - s * 0.3f, cy + s * 0.1f, s * 0.6f, s * 0.07f, c);
+  ui.rect(cx - s * 0.035f, cy - s * 0.1f, s * 0.07f, s * 0.24f, c);
+}
+} // namespace
+
+// Every length is in x s: the HUD's unit (it grows with the window, uiw::hudU) times SETTINGS - HUD size.
 void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double now) {
-  using uiw::glass;
-  using uiw::inkLH;
+  using namespace uiw;
   float W = float(ui.width()), H = float(ui.height());
   const float d = ui.dpr();
-  const float s = float(std::clamp(save.setting("hudScale", 1), 0.5, 2.0)) * d;
+  const float s = float(std::clamp(save.setting("hudScale", 1), 0.5, 2.0)) * hudU(ui);
   bool showInfo = save.settingOn("showInfo"), showMoney = save.settingOn("showMoney"), showSpeedo = save.settingOn("showSpeedo");
   const bool aside = f.inRace || f.onlyFlash;
   if (aside) showInfo = showMoney = showSpeedo = false;
-  const vec4 dim = hex(0xffffff, 0.78f), faint = hex(0xffffff, 0.55f), accent = hex(0xff5a47), sun = hex(0xffc24a);
+  const vec4 dim = tone::dim, faint = tone::faint, accent = tone::accent, sun = tone::amber;
+  const float dt = float(last_ < 0 ? 0.0 : std::clamp(now - last_, 0.0, 0.1));
+  last_ = now;
+  // on the piste: what does not matter now fades out once you are under way, and is back as you stop
+  moving_ = f.skiing && f.speed > 3 ? moving_ + dt : 0;
+  const float calm = moving_ > 1.5 ? 1.f : 0.f;
+  quiet_ += (calm - quiet_) * (1 - std::exp(-dt * (calm > quiet_ ? 3.f : 7.f)));
+  if (f.location != place_) { place_ = f.location; placeAt_ = now; }
+  if (f.objective != obj_) { obj_ = f.objective; objAt_ = now; }
+  auto within = [&](double at, double secs) { return float(std::clamp(std::min((now - at) / 0.35, (secs - (now - at)) / 0.6), 0.0, 1.0)); };
+  const float rest = 1 - quiet_;
 
   // ---- top left: where you are, clock and weather (no box), the objective on its glass card
   if (showInfo) {
@@ -41,23 +68,25 @@ void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double no
     int hh = int(f.hour) % 24, mm = int((f.hour - std::floor(f.hour)) * 60);
     if (save.settingOn("clock12")) std::snprintf(clk, sizeof clk, "%d:%02d %s", hh % 12 ? hh % 12 : 12, mm, hh < 12 ? "AM" : "PM");
     else std::snprintf(clk, sizeof clk, "%02d:%02d", hh, mm);
-    const float x = 28 * s;
+    const float x = 28 * s, name = std::max(rest, within(placeAt_, 4.5));
     float y = 22 * s;
-    inkLH(ui, x, y, 27 * s, 25 * s, UiFont::CondSemiItalic, white, f.location, UiAlign::Left, 0.015f);
+    if (name > 0.01f) inkLH(ui, x, y, 27 * s, 25 * s, UiFont::CondSemiItalic, a(white, name), ellipsis(ui, f.location, 25 * s, UiFont::CondSemiItalic, W * 0.26f, 0.015f), UiAlign::Left, 0.015f);
     y += 28 * s;
-    float cx = x + inkLH(ui, x, y, 17 * s, 13 * s, UiFont::BodyBold, white, clk);
-    inkLH(ui, cx + 9 * s, y, 17 * s, 13 * s, UiFont::BodySemi, dim, f.weather);
+    if (rest > 0.01f) {
+      const float cx = x + inkLH(ui, x, y, 17 * s, 13 * s, UiFont::BodyBold, a(white, rest), clk);
+      inkLH(ui, cx + 9 * s, y, 17 * s, 13 * s, UiFont::BodySemi, a(dim, rest), f.weather);
+    }
     y += 18 * s;
-    if (save.settingOn("showForecast") && !f.forecast.empty()) { inkLH(ui, x, y, 15 * s, 11 * s, UiFont::BodyMed, dim, f.forecast); y += 15 * s; }
-    if (f.objective != obj_) { obj_ = f.objective; objAt_ = now; }
-    if (!f.objective.empty()) {
-      const float e = 1 - std::pow(1 - float(std::clamp((now - objAt_) / 0.5, 0.0, 1.0)), 3.f), fs = 13.5f * s, lh = fs * 1.38f;
-      std::vector<std::string> ls = uiw::wrap(ui, f.objective, fs, UiFont::BodySemi, 270 * s);
+    if (save.settingOn("showForecast") && !f.forecast.empty()) { if (rest > 0.01f) inkLH(ui, x, y, 15 * s, 11 * s, UiFont::BodyMed, a(dim, rest), f.forecast); y += 15 * s; }
+    const float show = std::max(rest, within(objAt_, 9));
+    if (!f.objective.empty() && show > 0.01f) {
+      const float e = ease((now - objAt_) / 0.5), fs = 13.5f * s, lh = fs * 1.38f;
+      std::vector<std::string> ls = wrap(ui, f.objective, fs, UiFont::BodySemi, std::min(270 * s, W * 0.24f));
       float tw = ui.textWidth("OBJECTIVE", 10 * s, UiFont::BodyHeavy, 0.16f);
       for (auto& l : ls) tw = std::max(tw, ui.textWidth(l, fs, UiFont::BodySemi));
       const float w = 16 * s + tw + 18 * s, h = 10 * s + 13 * s + 3 * s + lh * float(ls.size()) + 11 * s, ox = 22 * s - 26 * s * (1 - e);
       y += 10 * s;
-      ui.pushAlpha(e);
+      ui.pushAlpha(e * show);
       glass(ui, ox, y, w, h, 9 * s, s);
       ui.roundRect(ox + 6 * s, y + 11 * s, 3 * s, h - 22 * s, 1.5f * s, accent);
       ui.textLH(ox + 16 * s, y + 10 * s, 13 * s, 10 * s, UiFont::BodyHeavy, accent, "OBJECTIVE", UiAlign::Left, 0.16f);
@@ -65,10 +94,46 @@ void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double no
       for (auto& l : ls) { ui.textLH(ox + 16 * s, ty, lh, fs, UiFont::BodySemi, white, l); ty += lh; }
       ui.popAlpha();
     }
-  } else if (f.objective != obj_) { obj_ = f.objective; objAt_ = now; }
+  }
 
-  // ---- top centre: the compass strip, the mark's diamond on it (at the edge when it is behind you), name and distance
-  if (f.waypoint && !aside) {
+  // ---- top centre: the next turn on its glass card
+  const bool guided = f.waypoint && !aside && f.nav.step != NavGuide::Step::None;
+  navK_ += ((guided ? 1.f : 0.f) - navK_) * (1 - std::exp(-dt * 8));
+  if (guided) {
+    using Step = NavGuide::Step;
+    const NavGuide::State& n = f.nav;
+    const bool arrive = n.step == Step::Arrive, near = n.step == Step::Turn && n.dist < 14;
+    const std::string big = n.step == Step::Round ? "Turn round" : near ? "Now" : wayDist(n.dist);
+    const std::string onto = ellipsis(ui, arrive ? f.wpLabel : n.step == Step::Round ? n.here : n.onto, 13 * s, UiFont::BodySemi, 250 * s);
+    const std::string left = arrive ? "" : wayDist(n.left), goal = arrive ? "" : ellipsis(ui, f.wpLabel, 11.5f * s, UiFont::BodySemi, 150 * s);
+    Ui::Tabular tab(ui);
+    const float bw = ui.textWidth(big, 20 * s, UiFont::BodyBold), ow = ui.textWidth(onto, 13 * s, UiFont::BodySemi);
+    const float lw = ui.textWidth(left, 13 * s, UiFont::BodyBold), gw = ui.textWidth(goal, 11.5f * s, UiFont::BodySemi), rw = std::max(lw, gw);
+    const float want = 12 * s + 38 * s + 12 * s + std::max({bw, ow, 92 * s}) + 18 * s + (arrive ? 0 : 1 * s + 16 * s + rw + 18 * s), h = 58 * s;
+    if (navW_ < 1 || navK_ < 0.3f) navW_ = want;
+    navW_ += (want - navW_) * (1 - std::exp(-dt * 12));
+    const float w = navW_, x = W / 2 - w / 2, y = 18 * s - 14 * s * (1 - navK_);
+    ui.pushAlpha(navK_);
+    glass(ui, x, y, w, h, 12 * s, s);
+    const float ax = x + 31 * s, ay = y + h / 2;
+    if (n.step == Step::Lift) liftSign(ui, ax, ay, 38 * s, white);
+    else if (arrive) { const float r = 9 * s; ui.polyAA({vec2(ax, ay - r), vec2(ax + r, ay), vec2(ax, ay + r), vec2(ax - r, ay)}, accent); }
+    else turnArrow(ui, ax, ay, 40 * s, n.step == Step::Turn ? float(n.turn) : n.step == Step::Round ? 3.14159f : 0.f, white);
+    ui.pushClip(x, y, w - 6 * s, h);
+    const float tx = x + 62 * s;
+    ui.textLH(tx, y + 8 * s, 24 * s, 20 * s, UiFont::BodyBold, near ? accent : white, big);
+    ui.textLH(tx, y + 32 * s, 17 * s, 13 * s, UiFont::BodySemi, dim, onto);
+    if (!arrive) {
+      const float rx = x + w - 18 * s;
+      ui.rect(rx - rw - 16 * s, y + 14 * s, std::max(1.f, s), h - 28 * s, tone::line);
+      ui.textLH(rx, y + 13 * s, 16 * s, 13 * s, UiFont::BodyBold, white, left, UiAlign::Right);
+      ui.textLH(rx, y + 30 * s, 15 * s, 11.5f * s, UiFont::BodySemi, faint, goal, UiAlign::Right);
+    }
+    ui.popClip();
+    ui.popAlpha();
+  }
+  // ---- or the compass strip, the mark's diamond on it (at the edge when it is behind you), name and distance
+  if (f.waypoint && !aside && !guided) {
     const float cw = std::min(400 * s, W * 0.42f), x0 = W / 2 - cw / 2, y0 = 18 * s, span = 2.2f;   // (span: rad across the strip)
     ui.gradientGrid(x0 - 30 * s, y0 - 4 * s, cw + 60 * s, 36 * s, 16, 1, [&](float fx, float) { float k = std::min(1.f, std::min(fx, 1 - fx) * 4.5f); return hex(0x0d1828, 0.42f * k); });
     auto at = [&](double rel) { return W / 2 + float(rel) / span * cw; };
@@ -87,33 +152,39 @@ void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double no
     const bool off = std::fabs(float(f.wpAngle)) > lim;
     if (off) { const float g = rel < 0 ? -1.f : 1.f; ui.polyAA({vec2(mx + g * 9 * s, my), vec2(mx - g * 3 * s, my - 7 * s), vec2(mx - g * 3 * s, my + 7 * s)}, accent); }
     else ui.polyAA({vec2(mx, my - r), vec2(mx + r, my), vec2(mx, my + r), vec2(mx - r, my)}, accent);
-    char dd[64];
-    if (f.wpDist < 1000) std::snprintf(dd, sizeof dd, "%.0f m", std::round(f.wpDist)); else std::snprintf(dd, sizeof dd, "%.1f km", f.wpDist / 1000);
-    const float dw = ui.textWidth(dd, 15 * s, UiFont::BodyBold), lw = ui.textWidth(f.wpLabel, 13 * s, UiFont::BodySemi), gap = f.wpLabel.empty() ? 0 : 8 * s;
+    const std::string dd = wayDist(f.wpDist), lab = ellipsis(ui, f.wpLabel, 13 * s, UiFont::BodySemi, W * 0.3f);
+    const float dw = ui.textWidth(dd, 15 * s, UiFont::BodyBold), lw = ui.textWidth(lab, 13 * s, UiFont::BodySemi), gap = lab.empty() ? 0 : 8 * s;
     float tx = W / 2 - (dw + gap + lw) / 2;
     tx += inkLH(ui, tx, y0 + 37 * s, 19 * s, 15 * s, UiFont::BodyBold, white, dd) + gap;
-    inkLH(ui, tx, y0 + 37 * s, 19 * s, 13 * s, UiFont::BodySemi, dim, f.wpLabel);
+    inkLH(ui, tx, y0 + 37 * s, 19 * s, 13 * s, UiFont::BodySemi, dim, lab);
   }
 
   // ---- the flash messages (under the compass): a glass pill, a dot in the message's colour; long ones wrap
   if (now < flashUntil_ + 0.25 && !flashText_.empty()) {
     float k = float(std::clamp(std::min((now - flashAt_) / 0.25, (flashUntil_ + 0.25 - now) / 0.25), 0.0, 1.0));
     std::string fsz = save.settingStr("flashSize", "m");
-    const float fs = 15.5f * d * (fsz == "s" ? 0.85f : fsz == "l" ? 1.2f : 1.f), lh = fs * 1.36f;
-    std::vector<std::string> ls = uiw::wrap(ui, flashText_, fs, UiFont::BodySemi, std::min(W * 0.86f, 640 * d));
+    const float fs = 15.5f * uiw::hudU(ui) * (fsz == "s" ? 0.85f : fsz == "l" ? 1.2f : 1.f), lh = fs * 1.36f;
+    std::vector<std::string> ls = uiw::wrap(ui, flashText_, fs, UiFont::BodySemi, std::min(W * 0.86f, 640 * hudU(ui)));
     float tw = 0;
     for (auto& l : ls) tw = std::max(tw, ui.textWidth(l, fs, UiFont::BodySemi));
-    const float w = 32 * d + tw + 20 * d, h = 18 * d + lh * float(ls.size()), x = W / 2 - w / 2;
-    const float y = (f.inRace ? 196 * ui.cssU() : 86 * d) - 10 * d * (1 - k);
-    const vec4 col = flashKind_ == Flash::Bad ? accent : flashKind_ == Flash::Gold ? sun : hex(0x5fd39a);
-    glass(ui, x, y, w, h, std::min(h / 2, 20 * d), d, k);
-    ui.circle(x + 18 * d, y + 9 * d + lh / 2, 4 * d, a(col, k));
-    float yy = y + 9 * d;
-    for (auto& l : ls) { ui.textLH(x + 32 * d, yy, lh, fs, UiFont::BodySemi, a(white, k), l); yy += lh; }
+    const float q = hudU(ui), w = 32 * q + tw + 20 * q, h = 18 * q + lh * float(ls.size()), x = W / 2 - w / 2;
+    // (clear of what is above it: the guide or the compass, a race's clock and split; it glides when that comes or goes)
+    const float top = f.inRace ? 152 * q : guided ? 90 * s : f.waypoint && !aside ? 86 * s : 32 * q;
+    if (flashY_ < 0 || now - flashAt_ < 0.05) flashY_ = top;
+    flashY_ += (top - flashY_) * (1 - std::exp(-dt * 9));
+    const float y = flashY_ - 10 * q * (1 - k);
+    const vec4 col = flashKind_ == Flash::Bad ? accent : flashKind_ == Flash::Gold ? sun : tone::green;
+    glass(ui, x, y, w, h, std::min(h / 2, 20 * q), q, k);
+    ui.circle(x + 18 * q, y + 9 * q + lh / 2, 4 * q, a(col, k));
+    float yy = y + 9 * q;
+    for (auto& l : ls) { ui.textLH(x + 32 * q, yy, lh, fs, UiFont::BodySemi, a(white, k), l); yy += lh; }
   }
 
   // ---- bottom left: money, the last change beside it (1.9 s)
-  if (showMoney) {
+  const double since = save.clock - save.lastDeltaAt;
+  const float money = std::max(rest, save.lastDelta != 0 ? float(std::clamp(std::min(since / 0.2, (4.0 - since) / 0.6), 0.0, 1.0)) : 0.f);
+  if (showMoney && money > 0.01f) {
+    ui.pushAlpha(money);
     const std::string v = "$" + fmtMoney(save.money);
     const float x = 28 * s, y = H - 54 * s, mw = inkLH(ui, x, y, 32 * s, 29 * s, UiFont::CondSemiItalic, white, v, UiAlign::Left, 0.02f);
     const double age = save.clock - save.lastDeltaAt;
@@ -122,6 +193,7 @@ void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double no
       const std::string dl = (save.lastDelta > 0 ? "+" : "\xE2\x88\x92") + fmtMoney(save.lastDelta > 0 ? save.lastDelta : -save.lastDelta);
       inkLH(ui, x + mw + 12 * s, y, 32 * s, 19 * s, UiFont::CondSemiItalic, a(save.lastDelta > 0 ? hex(0x7be8ad) : hex(0xff8a7a), k), dl, UiAlign::Left, 0.02f);
     }
+    ui.popAlpha();
   }
 
   // ---- the controls hint card (hud.js controlsHint, style.css .ch-card): bottom left, once per save
@@ -156,7 +228,7 @@ void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double no
     float kh = ui.kcHeight(u), rowH = std::max(kh, sm * 1.25f);
     float headH = xs, w = 24 * u + col1 + 14 * u + col2 + 30 * u;
     float h = 16 * u + headH + 2 * u + 7 * u + float(rows.size()) * rowH + float(rows.size() - 1) * 7 * u + 18 * u;
-    float x = 22 * d + slide, y = H - 92 * d - h;
+    float x = 22 * s + slide, y = H - 92 * s - h;
     glass(ui, x, y, w, h, 12 * u, d, k);
     float yy = y + 16 * u;
     ui.textLH(x + 24 * u, yy, headH, xs, UiFont::BodyHeavy, a(accent, k), "CONTROLS", UiAlign::Left, 0.18f);
@@ -195,23 +267,22 @@ void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double no
     const float uw = ui.textWidth(unit, 15 * s, UiFont::BodySemi);
     inkLH(ui, right, base - 23 * s, 18 * s, 15 * s, UiFont::BodySemi, dim, unit, UiAlign::Right);
     inkLH(ui, right - uw - 8 * s, base - 60 * s, 62 * s, vs, UiFont::Cond, white, v, UiAlign::Right);
-    if (!f.skiName.empty()) inkLH(ui, right, base + 1 * s, 16 * s, 12 * s, UiFont::BodySemi, dim, f.skiName, UiAlign::Right);
+    if (!f.skiName.empty() && rest > 0.01f) inkLH(ui, right, base + 1 * s, 16 * s, 12 * s, UiFont::BodySemi, a(dim, rest), f.skiName, UiAlign::Right);
   }
 
   // ---- bottom centre: the prompt, its key in a white cap
   if (!f.prompt.empty() && !aside && !f.hidePrompt) {
-    const float ks = 13 * s, kh = 25 * s, fs = 14.5f * s;
-    const float kw = std::max(kh, ui.textWidth(f.promptKey, ks, UiFont::BodyBold) + 14 * s), tw = ui.textWidth(f.prompt, fs, UiFont::BodySemi);
-    const float w = 9 * s + kw + 11 * s + tw + 18 * s, h = kh + 16 * s, x = W / 2 - w / 2, y = H - 88 * s - h;
+    const float kh = 25 * s, fs = 14.5f * s, kw = f.promptKey.empty() ? 0 : keyWidth(ui, kh, f.promptKey) + 11 * s;
+    const std::string t = ellipsis(ui, f.prompt, fs, UiFont::BodySemi, W * 0.62f);
+    const float tw = ui.textWidth(t, fs, UiFont::BodySemi), pl = kw > 0 ? 9 * s : 18 * s;
+    const float w = pl + kw + tw + 18 * s, h = kh + 16 * s, x = W / 2 - w / 2, y = H - 88 * s - h;
     glass(ui, x, y, w, h, 11 * s, s);
-    ui.roundRect(x + 9 * s, y + 9.5f * s, kw, kh, 6 * s, hex(0x9fb0c6));   // (the cap's lower edge)
-    ui.roundRect(x + 9 * s, y + 7 * s, kw, kh, 6 * s, white);
-    ui.textLH(x + 9 * s + kw / 2, y + 7 * s, kh, ks, UiFont::BodyBold, hex(0x14233a), f.promptKey, UiAlign::Center);
-    ui.textLH(x + 9 * s + kw + 11 * s, y, h, fs, UiFont::BodySemi, white, f.prompt);
+    if (kw > 0) key(ui, x + pl, y + 7 * s, kh, f.promptKey);
+    ui.textLH(x + pl + kw, y, h, fs, UiFont::BodySemi, white, t);
   }
 
   // ---- the ride hint (bottom centre, no box)
-  if (!f.rideHint.empty() && !aside) inkLH(ui, W / 2, H - 46 * d, 20 * d, 13.5f * d, UiFont::BodySemi, white, f.rideHint, UiAlign::Center);
+  if (!f.rideHint.empty() && !aside) inkLH(ui, W / 2, H - 46 * s, 20 * s, 13.5f * s, UiFont::BodySemi, white, f.rideHint, UiAlign::Center);
 
   // ---- #fps-counter (top 6px, centred): white 700 11px on a dark rounded chip
   if (save.settingOn("showFps")) {

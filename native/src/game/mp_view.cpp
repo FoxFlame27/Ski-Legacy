@@ -8,6 +8,7 @@
 #include "engine/ui.h"
 #include "game/mp_session.h"
 #include "game/people.h"
+#include "game/ui_widgets.h"
 #include "game/vehicles.h"
 #include <algorithm>
 #include <cmath>
@@ -520,175 +521,151 @@ void MpView::addDraw(const Multiplayer& mp, VehicleDraw& vd, const VehicleModels
   }
 }
 
+namespace {
+/// a wanted star (the fonts have none)
+void star(Ui& ui, float cx, float cy, float r, const vec4& c) {
+  vec2 p[10];
+  for (int i = 0; i < 10; i++) { const float t = float(i) * 0.62831853f, q = i % 2 ? r * 0.45f : r; p[i] = vec2(cx + std::sin(t) * q, cy - std::cos(t) * q); }
+  for (int i = 0; i < 10; i++) ui.tri(vec2(cx, cy), p[i], p[(i + 1) % 10], c);
+}
+} // namespace
+
 void MpView::hud(Ui& ui, const Multiplayer& mp, const Camera& cam, int W, int H, float u, bool nameTags, const std::string& interior,
                  const std::string& allowKey, const std::string& denyKey) const {
-  // ---- the name cards over the heads
+  using namespace uiw;
+  // (the HUD's own unit with SETTINGS - HUD size, which u holds)
+  const float s = hudU(ui) * u / std::clamp(std::min(float(H) / 800.f, float(W) / 1280.f), 0.55f, 2.2f);
+  // ---- the names over the heads: slim dark glass, a little smaller far away, gone beyond 150 m; wanted stars in red;
+  // in the pause menu two bars before the name and a quieter card
   if (nameTags) {
     Camera c = cam;
     c.aspect = float(W) / float(std::max(1, H));
-    mat4 VP = c.proj() * c.view();
-    // remote.js makeTag: a slanted white card with a soft shadow and a coloured stripe on the left, the name in the HUD's
-    // bold italic shrunk to fit, on the rig's root 2.15 m up (so it rides the winch, lies on the bed with them); a sprite
-    // without size attenuation (0.05 of a unit at distance 1, a little smaller far away), hidden beyond 150 m; in the
-    // pause menu a dark "In pause menu" badge over it
-    const float unit = float(H) / (2 * std::tan(glm::radians(c.fovY) * 0.5f));
-    auto card = [&](const dvec3& at, double k, const std::string& name, bool dark) {
-      vec4 cl = VP * vec4(vec3(at - cam.pos), 1);
+    const mat4 VP = c.proj() * c.view();
+    auto tag = [&](const dvec3& at, double dist, const std::string& name, bool paused, int stars) {
+      const vec4 cl = VP * vec4(vec3(at - cam.pos), 1);
       if (cl.w <= 0.1f) return;
       const float sx = (cl.x / cl.w * 0.5f + 0.5f) * float(W), sy = (1 - (cl.y / cl.w * 0.5f + 0.5f)) * float(H);
-      const float q = float(k) * unit / 192.f;   // (one pixel of the 1024 x 192 canvas, the sprite 512:96)
-      if (sx < -512 * q || sx > float(W) + 512 * q || sy < -40 * q || sy > float(H) + 192 * q) return;
-      const float icon = dark ? 60 : 0, pad = 56, maxText = 1024 - 60 - 2 * pad - icon;
-      float px = 104;
-      float tw = ui.textWidth(name, px, UiFont::CondItalic);
-      while (px > 48 && tw > maxText) { px -= 4; tw = ui.textWidth(name, px, UiFont::CondItalic); }
-      const float w = std::min(1024.f - 60, tw + 2 * pad + icon), x0c = (1024 - w) / 2, y0c = 30, h = 128, sk = 14;
-      auto X = [&](float cx) { return sx + (cx - 512) * q; };
-      auto Y = [&](float cy) { return sy + (cy - 192) * q; };
-      const vec4 stripe = dark ? vec4(0.580f, 0.639f, 0.722f, 1) : vec4(0.122f, 0.373f, 0.820f, 1);
-      ui.boxShadow(X(x0c + sk / 2), Y(y0c), (w - sk) * q, h * q, 0, 0, 6 * q, 18 * q, vec4(0.031f, 0.078f, 0.188f, 0.35f));
-      ui.polyAA({vec2(X(x0c + sk), Y(y0c)), vec2(X(x0c + w), Y(y0c)), vec2(X(x0c + w - sk), Y(y0c + h)), vec2(X(x0c), Y(y0c + h))}, dark ? vec4(0.086f, 0.118f, 0.180f, 0.9f) : vec4(1, 1, 1, 0.95f));
-      ui.polyAA({vec2(X(x0c + sk), Y(y0c)), vec2(X(x0c + 20), Y(y0c)), vec2(X(x0c + 20), Y(y0c + h)), vec2(X(x0c), Y(y0c + h))}, stripe);
-      const float cx = x0c + 20 + (w - 20) / 2, cy = y0c + h / 2 + 4, fs = px * q;
-      const vec4 ink = dark ? vec4(0.945f, 0.961f, 0.976f, 1) : stripe;
-      const float ty = Y(cy) - ui.lineHeight(fs, UiFont::CondItalic) / 2;
-      if (dark) {
-        const float ix = cx - (tw + icon) / 2, bh = 50;
-        ui.rect(X(ix + 6), Y(cy - bh / 2 - 4), 13 * q, bh * q, ink);
-        ui.rect(X(ix + 28), Y(cy - bh / 2 - 4), 13 * q, bh * q, ink);
-        ui.text(X(ix + icon + tw / 2), ty, fs, UiFont::CondItalic, ink, name, UiAlign::Center);
-      } else ui.text(X(cx), ty, fs, UiFont::CondItalic, ink, name, UiAlign::Center);
+      if (sx < -200 * s || sx > float(W) + 200 * s || sy < -40 * s || sy > float(H) + 40 * s) return;
+      const float k = float(std::clamp(1.12 - dist / 260, 0.72, 1.08)), fs = 13.5f * s * k, h = 23 * s * k, r = h * 0.42f;
+      const std::string t = ellipsis(ui, name, fs, UiFont::BodySemi, 210 * s * k);
+      const float tw = ui.textWidth(t, fs, UiFont::BodySemi), pw = paused ? 13 * s * k : 0, sw = stars > 0 ? (4 + 11 * float(stars)) * s * k : 0;
+      const float w = 11 * s * k + pw + tw + sw + 11 * s * k, x = sx - w / 2, y = sy - h;
+      const float al = float(std::clamp((TAG_FAR - dist) / 30.0, 0.0, 1.0)) * (paused ? 0.75f : 1.f);
+      ui.boxShadow(x, y, w, h, r, 0, 1.5f * s, 7 * s, hex(0x020814, 0.28f * al));
+      ui.roundRect(x, y, w, h, r, hex(0x0d1828, 0.66f * al));
+      if (stars > 0) ui.roundRectStroke(x, y, w, h, r, std::max(1.f, s), a(tone::accent, 0.8f * al));
+      float tx = x + 11 * s * k;
+      if (paused) { const float bh = 9 * s * k; for (int i = 0; i < 2; i++) ui.rect(tx + float(i) * 4.5f * s * k, y + (h - bh) / 2, 2.4f * s * k, bh, a(tone::dim, al)); tx += pw; }
+      tx += ui.textLH(tx, y, h, fs, UiFont::BodySemi, a(paused ? tone::dim : white, al), t);
+      for (int i = 0; i < stars; i++) star(ui, tx + (9.5f + 11 * float(i)) * s * k, y + h / 2, 5 * s * k, a(tone::accent, al));
     };
     for (const Tag& t : tags_) {
       auto it = mp.players.find(t.pid);
       if (it == mp.players.end() || t.d >= TAG_FAR) continue;
-      const double k = 0.05 * std::max(0.6, std::min(1.0, 1.15 - t.d / 220));
-      const int ws = int((it->second.flags & net::F::wanted) >> net::F::W_SHIFT);   // (a wanted passenger, in the car or out)
-      card(t.at + dvec3(0, 2.15, 0), k, ws > 0 ? it->second.name + "  " + std::string(size_t(ws), '*') : it->second.name, false);
-      if (t.paused) card(t.at + dvec3(0, 2.55, 0), k * 0.85, "In pause menu", true);
+      tag(t.at + dvec3(0, 2.2, 0), t.d, it->second.name, t.paused, int((it->second.flags & net::F::wanted) >> net::F::W_SHIFT));   // (a wanted passenger, in the car or out)
     }
-    for (const auto& [id, r] : mp.players) {
-      if (!r.ok || r.interior != interior) continue;
-      double d = glm::length(r.sm - cam.pos);
-      if (d > TAG_FAR) continue;
-      bool inCar = (r.flags & net::F::car) != 0;
-      if (!inCar) continue;   // (driving: the card over their car, with the wanted stars; everyone else above)
-      dvec3 head = r.sm + dvec3(0, inCar ? 2.1 : (r.st == int(net::St::Fall) ? 0.7 : 2.05), 0);
-      vec4 cl = VP * vec4(vec3(head - cam.pos), 1);
-      if (cl.w <= 0.1f) continue;
-      float sx = (cl.x / cl.w * 0.5f + 0.5f) * float(W), sy = (1 - (cl.y / cl.w * 0.5f + 0.5f)) * float(H);
-      if (sx < -200 || sx > float(W) + 200 || sy < -50 || sy > float(H) + 50) continue;
-      std::string label = r.name;
-      bool paused = (r.flags & net::F::paused) != 0;
-      int stars = inCar ? int((r.flags & net::F::wanted) >> net::F::W_SHIFT) : 0;
-      if (paused) label = "II  " + label;
-      if (stars > 0) label += "  " + std::string(size_t(stars), '*');
-      float fs = std::max(12.f, 18 * u * float(std::clamp(40.0 / std::max(d, 1.0), 0.75, 1.15)));
-      float tw = ui.textWidth(label, fs, UiFont::CondItalic), pw = tw + 30 * u, ph = fs * 1.5f;
-      float x0 = sx - pw / 2, y0 = sy - ph;
-      float alpha = float(std::clamp((TAG_FAR - d) / 30.0, 0.0, 1.0));
-      ui.shadow(x0, y0, pw, ph, 3 * u, 6 * u, 0.2f * alpha);
-      ui.rect(x0, y0, pw, ph, vec4(paused ? vec3(0.086f, 0.118f, 0.18f) : vec3(1), 0.93f * alpha));
-      ui.rect(x0, y0, 5 * u, ph, vec4(vec3(stars > 0 ? ko : paused ? vec4(0.58f, 0.64f, 0.72f, 1) : blue), alpha));
-      ui.text(x0 + 15 * u, y0 + (ph - ui.lineHeight(fs, UiFont::CondItalic)) / 2, fs, UiFont::CondItalic, vec4(vec3(paused ? white : stars > 0 ? ko : blue), alpha), label);
+    for (const auto& kv : mp.players) {   // (driving: over their car; everyone else above)
+      const auto& r = kv.second;
+      if (!r.ok || r.interior != interior || !(r.flags & net::F::car)) continue;
+      const double dist = glm::length(r.sm - cam.pos);
+      if (dist < TAG_FAR) tag(r.sm + dvec3(0, 2.1, 0), dist, r.name, (r.flags & net::F::paused) != 0, int((r.flags & net::F::wanted) >> net::F::W_SHIFT));
     }
   }
-  // ---- the status pill (top right, under the money)
+  // ---- the connection and what goes on with the others: quiet lines over the speed, bottom right (in a race: the status
+  // alone, bottom left)
   {
-    std::string s = mp.statusLine();
-    bool bad = mp.net.status() == "reconnecting";
-    float fs = std::max(12.f, 15 * u), tw = ui.textWidth(s, fs, UiFont::CondItalic), pw = tw + 24 * u, ph = fs * 1.6f;
-    float x0 = float(W) - pw - 18 * u, y0 = 128 * u;
-    if (inRace) { x0 = 28 * u; y0 = float(H) - 24 * u - ph; }   // (ui.js: in a race, bottom left: the race HUD owns the top)
-    ui.rect(x0, y0, pw, ph, a(white, 0.92f));
-    ui.text(x0 + 12 * u, y0 + (ph - ui.lineHeight(fs, UiFont::CondItalic)) / 2, fs, UiFont::CondItalic, bad ? ko : blue, s);
-    if (!raceLine.empty() && !inRace) {
-      const float rw = ui.textWidth(raceLine, fs, UiFont::CondItalic) + 24 * u;
-      y0 += ph + 6 * u;
-      ui.rect(float(W) - rw - 18 * u, y0, rw, ph, a(white, 0.92f));
-      ui.text(float(W) - rw - 6 * u, y0 + (ph - ui.lineHeight(fs, UiFont::CondItalic)) / 2, fs, UiFont::CondItalic, navy, raceLine);
-    }
-    if (inRace) {}
-    else if (!mp.rideInfo.empty()) {   // (ui.js setSkip: your seat, who is aboard, the speed-up)
-      const float rw = ui.textWidth(mp.rideInfo, fs, UiFont::CondItalic) + 24 * u;
-      ui.rect(float(W) - rw - 18 * u, y0 + ph + 6 * u, rw, ph, a(white, 0.92f));
-      ui.text(float(W) - rw - 6 * u, y0 + ph + 6 * u + (ph - ui.lineHeight(fs, UiFont::CondItalic)) / 2, fs, UiFont::CondItalic, blue, mp.rideInfo);
-    }
-    if (!inRace && !mp.guests.empty() && mp.rideInfo.empty()) {
-      std::string g = "GUESTS: ";
-      for (size_t i = 0; i < mp.guests.size(); i++) g += (i ? ", " : "") + mp.guests[i];
-      float gw = ui.textWidth(g, fs * 0.85f, UiFont::Body) + 24 * u;
-      ui.rect(float(W) - gw - 18 * u, y0 + ph + 6 * u, gw, ph, a(white, 0.85f));
-      ui.text(float(W) - gw - 6 * u, y0 + ph + 6 * u + (ph - ui.lineHeight(fs * 0.85f, UiFont::Body)) / 2, fs * 0.85f, UiFont::Body, navy, g);
+    const std::string st = mp.statusLine();
+    const bool bad = mp.net.status() == "reconnecting";
+    const float fs = 12 * s, lh = 18 * s;
+    if (inRace) inkLH(ui, 28 * s, float(H) - 44 * s, lh, fs, UiFont::BodySemi, bad ? tone::accent : tone::dim, st);
+    else {
+      float y = float(H) - 146 * s;
+      const float right = float(W) - 30 * s, maxW = float(W) * 0.4f;
+      auto up = [&](const std::string& t, const vec4& c, UiFont f) { inkLH(ui, right, y, lh, fs, f, c, ellipsis(ui, t, fs, f, maxW), UiAlign::Right); y -= lh; };
+      up(st, bad ? tone::accent : tone::dim, UiFont::BodySemi);
+      if (!mp.rideInfo.empty()) up(mp.rideInfo, white, UiFont::BodySemi);   // (ui.js setSkip: your seat, who is aboard, the speed-up)
+      else if (!mp.guests.empty()) {
+        std::string g = "Guests: ";
+        for (size_t i = 0; i < mp.guests.size(); i++) g += (i ? ", " : "") + mp.guests[i];
+        up(g, tone::dim, UiFont::BodySemi);
+      }
+      if (!raceLine.empty()) {
+        const float ph = 26 * s, pw = std::min(maxW, ui.textWidth(raceLine, fs, UiFont::BodyBold) + 26 * s);
+        const float py = y + lh - ph - 6 * s;
+        glass(ui, right - pw, py, pw, ph, 9 * s, s);
+        ui.textFit(right - pw / 2, py + (ph - ui.lineHeight(fs, UiFont::BodyBold)) / 2, pw - 18 * s, fs, UiFont::BodyBold, tone::amber, raceLine, UiAlign::Center);
+      }
     }
   }
-  // ---- the owner's prompt
+  // ---- another player asks (a seat, your chalet): over the prompt, bottom centre; the time left runs out under it
   if (!mp.asks.empty()) {
     const auto& q = mp.asks.front();
-    float pw = 440 * u, ph = 104 * u, x0 = (float(W) - pw) / 2, y0 = 90 * u;
-    ui.shadow(x0, y0, pw, ph, 6 * u, 14 * u, 0.25f);
-    ui.rect(x0, y0, pw, ph, white);
-    ui.textFit(x0 + pw / 2, y0 + 14 * u, pw - 30 * u, 24 * u, UiFont::CondItalic, blue, q.text, UiAlign::Center);
-    std::string keys = allowKey + " allow  \xC2\xB7  " + denyKey + " deny";
-    ui.text(x0 + pw / 2, y0 + 52 * u, 17 * u, UiFont::Body, navy, keys, UiAlign::Center);
-    double left = std::clamp((q.until - mp.clockSeconds()) / 30.0, 0.0, 1.0);
-    ui.rect(x0 + 20 * u, y0 + ph - 14 * u, (pw - 40 * u) * float(left), 3 * u, blue);
+    const float fs = 15 * s, lh = 21 * s, kh = 24 * s;
+    const std::vector<std::string> ls = wrap(ui, q.text, fs, UiFont::BodySemi, std::min(400 * s, float(W) * 0.5f));
+    float tw = 0;
+    for (const auto& l : ls) tw = std::max(tw, ui.textWidth(l, fs, UiFont::BodySemi));
+    const float k0 = keyWidth(ui, kh, allowKey), k1 = keyWidth(ui, kh, denyKey), t0 = ui.textWidth("Allow", 13 * s, UiFont::BodySemi), t1 = ui.textWidth("Deny", 13 * s, UiFont::BodySemi);
+    const float row = k0 + 8 * s + t0 + 24 * s + k1 + 8 * s + t1, pw = std::max({tw, row, 220 * s}) + 40 * s, ph = 14 * s + lh * float(ls.size()) + 10 * s + kh + 20 * s;
+    const float x = (float(W) - pw) / 2, y = float(H) - 146 * s - ph;
+    glass(ui, x, y, pw, ph, 12 * s, s);
+    float ty = y + 14 * s;
+    for (const auto& l : ls) { ui.textLH(x + pw / 2, ty, lh, fs, UiFont::BodySemi, white, l, UiAlign::Center); ty += lh; }
+    ty += 10 * s;
+    float kx = x + (pw - row) / 2;
+    kx += key(ui, kx, ty, kh, allowKey) + 8 * s;
+    kx += ui.textLH(kx, ty, kh, 13 * s, UiFont::BodySemi, white, "Allow") + 24 * s;
+    kx += key(ui, kx, ty, kh, denyKey) + 8 * s;
+    ui.textLH(kx, ty, kh, 13 * s, UiFont::BodySemi, tone::dim, "Deny");
+    bar(ui, x + 20 * s, y + ph - 9 * s, pw - 40 * s, 3 * s, float(std::clamp((q.until - mp.clockSeconds()) / 30.0, 0.0, 1.0)), tone::dim);
   }
-  // ---- the admin's banner
+  // ---- the admin's banner: a glass card under the guide for 8 s; it fades and lifts 12u away
   if (!mp.banner.empty() && mp.clockSeconds() < mp.bannerUntil + 0.4) {
-    // (adminnew.js adminBanner + adminnew.css #admin-banner: the paper (brushClip 5303, 4, 3) 90u from the top, "SERVER
-    // MESSAGE · from" in red over the text in blue italic 30u, for 8 s; it fades and lifts 12u away)
-    const float d = ui.dpr(), xs = std::max(11 * d, 11 * u), fs = 30 * u;
-    const std::string head = "SERVER MESSAGE" + (mp.bannerFrom.empty() ? std::string() : " \xC2\xB7 " + mp.bannerFrom);
+    const float fs = 19 * s, lh = fs * 1.34f, maxW = std::min(620 * s, float(W) * 0.7f);
+    const std::string head = "SERVER MESSAGE" + (mp.bannerFrom.empty() ? std::string() : " \xC2\xB7 " + upper(mp.bannerFrom));
     const double left = mp.bannerUntil - mp.clockSeconds(), age = 8 - left;
-    const float out = float(std::clamp(-left / 0.4, 0.0, 1.0)), in = float(std::clamp(age / 0.3, 0.0, 1.0));
-    const float maxW = float(W) * 0.8f - 80 * u;
-    std::vector<std::string> lines;   // (overflow-wrap: the text in lines that fit 80 vw)
-    {
-      std::string cur;
-      size_t p = 0;
-      const std::string& s = mp.banner;
-      while (p <= s.size()) {
-        size_t q = s.find(' ', p);
-        if (q == std::string::npos) q = s.size();
-        const std::string w = s.substr(p, q - p), t = cur.empty() ? w : cur + " " + w;
-        if (!cur.empty() && ui.textWidth(t, fs, UiFont::CondItalic, 0.02f) > maxW) { lines.push_back(cur); cur = w; } else cur = t;
-        p = q + 1;
-      }
-      if (!cur.empty()) lines.push_back(cur);
-    }
-    float tw = ui.textWidth(head, xs, UiFont::BodyHeavy, 0.2f);
-    for (const auto& l : lines) tw = std::max(tw, std::min(maxW, ui.textWidth(l, fs, UiFont::CondItalic, 0.02f)));
-    const float lh = fs * 1.15f, pw = tw + 80 * u, ph = 32 * u + xs + 8 * u + lh * float(lines.size());
-    const float x0 = (float(W) - pw) / 2, y0 = 90 * u - 12 * u * out;
+    const float out = float(std::clamp(-left / 0.4, 0.0, 1.0)), in = ease(age / 0.35);
+    const std::vector<std::string> ls = wrap(ui, mp.banner, fs, UiFont::BodySemi, maxW);
+    float tw = ui.textWidth(head, 10.5f * s, UiFont::BodyHeavy, 0.14f);
+    for (const auto& l : ls) tw = std::max(tw, std::min(maxW, ui.textWidth(l, fs, UiFont::BodySemi)));
+    const float pw = tw + 48 * s, ph = 16 * s + 14 * s + 7 * s + lh * float(ls.size()) + 16 * s, x = (float(W) - pw) / 2, y = 140 * s - 12 * s * (1 - in) - 12 * s * out;
     ui.pushAlpha(in * (1 - out));
-    Ui::Shadow sh{0, 8 * u, 18 * u, ui_color::hex(0x00143c, 0.3f)};
-    ui.brushClip(x0, y0, pw, ph, white, 5303, 4, 3, u, &sh);
-    ui.textLH(x0 + pw / 2, y0 + 16 * u, xs, xs, UiFont::BodyHeavy, ui_color::red, head, UiAlign::Center, 0.2f);
-    float ly = y0 + 16 * u + xs + 8 * u;
-    for (const auto& l : lines) { ui.textFit(x0 + pw / 2, ly + (lh - ui.lineHeight(fs, UiFont::CondItalic)) / 2, pw - 40 * u, fs, UiFont::CondItalic, blue, l, UiAlign::Center, 0.02f); ly += lh; }
+    pane(ui, x, y, pw, ph, 12 * s, s);
+    heading(ui, x + pw / 2, y + 16 * s, s, tone::accent, head, UiAlign::Center);
+    float ty = y + 37 * s;
+    for (const auto& l : ls) { ui.textFit(x + pw / 2, ty + (lh - ui.lineHeight(fs, UiFont::BodySemi)) / 2, maxW, fs, UiFont::BodySemi, white, l, UiAlign::Center); ty += lh; }
     ui.popAlpha();
   }
-  // ---- chat and server notes (bottom left, above the hints), the line being typed
+  // ---- chat and server notes: lettering on the picture at the left, between the objective and the cards in the corner;
+  // the line being typed on glass under them
   {
-    float fs = std::max(12.f, 15 * u), lh = fs * 1.45f, x0 = 24 * u;
-    float y = float(H) - 200 * u;
+    const float fs = 13 * s, lh = 19 * s, x = 28 * s, maxW = std::min(360 * s, float(W) * 0.3f);
+    float y = float(H) * 0.58f;
     if (chatOpen) {
-      std::string t = "Say: " + chatText + "|";
-      float pw = std::max(320 * u, ui.textWidth(t, fs, UiFont::Body) + 24 * u);
-      ui.rect(x0, y, pw, lh, a(navy, 0.85f));
-      ui.text(x0 + 10 * u, y + (lh - ui.lineHeight(fs, UiFont::Body)) / 2, fs, UiFont::Body, white, t);
+      const float h = 32 * s, fw = std::max(maxW, 300 * s), field = fw - 28 * s;
+      glass(ui, x - 6 * s, y, fw, h, 9 * s, s);
+      const float sw = ui.textWidth("Say  ", fs, UiFont::BodyBold), tw = ui.textWidth(chatText, fs, UiFont::BodySemi);
+      ui.textLH(x + 8 * s, y, h, fs, UiFont::BodyBold, tone::faint, "Say");
+      // (a long line slides left: its end stays in sight)
+      const float room = field - sw - 4 * s, slide = std::max(0.f, tw - room), cx = x + 8 * s + sw + tw - slide + 1.5f * s;
+      ui.pushClip(x + 8 * s + sw, y, room + 3 * s, h);
+      ui.textLH(x + 8 * s + sw - slide, y, h, fs, UiFont::BodySemi, white, chatText);
+      ui.popClip();
+      if (std::fmod(mp.clockSeconds(), 1.0) < 0.6) ui.rect(cx, y + 8 * s, std::max(1.f, 1.5f * s), h - 16 * s, white);
     }
-    y -= 6 * u;
-    double now = mp.clockSeconds();
+    y -= 8 * s;
+    const double now = mp.clockSeconds();
     int n = 0;
     for (auto it = mp.chat.rbegin(); it != mp.chat.rend() && n < 6; ++it, ++n) {
-      std::string t = it->admin ? "[server] " + it->text : it->from + ": " + it->text;
-      float alpha = float(std::clamp((20 - (now - it->at)) / 3, 0.0, 1.0));
-      y -= lh;
-      float pw = ui.textWidth(t, fs, UiFont::Body) + 20 * u;
-      ui.rect(x0, y, pw, lh, a(navy, 0.55f * alpha));
-      ui.text(x0 + 10 * u, y + (lh - ui.lineHeight(fs, UiFont::Body)) / 2, fs, UiFont::Body, a(it->admin ? vec4(1, 0.85f, 0.4f, 1) : white, alpha), t);
+      const float al = chatOpen ? 1.f : float(std::clamp((20 - (now - it->at)) / 3, 0.0, 1.0));
+      if (al < 0.01f) continue;
+      const std::string who = it->admin ? "Server" : it->from;
+      const float nw = ui.textWidth(who + "  ", fs, UiFont::BodyBold);
+      // (the name in front of the first line: the rest is wrapped beside it)
+      std::vector<std::string> ls = wrap(ui, it->text, fs, UiFont::BodySemi, std::max(120 * s, maxW - nw));
+      if (ls.size() > 4) { ls.resize(4); ls.back() += "\xE2\x80\xA6"; }
+      y -= lh * float(std::max<size_t>(1, ls.size()));
+      inkLH(ui, x, y, lh, fs, UiFont::BodyBold, a(it->admin ? tone::amber : tone::sky, al), who);
+      for (size_t i = 0; i < ls.size(); i++) inkLH(ui, x + nw, y + lh * float(i), lh, fs, UiFont::BodySemi, a(white, al), ls[i]);
     }
   }
 }

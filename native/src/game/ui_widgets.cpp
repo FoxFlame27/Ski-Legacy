@@ -184,4 +184,125 @@ float inkLH(Ui& ui, float x, float y, float lh, float size, UiFont f, const vec4
   return ui.textLH(x, y, lh, size, f, c, s, al, tracking);
 }
 
+float hudU(const Ui& ui) { return 0.3f * ui.dpr() + 0.7f * ui.cssU(); }
+
+void pane(Ui& ui, float x, float y, float w, float h, float r, float d, float alpha) {
+  ui.boxShadow(x, y, w, h, r, 0, 8 * d, 30 * d, hex(0x020814, 0.36f * alpha));
+  ui.roundRect(x, y, w, h, r, hex(0x0c1626, 0.84f * alpha));
+  ui.roundRectStroke(x, y, w, h, r, std::max(1.f, d * 0.8f), hex(0xffffff, 0.12f * alpha));
+}
+
+float heading(Ui& ui, float x, float y, float u, const vec4& c, const std::string& s, UiAlign al) {
+  return ui.textLH(x, y, 14 * u, std::max(10 * ui.dpr(), 10.5f * u), UiFont::BodyHeavy, c, s, al, 0.14f);
+}
+
+float keyWidth(Ui& ui, float h, const std::string& label) { return std::max(h, ui.textWidth(label, h * 0.52f, UiFont::BodyBold) + h * 0.56f); }
+float key(Ui& ui, float x, float y, float h, const std::string& label, float alpha) {
+  const float w = keyWidth(ui, h, label), r = h * 0.24f;
+  ui.roundRect(x, y + h * 0.1f, w, h, r, hex(0x9fb0c6, alpha));   // (the cap's lower edge)
+  ui.roundRect(x, y, w, h, r, a(white, alpha));
+  ui.textLH(x + w / 2, y, h, h * 0.52f, UiFont::BodyBold, a(tone::dark, alpha), label, UiAlign::Center);
+  return w;
+}
+
+void rowBack(Ui& ui, float x, float y, float w, float h, float u, float k, bool hov) {
+  const float al = std::max(0.12f * k, hov ? 0.06f : 0.f);
+  if (al > 0.003f) ui.roundRect(x, y, w, h, 8 * u, a(white, al));
+  if (k > 0.01f) { const float bh = (h - 18 * u) * k; ui.roundRect(x + 5 * u, y + (h - bh) / 2, 3 * u, bh, 1.5f * u, a(tone::accent, k)); }
+}
+
+float buttonWidth(Ui& ui, float minW, float h, float fs, const std::string& label, const std::string& cap) {
+  float w = ui.textWidth(label, fs, UiFont::BodyBold, 0.02f) + h * 0.9f;
+  if (!cap.empty()) w += keyWidth(ui, h * 0.52f, cap) + h * 0.24f;
+  return std::max(minW, w);
+}
+void button(Ui& ui, float x, float y, float w, float h, float fs, const std::string& label, bool foc, Btn kind, const std::string& cap, float alpha) {
+  const float d = ui.dpr(), r = h * 0.24f;
+  const vec4 c = kind == Btn::Warn ? tone::accent : kind == Btn::Main ? tone::amber : white;
+  ui.pushAlpha(alpha);
+  if (foc) {
+    ui.boxShadow(x, y, w, h, r, 0, 3 * d, 16 * d, hex(0x020814, 0.4f));
+    ui.roundRect(x, y, w, h, r, kind == Btn::Warn ? tone::accent : white);
+  } else {
+    ui.roundRect(x, y, w, h, r, a(c, kind == Btn::Plain ? 0.09f : 0.15f));
+    ui.roundRectStroke(x, y, w, h, r, std::max(1.f, d), a(c, kind == Btn::Plain ? 0.2f : 0.55f));
+  }
+  const float kh = h * 0.52f, tw = ui.textWidth(label, fs, UiFont::BodyBold, 0.02f), kw = cap.empty() ? 0 : keyWidth(ui, kh, cap) + h * 0.24f;
+  float tx = x + (w - tw - kw) / 2, ts = fs;
+  if (tw + kw > w - h * 0.4f) { ts = fs * std::max(0.6f, (w - h * 0.4f - kw) / std::max(1.f, tw)); tx = x + (w - tw * ts / fs - kw) / 2; }
+  const vec4 ink = foc ? (kind == Btn::Warn ? white : tone::dark) : kind == Btn::Plain ? white : c;
+  tx += ui.textLH(tx, y, h, ts, UiFont::BodyBold, ink, label, UiAlign::Left, 0.02f);
+  if (!cap.empty()) {
+    const float kx = tx + h * 0.24f, ky = y + (h - kh) / 2, cw = keyWidth(ui, kh, cap);
+    ui.roundRectStroke(kx, ky, cw, kh, kh * 0.24f, std::max(1.f, d * 1.2f), a(ink, 0.45f));
+    ui.textLH(kx + cw / 2, ky, kh, kh * 0.52f, UiFont::BodyBold, a(ink, 0.85f), cap, UiAlign::Center);
+  }
+  ui.popAlpha();
+}
+
+float chipWidth(const Ui& ui, float h, const std::string& label) { return ui.textWidth(label, h * 0.54f, UiFont::BodyHeavy, 0.08f) + h * 0.9f; }
+float chip(Ui& ui, float x, float y, float h, const vec4& c, const std::string& label, bool solid) {
+  const float w = chipWidth(ui, h, label);
+  ui.roundRect(x, y, w, h, h / 2, solid ? c : a(c, 0.2f));
+  ui.textLH(x + h * 0.45f, y, h, h * 0.54f, UiFont::BodyHeavy, solid ? tone::dark : c, label, UiAlign::Left, 0.08f);
+  return w;
+}
+
+void bar(Ui& ui, float x, float y, float w, float h, float frac, const vec4& c) {
+  ui.roundRect(x, y, w, h, h / 2, tone::track);
+  const float fw = w * std::clamp(frac, 0.f, 1.f);
+  if (fw > 0.5f) ui.roundRect(x, y, std::max(fw, h), h, h / 2, c);
+}
+
+void scrim(Ui& ui, int side, float reach, float alpha) {
+  const float W = float(ui.width()), H = float(ui.height());
+  const vec4 c0 = hex(0x050b16, alpha);
+  if (side == 2) { ui.rect(0, 0, W, H, c0); return; }
+  // (smoothstep in a few steps: a straight ramp shows its end on snow)
+  ui.gradientGrid(side == 0 ? 0 : W - reach, 0, reach, H, 12, 1, [&](float fx, float) { const float k = side == 0 ? 1 - fx : fx; return a(c0, k * k * (3 - 2 * k)); });
+}
+
+void runSign(Ui& ui, float cx, float cy, float r, int diff, const std::string& number) {
+  static const uint32_t C[4] = {0x2fa35c, 0x2b6fe0, 0xe0342b, 0x15181d};
+  ui.circle(cx, cy, r, white);
+  ui.circle(cx, cy, r * 0.86f, hex(C[std::clamp(diff, 0, 3)]));
+  if (!number.empty()) { const float fs = r * (number.size() > 2 ? 0.86f : 1.12f); ui.textLH(cx, cy - r, 2 * r, fs, UiFont::BodyBold, white, number, UiAlign::Center); }
+}
+
+void dart(Ui& ui, float cx, float cy, float r, float ang, const vec4& c) {
+  const float cs = std::cos(ang), sn = std::sin(ang);
+  auto P = [&](float x, float y) { return vec2(cx + (x * cs - y * sn) * r, cy + (x * sn + y * cs) * r); };
+  // (two halves that meet in the notch: a fan from the tip stays convex)
+  ui.polyAA({P(0, -1), P(0.78f, 0.86f), P(0, 0.46f)}, c);
+  ui.polyAA({P(0, -1), P(0, 0.46f), P(-0.78f, 0.86f)}, c);
+}
+
+void turnArrow(Ui& ui, float cx, float cy, float s, float ang, const vec4& c) {
+  const float PI_ = 3.14159265f, w = s * 0.15f, sg = ang < 0 ? -1.f : 1.f, m = std::min(std::fabs(ang), PI_);
+  std::vector<vec2> p;
+  vec2 tip, dir;
+  if (m > 2.75f) {   // turn round: up, over and back down
+    const float r = s * 0.17f;
+    p.push_back(vec2(cx - sg * r, cy + s * 0.42f));
+    for (int i = 0; i <= 12; i++) { const float t = PI_ * float(i) / 12; p.push_back(vec2(cx - sg * r * std::cos(t), cy - s * 0.12f - r * std::sin(t))); }
+    tip = vec2(cx + sg * r, cy + s * 0.12f); dir = vec2(0, 1);
+  } else {
+    // up from the bottom, then round a bend of radius r into the new way
+    const float r = s * 0.2f, off = -sg * s * 0.2f * std::min(1.f, m / 1.2f), y0 = cy + s * 0.44f, yb = cy + s * (m < 0.3f ? 0.1f : 0.02f);
+    p.push_back(vec2(cx + off, y0));
+    vec2 q(cx + off, yb);
+    p.push_back(q);
+    const int N = 10;
+    float h = 0;
+    for (int i = 0; i < N; i++) { const float dh = m / N; h += dh / 2; q += vec2(sg * std::sin(h), -std::cos(h)) * (r * dh); h += dh / 2; p.push_back(q); }
+    dir = vec2(sg * std::sin(m), -std::cos(m));
+    tip = q + dir * (s * (m < 0.3f ? 0.24f : 0.14f));
+    p.push_back(tip);
+  }
+  ui.strokePath(p, w, c);
+  const vec2 nrm(-dir.y, dir.x);
+  const float hw = s * 0.2f, hl = s * 0.27f;
+  ui.polyAA({tip + dir * hl, tip + nrm * hw, tip - nrm * hw}, c);
+}
+
 } // namespace sl::uiw

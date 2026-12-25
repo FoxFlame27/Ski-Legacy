@@ -93,7 +93,7 @@ void Popups::drawTrick(Ui& ui, float top, double now) const {
   const float u = ui.cssU(), W = float(ui.width()), in = float(std::clamp(age / 0.22, 0.0, 1.0)), out = float(std::clamp((age - trick_.life) / 0.4, 0.0, 1.0));
   const float e = 1 - (1 - in) * (1 - in) * (1 - in), al = std::min(1.f, in * 1.6f) * (1 - out);
   const UiFont F = UiFont::CondItalic;
-  float fs = 58 * u * (1.22f - 0.22f * e);
+  float fs = 50 * u * (1.16f - 0.16f * e);
   const float w0 = ui.textWidth(trick_.name, fs, F, 0.01f);
   if (w0 > W * 0.8f) fs *= W * 0.8f / w0;
   const float w = ui.textWidth(trick_.name, fs, F, 0.01f), cy = top + 34 * u - out * 14 * u;
@@ -113,7 +113,7 @@ void Popups::drawCard(Ui& ui, const Card& c, float top, double now) const {
   const float d = ui.dpr(), u = ui.cssU(), W = float(ui.width()), xs = std::max(11 * d, 11 * u);
   const float in = float(std::clamp(age / 0.35, 0.0, 1.0)), out = float(std::clamp((age - c.life) / 0.4, 0.0, 1.0)), e = 1 - (1 - in) * (1 - in) * (1 - in);
   Ui::Tabular tab(ui);
-  const vec4 white(1), dim(1, 1, 1, 0.72f);
+  const vec4 dim = uiw::tone::dim;
   const float valFs = 38 * u, unitFs = 16 * u, head = 15 * u;
   const float valW = ui.textWidth(c.value, valFs, UiFont::CondItalic), unitW = ui.textWidth(c.tag, unitFs, UiFont::BodySemi);
   const float w = std::max({ui.textWidth(c.kicker, xs, UiFont::BodyHeavy, 0.12f), ui.textWidth(c.name, head, UiFont::BodySemi), valW + 7 * u + unitW}) + 40 * u;
@@ -121,7 +121,7 @@ void Popups::drawCard(Ui& ui, const Card& c, float top, double now) const {
   ui.pushAlpha(std::min(1.f, in * 2) * (1 - out));
   uiw::glass(ui, x, y, w, h, 12 * u, d);
   float ty = y + 14 * u;
-  ui.textLH(x + 20 * u, ty, xs * 1.3f, xs, UiFont::BodyHeavy, hex(0xffc76a), c.kicker, UiAlign::Left, 0.12f); ty += xs * 1.3f + 4 * u;
+  ui.textLH(x + 20 * u, ty, xs * 1.3f, xs, UiFont::BodyHeavy, uiw::tone::amber, c.kicker, UiAlign::Left, 0.12f); ty += xs * 1.3f + 4 * u;
   ui.textLH(x + 20 * u, ty, head * 1.3f, head, UiFont::BodySemi, dim, c.name); ty += head * 1.3f;
   ui.textLH(x + 20 * u, ty, valFs * 1.1f, valFs, UiFont::CondItalic, white, c.value);
   ui.textLH(x + 20 * u + valW + 7 * u, ty + valFs * 0.42f, unitFs * 1.2f, unitFs, UiFont::BodySemi, dim, c.tag);
@@ -129,9 +129,11 @@ void Popups::drawCard(Ui& ui, const Card& c, float top, double now) const {
 }
 
 void Popups::draw(Ui& ui, bool inRace, double now) {
-  const float u = ui.cssU();
-  drawTrick(ui, (inRace ? 190 : 120) * u, now);
-  if (!inRace) drawCard(ui, best_, 150 * u, now);
+  // (the trick under the guide and a flash, in a race under its clock, split and flash; the card between the police card
+  // and the speed)
+  const float u = ui.cssU(), H = float(ui.height());
+  drawTrick(ui, inRace ? 212 * u : 150 * u, now);
+  if (!inRace) drawCard(ui, best_, H * 0.5f, now);
 }
 
 } // namespace sl

@@ -4058,7 +4058,9 @@ int runGame(const GameOptions& opt) {
     pt0 = perfMs();
     busBoxes.clear();
     buses.boxes(busBoxes);
-    traffic.update(vdt, worldPos, &drive, busBoxes, viewCam);
+    std::vector<Obb> stopBoxes = busBoxes;
+    police.boxes(stopBoxes);   // (the traffic waits behind a patrol car, and for an officer on the road)
+    traffic.update(vdt, worldPos, &drive, stopBoxes, viewCam);
     if (vdt > 0) breakFx.sweepTraffic(traffic, simTime, &audio, viewCam.pos);   // (breakables.js update: the traffic knocks poles too)
     if (opt.autotest && at == AT::Ski && off("werktest") && werk.available()) {
       // (debug: a damaged car of yours standing in the Werkstatt's box, you at the workbench: the prompt, E, the repair;

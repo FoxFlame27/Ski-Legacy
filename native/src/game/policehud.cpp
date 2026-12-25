@@ -23,13 +23,14 @@ void star(Ui& ui, float x, float y, float s, const vec4& c) {
 /// the little patrol car of POLICE_CAR_ICON (viewBox 26 x 13)
 void carIcon(Ui& ui, float x, float y, float w, float h, const vec4& c) {
   const float kx = w / 26, ky = h / 13;
+  const vec4 ink = hex(0x101a2a, 0.95f);   // (it stands on the dark glass)
   auto P = [&](float px, float py) { return vec2(x + px * kx, y + py * ky); };
   ui.polyAA({P(2, 9.9f), P(2, 6.6f), P(7, 4.8f), P(21, 4.9f), P(24.7f, 6.2f), P(24.7f, 9.9f)}, c);   // the body
   ui.polyAA({P(7, 4.8f), P(10, 1.5f), P(17.2f, 1.1f), P(20.9f, 4.9f)}, c);                              // the cabin
-  ui.polyAA({P(9.6f, 4.9f), P(11.8f, 2.4f), P(14.2f, 2.4f), P(14.2f, 4.9f)}, white);                    // the windows
-  ui.polyAA({P(15.6f, 2.4f), P(17.7f, 2.4f), P(19.8f, 4.9f), P(15.6f, 4.9f)}, white);
-  for (float wx : {7.f, 19.2f}) { vec2 q = P(wx, 10.4f); ui.circle(q.x, q.y, 2.6f * kx, white); ui.circle(q.x, q.y, 1.8f * kx, c); }
-  ui.roundRect(x + 12.2f * kx, y, 3 * kx, 1.2f * ky, 0.4f * kx, red);                                    // the light bar
+  ui.polyAA({P(9.6f, 4.9f), P(11.8f, 2.4f), P(14.2f, 2.4f), P(14.2f, 4.9f)}, ink);                      // the windows
+  ui.polyAA({P(15.6f, 2.4f), P(17.7f, 2.4f), P(19.8f, 4.9f), P(15.6f, 4.9f)}, ink);
+  for (float wx : {7.f, 19.2f}) { vec2 q = P(wx, 10.4f); ui.circle(q.x, q.y, 2.6f * kx, ink); ui.circle(q.x, q.y, 1.8f * kx, c); }
+  ui.roundRect(x + 12.2f * kx, y, 3 * kx, 1.2f * ky, 0.4f * kx, hex(0x4d8dff));                                    // the light bar
 }
 } // namespace
 
@@ -50,10 +51,11 @@ float drawPoliceHud(Ui& ui, const PoliceHudState& s) {
   if (s.air) facts.push_back({s.heliCls == "lost" ? "HELICOPTER LOST YOU" : s.heliCls == "come" ? "HELICOPTER COMING" : "HELICOPTER", s.heliCls == "lost" ? cool : blueL});
   if (!s.rb.empty()) facts.push_back({s.rb, amber});
   if (!s.tyres.empty()) facts.push_back({s.tyres, amber});
-  const float starS = 21 * u, lhM = 15 * u * 1.32f, lhT = 12 * u * 1.4f, factH = 19 * u;
+  const bool calm = s.stage >= 0;
+  const float starS = 21 * u, stepH = calm ? 19 * u + 10 * u : 0, lhM = 15 * u * 1.32f, lhT = 12 * u * 1.4f, factH = 19 * u;
   int factRows = facts.empty() ? 0 : 1;
   { float cx = 0; for (auto& f : facts) { const float cw = ui.textWidth(f.first, 10 * u, UiFont::BodyHeavy, 0.08f) + 16 * u; if (cx > 0 && cx + cw > inner) { factRows++; cx = 0; } cx += cw + 6 * u; } }
-  float h = 14 * u + starS + 9 * u + 14 * u + 2 * u + lhM * float(msg.size());
+  float h = 14 * u + starS + 9 * u + stepH + 14 * u + 2 * u + lhM * float(msg.size());
   if (!tip.empty()) h += 3 * u + lhT * float(tip.size());
   if (factRows) h += 9 * u + float(factRows) * factH + float(factRows - 1) * 5 * u;
   if (esc) h += 12 * u + 14 * u + 5 * u + 6 * u + 9 * u + 14 * u;
@@ -70,9 +72,26 @@ float drawPoliceHud(Ui& ui, const PoliceHudState& s) {
   const float lx = x + pad;
   float ty = y + 14 * u;
   const bool blink = s.search && std::fmod(s.now, 0.9) > 0.45;
-  for (int i = 0; i < 5; i++) star(ui, lx + float(i) * (starS + 3 * u), ty, starS, i < s.stars ? a(white, blink ? 0.3f : 1.f) : hex(0xffffff, 0.16f));
-  ui.textLH(lx + inner, ty, starS, 19 * u, UiFont::Cond, white, s.t, UiAlign::Right);
-  ty += starS + 9 * u;
+  if (calm) {
+    carIcon(ui, lx, ty + 2 * u, 34 * u, 17 * u, hex(0xffffff, 0.92f));
+    ui.textLH(lx + 44 * u, ty, starS, 16 * u, UiFont::CondBold, white, "POLIZEI", UiAlign::Left, 0.10f);
+    ui.textLH(lx + inner, ty, starS, 12 * u, UiFont::BodySemi, dim, s.near, UiAlign::Right);
+    ty += starS + 9 * u;
+    // how far it has come
+    static const char* STEP[3] = {"NOTICED", "STOP", "TICKET"};
+    const float g = 6 * u, sw = (inner - 2 * g) / 3;
+    for (int i = 0; i < 3; i++) {
+      const float sx = lx + float(i) * (sw + g), on = i < s.stage ? 0.55f : i == s.stage ? 1.f : 0.f;
+      ui.roundRect(sx, ty, sw, 3 * u, 1.5f * u, hex(0xffffff, 0.16f));
+      if (on > 0) ui.roundRect(sx, ty, sw, 3 * u, 1.5f * u, a(amber, i == s.stage ? 0.75f + 0.25f * float(std::cos(s.now / 1.4 * 2 * PIf)) : on));
+      ui.textLH(sx, ty + 6 * u, 12 * u, 9.5f * u, UiFont::BodyHeavy, a(white, i == s.stage ? 1.f : 0.45f), STEP[i], UiAlign::Left, 0.10f);
+    }
+    ty += stepH;
+  } else {
+    for (int i = 0; i < 5; i++) star(ui, lx + float(i) * (starS + 3 * u), ty, starS, i < s.stars ? a(white, blink ? 0.3f : 1.f) : hex(0xffffff, 0.16f));
+    ui.textLH(lx + inner, ty, starS, 19 * u, UiFont::Cond, white, s.t, UiAlign::Right);
+    ty += starS + 9 * u;
+  }
   ui.textLH(lx, ty, 14 * u, 10.5f * u, UiFont::BodyHeavy, sc, s.state, UiAlign::Left, 0.14f);
   ty += 16 * u;
   for (auto& l : msg) { ui.textLH(lx, ty, lhM, 15 * u, UiFont::BodySemi, white, l); ty += lhM; }
@@ -114,6 +133,126 @@ float drawPoliceHud(Ui& ui, const PoliceHudState& s) {
   }
   ui.popAlpha();
   return y;
+}
+
+// The ticket, where the wanted card was: small, so the officer writing it stays in the picture.
+void drawTicket(Ui& ui, TicketView& v) {
+  const float u = std::max(ui.dpr() * 0.92f, ui.cssU()), W = float(ui.width());
+  const vec4 dim = hex(0xffffff, 0.70f), amber = hex(0xffb347), line = hex(0xffffff, 0.13f);
+  Ui::Tabular tab(ui);
+  const float w = 336 * u, pad = 18 * u, in = w - 2 * pad, fs = 14 * u, lh = fs * 1.36f, bh = 46 * u;
+  std::vector<std::vector<std::string>> rows;
+  float hr = 0;
+  for (const auto& l : v.lines) { rows.push_back(uiw::wrap(ui, l.first, fs, UiFont::BodyMed, in - 84 * u)); hr += lh * float(rows.back().size()) + 6 * u; }
+  const std::vector<std::string> note = v.note.empty() ? std::vector<std::string>() : uiw::wrap(ui, v.note, 12 * u, UiFont::BodyMed, in);
+  const float h = 16 * u + 14 * u + 6 * u + 28 * u + 11 * u + hr + 5 * u + 30 * u + float(note.size()) * 16.5f * u + 12 * u + 2 * bh + 8 * u + 12 * u + 22 * u + 14 * u;
+  const float e = easeOut(v.age / 0.4), x = W - 22 * u - w, y = 22 * u, lx = x + pad;
+  ui.pushAlpha(e);
+  ui.pushTranslate(34 * u * (1 - e), 0);
+  uiw::glass(ui, x, y, w, h, 12 * u, u);
+  float ty = y + 16 * u;
+  ui.textLH(lx, ty, 14 * u, 10.5f * u, UiFont::BodyHeavy, dim, "POLIZEI \xC2\xB7 LEGACY VILLAGE", UiAlign::Left, 0.14f);
+  ui.textLH(lx + in, ty, 14 * u, 12 * u, UiFont::BodySemi, dim, v.when, UiAlign::Right);
+  ty += 20 * u;
+  ui.textLH(lx, ty, 28 * u, 25 * u, UiFont::CondBold, white, "Your ticket");
+  ty += 28 * u;
+  ui.rect(lx, ty + 5 * u, in, std::max(1.f, u), line);
+  ty += 11 * u;
+  for (size_t i = 0; i < rows.size(); i++) {
+    ui.textLH(lx + in, ty, lh, fs, UiFont::BodySemi, white, v.lines[i].second, UiAlign::Right);
+    for (const std::string& l : rows[i]) { ui.textLH(lx, ty, lh, fs, UiFont::BodyMed, hex(0xffffff, 0.92f), l); ty += lh; }
+    ty += 6 * u;
+  }
+  ui.rect(lx, ty, in, std::max(1.f, u), line);
+  ty += 5 * u;
+  ui.textLH(lx, ty, 30 * u, 10.5f * u, UiFont::BodyHeavy, dim, "TO PAY", UiAlign::Left, 0.14f);
+  ui.textLH(lx + in, ty, 30 * u, 23 * u, UiFont::CondBold, white, v.total, UiAlign::Right);
+  ty += 30 * u;
+  for (const std::string& l : note) { ui.textLH(lx, ty, 16.5f * u, 12 * u, UiFont::BodyMed, dim, l); ty += 16.5f * u; }
+  ty += 12 * u;
+  for (int i = 0; i < 2; i++) {
+    const bool on = v.focus == i;
+    v.btn[i] = vec4(lx, ty, in, bh);
+    ui.roundRect(lx, ty, in, bh, 9 * u, hex(0xffffff, on ? 0.17f : 0.06f));
+    if (on) { ui.roundRectStroke(lx, ty, in, bh, 9 * u, std::max(1.f, 1.2f * u), hex(0xffffff, 0.42f)); ui.roundRect(lx + 6 * u, ty + 12 * u, 3 * u, bh - 24 * u, 1.5f * u, i ? hex(0xff5a47) : amber); }
+    const vec4 c = a(white, on ? 1.f : 0.80f);
+    if (i == 0) { ui.textLH(lx + 18 * u, ty, bh, 15.5f * u, UiFont::BodySemi, c, "Pay the fine"); ui.textLH(lx + in - 14 * u, ty, bh, 14 * u, UiFont::BodySemi, c, v.total, UiAlign::Right); }
+    else {
+      ui.textLH(lx + 18 * u, ty + 5 * u, 20 * u, 15.5f * u, UiFont::BodySemi, c, v.run);
+      ui.textLH(lx + 18 * u, ty + 24 * u, 16 * u, 11.5f * u, UiFont::BodyMed, a(white, on ? 0.75f : 0.55f), v.runSub);
+    }
+    ty += bh + (i ? 12 * u : 8 * u);
+  }
+  uiw::hints(ui, lx, ty, u * 0.86f, {{{v.selectKey}, "SELECT"}, {{v.laterKey}, "NOT YET"}});
+  ui.popTransform();
+  ui.popAlpha();
+}
+
+// The cell: the time that is left, in the middle at the top; under it what for, and the way out.
+void drawJail(Ui& ui, const JailView& v) {
+  const float u = std::max(ui.dpr() * 0.92f, ui.cssU()), W = float(ui.width());
+  const vec4 dim = hex(0xffffff, 0.72f), amber = hex(0xffb347);
+  Ui::Tabular tab(ui);
+  const float w = 330 * u, pad = 18 * u, in = w - 2 * pad, tw = 92 * u;
+  const std::vector<std::string> why = uiw::wrap(ui, v.reason, 13 * u, UiFont::BodyMed, in - tw - 44 * u);
+  const std::vector<std::string> tip = uiw::wrap(ui, v.tip, 12 * u, UiFont::BodyMed, in);
+  const float top = std::max(40 * u, 17 * u + float(why.size()) * 17.5f * u), h = 14 * u + top + 11 * u + 4 * u + 10 * u + float(tip.size()) * 16.5f * u + 13 * u;
+  const float e = easeOut(v.age / 0.5), x = (W - w) / 2, y = 22 * u - 26 * u * (1 - e);
+  ui.pushAlpha(e);
+  uiw::glass(ui, x, y, w, h, 12 * u, u);
+  const float lx = x + pad;
+  float ty = y + 14 * u;
+  // a barred window
+  ui.roundRectStroke(lx, ty + 3 * u, 30 * u, 34 * u, 5 * u, 2 * u, hex(0xffffff, 0.80f));
+  for (int i = 1; i < 4; i++) ui.capsule(vec2(lx + 7.5f * u * float(i), ty + 4 * u), vec2(lx + 7.5f * u * float(i), ty + 36 * u), 1.1f * u, hex(0xffffff, 0.80f));
+  ui.textLH(lx + 44 * u, ty + 1 * u, 14 * u, 10.5f * u, UiFont::BodyHeavy, amber, "IN CUSTODY", UiAlign::Left, 0.14f);
+  float ry = ty + 17 * u;
+  for (const std::string& l : why) { ui.textLH(lx + 44 * u, ry, 17.5f * u, 13 * u, UiFont::BodyMed, hex(0xffffff, 0.92f), l); ry += 17.5f * u; }
+  ui.textLH(lx + in, ty, 40 * u, 36 * u, UiFont::Cond, white, v.left, UiAlign::Right);
+  ty += top + 11 * u;
+  ui.roundRect(lx, ty, in, 4 * u, 2 * u, hex(0xffffff, 0.16f));
+  const float fw = in * float(std::clamp(v.frac, 0.0, 1.0));
+  if (fw > 1) ui.roundRect(lx, ty, std::max(fw, 4 * u), 4 * u, 2 * u, a(amber, 0.9f));
+  ty += 14 * u;
+  for (const std::string& l : tip) { ui.textLH(lx, ty, 16.5f * u, 12 * u, UiFont::BodyMed, dim, l); ty += 16.5f * u; }
+  ui.popAlpha();
+}
+
+void drawSaid(Ui& ui, const std::string& who, const std::string& text, double age, double dur) {
+  if (age < 0 || age >= dur || text.empty()) return;
+  const float u = std::max(ui.dpr() * 0.92f, ui.cssU()), W = float(ui.width()), H = float(ui.height());
+  const float k = std::min(easeOut(age / 0.22), float(std::clamp((dur - age) / 0.3, 0.0, 1.0)));
+  const float fs = 16 * u, lh = fs * 1.36f;
+  const std::vector<std::string> ls = uiw::wrap(ui, text, fs, UiFont::BodySemi, std::min(W * 0.6f, 560 * u));
+  float tw = ui.textWidth(who, 10.5f * u, UiFont::BodyHeavy, 0.14f);
+  for (const std::string& l : ls) tw = std::max(tw, ui.textWidth(l, fs, UiFont::BodySemi));
+  const float w = tw + 36 * u, h = 10 * u + 14 * u + 2 * u + lh * float(ls.size()) + 10 * u, x = (W - w) / 2, y = H * 0.76f - h + 8 * u * (1 - k);
+  ui.pushAlpha(k);
+  uiw::glass(ui, x, y, w, h, 10 * u, u, 0.86f);
+  ui.textLH(W / 2, y + 10 * u, 14 * u, 10.5f * u, UiFont::BodyHeavy, hex(0x8fb6ff), who, UiAlign::Center, 0.14f);
+  float ty = y + 26 * u;
+  for (const std::string& l : ls) { ui.textLH(W / 2, ty, lh, fs, UiFont::BodySemi, white, l, UiAlign::Center); ty += lh; }
+  ui.popAlpha();
+}
+
+void drawSpeedNotice(Ui& ui, int kmh, int limit, bool ok, double age, double left) {
+  const float u = std::max(ui.dpr() * 0.92f, ui.cssU()), W = float(ui.width());
+  const float k = std::min(easeOut(age / 0.3), float(std::clamp(left / 0.35, 0.0, 1.0)));
+  if (k < 0.01f) return;
+  Ui::Tabular tab(ui);
+  const vec4 c = ok ? hex(0x5fd39a) : hex(0xffb347);
+  const std::string t = ok ? "Good, that is slow enough" : "A patrol car is watching: slow down";
+  const std::string s = std::to_string(kmh) + " in a " + std::to_string(limit) + " zone";
+  const float R = 17 * u, w = 2 * R + 34 * u + std::max(ui.textWidth(t, 14 * u, UiFont::BodySemi), ui.textWidth(s, 12 * u, UiFont::BodyMed)) + 8 * u, h = 50 * u, x = (W - w) / 2, y = 134 * u - 12 * u * (1 - k);   // (under the compass and the messages)
+  ui.pushAlpha(k);
+  uiw::glass(ui, x, y, w, h, h / 2, u);
+  // the limit's sign
+  const float cx = x + 9 * u + R, cy = y + h / 2;
+  ui.circle(cx, cy, R, hex(0xd8262c)); ui.circle(cx, cy, R * 0.78f, hex(0xf6f6f4));
+  ui.textLH(cx, cy - R, 2 * R, 15 * u, UiFont::CondBold, hex(0x16181c), std::to_string(limit), UiAlign::Center);
+  ui.textLH(cx + R + 12 * u, y + 7 * u, 19 * u, 14 * u, UiFont::BodySemi, white, t);
+  ui.textLH(cx + R + 12 * u, y + 26 * u, 16 * u, 12 * u, UiFont::BodyMed, c, s);
+  ui.popAlpha();
 }
 
 void drawPoliceSlam(Ui& ui, const std::string& text, const std::string& sub, double age, double k) {

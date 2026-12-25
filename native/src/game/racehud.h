@@ -1,15 +1,15 @@
-// The race HUD and the results screen (src/ui/racehud.js + style.css RACE HUD / RACE RESULTS, src/ui/presentation.js'
-// lower third): white brush panels with blue italic condensed numerals, everything in --u.
-//   panels     POSITION (3 RD / 15) with the live standings under it (six rows: the top six, or the podium and your
-//              neighbourhood), the clock top centre with the penalty chip and the checkpoint split card, the course /
-//              CHECKPOINT / NEXT (an arrow pointing the way, red for a gate) / TO FINISH panel top right, the
-//              speedometer with the course progress bottom right
-//   overlays   the 3-2-1-GO numerals on their paint strokes, the centre banner (WRONG WAY, RESPAWN...), the intro's
-//              lower third (the course, its stats) under the letterbox bars
-//   results    RACE · HARD · RESULTS, the course, the place on its stroke with the medal, TIME / NEW PERSONAL BEST /
-//              PERSONAL BEST / PENALTIES / PRIZE MONEY, the ranking table (POS RACER TIME GAP, you on the blue brush,
-//              DNF rows dimmed; a field over 8 gets the compact rows) and the brush buttons (RETRY R / NEXT ENTER /
-//              MENU ESC, or the open-world races' single OK); left / right / A D choose, Enter / Space confirm, Esc, R
+// The race HUD and the results screen, in the glass family (game/ui_widgets.h): white lettering, dark glass, tabular
+// numerals.
+//   panels     top left the place (3rd of 15) over the live standings (six rows: the top six, or the podium and your
+//              neighbourhood), the clock top centre with the penalty and the checkpoint's split under it, top right the
+//              course, the checkpoints passed, the way to the next one (red for a gate) and what is left to the finish,
+//              the speed bottom right where it always is, the course's progress under it
+//   overlays   the 3-2-1-GO numerals, the centre banner (WRONG WAY, RESPAWN...), the intro's lower third (the course,
+//              its stats) under the letterbox bars
+//   results    RACE · HARD · RESULTS, the course, the place with the medal, TIME / NEW PERSONAL BEST / PERSONAL BEST /
+//              PENALTIES / PRIZE MONEY, the ranking (POS RACER TIME GAP, your row lit, DNF rows dimmed; a field over 8
+//              gets the compact rows) and the buttons (RETRY R / NEXT ENTER / MENU ESC, or the open-world races' single
+//              OK); left / right / A D choose, Enter / Space confirm, Esc, R
 #pragma once
 #include "engine/ui.h"
 #include "game/menus.h"
@@ -26,9 +26,10 @@ struct RaceHudState {
   int checkpoint = 0, checkpoints = 0;
   bool hasNext = false;
   std::string nextLabel = "NEXT";        // NEXT / GATE
-  double nextDist = 0, nextAngle = 0;    // m, degrees relative to the view (0 = ahead)
+  double nextDist = 0, nextAngle = 0;    // m, degrees relative to the view (0 = ahead, + = right)
   double toFinish = -1, progress = 0;    // m, 0..1
   double speed = 0;                      // m/s
+  bool mph = false;                      // (SETTINGS - Speed unit)
   double penalty = 0;
   struct Row { std::string name; double gap = 0; bool me = false; };
   std::vector<Row> standings;            // in order
@@ -49,11 +50,11 @@ struct RaceHudState {
                  std::vector<std::string> units, signs; } third;
 };
 void drawRaceHud(Ui& ui, const RaceHudState& s, float hudScale = 1);
-/// presentation.js sting(): three brush strokes sweep across (blue, white with the label, red); 0.9 s, covered 36-60 %
+/// presentation.js sting(): a dark curtain with the label sweeps across; 0.9 s, covered 36-60 %
 void drawStinger(Ui& ui, const std::string& label, double age);
 /// presentation.js cinematic() / skipHint(): the letterbox bars (0..1 grown) and "SKIP [SPACE]" in the bottom bar (0..1)
 void drawCineBars(Ui& ui, float bars, float skip, const std::string& label, const std::string& key);
-/// presentation.js badge(): the REPLAY badge under the top bar (a blinking red dot, the word, the replay's clock, SLOW MOTION)
+/// presentation.js badge(): the REPLAY badge under the top bar (a breathing red dot, the word, the replay's clock, SLOW MOTION)
 void drawReplayBadge(Ui& ui, const std::string& time, bool slow, double age, double now);
 
 struct RaceResults {

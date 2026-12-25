@@ -1,8 +1,8 @@
-// The chalet build mode's catalogue (src/ui/buildmenu.js + buildmenu.css): a column on the right in the menus' brush
-// style: the FURNISH stroke, "Your chalet" and your money, the rooms as brush tabs, the catalogue as brush-paper cards
-// two abreast under each room's heading (the one in hand painted blue with the red marker, a price you cannot pay in
-// red, a shake and a red flash when a purchase is refused), the status strip (what is in hand / why it does not fit),
-// and along the bottom the mode chip (CURSOR / LOOK AROUND / AIM / MOUSE) with the key hints.
+// The chalet build mode's catalogue, in the glass family (game/ui_widgets.h): a dark pane down the right: "Furnish" and
+// your money, the rooms as small tabs, the catalogue two abreast under each room's heading (the piece in hand ringed in
+// the accent, a price you cannot pay in red, a shake and a red flash when a purchase is refused), the status strip (what
+// is in hand / why it does not fit), and along the bottom the mode chip (Cursor / Look around / Aim / Mouse) with the
+// key hints.
 #pragma once
 #include "core/input.h"
 #include "engine/ui.h"

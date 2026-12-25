@@ -1,10 +1,8 @@
-// The job board up close (src/ui/jobboard.js + jobboard.css): a wooden frame with a cork face and a header plank
-// (JOBS · place); the day's jobs pinned on it as tilted paper notes (the kind with its icon, the title, the brief,
-// the pay + TIP, the time, how hard); a note lifts when you point at it, a click takes it off the board as a bigger
-// card (client, the full brief, Pay / Tip / Time / Difficulty, TAKE THE JOB / BACK). Your current job hangs there as a
-// yellow note with the YOUR JOB stamp, CANCEL JOB and KEEP GOING. A locked note (the taxi without a car) is greyed out
-// with its reason stamped on it. Arrows / the D-pad pick a note or a button, Enter presses it, Esc backs out of the
-// card, then closes; a click beside the board closes it.
+// The job board up close, in the glass family (game/ui_widgets.h): the day's jobs as a list on the left (what kind, the
+// title, the pay, the time, how hard), the picked one on the right with its client, the brief, Pay / Tip / Time /
+// Difficulty and TAKE THE JOB. The job you are on stands first in the list with CANCEL JOB / KEEP GOING. A locked job
+// (the taxi without a car) is dimmed and says why. Arrows / the D-pad pick a job, Enter goes to its buttons and presses
+// them, Esc goes back to the list, then closes; a click beside the board closes it.
 #pragma once
 #include "engine/ui.h"
 #include "game/menus.h"
@@ -31,9 +29,9 @@ struct JobBoardView {
   int detail = -1, dFocus = 0;
   double openedAt = -1, detailAt = 0;
 };
-// The RACING stand (src/ui/racestand.js + racestand.css): the same frame and cork; the courses on a paper note on the
-// left (number, name, tagline, the level's sign, your best place), the picked course as a card on the right (kicker,
-// name, tagline, Length / Drop / Level / Best, the AI difficulty switch, the JUST FOR FUN stamp, START RACE / CLOSE).
+// The RACING stand, the same two columns: the courses on the left (number, name, tagline, the level's sign, your best
+// place), the picked course on the right (name, tagline, Length / Drop / Level / Best, the AI difficulty switch, START
+// RACE / CLOSE).
 // Up / down pick the course, left / right the difficulty, Enter starts, Esc closes.
 struct RaceStandView {
   struct C { std::string name, tagline, level; double length = 0, best = -1; int drop = 0, bestPlace = 0, medal = 0; };

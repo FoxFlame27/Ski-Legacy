@@ -419,10 +419,10 @@ double World::cragAllow(double x, double z) const {
 namespace {
 const double ALPS_KEEP[][5] = {{2430, -455, 2905, 150, 560}, {2905, 150, 3070, 930, 700}, {3740, 1010, 3880, 150, 620}, {3462, 2396, 3300, 950, 420}, {1386, -1053, 2430, -455, 420}, {1500, 1900, 2330, 2290, 500}, {3000, -3500, 4000, -4200, 1500}};
 double alpsFree(double x, double z) {
-  double f = 1;
+  double f = 1e9;   // (metres outside the nearest of them)
   for (const auto& k : ALPS_KEEP) {
     const double ex = k[2] - k[0], ez = k[3] - k[1], t = clamp(((x - k[0]) * ex + (z - k[1]) * ez) / (ex * ex + ez * ez), 0, 1);
-    f = std::min(f, smoothstep(k[4], k[4] + 520, std::hypot(k[0] + ex * t - x, k[1] + ez * t - z)));
+    f = std::min(f, std::hypot(k[0] + ex * t - x, k[1] + ez * t - z) - k[4]);
   }
   return f;
 }
@@ -434,10 +434,14 @@ double pyramid(const Simplex& N, const Simplex& N2, double dx, double dz, double
   const double R = face + (ridge - face) * crest, t = std::min(1.0, r / R);
   double g = h * std::pow(1 - t, 1.42);
   if (t < 0.98) {
-    const double u = th * 3.1 + seed, w = N2.noise(r * 0.0014 - seed, u) * 0.12;
-    const double rib = 1 - std::fabs(N.noise((u + w) * 1.7, r * 0.00035 + seed)), fine = 1 - std::fabs(N2.noise((u + w) * 4.3, r * 0.0007 - seed));
-    const double deep = smoothstep(0.04, 0.3, t) * (1 - t);
-    g -= h * (0.085 * (1 - rib * rib) * (1 - 0.7 * crest) + (spacing < 40 ? 0.022 * (1 - fine * fine) * smoothstep(0.12, 0.4, t) : 0)) * deep;
+    auto cut = [&](double u) {
+      const double w = N2.noise(r * 0.0022 - seed, u * 0.8) * 0.3 + N.noise(r * 0.0075 + seed, u * 2.1) * 0.07;
+      const double rib = 1 - std::fabs(N.noise((u + w) * 1.5, r * 0.0011 + seed)), fine = 1 - std::fabs(N2.noise((u + w) * 3.6, r * 0.0042 - seed));
+      return 0.085 * (1 - rib * rib) * (1 - 0.7 * crest) + (spacing < 40 ? 0.022 * (1 - fine * fine) * smoothstep(0.12, 0.4, t) : 0);
+    };
+    // (all the way round: the two ends of the circle blended into each other)
+    const double pi = 3.14159265358979323846, u = th * 3.1 + seed, b = 0.5 * smoothstep(2.5, pi, std::fabs(th)), c0 = cut(u);
+    g -= h * (b > 0 ? lerp(c0, cut(u - (th < 0 ? -1.0 : 1.0) * 2 * pi * 3.1), b) : c0) * smoothstep(0.04, 0.3, t) * (1 - t);
   }
   if (crest > 0.4) g += h * 0.055 * N.noise(r * 0.0045 + seed * 5, seed) * smoothstep(0.4, 0.85, crest) * smoothstep(0.05, 0.25, t) * (1 - t);
   return std::max(0.0, g);
@@ -519,9 +523,11 @@ double World::baseHeight(double x, double z, double spacing) const {
   }
   double mountains = (std::pow(rid, 1.7) * 1150 + big * 650) * range * (1 - 0.82 * inZone) * (1 - 0.985 * valley);
   {
-    const double keep = alpsFree(x, z), free = keep * range * (1 - inZone) * (1 - valley) * (1 - smoothstep(0.10, 0.34, mainG)) * (1 - pkBowl);
+    const double off = alpsFree(x, z), keep = smoothstep(0, 520, off), free = range * (1 - inZone) * (1 - valley) * (1 - smoothstep(0.10, 0.34, mainG)) * (1 - pkBowl);
     const double low = lerp(mountains, (std::pow(rid, 1.9) * 480 + big * 420) * range * (1 - 0.82 * inZone) * (1 - 0.985 * valley), keep);
-    const double al = free > 0 ? demHeight(x, z, spacing) * free : 0, ka = 120, ma = std::max(0.0, ka - std::fabs(al - low));
+    const double dem = free > 0 && off > 0 ? demHeight(x, z, spacing) : 0;
+    // (a high mountain comes down to the runs over a longer way than a low one: no walls round them)
+    const double al = dem > 0 ? dem * free * smoothstep(0, std::max(520.0, dem * 1.25), off) : 0, ka = 120, ma = std::max(0.0, ka - std::fabs(al - low));
     mountains = al > 0 ? std::max(al, low) + ma * ma * 0.25 / ka * std::min(1.0, al / 60) : low;
   }
   if (pkCalm > 0) mountains *= 1 - 0.88 * pkCalm;

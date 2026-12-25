@@ -166,6 +166,8 @@ void main(){
   float sun = w.x * (vL.x > 0.0 ? A.r : A.g) + w.y * (vL.y > 0.0 ? A.b : A.a) + w.z * (vL.z > 0.0 ? B.r : B.g);
   vec3 vd = normalize(vRel);
   float fwdScatter = max(dot(vd, uSunDir.xyz), 0.0);
+  // (light scattered on through the cloud: its sunlit side is white all over, not a grey body inside a bright outline)
+  sun = alpha * (0.34 + 0.58 * pow(clamp(sun / max(alpha, 1e-3), 0.0, 1.0), 0.8));
   sun *= 1.0 + 2.6 * pow(fwdScatter, 8.0) + 0.5 * pow(fwdScatter, 2.0); // silver lining toward the sun
   float sky = 0.55 * A.b + 0.1125 * (A.r + A.g + B.r + B.g);          // sky-dome visibility
   vec3 col = uCSun * sun * (1.0 - vStorm.y * 0.75) + uCSky * sky * (1.0 - vStorm.y * 0.35) + uCGnd * A.a;

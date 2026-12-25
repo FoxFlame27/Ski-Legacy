@@ -68,6 +68,9 @@ public:
   double baseHeight(double x, double z, double spacing = 0) const;
   double height(double x, double z, double spacing = 0) const;
   double groomedRise(double x, double z) const;
+  /// the snow beside the runs trodden flat round a thing that stands there (signs, benches, huts: they would be buried
+  /// in the raised snow); before any height is asked for on the workers
+  void treadSnow(double x, double z, double r);
   void planIslands();
   /// The physics surface: world.js meshHeight (2 m grid, same triangulation as the near terrain mesh).
   double meshHeight(double x, double z);
@@ -164,6 +167,7 @@ private:
   std::unordered_map<int64_t, std::vector<int>> surfGrid_;      // 64 m cells
 
   struct VCache { int64_t key; double h; };
+  std::unordered_map<int64_t, std::vector<dvec3>> trodden_;   // (x, z, r by 16 m cell)
   std::vector<VCache> vcache_;
   bool loaded_ = false;
   Village village_;

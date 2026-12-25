@@ -396,6 +396,10 @@ void main() {
       float cr1 = nTexG(vWPos.xz * 0.12, tDx.xz * 0.12, tDy.xz * 0.12).r, cr2 = nTexG(vWPos.xz * 0.0065 + 4.4, tDx.xz * 0.0065, tDy.xz * 0.0065).r;
       vec3 forestCol = mix(vec3(0.017, 0.027, 0.024), vec3(0.105, 0.125, 0.14), smoothstep(0.5, 0.85, cr1) * 0.8 + 0.12 * smoothstep(0.35, 0.7, cr2));
       forestCol *= 0.8 + 0.4 * cr2;
+      // (past the last single trees: groups of crowns and the gaps between them, dark and snowy, so a wooded mountain
+      // kilometres away still looks wooded and not like smooth rock)
+      float cr3 = nTexG(vWPos.xz * 0.021 + 9.1, tDx.xz * 0.021, tDy.xz * 0.021).r;
+      forestCol *= mix(1.0, mix(0.5, 2.1, smoothstep(0.38, 0.64, cr3)), smoothstep(800.0, 2200.0, tDist));
       alb = mix(alb, forestCol, smoothstep(0.12, 0.7, forestFar) * 0.93);
     }
 #if TERRAIN_FX >= 1

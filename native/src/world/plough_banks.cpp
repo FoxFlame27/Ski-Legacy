@@ -64,6 +64,14 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
       const double fall = 0.55 * step;
       for (int i = 1; i < n; i++) H[size_t(i)] = std::min(H[size_t(i)], H[size_t(i - 1)] + fall);
       for (int i = n - 2; i >= 0; i--) H[size_t(i)] = std::min(H[size_t(i)], H[size_t(i + 1)] + fall);
+      // (a scrap left between two openings: the plough took that along)
+      for (int i = 0; i < n;) {
+        if (H[size_t(i)] <= 0.02) { i++; continue; }
+        int e = i;
+        while (e < n && H[size_t(e)] > 0.02) e++;
+        if ((e - i) * step < 5.0) for (int q = i; q < e; q++) H[size_t(q)] = 0;
+        i = e;
+      }
       int row = -1;                          // (the first vertex of the row before, -1: none)
       std::pair<int, int> in{1 << 30, 0};    // (the cell it went into)
       std::pair<dvec3, Geo>* G = nullptr;

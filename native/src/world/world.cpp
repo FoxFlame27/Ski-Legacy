@@ -654,8 +654,20 @@ double World::groomedRise(double x, double z) const {
   const double pad = padInfluence(x, z);
   if (pad > 0) r *= 1 - pad;
   if (roadGap) r *= smoothstep(5.0, 11.0, roadGap(x, z));   // (no snow bed over a road that crosses the run)
+  if (auto t = trodden_.find(cellKey(fl(x / 16), fl(z / 16))); t != trodden_.end())
+    for (const dvec3& q : t->second) r *= smoothstep(q.z + 0.8, q.z + 5.5, std::hypot(x - q.x, z - q.y));
   const double v = std::sqrt(x * x + z * z);
   return r * smoothstep(VILLAGE_R * 1.2, VILLAGE_R * 2.0, v);
+}
+void World::treadSnow(double x, double z, double r) {
+  const double R = r + 5.5;
+  for (int i = fl((x - R) / 16); i <= fl((x + R) / 16); i++)
+    for (int j = fl((z - R) / 16); j <= fl((z + R) / 16); j++) {
+      auto& v = trodden_[cellKey(i, j)];
+      bool have = false;
+      for (const dvec3& q : v) have = have || (std::hypot(q.x - x, q.y - z) < 1.2 && q.z >= r - 0.3);
+      if (!have) v.push_back({x, z, r});
+    }
 }
 
 double World::height(double x, double z, double spacing) const {

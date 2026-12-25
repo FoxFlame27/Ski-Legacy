@@ -56,7 +56,7 @@ struct Quality {
   float trailRange = 96;      // m across
   int envSize = 256;
   float aniso = 8;            // anisotropic filtering of the models' textures (16: the GPU's maximum)
-  float impostorR = 1400;     // far forest impostors out to (m)
+  float impostorR = 2600;     // far forest impostors out to (m): thinned with the distance to fit maxImpostors
   int maxImpostors = 30000;
   float sprayScale = 1;       // spray particles x this
   float rockR = 230;          // the mountains' rocks drawn within (m; crags and outcrops twice that): quality.js veg.rockR
@@ -84,25 +84,25 @@ struct Quality {
       q.maxTexture = 1024; q.lodScale = 0.75f; q.farZ = 20000; q.npcScale = 0.75f; q.maxLights = 8; q.maxPeople = 36;
       q.fx = 0; q.terrainDetail = 0; q.msaa = 2; q.sharpen = 0.25f; q.detailTex = 0; q.trailSize = 512; q.trailRange = 64; q.envSize = 128; q.aniso = n == "super" ? 4.f : 8.f;
       // (no FXAA: MSAA 2x for the edges; the reduced 3D resolution is upscaled with Catmull-Rom + a contrast-adaptive sharpen)
-      q.impostorR = n == "super" ? 700 : 900; q.maxImpostors = n == "super" ? 8000 : 15000; q.sprayScale = 0.5f;
+      q.impostorR = n == "super" ? 1400 : 1900; q.maxImpostors = n == "super" ? 8000 : 15000; q.sprayScale = 0.5f;
     } else if (n == "high") {
       q.terrainLodK = 2.9f; q.shadowSize = 2048; q.shadowRange = 320; q.cascades = 3; q.treeNear = 70; q.treeMid = 250; q.treeFar = 900; q.lodScale = 1.25f;
       q.fx = 2; q.terrainDetail = 2; q.msaa = 4; q.ao = 1; q.aoDirs = 2; q.aoSteps = 6; q.shafts = true; q.fxaa = false; q.sharpen = 0.3f;
       q.toneMap = 1;   // (PBR Neutral as Ultra: sunlit snow white with its detail, no ACES hue skew; costs the same)
-      q.detailTex = 2048; q.trailSize = 2048; q.trailRange = 128; q.aniso = 16; q.impostorR = 1900; q.maxImpostors = 50000;
+      q.detailTex = 2048; q.trailSize = 2048; q.trailRange = 128; q.aniso = 16; q.impostorR = 3000; q.maxImpostors = 50000;
     } else if (n == "ultra") {
       q.terrainLodK = 3.3f; q.shadowSize = 3072; q.shadowRange = 480; q.cascades = 4; q.treeNear = 100; q.treeMid = 350; q.treeFar = 1300; q.lodScale = 1.5f; q.maxPeople = 64;
       q.fx = 3; q.terrainDetail = 2; q.msaa = 8; q.ao = 2; q.aoDirs = 3; q.aoSteps = 8; q.shafts = true; q.fxaa = false; q.sharpen = 0.3f; q.toneMap = 2;   // (2: Neutral with a long shoulder: the snow keeps its relief)
-      q.detailTex = 2048; q.trailSize = 2048; q.trailRange = 128; q.envSize = 512; q.aniso = 16; q.impostorR = 2400; q.maxImpostors = 60000; q.sprayScale = 1.3f;
+      q.detailTex = 2048; q.trailSize = 2048; q.trailRange = 128; q.envSize = 512; q.aniso = 16; q.impostorR = 3400; q.maxImpostors = 60000; q.sprayScale = 1.3f;
     } else if (n == "superultra") {
       q.terrainLodK = 3.8f; q.shadowSize = 4096; q.shadowRange = 640; q.cascades = 4; q.treeNear = 130; q.treeMid = 420; q.treeFar = 1600; q.lodScale = 2.0f; q.maxPeople = 72;
       q.fx = 4; q.terrainDetail = 2; q.msaa = 8; q.ao = 2; q.aoDirs = 4; q.aoSteps = 10; q.shafts = true; q.fxaa = false; q.sharpen = 0.3f; q.toneMap = 2;   // (2: Neutral with a long shoulder: the snow keeps its relief)
-      q.detailTex = 2048; q.trailSize = 3072; q.trailRange = 150; q.envSize = 512; q.aniso = 16; q.impostorR = 3000; q.maxImpostors = 80000; q.sprayScale = 1.5f;
+      q.detailTex = 2048; q.trailSize = 3072; q.trailRange = 150; q.envSize = 512; q.aniso = 16; q.impostorR = 3800; q.maxImpostors = 80000; q.sprayScale = 1.5f;
     } else if (n == "switch") {
       q.terrainLodK = 1.05f; q.shadowSize = 1024; q.shadowRange = 50; q.treeNear = 22; q.treeMid = 85; q.treeFar = 320; q.renderScale = 1.0f;
       q.maxTexture = 512; q.lodScale = 0.6f; q.farZ = 14000; q.npcScale = 0.5f; q.maxLights = 4; q.lowShaders = true; q.dynamicRes = true; q.maxPeople = 24; q.compressTextures = true; q.triangleBudget = 90000;
       q.fx = 0; q.terrainDetail = 0; q.fxaa = false; q.sharpen = 0; q.grade = 1; q.detailTex = 0; q.trailSize = 512; q.trailRange = 48; q.envSize = 64; q.aniso = 4;
-      q.impostorR = 700; q.maxImpostors = 6000; q.sprayScale = 0.35f;
+      q.impostorR = 1200; q.maxImpostors = 6000; q.sprayScale = 0.35f;
     } else {
       q.name = "balanced";
       q.terrainLodK = 2.2f; q.shadowSize = 2048; q.shadowRange = 160; q.cascades = 2; q.treeNear = 40; q.treeMid = 150; q.treeFar = 600;

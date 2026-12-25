@@ -349,6 +349,65 @@ std::shared_ptr<Model> Resort::partsModel(const nlohmann::json& parts, const std
   return model;
 }
 
+void Resort::groundCheck() {
+  // (debug) SKI_LEGACY_GROUNDCHECK: everything laid on the ground (paving, lots, roads: flat see-through or road-snow
+  // meshes) and every prop's foot against the ground it stands on, over the whole map: what hovers or is buried.
+  // Only once the roads are cut into the ground (World::roadLevel)
+  for (const CheckPack& pack : checkPacks_) {
+    const std::string& name = pack.name;
+    const nlohmann::json& j = pack.j;
+    const std::vector<uint8_t>& bin = pack.bin;
+    std::map<std::pair<int, int>, std::array<double, 5>> cells;   // 12 m cell: count, worst gap, x, z, material
+    size_t nFlat = 0;
+    for (auto& mj : j["meshes"]) {
+      const auto& mat = j["materials"][mj["mat"].get<size_t>()];
+      const bool laid = mat.value("transparent", false) || mat.contains("tag");
+      if (!laid || mat.value("tag", std::string()) == "express-info") continue;
+      const size_t verts = mj["verts"], tris = mj["tris"], vOff = mj["vOff"], iOff = mj["iOff"];
+      const bool i16 = mj.value("i16", false);
+      const dvec3 o(mj["origin"][0].get<double>(), mj["origin"][1].get<double>(), mj["origin"][2].get<double>());
+      auto pos = [&](size_t k) {
+        uint32_t v; if (i16) { uint16_t q; std::memcpy(&q, bin.data() + iOff + k * 2, 2); v = q; } else std::memcpy(&v, bin.data() + iOff + k * 4, 4);
+        float q[3]; std::memcpy(q, bin.data() + vOff + size_t(std::min<uint32_t>(v, uint32_t(verts - 1))) * 28, 12); return dvec3(q[0], q[1], q[2]) + o;
+      };
+      for (size_t t = 0; t < tris; t++) {
+        const dvec3 A = pos(t * 3), B = pos(t * 3 + 1), C = pos(t * 3 + 2), n = glm::cross(B - A, C - A), c = (A + B + C) / 3.0;
+        const double area = glm::length(n) / 2;
+        if (area < 0.05 || std::fabs(n.y) / (2 * area) < 0.85) continue;
+        nFlat++;
+        const double gap = c.y - world_.meshHeight(c.x, c.z);
+        if ((gap < 0.14 && gap > -0.06) || std::fabs(gap) > 1.6) continue;   // (over 1.6 m: a roof, a window sill, a bridge)
+        auto& e = cells[{int(std::floor(c.x / 12)), int(std::floor(c.z / 12))}];
+        e[0]++; if (std::fabs(gap) > std::fabs(e[1])) { e[1] = gap; e[2] = c.x; e[3] = c.z; e[4] = mj["mat"].get<double>(); }
+      }
+    }
+    size_t np = 0, bad = 0;
+    std::map<std::string, std::array<double, 6>> props;   // model: instances off, worst float, x, z, worst sunk, instances
+    for (auto& p : j["props"]) {
+      if (!p.contains("inst")) continue;
+      auto m = assets_.model(p["model"].get<std::string>(), pack.opt(p["model"].get<std::string>()));
+      if (!m) continue;
+      for (auto& r : p["inst"]) {
+        np++;
+        const double sy = std::hypot(r[1].get<double>(), r[5].get<double>(), r[9].get<double>()), x = r[3], z = r[11], base = r[7].get<double>() + double(m->bmin.y) * sy;
+        const double hx = 0.3 * double(m->bmax.x - m->bmin.x) * std::hypot(r[0].get<double>(), r[8].get<double>()), hz = 0.3 * double(m->bmax.z - m->bmin.z) * std::hypot(r[2].get<double>(), r[10].get<double>());
+        double lo = 1e30, hi = -1e30;
+        for (int a = -1; a <= 1; a++) for (int b = -1; b <= 1; b++) { const double g = world_.groundHeight(x + a * std::min(hx, hz), z + b * std::min(hx, hz), base + 0.5); lo = std::min(lo, g); hi = std::max(hi, g); }
+        auto& e = props[p["model"].get<std::string>()]; e[5]++;
+        const double fl = base - lo, sink = hi - base;
+        if (fl > 0.12) { e[0]++; bad++; if (fl > e[1]) { e[1] = fl; e[2] = x; e[3] = z; } }
+        if (sink > e[4]) e[4] = sink;
+      }
+    }
+    SL_INFO("[groundcheck] %s: %zu flat triangles laid on the ground, %zu cells of 12 m off it; %zu props, %zu hover", name.c_str(), nFlat, cells.size(), np, bad);
+    std::vector<std::pair<std::pair<int, int>, std::array<double, 5>>> v(cells.begin(), cells.end());
+    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return std::fabs(a.second[1]) > std::fabs(b.second[1]); });
+    for (size_t i = 0; i < std::min<size_t>(v.size(), 60); i++) { const auto& e = v[i].second; SL_INFO("[groundcheck]   %s paving %+.2f m at (%.1f, %.1f), %d triangles, material %d", name.c_str(), e[1], e[2], e[3], int(e[0]), int(e[4])); }
+    for (auto& [m, e] : props) if (e[0] > 0 || e[4] > 0.6) SL_INFO("[groundcheck]   %s prop %s: %d of %d hover, worst %.2f m at (%.1f, %.1f); deepest sunk %.2f m", name.c_str(), m.c_str(), int(e[0]), int(e[5]), e[1], e[2], e[3], e[4]);
+  }
+  checkPacks_.clear();
+}
+
 bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const std::string& name, std::vector<Collider>& cols, size_t& nSurf) {
   auto jp = std::make_shared<nlohmann::json>();
   std::vector<uint8_t> jb, bin;
@@ -367,7 +426,7 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
   mo.lodRatios = {0.08f};   // a light copy for props seen from afar
   // (the buildings you walk up to on the plaza keep their 2048 px colour maps: +17 MB each over the 1024 px copies,
   // four of them; everything else stays in the 1024 px budget)
-  auto optFor = [&mo, this](const std::string& name) {
+  auto optFor = [mo, this](const std::string& name) {
     ModelLoadOptions o = mo;
     if (name == "rental_shop" || name == "hotel_chalet" || name == "ticket_booth" || name == "market_stall") o.colorTextureSize = 2048;
     // (Nov 17, the user: "all buildings glitch and overlap when you're far away") the native village's Meshy houses:
@@ -388,6 +447,86 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
   };
   // (Nov 2026) the native village's own layout over the exported one (world/village.h)
   world_.village().applyToPack(name, j, bin, world_, [&](const std::string& m) { return assets_.model(m, optFor(m)); });
+
+  // the paving of the squares and footpaths lies on the ground as it is drawn (it was laid out on the older, smoother
+  // ground: up to 30 cm over it or under it), its layers still one over the other; its long strips cut into pieces of a
+  // good metre first, or only their corners would
+  if (name == "resort")
+    for (auto& mj : j["meshes"]) {
+      const auto& mat = j["materials"][mj["mat"].get<size_t>()];
+      if (!mat.value("transparent", false)) continue;
+      const dvec3 o(mj["origin"][0].get<double>(), mj["origin"][1].get<double>(), mj["origin"][2].get<double>());
+      const size_t verts = mj["verts"], tris = mj["tris"], vOff = mj["vOff"], iOff = mj["iOff"];
+      const bool i16 = mj.value("i16", false);
+      if (!verts || !tris) continue;
+      struct V { float p[3]; int8_t n[4]; float uv[2]; uint8_t c[4]; };
+      static_assert(sizeof(V) == 28);
+      std::vector<V> vs(verts);
+      std::memcpy(vs.data(), bin.data() + vOff, verts * 28);
+      std::vector<uint32_t> ix(tris * 3);
+      for (size_t k = 0; k < ix.size(); k++) {
+        if (i16) { uint16_t q; std::memcpy(&q, bin.data() + iOff + k * 2, 2); ix[k] = q; } else std::memcpy(&ix[k], bin.data() + iOff + k * 4, 4);
+        ix[k] = std::min<uint32_t>(ix[k], uint32_t(verts - 1));
+      }
+      auto at = [&](uint32_t v) { return dvec3(vs[v].p[0], vs[v].p[1], vs[v].p[2]); };
+      auto flatTri = [&](size_t t) {
+        const dvec3 A = at(ix[t]), n = glm::cross(at(ix[t + 1]) - A, at(ix[t + 2]) - A);
+        const double len = glm::length(n);
+        return len > 1e-6 && std::fabs(n.y) / len > 0.8;
+      };
+      bool any = false;
+      for (size_t t = 0; t < ix.size() && !any; t += 3) any = flatTri(t);
+      if (!any) continue;
+      for (int pass = 0; pass < 7; pass++) {
+        std::map<std::pair<uint32_t, uint32_t>, uint32_t> mids;   // (an edge is cut or not whatever triangle asks: no cracks)
+        std::vector<uint32_t> out;
+        out.reserve(ix.size() * 2);
+        for (size_t t = 0; t < ix.size(); t += 3) {
+          const uint32_t q[3] = {ix[t], ix[t + 1], ix[t + 2]};
+          uint32_t m[3]; int cut = 0; bool has[3];
+          for (int k = 0; k < 3; k++) {
+            const uint32_t a = std::min(q[k], q[(k + 1) % 3]), b = std::max(q[k], q[(k + 1) % 3]);
+            has[k] = std::hypot(vs[a].p[0] - vs[b].p[0], vs[a].p[2] - vs[b].p[2]) > 1.3f;
+            if (!has[k]) continue;
+            cut++;
+            auto it = mids.find({a, b});
+            if (it == mids.end()) {
+              V v = vs[a]; const V w = vs[b];
+              for (int c = 0; c < 3; c++) v.p[c] = (v.p[c] + w.p[c]) * 0.5f;
+              for (int c = 0; c < 2; c++) v.uv[c] = (v.uv[c] + w.uv[c]) * 0.5f;
+              for (int c = 0; c < 4; c++) { v.n[c] = int8_t((int(v.n[c]) + int(w.n[c])) / 2); v.c[c] = uint8_t((int(v.c[c]) + int(w.c[c]) + 1) / 2); }
+              vs.push_back(v);
+              it = mids.emplace(std::make_pair(a, b), uint32_t(vs.size() - 1)).first;
+            }
+            m[k] = it->second;
+          }
+          auto tri = [&](uint32_t a, uint32_t b, uint32_t c) { out.push_back(a); out.push_back(b); out.push_back(c); };
+          if (cut == 0) tri(q[0], q[1], q[2]);
+          else if (cut == 3) { tri(q[0], m[0], m[2]); tri(m[0], q[1], m[1]); tri(m[2], m[1], q[2]); tri(m[0], m[1], m[2]); }
+          else if (cut == 1) { const int k = has[0] ? 0 : has[1] ? 1 : 2; tri(q[k], m[k], q[(k + 2) % 3]); tri(m[k], q[(k + 1) % 3], q[(k + 2) % 3]); }
+          else { const int k = !has[0] ? 0 : !has[1] ? 1 : 2, a = (k + 1) % 3, b = (k + 2) % 3;   // (edge k whole: its opposite corner cut off)
+            tri(q[k], q[a], m[a]); tri(q[k], m[a], m[b]); tri(m[a], q[b], m[b]); }
+        }
+        const bool more = out.size() != ix.size();
+        ix.swap(out);
+        if (!more || vs.size() > 400000) break;
+      }
+      std::vector<char> flat(vs.size(), 0);
+      for (size_t t = 0; t < ix.size(); t += 3) if (flatTri(t)) flat[ix[t]] = flat[ix[t + 1]] = flat[ix[t + 2]] = 1;
+      for (size_t v = 0; v < vs.size(); v++) {
+        if (!flat[v]) continue;
+        const dvec3 p = at(uint32_t(v)) + o;
+        const double g = world_.meshHeight(p.x, p.z), gap = p.y - g;
+        if (gap > 0.75 || gap < -0.6 || (gap > 0.02 && gap < 0.08)) continue;
+        vs[v].p[1] = float(g + (gap >= 0.08 ? 0.06 + 0.06 * gap : 0.035 + 0.02 * gap) - o.y);
+      }
+      while (bin.size() % 4) bin.push_back(0);
+      const size_t vo = bin.size(), io = vo + vs.size() * 28;
+      bin.resize(io + ix.size() * 4);
+      std::memcpy(bin.data() + vo, vs.data(), vs.size() * 28);
+      std::memcpy(bin.data() + io, ix.data(), ix.size() * 4);
+      mj["verts"] = vs.size(); mj["tris"] = ix.size() / 3; mj["vOff"] = vo; mj["iOff"] = io; mj["i16"] = false;
+    }
 
   // ---- the villages' garden trees: the forest's own spruces (tools/trees/make_trees.py) in the places of the old models
   if (j.contains("props")) {
@@ -422,57 +561,43 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
     }
   }
 
-  // (debug) SKI_LEGACY_GROUNDCHECK: everything laid on the ground (paving, lots, roads: flat see-through or road-snow
-  // meshes) and every prop's foot against the ground it stands on, over the whole map: what hovers or is buried
-  if (std::getenv("SKI_LEGACY_GROUNDCHECK")) {
-    std::map<std::pair<int, int>, std::array<double, 5>> cells;   // 12 m cell: count, worst gap, x, z, material
-    size_t nFlat = 0;
-    for (auto& mj : j["meshes"]) {
-      const auto& mat = j["materials"][mj["mat"].get<size_t>()];
-      const bool laid = mat.value("transparent", false) || mat.contains("tag");
-      if (!laid || mat.value("tag", std::string()) == "express-info") continue;
-      const size_t verts = mj["verts"], tris = mj["tris"], vOff = mj["vOff"], iOff = mj["iOff"];
-      const bool i16 = mj.value("i16", false);
-      const dvec3 o(mj["origin"][0].get<double>(), mj["origin"][1].get<double>(), mj["origin"][2].get<double>());
-      auto pos = [&](size_t k) {
-        uint32_t v; if (i16) { uint16_t q; std::memcpy(&q, bin.data() + iOff + k * 2, 2); v = q; } else std::memcpy(&v, bin.data() + iOff + k * 4, 4);
-        float q[3]; std::memcpy(q, bin.data() + vOff + size_t(std::min<uint32_t>(v, uint32_t(verts - 1))) * 28, 12); return dvec3(q[0], q[1], q[2]) + o;
-      };
-      for (size_t t = 0; t < tris; t++) {
-        const dvec3 A = pos(t * 3), B = pos(t * 3 + 1), C = pos(t * 3 + 2), n = glm::cross(B - A, C - A), c = (A + B + C) / 3.0;
-        const double area = glm::length(n) / 2;
-        if (area < 0.05 || std::fabs(n.y) / (2 * area) < 0.85) continue;
-        nFlat++;
-        const double gap = c.y - world_.meshHeight(c.x, c.z);
-        if ((gap < 0.14 && gap > -0.06) || std::fabs(gap) > 1.6) continue;   // (over 1.6 m: a roof, a window sill, a bridge)
-        auto& e = cells[{int(std::floor(c.x / 12)), int(std::floor(c.z / 12))}];
-        e[0]++; if (std::fabs(gap) > std::fabs(e[1])) { e[1] = gap; e[2] = c.x; e[3] = c.z; e[4] = mj["mat"].get<double>(); }
-      }
-    }
-    size_t np = 0, bad = 0;
-    std::map<std::string, std::array<double, 6>> props;   // model: instances off, worst float, x, z, worst sunk, instances
+  // (a street lamp on the edge of a bank, its foot in the air: down onto the slope)
+  if (name == "transport")
     for (auto& p : j["props"]) {
-      if (!p.contains("inst")) continue;
-      auto m = assets_.model(p["model"].get<std::string>(), optFor(p["model"].get<std::string>()));
+      if (p["model"].get<std::string>() != "lamp_post" || !p.contains("inst")) continue;
+      auto m = assets_.model("lamp_post", optFor("lamp_post"));
       if (!m) continue;
       for (auto& r : p["inst"]) {
-        np++;
-        const double sy = std::hypot(r[1].get<double>(), r[5].get<double>(), r[9].get<double>()), x = r[3], z = r[11], base = r[7].get<double>() + double(m->bmin.y) * sy;
-        const double hx = 0.3 * double(m->bmax.x - m->bmin.x) * std::hypot(r[0].get<double>(), r[8].get<double>()), hz = 0.3 * double(m->bmax.z - m->bmin.z) * std::hypot(r[2].get<double>(), r[10].get<double>());
-        double lo = 1e30, hi = -1e30;
-        for (int a = -1; a <= 1; a++) for (int b = -1; b <= 1; b++) { const double g = world_.groundHeight(x + a * std::min(hx, hz), z + b * std::min(hx, hz), base + 0.5); lo = std::min(lo, g); hi = std::max(hi, g); }
-        auto& e = props[p["model"].get<std::string>()]; e[5]++;
-        const double fl = base - lo, sink = hi - base;
-        if (fl > 0.12) { e[0]++; bad++; if (fl > e[1]) { e[1] = fl; e[2] = x; e[3] = z; } }
-        if (sink > e[4]) e[4] = sink;
+        const double sy = std::hypot(r[1].get<double>(), r[5].get<double>(), r[9].get<double>()), over = r[7].get<double>() + double(m->bmin.y) * sy - world_.meshHeight(r[3].get<double>(), r[11].get<double>());
+        if (over > 0.5 && over < 3.0) r[7] = r[7].get<double>() - over - 0.5;
       }
     }
-    SL_INFO("[groundcheck] %s: %zu flat triangles laid on the ground, %zu cells of 12 m off it; %zu props, %zu hover", name.c_str(), nFlat, cells.size(), np, bad);
-    std::vector<std::pair<std::pair<int, int>, std::array<double, 5>>> v(cells.begin(), cells.end());
-    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return std::fabs(a.second[1]) > std::fabs(b.second[1]); });
-    for (size_t i = 0; i < std::min<size_t>(v.size(), 60); i++) { const auto& e = v[i].second; SL_INFO("[groundcheck]   %s paving %+.2f m at (%.1f, %.1f), %d triangles, material %d", name.c_str(), e[1], e[2], e[3], int(e[0]), int(e[4])); }
-    for (auto& [m, e] : props) if (e[0] > 0 || e[4] > 0.6) SL_INFO("[groundcheck]   %s prop %s: %d of %d hover, worst %.2f m at (%.1f, %.1f); deepest sunk %.2f m", name.c_str(), m.c_str(), int(e[0]), int(e[5]), e[1], e[2], e[3], e[4]);
+  // the raised snow beside the runs (World::groomedRise) is trodden flat round what stands there: these packs were laid
+  // out on the ground without it
+  for (auto& p : j["props"]) {
+    const std::string mn = p["model"].get<std::string>();
+    if (!p.contains("inst") || mn.rfind("trees/", 0) == 0 || mn.rfind("piste/", 0) == 0 || mn.rfind("snow/", 0) == 0 || mn.find("wall") != std::string::npos || mn.find("pine") != std::string::npos) continue;
+    auto m = assets_.model(mn, optFor(mn));
+    if (!m) continue;
+    for (auto& r : p["inst"]) {
+      const double hx = 0.5 * double(m->bmax.x - m->bmin.x) * std::hypot(r[0].get<double>(), r[8].get<double>()), hz = 0.5 * double(m->bmax.z - m->bmin.z) * std::hypot(r[2].get<double>(), r[10].get<double>());
+      world_.treadSnow(r[3].get<double>(), r[11].get<double>(), glm::clamp(std::hypot(hx, hz), 0.5, 14.0));
+    }
   }
+  if (name == "play") {
+    std::set<std::pair<int, int>> at;   // (the start houses, stands, boards: every 4 m a vertex of theirs)
+    for (auto& mj : j["meshes"]) {
+      const auto& mat = j["materials"][mj["mat"].get<size_t>()];
+      if (mat.value("transparent", false) || mat.contains("tag")) continue;
+      const dvec3 o(mj["origin"][0].get<double>(), mj["origin"][1].get<double>(), mj["origin"][2].get<double>());
+      if (std::fabs(o.x) > 5000 || std::fabs(o.z) > 5000) continue;
+      const size_t verts = mj["verts"], vOff = mj["vOff"];
+      for (size_t i = 0; i < verts; i++) { float q[3]; std::memcpy(q, bin.data() + vOff + i * 28, 12); at.insert({int(std::floor((q[0] + o.x) / 4)), int(std::floor((q[2] + o.z) / 4))}); }
+    }
+    for (auto& [a, b] : at) world_.treadSnow(a * 4 + 2, b * 4 + 2, 3.0);
+  }
+
+  if (std::getenv("SKI_LEGACY_GROUNDCHECK")) checkPacks_.push_back({name, j, bin, optFor});
 
   // ---- canvas textures (on demand) and materials
   std::map<int, gfx::Texture> canvasTex;

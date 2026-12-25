@@ -343,22 +343,42 @@ void Scenery::rebuildImpostors(const dvec3& cam) {
   farDirty_ = false;
   const float f0 = vs_.farR * 0.86f, fl = vs_.farR * 0.14f;
   const double r0 = double(f0) * f0, R2 = double(vs_.impostorR) * vs_.impostorR;
-  struct C { float d2; ImpostorBatch::Inst i; };
+  // The whole forest out to impostorR within the budget: every tree up to some distance d1, past it ever fewer (d1 / d)^2,
+  // each standing for its neighbours (wider, a little taller), so the slopes look as dense all the way to the horizon
+  // (cut off at the nearest maxImpostors, the woods ended about 1 km away and the mountains behind stood bare).
+  struct C { float d2, u; const FarTree* t; };
   std::vector<C> list;
-  list.reserve(size_t(vs_.maxImpostors) + 1024);
+  list.reserve(size_t(vs_.maxImpostors) * 3);
   for (auto& [k, c] : far_)
     for (const FarTree& t : c.trees) {
       double dx = t.x - cam.x, dz = t.z - cam.z, d2 = dx * dx + dz * dz;
       if (d2 < r0 || d2 > R2) continue;
-      list.push_back({float(d2), {vec4(t.x, t.y, t.z, t.s), vec4(t.seed, float(TREES[t.type].r * 1.15), f0, fl)}});
+      const double u = t.seed * 977.0;
+      list.push_back({float(d2), float(u - std::floor(u)), &t});
     }
+  double d1 = R2;   // (squared)
   if (list.size() > size_t(vs_.maxImpostors)) {
-    std::nth_element(list.begin(), list.begin() + vs_.maxImpostors, list.end(), [](const C& a, const C& b) { return a.d2 < b.d2; });
-    list.resize(size_t(vs_.maxImpostors));
+    // (counted in rings: a quarter of a million trees, a few times a second at full speed)
+    constexpr int BINS = 256;
+    double n[BINS] = {}, sum[BINS] = {};
+    for (const C& c : list) { const int b = std::min(BINS - 1, int((double(c.d2) - r0) / (R2 - r0) * BINS)); n[b]++; sum[b] += 1.0 / double(c.d2); }
+    double lo = r0, hi = R2;
+    for (int it = 0; it < 20; it++) {
+      const double m = (lo + hi) / 2;
+      double all = 0;
+      for (int b = 0; b < BINS; b++) all += std::min(n[b], m * sum[b]);
+      (all > vs_.maxImpostors * 0.985 ? hi : lo) = m;
+    }
+    d1 = lo;
   }
   std::vector<ImpostorBatch::Inst> inst;
-  inst.reserve(list.size());
-  for (auto& c : list) inst.push_back(c.i);
+  inst.reserve(size_t(vs_.maxImpostors));
+  for (const C& c : list) {
+    const float p = float(std::min(1.0, d1 / double(c.d2)));
+    if (c.u >= p || inst.size() >= size_t(vs_.maxImpostors)) continue;
+    const float wide = std::min(2.3f, 1 / std::sqrt(p)), tall = std::min(1.3f, std::sqrt(std::sqrt(1 / p)));
+    inst.push_back({vec4(c.t->x, c.t->y, c.t->z, c.t->s * tall), vec4(c.t->seed, float(TREES[c.t->type].r * 1.15) * wide / tall, f0, fl)});
+  }
   impostors_.upload(dev_, inst);
 }
 

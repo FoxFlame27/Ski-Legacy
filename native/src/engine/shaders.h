@@ -540,15 +540,15 @@ vec3 pineNeedle(vec3 tex) {
   if (tex.r > tex.g * 1.08) return tex * 0.6;   // (the bark)
   // (Dec 25 2026: the needles' own colours, from the modelled branches' photographs; the old two greens only as a tint)
   float k = clamp(dot(tex, vec3(0.2126, 0.7152, 0.0722)) * uFlags3.w, 0.15, 2.2);
-  return mix(tex * 1.15, mix(vec3(0.011, 0.021, 0.014), vec3(0.040, 0.060, 0.032), smoothstep(0.4, 1.8, k)) * (0.6 + 0.4 * k), 0.3);
+  return mix(tex * 1.45, mix(vec3(0.011, 0.021, 0.014), vec3(0.040, 0.060, 0.032), smoothstep(0.4, 1.8, k)) * (0.6 + 0.4 * k), 0.3);
 }
 float pineTexSnow(vec3 tex) {
   float hi = max(max(tex.r, tex.g), tex.b);
   return smoothstep(0.6, 0.82, min(min(tex.r, tex.g), tex.b) / max(hi, 1e-4)) * smoothstep(0.12, 0.3, hi);
 }
-float pineSnowMask(vec3 tex, vec3 wn, vec3 op) {
+float pineSnowMask(vec3 tex, vec3 wn, vec3 op, float veil) {
   float n = texture(uNoise, op.xz * 2.6 + vec2(op.y * 1.9, -op.y * 1.4)).r;
-  return max(pineTexSnow(tex), smoothstep(0.45, 0.85, wn.y) * smoothstep(0.5, 0.66, n) * 0.35);
+  return max(pineTexSnow(tex), smoothstep(0.45, 0.85, wn.y) * smoothstep(0.5, 0.66, n) * 0.35 * veil);
 }
 
 // bus.js SNOW_GLSL: the road snow's value noise
@@ -597,6 +597,10 @@ void main() {
   }
 #ifndef SL_PREZ
   if (slClipped(vRel)) discard;
+  if (SHK > 0.5 && SHK < 1.5) {   // (boughs right at the lens dissolve, as in the prepass)
+    float nd = length(vRel);
+    if (nd < 3.4 && ign(gl_FragCoord.xy + 31.0) > smoothstep(0.8, 3.4, nd)) discard;
+  }
 #endif
   if (SHK > 4.5 && SHK < 5.5) {
     // a lamp's lit graphics (carlights.js lampsOn: the material's emissive x its map): only the emission, added
@@ -742,8 +746,27 @@ void main() {
     // pine: dark green needles, snow on needles facing the sky
     vec3 pineTex = base.rgb;
     base.rgb = pineNeedle(pineTex);
-    snowA = clamp(pineSnowMask(pineTex, n, vObj) * (1.0 + uMisc.y) * (1.0 - 0.25 * smoothstep(60.0, 450.0, dist)), 0.0, 1.0);
-    base.rgb = mix(base.rgb, PINE_SNOW, snowA);
+    // (the fine frosting only from afar, or while it snows: close by it lay over the needles as a flat grey film)
+    snowA = clamp(pineSnowMask(pineTex, n, vObj, max(smoothstep(35.0, 120.0, dist), uMisc.y)) * (1.0 + uMisc.y) * (1.0 - 0.25 * smoothstep(60.0, 450.0, dist)), 0.0, 1.0);
+    vec3 pSnow = PINE_SNOW;
+#ifndef SL_LOW
+    float pNr = snowA * (1.0 - smoothstep(14.0, 45.0, dist));
+    if (pNr > 0.01) {
+      // the snow pads close by: thick in the middle, thin and bluish at their rims (the texture's own coarse level as
+      // their thickness), with a crumbly surface that catches the light
+      float th = pineTexSnow(textureLod(uBase, vUV, 4.6).rgb);
+      vec4 c1 = textureLod(uNoise, vUV * 7.0, 0.0), c2 = textureLod(uNoise, vUV * 19.0 + 0.37, 0.0);
+      vec2 cr = (c1.rg - 0.5) + (c2.rg - 0.5) * 0.8;
+      float g1 = smoothstep(0.28, 0.72, c1.r), g2 = smoothstep(0.28, 0.72, c2.r);
+      // (frayed: where a pad is thin the twigs come through it in crumbs, it has no cut edge)
+      float whole = smoothstep(0.34, 0.60, th * 0.72 + g2 * 0.30 + g1 * 0.14);
+      vec3 twig = vec3(0.022, 0.036, 0.021) * (0.6 + 0.9 * g1);
+      pSnow *= mix(vec3(1.0), mix(vec3(0.58, 0.66, 0.79), vec3(1.06), smoothstep(0.15, 0.9, th)) * (0.70 + 0.24 * g2 + 0.14 * g1), pNr);
+      pSnow = mix(pSnow, twig, (1.0 - whole) * pNr);
+      n = normalize(n + vec3(cr.x, 0.35 * (th - 0.5), cr.y) * 1.5 * pNr);
+    }
+#endif
+    base.rgb = mix(base.rgb, pSnow, snowA);
     rough = mix(max(rough, 0.82), 0.7, snowA);
     metallic = 0.0;
   }
@@ -907,6 +930,9 @@ void main() {
     if (ld >= vLodFade.x || ld < vLodFade.y) discard;
   }
   if (slClipped(vRel)) discard;
+  // (boughs right at the lens dissolve: skiing through a tree they never fill the whole picture)
+  float nd = length(vRel);
+  if (nd < 3.4 && ign(gl_FragCoord.xy + 31.0) > smoothstep(0.8, 3.4, nd)) discard;
   float al = 1.0;
   if (uMat.w >= 0.0) {
     float ba = uBaseColor.a * (uFlags.x > 0.5 ? texture(uBase, vUV).a : 1.0);

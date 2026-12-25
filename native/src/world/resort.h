@@ -11,7 +11,9 @@
 //   lifts      moving cabins and chairs, boarding and riding (lifts.h)
 //   colliders + walkable surfaces (decks, stairs) handed to Scenery / World
 #pragma once
+#include <nlohmann/json.hpp>
 #include <functional>
+#include "engine/asset_manager.h"
 #include "core/math.h"
 #include "engine/canvas2d.h"
 #include "engine/renderer.h"
@@ -35,6 +37,7 @@ public:
   Resort(gfx::Device& dev, World& world, AssetManager& assets) : dev_(dev), world_(world), assets_(assets) {}
   /// Loads the resort data; false (and nothing changes) without it.
   bool load(platform::Platform& p, const AssetPaths& paths, Scenery& scenery);
+  void groundCheck();   // (debug SKI_LEGACY_GROUNDCHECK)
   /// (Phase 3) transport.json's `net` and its bin (the vehicles' data: world/transport.h), null without it
   const nlohmann::json* transportNet() const;
   const std::vector<uint8_t>& transportBin() const { return tbin_; }
@@ -136,6 +139,8 @@ private:
   std::vector<Placed> stations_;
   Lifts lifts_;
   dvec3 lastBuild_{1e18};
+  struct CheckPack { std::string name; nlohmann::json j; std::vector<uint8_t> bin; std::function<ModelLoadOptions(const std::string&)> opt; };
+  std::vector<CheckPack> checkPacks_;   // (debug: groundCheck)
   size_t nProps_ = 0;
 };
 

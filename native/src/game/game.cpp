@@ -547,6 +547,7 @@ int runGame(const GameOptions& opt) {
     if (d > 11 && transport.rail.ok) d = std::min(d, transport.rail.line.nearest(x, z, 12).d);
     if (d > 11 && transport.express.ok) d = std::min(d, transport.express.line.nearest(x, z, 12).d);
     return d; }; world.setVillageRelief(world.village().reliefOn); }   // (and the heights kept so far go)
+  if (std::getenv("SKI_LEGACY_GROUNDCHECK")) resort.groundCheck();
   world.groveFree = [&transport](double x, double z) { return transport.laneDistance(x, z) > Transport::ROAD_HALF + 7 && !transport.onTarmac(x, z); };
   if (const char* d = std::getenv("SKI_LEGACY_DEBUG"); d && std::strstr(d, "roadcover") && transport.loaded()) {
     // (debug: where the drawn ground lies over a road, or falls away under it, along every road's middle and edges)
@@ -5622,6 +5623,9 @@ int runGame(const GameOptions& opt) {
       sfx.update(0.05, hour, light.night, weather.wind, cam.pos);
     }
     if (mptest && pendingPng.empty() && mpLive.renderFrames <= 0) rendered = false;
+    // (debug: SKI_LEGACY_SPARSE=n, the self-tests without a graphics card: every n-th frame drawn, and each picture's)
+    static const int sparse = std::getenv("SKI_LEGACY_SPARSE") ? std::max(1, std::atoi(std::getenv("SKI_LEGACY_SPARSE"))) : 1;
+    if (opt.autotest && sparse > 1 && pendingPng.empty() && frame % sparse) rendered = false;
     if (mpLive.renderFrames > 0) mpLive.renderFrames--;   // (debug mplive "render N": N frames drawn, so a shot is settled)   // (llvmpipe: the network test draws only its screenshots, so it runs at a real frame rate)
     if (const char* shot = std::getenv("SKI_LEGACY_SHOT"); shot && at == AT::Ski) {   // (debug: a fixed camera "x,y,z,tx,ty,tz")
       double v[6] = {0};
@@ -5695,7 +5699,7 @@ int runGame(const GameOptions& opt) {
       static int tf = 0, leg = 0; static const Tree* T = nullptr; static dvec2 dir(0); static double v0 = 0, minV = 0; static std::vector<Tree> keep;
       static int warm = 0;   // (the woods there grown first)
       if (warm == 0) { if (save.skis.empty()) save.skis = "rental"; player.hasSkis = true; player.view = Player::View::Third; player.setSkisOn(true); player.teleport(-1059, -297, 0); }
-      if (warm < 45) { warm++; player.release(0); }
+      if (warm < 14) { warm++; player.release(0); }
       else if (tf == 0 && leg == 0) {
         double bd = 1e30;
         for (double x = -1130; x < -960; x += 1.5) for (double z = -370; z < -230; z += 1.5)
@@ -5717,14 +5721,15 @@ int runGame(const GameOptions& opt) {
           player.setSkisOn(true); player.teleport(s.x, s.y, std::atan2(dir.x, dir.y)); player.release(14); v0 = 14; minV = 99;
         }
         const double along = glm::dot(dvec2(player.pos.x, player.pos.z) - dvec2(T->x, T->z), dir), v = std::hypot(player.vel.x, player.vel.z);
-        if (along < -T->crown - 0.6) v0 = v;
+        if (along < -T->crown - 0.3) { player.heading = std::atan2(dir.x, dir.y); player.release(14); v0 = 14; }   // (held on its line until it touches the tree)
         if (along > T->crown + 0.6 && minV > 90) { minV = v; SL_INFO("[treetest] %s: %.1f km/h before, %.1f km/h after (%.0f %% lost), %s", leg ? "trunk" : "boughs", v0 * 3.6, v * 3.6, (1 - v / std::max(0.1, v0)) * 100, player.mode == PlayerMode::Ski ? "on skis" : "down"); }
         static int shot = 0;
         const double at0[6] = {-6, -1.5, 0.4, 2.5, 5.5, 10};
         if (tf == 0) shot = 0;
         if (shot < 6 && (along > at0[shot] || (leg == 1 && shot > 1 && tf > 60 + shot * 14)) && !opt.png.empty() && pendingPng.empty())
           pendingPng = pngVariant(opt.png, (std::string("tree_") + (leg ? "trunk_" : "boughs_") + char('0' + shot++)).c_str());
-        if (++tf > 170) {
+        if (tf % 6 == 0) SL_INFO("[treetest] %3d along %.1f m, %.1f km/h, %s, %d pieces", tf, along, v * 3.6, player.mode == PlayerMode::Ski ? "ski" : "down", treeFx.pieces());
+        if (++tf > 90) {
           if (minV > 90) SL_INFO("[treetest] %s: %.1f km/h before, not past it: %s", leg ? "trunk" : "boughs", v0 * 3.6, player.mode == PlayerMode::Ski ? "on skis" : "down");
           tf = 0; if (++leg > 1) running = false;
         }
@@ -6118,6 +6123,8 @@ int runGame(const GameOptions& opt) {
         const bool wide = b.id.find("garages") != std::string::npos || b.id.find("bus_") != std::string::npos || b.id.find("lift_hall") != std::string::npos || b.kind == "shop";
         const double half = wide ? b.w * 0.45 : 1.6;
         for (double t = -half; t <= half + 1e-9; t += 1.6) door(b.x + std::sin(b.yaw) * b.d * 0.44 + std::cos(b.yaw) * t, b.z + std::cos(b.yaw) * b.d * 0.44 - std::sin(b.yaw) * t, 1.9);
+        // (and the path from the door to the street shovelled free)
+        for (double o = b.d * 0.5 + 1; o <= b.d * 0.5 + 9; o += 1.6) door(b.x + std::sin(b.yaw) * o, b.z + std::cos(b.yaw) * o, 1.3);
       }
       if (playData.hospital.ok) for (double t = -6; t <= 6; t += 2) door(playData.hospital.ex + playData.hospital.dirz * t, playData.hospital.ez - playData.hospital.dirx * t, 3);
       if (playData.prisonDef.hasOutside) door(playData.prisonDef.doorX, playData.prisonDef.doorZ, 3);

@@ -502,6 +502,20 @@ export function planScenic(O) {
     let best = -1;
     for (let k = 0; k < dirs.length; k++) { const a = dirs[k], b = k + 1 < dirs.length ? dirs[k + 1] : dirs[0] + 2 * Math.PI; if (b - a > best) { best = b - a; angC = (a + b) / 2; } }
   }
+  // (clear of the climb's switchbacks too: on the steeper mountains one passed 11 m from the car park, 21 m above it,
+  // and the slope between them buried the bays)
+  if (globalThis.SL_FOREST_RUNS) {
+    const arms = [angA, angB, dirTo({ x: 2790, z: 1660 })], gap = (a) => Math.min(...arms.map((b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)))));
+    let best = -Infinity, at = angC;
+    for (let k = 0; k < 36; k++) {
+      const a = angC + (k * Math.PI) / 18, x = ring.x + Math.sin(a) * (RING_R + 46), z = ring.z + Math.cos(a) * (RING_R + 46);
+      let c = 60;
+      for (const P of [pa, pb]) for (const p of P) c = Math.min(c, Math.hypot(p[0] - x, p[1] - z));
+      const q = Math.min(c, 42) + 14 * Math.min(gap(a), 1) - Math.abs(world.height(x, z) - yR) * 0.25;
+      if (gap(a) > 0.55 && q > best) { best = q; at = a; }
+    }
+    angC = at;
+  }
   const lowDef = { size: 'small', name: 'Talblick car park', hw: 13, hd: 9 };
   const c0 = armPt(angC, RING_R), c1 = armPt(angC, RING_R + 40);
   const pc = smoothPath([[c0.x, c0.z], [c1.x, c1.z]], 0, 4);

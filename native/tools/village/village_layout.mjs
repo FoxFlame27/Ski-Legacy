@@ -361,6 +361,8 @@ street('Rathausweg', [[8, 59], [5, 90], [34, 91], [34, 118]], 2.6, { lamps: 26 }
 // (Dec 25 2026) the Sonnenweg east of the square, the Kirchgasse round the church's knoll
 street('Sonnenweg', [[30, 22], [36, 40], [40, 58], [62, 66], [90, 64], [104, 52]], 3.2, { lamps: 26 });
 street('Kirchgasse', [[36, -8], [36, -24], [46, -43]], 3, { lamps: 24 });
+// the main road's west end: it runs out into the cobbled forecourt of the Alpengasthof Post (it stopped dead in the snow)
+street('Postplatz', [[-172, 50], [-165, 45], [-160.5, 34], [-157, 21]], 10, { lamps: 16 });
 street('Werkstattgasse', [[-139, 45.5], [-142, 30], [-146, 14]], 2.6, { lamps: 26 });
 {
   const lv = (x, z) => r3(bandLevel(U(x, z)));
@@ -796,6 +798,35 @@ function wallsAlong(ax, az, bx, bz, nx, nz) {   // n: toward the upper side
 // the church stair: the Meshy stone stair set into the knoll's west wall (it climbs toward its own -z)
 prop('village/stone_stairs', 41, -8, facing(-1, 0), { s: [STAIR_W / 1.730, (KNOLL.level + 0.3) / 1.735, 8 / 1.899], sink: 0.15, ground: 'min', col: null });
 log(`${nWalls} retaining wall sections`);
+// a step in the levels where no wall could stand (a lane passes, a door opens): not a vertical face of snow but a bank as
+// steep as snow lies, the ground eased down from the upper level to the lower (the streets, yards and houses keep theirs)
+{
+  const MAXD = 1.05, fixed = new Uint8Array(NC), hard = props.filter((p) => p.m === 'village/retaining_wall' || p.m === 'village/stone_stairs');
+  for (let j = 0; j < G.nz; j++) for (let i = 0; i < G.nx; i++) {
+    const k = j * G.nx + i, x = G.x0 + i * STEP, z = G.z0 + j * STEP;
+    let f = dist[k] < 1 || i < 1 || j < 1 || i > G.nx - 2 || j > G.nz - 2;
+    for (let q = 0; q < hard.length && !f; q++) f = Math.hypot(hard[q].x - x, hard[q].z - z) < (hard[q].m === 'village/stone_stairs' ? 7 : 2.6);
+    for (let q = 0; q < buildings.length && !f; q++) f = Math.hypot(buildings[q].x - x, buildings[q].z - z) < Math.max(buildings[q].w, buildings[q].d) * 0.5 + 1.5;
+    for (let q = 0; q < streets.length && !f; q++) { const st = streets[q]; for (let n = 1; n < st.pts.length && !f; n++) {
+      const [ax, az] = st.pts[n - 1], [bx, bz] = st.pts[n], ex = bx - ax, ez = bz - az, t = clamp(((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez), 0, 1);
+      f = Math.hypot(ax + ex * t - x, az + ez * t - z) < st.w * 0.5 + 0.5; } }
+    fixed[k] = f ? 1 : 0;
+  }
+  let moved = 0;
+  const was = Float32Array.from(relief);
+  for (let it = 0; it < 160; it++) for (let j = 1; j < G.nz - 1; j++) for (let i = 1; i < G.nx - 1; i++) {
+    const k = j * G.nx + i;
+    for (const n of [k + 1, k + G.nx]) {
+      if (fixed[k] && fixed[n]) continue;
+      const d = base[k] + relief[k] - base[n] - relief[n], over = Math.abs(d) - MAXD;
+      if (over <= 0) continue;
+      const m = Math.sign(d) * over * 0.5;
+      if (fixed[k]) relief[n] += m * 1.6; else if (fixed[n]) relief[k] -= m * 1.6; else { relief[k] -= m; relief[n] += m; }
+    }
+  }
+  for (let k = 0; k < NC; k++) if (Math.abs(relief[k] - was[k]) > 0.3) moved++;
+  log(`${moved} cells of 2 m eased from steps without a wall into banks of snow`);
+}
 
 // ---------------------------------------------------------------- street furniture
 // lamp posts along the streets (alternating sides, at the paving's edge), trees in the gaps, benches, the fountain

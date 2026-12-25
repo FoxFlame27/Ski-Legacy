@@ -128,7 +128,7 @@ void VehicleModels::load(gfx::Device& dev, AssetManager& assets, Transport& t, R
   mc.maxTextureSize = 512;
   mc.lodRatios.push_back(0.12f);
   mc.keepCpu = true;        // (Phase 7: the wheels are split off, then the CPU copy is dropped)
-  dev_ = &dev; assets_ = &assets; t_ = &t;
+  dev_ = &dev; assets_ = &assets; t_ = &t; fonts_ = &resort.fonts();
   int nSplit = 0;
   size_t nPlate = 0;
   for (const CarSpec& s : t.cars) {

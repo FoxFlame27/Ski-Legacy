@@ -34,6 +34,7 @@ class World;
 class Scenery;
 class AssetManager;
 class Resort;
+struct FontSet;
 class Player;
 struct Collider;
 struct CarPose;   // (Phase 7, game/scenefx.h)
@@ -77,6 +78,9 @@ class VehicleModels {
 public:
   void load(gfx::Device& dev, AssetManager& assets, Transport& t, Resort& resort);
   const VehicleModel* car(const std::string& name) const;
+  /// (game/cockpit) what the instruments are made with
+  gfx::Device* device() const { return dev_; }
+  const FontSet* fonts() const { return fonts_; }
   /// (drive.js FULL) the full-detail model of a car (its interior), loaded the first time you get into one; null if
   /// the car has none
   const VehicleModel* full(const std::string& baseName);
@@ -121,6 +125,7 @@ private:
   uint64_t frameNo_ = 0;
   void freeDented(DentCopy& c);
   gfx::Device* dev_ = nullptr;
+  const FontSet* fonts_ = nullptr;
   AssetManager* assets_ = nullptr;
   const Transport* t_ = nullptr;
 };

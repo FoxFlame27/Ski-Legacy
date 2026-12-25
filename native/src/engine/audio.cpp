@@ -1,5 +1,6 @@
 // Game audio: see audio.h. The sound design (levels, filters, which recording for what) follows src/core/audio.js.
 #include "engine/audio.h"
+#include "engine/engine_synth.h"
 #include "core/assets_path.h"
 #include "core/log.h"
 #include "platform/platform.h"
@@ -104,8 +105,7 @@ struct Inst {
   float sirenGain = 0, sirenAir = 9000, sirenDoppler = 1, sirenPan = 0;
   float chopGain = 0, chopDoppler = 1, chopLp = 700, chopPan = 0;
   float sledGain = 0, sledF = 40, sledLp = 380, sledEng = 0.1f, sledRasp = 0, sledRf = 700, sledTrack = 0, sledTf = 160;
-  float carBus = 0, cabinLp = 9000, synEng = 0, engF = 30, engLp = 400, subG = 0, subF = 60;
-  float evGain = 0, evF = 90, invGain = 0, invF = 2400, sqGain = 0, hornGain = 0, crankGain = 0, crankF = 10, turboGain = 0, turboF = 1800;
+  CarSynth::Params car;
   float windGain = 0, windLp = 500, whistleGain = 0, whistleF = 1400, carveGain = 0, carveF = 2600, scrapeGain = 0, scrapeF = 3500, humGain = 0, ambGain = 0;
   float paused = 0;
 };
@@ -153,8 +153,9 @@ struct Mixer {
   Inst in;
   float cvol[4] = {0.8f, 0.7f, 1, 0.95f}, mute = 1, duck = 1, sirenDuck = 1, compEnv = 0;
   // instrument state
-  float sPh1 = 0, sPh2 = 0, cPh = 0, cWh = 0, slPh1 = 0, slPh2 = 0, ePh = 0, evPh1 = 0, evPh2 = 0, invPh = 0, sqPh = 0, hPh1 = 0, hPh2 = 0, stPh = 0, twPh = 0, subPh = 0, whPh = 0;
-  Biquad sirenBp, sirenAir, chopLp, slLp, slRf, slTf, engLpF, cabin, windLp, whistleBp, carveBp, scrapeHp, humLp, ambBp, carBp, hornBp;
+  float sPh1 = 0, sPh2 = 0, cPh = 0, cWh = 0, slPh1 = 0, slPh2 = 0;
+  Biquad sirenBp, sirenAir, chopLp, slLp, slRf, slTf, windLp, whistleBp, carveBp, scrapeHp, humLp, ambBp;
+  CarSynth car;
   float brownA = 0, brownB = 0;
   uint32_t nz = 987654321u;
   float white() { nz ^= nz << 13; nz ^= nz >> 17; nz ^= nz << 5; return float(int32_t(nz)) * (1.f / 2147483648.f); }
@@ -339,39 +340,8 @@ void Mixer::renderInstruments(float* L, float* R, int n) {
       L[i] += x; R[i] += x;
     }
   }
-  // the car: the synthesized engine (until / unless its recordings load), electric motor + inverter, starter, turbo,
-  // tyre squeal, horn; through the cabin low pass
-  if (P.carBus > 1e-4f) {
-    engLpF.set(Biquad::LP, P.engLp, 0.8f);
-    cabin.set(Biquad::LP, P.cabinLp, 0.6f);
-    carBp.set(Biquad::BP, 1150, 3);
-    hornBp.set(Biquad::BP, 600, 0.8f);
-    for (int i = 0; i < n; i++) {
-      float x = 0;
-      if (P.synEng > 1e-4f) {
-        ePh += P.engF / kRate; ePh -= std::floor(ePh);
-        float pulse = 0; for (int h = 1; h <= 8; h++) pulse += std::sin(2 * kPi * ePh * h * 4) / h;   // firing harmonics
-        x += engLpF.run(std::tanh(pulse * 0.8f)) * P.synEng;
-      }
-      if (P.subG > 1e-4f) { subPh += P.subF / kRate; subPh -= std::floor(subPh); x += std::sin(2 * kPi * subPh) * P.subG * 0.3f; }
-      if (P.evGain > 1e-4f) {
-        evPh1 += P.evF / kRate; evPh1 -= std::floor(evPh1);
-        evPh2 += P.evF * 2 / kRate; evPh2 -= std::floor(evPh2);
-        x += (std::sin(2 * kPi * evPh1) * 0.6f + std::sin(2 * kPi * evPh2) * 0.4f) * P.evGain;
-      }
-      if (P.invGain > 1e-4f) { invPh += P.invF / kRate; invPh -= std::floor(invPh); x += wave(1, invPh) * P.invGain; }
-      if (P.crankGain > 1e-4f) { stPh += P.crankF / kRate; stPh -= std::floor(stPh); x += (wave(2, stPh) * 0.5f + white() * 0.3f) * P.crankGain * (0.6f + 0.4f * std::sin(2 * kPi * stPh)); }
-      if (P.turboGain > 1e-5f) { twPh += P.turboF / kRate; twPh -= std::floor(twPh); x += std::sin(2 * kPi * twPh) * P.turboGain; }
-      if (P.sqGain > 1e-4f) { sqPh += (1150 + 120 * std::sin(float(frames.load() + i) * 23.f / kRate)) / kRate; sqPh -= std::floor(sqPh); x += carBp.run(wave(2, sqPh) * 0.6f + white() * 0.3f) * P.sqGain; }
-      if (P.hornGain > 1e-4f) {
-        hPh1 += 420.f / kRate; hPh1 -= std::floor(hPh1);
-        hPh2 += 500.f / kRate; hPh2 -= std::floor(hPh2);
-        x += hornBp.run(wave(2, hPh1) + wave(2, hPh2)) * P.hornGain * 0.5f;
-      }
-      x = cabin.run(x) * P.carBus * live;
-      L[i] += x; R[i] += x;
-    }
-  }
+  // the car you drive (engine/engine_synth: its engine or motor, the tyres, the wind, the horn)
+  car.render(L, R, n, P.car, live);
   // procedural skiing loops (only until the recorded loops have loaded / if they are missing)
   if (P.windGain + P.whistleGain + P.carveGain + P.scrapeGain + P.humGain + P.ambGain > 1e-4f) {
     windLp.set(Biquad::LP, P.windLp, 0.7f);
@@ -529,28 +499,12 @@ const std::unordered_map<std::string, std::vector<Track>>& musicLists() {
 }
 float musicLevel(const std::string& c) { return c == "menu" ? 0.85f : c == "freeride" ? 0.45f : c == "race" ? 0.7f : c == "results" ? 0.8f : c == "chase" ? 0.7f : 0.4f; }
 bool shuffled(const std::string& c) { return c == "freeride" || c == "race" || c == "chase"; }
-// engine characters (CAR_SOUND) and the recordings' rpm (ENGINE_REC, ENGINE_ALIAS)
-struct CarSound { int cyl; float rough, grit, bright, turbo, pops, vol; };
-CarSound carSound(const std::string& p) {
-  if (p == "v8") return {8, 0.35f, 1.6f, 0.9f, 0.6f, 1, 1.1f};
-  if (p == "gti") return {4, 0.4f, 1.3f, 1.25f, 1, 0.8f, 1};
-  if (p == "i6") return {6, 0.12f, 0.5f, 0.85f, 0.5f, 0, 0.8f};
-  if (p == "v10") return {10, 0.25f, 1.2f, 1.25f, 0, 1, 1.1f};
-  if (p == "i3t") return {3, 0.4f, 1.1f, 1.1f, 1, 0.6f, 0.95f};
-  if (p == "v8s") return {8, 0.12f, 0.6f, 0.75f, 0.4f, 0, 0.85f};
-  return {4, 0.2f, 0.6f, 0.8f, 0, 0, 0.8f};
-}
-void engineRec(const std::string& profile, std::string& file, std::vector<float>& rpms) {
-  float k = 1;
-  file = profile;
-  if (profile == "v10") { file = "v8"; k = 0.8f; }
-  else if (profile == "i3t") { file = "gti"; k = 1.12f; }
-  else if (profile == "v8s") { file = "v8"; k = 1; }
+// the engine recordings' rpm (ENGINE_REC)
+void engineRec(const std::string& file, std::vector<float>& rpms) {
   static const std::unordered_map<std::string, std::vector<float>> R = {
     {"v8", {960, 3330}}, {"gti", {885, 3150, 4860, 6180}}, {"i6", {720, 2960, 4570}}, {"i4", {750, 3630}}};
-  rpms.clear();
   auto it = R.find(file);
-  if (it != R.end()) for (float r : it->second) rpms.push_back(r * k);
+  rpms = it != R.end() ? it->second : std::vector<float>{};
 }
 // the skier's loops: the recording, the loop crossfade (loopify, s)
 bool isLoop(const std::string& n) { return n == "ski_carve" || n == "ski_scrape" || n == "ski_powder" || n == "wind_rush" || n == "wind_mountain" || n == "lift_hum" || n.rfind("eng_", 0) == 0; }
@@ -1282,16 +1236,15 @@ void Audio::setChopper(bool on, const dvec3& pos, float doppler) {
   I.chopPan = pan;
 }
 
-void Audio::engineLoops(const std::string& profile) {
-  if (engProfile_ == profile && !eng_.empty()) return;
+void Audio::engineLoops(const std::string& rec) {
+  if (engProfile_ == rec && (!eng_.empty() || rec.empty())) return;
   for (auto& e : eng_) { Cmd c; c.t = Cmd::Stop; c.id = e.id; c.tau = 0.1f; std::lock_guard<std::mutex> lk(mx_->mu); mx_->queue.push_back(c); }
   eng_.clear();
-  engProfile_ = profile;
-  std::string file;
+  engProfile_ = rec;
   std::vector<float> rpms;
-  engineRec(profile, file, rpms);
+  engineRec(rec, rpms);
   std::vector<std::shared_ptr<const Sample>> ss;
-  for (size_t i = 0; i < rpms.size(); i++) { auto s = sample("eng_" + file + "_" + std::to_string(i)); if (!s) return; ss.push_back(s); }
+  for (size_t i = 0; i < rpms.size(); i++) { auto s = sample("eng_" + rec + "_" + std::to_string(i)); if (!s) return; ss.push_back(s); }
   static int nextId = 1000;
   for (size_t i = 0; i < ss.size(); i++) {
     Cmd c; c.id = ++nextId; c.p.s = ss[i]; c.p.loop = true; c.p.vol = 0; c.p.offset = -rnd(0, float(ss[i]->seconds())); c.tau = 0.04f;
@@ -1428,57 +1381,37 @@ void Audio::update(double dt) {
   bool live = c.on && !paused_;
   if (!c.on && carWasOn_) { carWasOn_ = false; carDoor(true); Shot o; o.pick = {1}; o.vol = 0.45f; o.delay = 0.9f; shot("car_door", o); }
   if (c.on) carWasOn_ = true;
-  CarSound P = carSound(c.profile);
-  float r = std::max(60.f, c.rpm), cyc = r / 120, fire = cyc * P.cyl, x = std::min(1.f, r / 6500);
-  float iceF = c.electric ? 0.f : c.firing;
-  if (live && !c.electric) engineLoops(c.profile);
-  bool rec = !eng_.empty() && !c.electric;
-  float dip = c.shift ? 0.45f : 1.f;
-  if (rec) {
+  const int voice = CarSynth::voiceOf(c.profile);
+  const float red = CarSynth::redline(voice), r = std::max(60.f, c.rpm), x = std::min(1.f, r / red);
+  // the real engine's recording, only its fine grain above the voice's own notes (two whole engines side by side would
+  // beat against each other)
+  if (live) engineLoops(CarSynth::recordingOf(voice));
+  if (!eng_.empty()) {
     size_t i = 0;
     while (i + 1 < eng_.size() && r > eng_[i + 1].rpm) i++;
-    float w = i + 1 < eng_.size() ? std::clamp((r - eng_[i].rpm) / (eng_[i + 1].rpm - eng_[i].rpm), 0.f, 1.f) : 0.f;
-    float out = (live ? 1.f : 0.f) * (c.crank > 0 ? 0.f : iceF) * dip * (0.5f + 0.5f * c.load) * 2 * 0.22f * P.vol;   // (ENGINE_REC_LEVEL 2, the car bus 0.22 x level)
-    float tone = (1100 + 9000 * c.load * c.load + 2500 * x) * (c.shift ? 0.5f : 1);
-    if (c.inside) tone = std::min(tone, 1500.f);
+    const float w = i + 1 < eng_.size() ? std::clamp((r - eng_[i].rpm) / (eng_[i + 1].rpm - eng_[i].rpm), 0.f, 1.f) : 0.f;
+    const float out = (live && c.crank <= 0 ? c.firing : 0.f) * (c.shift ? 0.45f : 1.f) * (0.35f + 0.65f * c.load) * 0.16f;
+    float tone = 2200 + 7000 * c.load * c.load + 2500 * x;
+    if (c.inside) tone = std::min(tone, 2000.f);
     for (size_t j = 0; j < eng_.size(); j++) {
-      float g = j == i ? std::cos(w * kPi / 2) : j == i + 1 ? std::sin(w * kPi / 2) : 0.f;
-      Cmd cm; cm.t = Cmd::Set; cm.id = eng_[j].id; cm.p.vol = g * out; cm.p.rate = std::clamp(r / eng_[j].rpm, 0.45f, 2.4f); cm.p.lp = tone; cm.tau = c.shift ? 0.02f : 0.04f;
+      const float g = j == i ? std::cos(w * kPi / 2) : j == i + 1 ? std::sin(w * kPi / 2) : 0.f;
+      Cmd cm; cm.t = Cmd::Set; cm.id = eng_[j].id; cm.p.vol = g * out; cm.p.rate = std::clamp(r / eng_[j].rpm, 0.45f, 2.4f); cm.p.lp = tone; cm.p.hp = 900; cm.tau = 0.04f;
       cmds.push_back(cm);
     }
-  } else if (!eng_.empty()) {
-    for (auto& e : eng_) { Cmd cm; cm.t = Cmd::Set; cm.id = e.id; cm.p.vol = 0; cm.p.rate = 1; cm.tau = 0.2f; cmds.push_back(cm); }
   }
-  // starter: the recording (cranking, then the catch), the synthesized whir until it loads
+  // starter: the recording (cranking, then the catch)
   if (c.crank > 0 && live && !c.electric) {
     if (!cranking_) { cranking_ = true; Shot o; o.offset = 1.96f - 0.85f; o.dur = 1.4f; o.vol = 0.66f; if (!shot("car_start", o)) cranking_ = false; }
   } else if (c.crank <= 0) cranking_ = false;
-  if (P.turbo > 0 && !c.electric) {
-    float want = c.load > 0.3f ? std::min(1.f, x * 1.3f) : 0.f;
-    boost_ += (want - boost_) * (want > boost_ ? 0.04f : 0.25f);
-    if (lastLoad_ > 0.5f && c.load < 0.2f && boost_ > 0.45f && live) burst(0.35f, 2400, 0.5f * 0.9f * boost_ * P.turbo * 0.22f, Biquad::HP);
-  }
-  if (c.shift && !lastShift_ && !c.electric && P.pops > 0 && live) burst(0.07f, 650, 0.5f * 0.7f * P.pops * 0.22f, Biquad::BP, 1.2f);
-  if (!c.electric && P.pops > 0 && c.load < 0.05f && r > 3200 && live && rnd(0, 1) < 0.06f * P.pops * x) burst(0.04f, 500 + rnd(0, 700), 0.5f * (0.25f + rnd(0, 0.35f)) * 0.22f, Biquad::BP, 1.2f);
-  lastShift_ = c.shift; lastLoad_ = c.load;
   {
     std::lock_guard<std::mutex> lk(M.mu);
     Inst& I = M.inst;
     I.paused = paused_ ? 1.f : 0.f;
-    I.carBus = live ? 0.22f * P.vol : 0.f;
-    I.cabinLp = c.inside ? 1500 : 9000;
-    I.synEng = rec ? 0.f : iceF * dip * (0.34f + 0.22f * c.load + 0.12f * x);
-    I.engF = cyc;
-    I.engLp = P.bright * (180 + r * 0.22f) + c.load * 1500 * P.bright * x + 120;
-    I.subF = fire; I.subG = iceF * 0.35f * (1 - x * 0.6f) * (rec ? 0.4f : 1.f);
-    float sp = std::max(0.f, c.speed), ev = c.electric ? 1.f : 0.f;
-    I.evF = 90 + sp * 52; I.evGain = ev * (0.05f + 0.2f * std::min(1.f, sp / 25) * (0.35f + 0.65f * c.load));
-    I.invF = 2400 + sp * 30; I.invGain = ev * (sp > 0.3f ? 0.016f + 0.024f * c.load : 0.006f);
-    I.sqGain = 0.38f * std::min(1.f, c.squeal);
-    I.hornGain = c.horn && live ? 0.3f : 0.f;
-    I.crankGain = c.crank > 0 && live && !c.electric && !cranking_ ? 0.22f * c.crank : 0.f;
-    I.crankF = std::max(4.f, (r / 60) * (P.cyl / 2.f));
-    I.turboF = 1800 + boost_ * 4200; I.turboGain = c.electric ? 0.f : iceF * boost_ * 0.010f * P.turbo;
+    CarSynth::Params& C = I.car;
+    C.on = c.on; C.voice = c.on ? voice : C.voice; C.inside = c.inside; C.horn = c.on && c.horn; C.shift = c.shift;
+    C.rpm = r; C.load = std::clamp(c.load, 0.f, 1.f); C.brake = c.brake; C.speed = std::max(0.f, c.speed);
+    C.firing = c.firing; C.crank = c.crank;
+    C.slip = c.slip; C.squeal = std::min(1.f, c.squeal); C.tar = c.tar; C.snow = c.snow; C.deep = c.deep;
     // procedural skiing loops until the recordings are in
     bool haveRec = loopRush_ != 0;
     I.windGain = haveRec ? 0.f : (0.05f + wind * wind * 0.55f) * gust + s.snow * 0.08f + s.weatherWind * 0.1f * (s.indoor ? 0.f : 1.f);

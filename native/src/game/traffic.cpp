@@ -1,4 +1,5 @@
 #include "game/traffic.h"
+#include "game/car_dyn.h"
 #include "game/scenefx.h"
 #include "core/log.h"
 #include "game/drive.h"
@@ -42,13 +43,16 @@ double mulberry(uint32_t a) {
   t ^= t + (t ^ (t >> 7)) * (t | 61u);
   return double((t ^ (t >> 14)) & 0xffffffffu) / 4294967296.0;
 }
-// the speed a driver wants (speedlimits.js roadTarget)
-double roadTarget(const Road& r, double s, int dir, double f) {
+// the speed a driver wants (speedlimits.js roadTarget); bend: the grip's share of the planned bend speed (car_dyn.h, as
+// your own tyres have it)
+double roadTarget(const Road& r, double s, int dir, double f, double bend) {
   if (r.limF.empty()) return 13.9 * f;
   int i = r.indexAt(s), j = dir > 0 ? i : std::min(r.n - 1, i + 1);
-  return std::min({V_MAX, double(dir > 0 ? r.limF[size_t(j)] : r.limB[size_t(j)]) * f, double(dir > 0 ? r.vcF[size_t(j)] : r.vcB[size_t(j)])});
+  return std::min({V_MAX, double(dir > 0 ? r.limF[size_t(j)] : r.limB[size_t(j)]) * f, double(dir > 0 ? r.vcF[size_t(j)] : r.vcB[size_t(j)]) * bend});
 }
 } // namespace
+
+void Traffic::setIcy(double icy) { bend_ = bendFactor(icy); pace_ = paceFactor(icy); }
 
 void Traffic::init() {
   for (size_t i = 0; i < t_.roads.size(); i++) {
@@ -303,7 +307,7 @@ void Traffic::drive(Car& c, double dt, const dvec3& player, const Drive* you, co
   if (!c.legs.empty()) { driveLegs(c, dt, player, you, buses); return; }
   if (c.fixT > 0) c.fixT = std::max(0.0, c.fixT - dt / 0.6);
   double end = c.dir > 0 ? r.length : 0;
-  double vt = roadTarget(r, c.s, c.dir, c.drv);
+  double vt = roadTarget(r, c.s, c.dir, c.drv, bend_);
   double toEnd = std::fabs(end - c.s);
   const bool acc = r.access && !r.scenic;   // (the scenic roads are planned as access roads: driven as roads here)
   if (c.nextJ == -2) {
@@ -338,7 +342,7 @@ void Traffic::drive(Car& c, double dt, const dvec3& player, const Drive* you, co
       vt = std::min(vt, std::sqrt((kink > 0.6 ? 12.0 : 36.0) + 2 * 2.0 * std::max(0.0, toEnd - 7)));
       if (toEnd <= 7) { placeOnRoad(c); turnOnto(c, link->road, link->far ? b.length - 8 : 8, link->far ? -1 : 1); return; }
     }
-    const double ve = std::min(roadTarget(b, link->far ? b.length - 2 : 2, link->far ? -1 : 1, c.drv), roadTarget(b, link->far ? b.length - 10 : 10, link->far ? -1 : 1, c.drv));
+    const double ve = std::min(roadTarget(b, link->far ? b.length - 2 : 2, link->far ? -1 : 1, c.drv, bend_), roadTarget(b, link->far ? b.length - 10 : 10, link->far ? -1 : 1, c.drv, bend_));
     vt = std::min(vt, std::sqrt(ve * ve + 2 * 2.0 * toEnd));
   }
   if (acc && c.dir < 0) vt = std::min(vt, 3.5 + toEnd * 0.15);
@@ -372,7 +376,7 @@ void Traffic::drive(Car& c, double dt, const dvec3& player, const Drive* you, co
   vt = std::min(vt, clearance(c, player, you, buses));
   double dv = vt - c.v;
   c.brake = dv < -0.5 ? clamp(-dv / 4, 0, 1) : 0;
-  c.v = std::min(V_MAX, std::max(0.0, c.v + clamp(dv, -6 * dt, (c.v < 20 ? 2.4 : 1.6) * dt)));
+  c.v = std::min(V_MAX, std::max(0.0, c.v + clamp(dv, -std::min(6.0, 0.9 * 9.81 * pace_) * dt, (c.v < 20 ? 2.4 : 1.6) * pace_ * dt)));
   c.s = clamp(c.s + c.dir * c.v * dt, 0, r.length);
   c.odo += c.v * dt;
   c.off += c.offQ * c.v * dt;

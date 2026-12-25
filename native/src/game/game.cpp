@@ -4061,6 +4061,7 @@ int runGame(const GameOptions& opt) {
     pt0 = perfMs();
     busBoxes.clear();
     buses.boxes(busBoxes);
+    drive.setIcy(weather.icy); drive.setHour(hour); traffic.setIcy(weather.icy);   // (icy roads: the same grip for you and the traffic)
     traffic.update(vdt, worldPos, &drive, busBoxes, viewCam);
     if (vdt > 0) breakFx.sweepTraffic(traffic, simTime, &audio, viewCam.pos);   // (breakables.js update: the traffic knocks poles too)
     if (opt.autotest && at == AT::Ski && off("werktest") && werk.available()) {
@@ -5418,13 +5419,11 @@ int runGame(const GameOptions& opt) {
       Audio::Car ac;
       ac.on = rideKind == Ride::Car;
       if (ac.on) {
-        static const std::unordered_map<std::string, std::string> kSound = {{"car_bmw_x3", "i6"}, {"car_audi_rs6", "v8"}, {"car_vw_golf_gti", "gti"}, {"car_mercedes_sls", "v8"},
-          {"car_lamborghini_huracan", "v10"}, {"car_toyota_gr_yaris", "i3t"}, {"car_mercedes_gls", "v8s"}};
-        auto it = kSound.find(drive.carName());
-        ac.profile = it != kSound.end() ? it->second : "i4";
+        ac.profile = drive.carName();
         ac.electric = drive.electric(); ac.rpm = float(drive.rpm()); ac.load = float(drive.load()); ac.squeal = float(drive.squeal());
         ac.horn = drive.hornOn(); ac.speed = float(drive.speed()); ac.shift = drive.shifting(); ac.inside = drive.cockpit();
-        ac.crank = drive.crank(); ac.firing = drive.firing();
+        ac.crank = drive.crank(); ac.firing = drive.firing(); ac.slip = float(drive.slip()); ac.brake = drive.brakePedal();
+        { const Grip g = drive.surface(); ac.tar = float(g.tar); ac.snow = float(g.snow); ac.deep = float(g.deep); }
       }
       if (rideKind == Ride::Car && prevRideKind != Ride::Car) audio.carStart(drive.electric());
       prevRideKind = rideKind;

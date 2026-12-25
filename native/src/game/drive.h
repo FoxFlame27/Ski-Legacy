@@ -2,6 +2,8 @@
 // damage, cameras) with parking.js's parked cars and carrental.js's Autohaus (buy a car: it waits in your bay, nose to
 // the road; only your own cars let you in). See vehicles.h for the list of what Phase 3 ports.
 #pragma once
+#include "game/car_dyn.h"
+#include "game/cockpit.h"
 #include "game/vehicles.h"
 #include "player/car_seat.h"
 #include "world/scenery.h"
@@ -108,8 +110,18 @@ public:
   bool electric() const { return d_.spec && d_.spec->electric; }
   float crank() const { return d_.spec && !d_.spec->electric && d_.start < 0.85 ? 1.f : 0.f; }
   float firing() const { return d_.crash ? 0.f : d_.spec && !d_.spec->electric && d_.start < 0.85 ? (d_.start > 0.62 ? 0.5f : 0.f) : 1.f; }
+  const CarDyn& dyn() const { return *d_.dyn; }
+  int gearIndex() const { return d_.gi; }
   double load() const { return d_.load; }
   double squeal() const { return d_.squeal; }
+  /// (weather.h icy, 0..1) the roads iced over
+  void setIcy(double k) { icy_ = k; }
+  /// (the clocks on the dashboards) the time of day
+  void setHour(double h) { hour_ = h; }
+  /// how much the tyres slide or spin, 0..1, on any surface; what they roll on (the sound of it)
+  double slip() const { return d_.air ? 0 : d_.slip; }
+  float brakePedal() const { return d_.gear == 'D' ? float(d_.brkP) : 0.f; }
+  Grip surface() const { Grip g = d_.gf; gripToward(g, d_.gr, 0.5); return g; }
   bool shifting() const { return d_.shiftT > 0; }
   bool hornOn() const { return d_.horn; }
   double steerAngle() const { return d_.steer; }
@@ -177,12 +189,12 @@ private:
     const CarSpec* spec = nullptr;
     double x = 0, y = 0, z = 0, yaw = 0, vx = 0, vz = 0, vy = 0, yawRate = 0, steer = 0;
     char gear = 'P';
-    double rpm = 820;
+    double rpm = 800;
     int gi = 0;
     double shiftT = 0, holdR = 0;
     bool air = false;
     double pitch = 0, roll = 0, pitchV = 0, rollV = 0, la = 0, lat = 0;
-    bool lights = false, horn = false;
+    bool lights = false, horn = false, hand = false;
     double squeal = 0, offT = 0, wheelBase = 2.8, half = 2.35, w = 1.9, start = 0, load = 0, thrP = 0, brkP = 0;
     bool restSet = false;
     double restX = 0, restZ = 0;
@@ -192,7 +204,13 @@ private:
     bool crash = false;
     double crashT = 0, crashRoll = 0, crashRollTo = 0, crashRate = 3;
     double rough = 0;
+    const CarDyn* dyn = &carDyn("");
+    Grip gf = gripOf(Ground::Road, 0), gr = gf;   // under the front and the rear axle, eased from surface to surface
+    bool gripSet = false;
+    double dragC = 0.5, ltX = 0, ltY = 0, fyF = 0, fyR = 0, boost = 0, spin = 0, lock = 0, slip = 0, sport = 0, sinceShift = 9;
   } d_;
+  double icy_ = 0, hour_ = 12;
+  std::unique_ptr<Cockpit> cockpit_;       // its instruments (none in the car that brings its own)
   enum class View : uint8_t { Chase, Cockpit } view_ = View::Chase;
   dvec3 camPos_{0}, camLook_{0};
   double camFov_ = 62, camYaw_ = 0, camPitch_ = 0.17, lastMouse_ = -1e9, lookYaw_ = 0, lookPitch_ = -0.05, shake_ = 0;

@@ -14,7 +14,15 @@ const native = path.resolve(here, '..'), root = path.resolve(native, '..');
 const models = path.join(root, 'public', 'models');
 const out = process.argv[2] || path.join(native, 'build', 'models.txt');
 
-const exists = (n) => n && !n.includes('..') && fs.existsSync(path.join(models, `${n}.glb`));
+// every model there is, read once (asking the disk about each possible name took minutes)
+const have = new Set();
+const walkModels = (d, pre) => {
+  for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+    if (e.isDirectory()) walkModels(path.join(d, e.name), `${pre}${e.name}/`);
+    else if (e.name.endsWith('.glb')) have.add(pre + e.name.slice(0, -4));
+  }
+};
+walkModels(models, '');
 const found = new Set();
 const strings = new Set();
 
@@ -47,9 +55,19 @@ const walkSrc = (d) => {
   }
 };
 walkSrc(path.join(native, 'src'));
-for (const s of strings) for (const p of prefixes) for (const x of suffixes) { const n = p + s + x; if (exists(n)) found.add(n); }
+// a model is loaded when it is prefix + string + suffix
+const named = (n) => {
+  for (const p of prefixes) {
+    if (!n.startsWith(p)) continue;
+    for (const x of suffixes) {
+      if (n.length >= p.length + x.length && n.endsWith(x) && strings.has(n.slice(p.length, n.length - x.length))) return true;
+    }
+  }
+  return false;
+};
+for (const n of have) if (named(n)) found.add(n);
 // the LODs the loader picks up beside a model (<name>_lo)
-for (const n of [...found]) if (exists(`${n}_lo`)) found.add(`${n}_lo`);
+for (const n of [...found]) if (have.has(`${n}_lo`)) found.add(`${n}_lo`);
 
 const list = [...found].sort();
 fs.mkdirSync(path.dirname(out), { recursive: true });

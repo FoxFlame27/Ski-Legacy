@@ -3388,6 +3388,7 @@ int runGame(const GameOptions& opt) {
       // leaving it 650 m behind, calling it back from the pad, both watchdogs, a visitor's chair)
       if (T.mode == 4) {
         static struct { int s = 0, f0 = 0, n = 0; int64_t m0 = 0; } C;
+        if (f == 0) if (const char* e = std::getenv("SKI_LEGACY_HELISTEP")) C.s = std::atoi(e);   // (from that step on)
         const HeliFlight& fl = heli.flight;
         const int g = f - C.f0;
         auto next = [&]() { C.s++; C.f0 = f; input.releaseInjected(); };
@@ -5924,6 +5925,7 @@ int runGame(const GameOptions& opt) {
     // (first person: your own body stays visible below the eye, the head folded away; at the wheel too: player.js /
     // drive.js placeRig)
     // (a bus / train seat view: your seated body below the eye, legs, lap and hands, the head folded away)
+    rig.seatBodyHidden = ward.seated();
     rig.seatHeadHidden = (rideKind == Ride::Bus || rideKind == Ride::Rail || rideKind == Ride::Express) && seatView;
     bool hideRig = heli.hideRig() || showroom.inside();   // (the showroom is its own scene in the web game: you are not in it)
     if (rooms.chaletExported() || rooms.prisonExported()) hideRig = true;   // (the web game's rooms are walked as a camera: no body of your own)

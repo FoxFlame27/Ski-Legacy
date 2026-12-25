@@ -388,6 +388,7 @@ public:
   /// feet, unset = the world's)
   struct Cine { bool on = false, visible = true, skis = true, snap = false; RigState st; three::V3 pos{0}; double dtScale = 1; SkierRig::Ground ground; } cine;
   bool forceThird = false;   // (a race's intro: the racer is on show, never the first-person body)
+  bool seatBodyHidden = false;   // (a chair whose eye sits within your own jacket, the ward's: only your shadow is drawn)
   bool seatHeadHidden = false;   // (a bus / train seat view: your own seated body below the eye, the head folded away)
   bool onChair = false;     // (native) on a chairlift: the legs hang (RigState::dangle)
   bool skisInRide = true;   // riding: skis on the feet (a chairlift) or in the cabin's outside rack (a gondola: hidden)

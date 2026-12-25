@@ -28,7 +28,7 @@ public:
   bool by(const dvec3& p, double r) const;
 private:
   struct Piece { std::shared_ptr<Model> m; dvec3 at; mat4 rot{1}; float rad = 6, far = 500, shadow = 90; };
-  struct Lamp { dvec3 pos; vec3 dir; };
+  struct Lamp { dvec3 pos; vec3 dir; float power = 1; };
   std::vector<Piece> pieces_;
   std::vector<Lamp> lamps_;
   std::vector<Gun> guns_;

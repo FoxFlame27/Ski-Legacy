@@ -99,6 +99,7 @@ bool Village::load(platform::Platform& p, const AssetPaths& paths) {
       v.from = dvec2(m["from"][0].get<double>(), m["from"][1].get<double>());
       v.to = dvec2(m["to"][0].get<double>(), m["to"][1].get<double>());
       v.r = m.value("r", 0.0); v.rot = m.value("rot", 0.0); v.dy = m.value("dy", 0.0);
+      v.floor = m.value("floor", 1e30);   // (its floor at the old site, as exported)
       if (m.contains("clip") && m["clip"].is_array() && m["clip"].size() == 3) {
         v.clipDir = dvec2(m["clip"][0].get<double>(), m["clip"][1].get<double>());
         v.clipMax = m["clip"][2].get<double>();
@@ -179,7 +180,7 @@ void Village::prepareRoads(const std::function<double(double, double)>& ground) 
       Yard y;
       const double c = std::cos(m.rot), s = std::sin(m.rot);
       y.m = &m; y.dir = dvec2(m.clipDir.x * c + m.clipDir.y * s, -m.clipDir.x * s + m.clipDir.y * c); y.side = dvec2(y.dir.y, -y.dir.x);
-      y.hw = H.yard; y.z0 = H.back - H.hd - 0.3; y.hall = H.back + H.hd; y.z1 = 13.6; y.floor = H.y + m.dy; y.flat = H.flat; y.shop = m.name == "Werkstatt";
+      y.hw = H.yard; y.z0 = H.back - H.hd - 0.3; y.hall = H.back + H.hd; y.z1 = 13.6; y.floor = m.floor + m.dy; y.flat = H.flat; y.shop = m.name == "Werkstatt";
       yards.push_back(y);
     }
   for (RoadLine& L : lines) {
@@ -256,7 +257,7 @@ void Village::prepareRoads(const std::function<double(double, double)>& ground) 
         if (m.name != H.site) continue;
         const double c = std::cos(m.rot), s = std::sin(m.rot);
         const dvec2 dir(m.clipDir.x * c + m.clipDir.y * s, -m.clipDir.x * s + m.clipDir.y * c), side(dir.y, -dir.x), mid = m.to + dir * H.back;
-        const double floor = H.y + m.dy;
+        const double floor = m.floor + m.dy;
         std::string line;
         for (int k = 0; k < 4; k++) {
           double lo = 1e30, hi = -1e30;
@@ -276,7 +277,7 @@ void Village::prepareRoads(const std::function<double(double, double)>& ground) 
           for (int q = -4; q <= 4; q++) { const dvec2 p = m.to + side * (q * 4.0) + dir * lz; char b[24]; std::snprintf(b, sizeof b, " %.2f", ground(p.x, p.y) - floor); row += b; }
           SL_INFO("village:   %s yard z %.0f:%s", H.site, lz, row.c_str());
           row.clear();
-          if (fullAt_) for (int q = -4; q <= 4; q++) { const dvec2 p = m.from + dvec2(m.clipDir.y, -m.clipDir.x) * (q * 4.0) + m.clipDir * lz; char b[24]; std::snprintf(b, sizeof b, " %.2f", fullAt_(p.x, p.y) - H.y); row += b; }
+          if (fullAt_) for (int q = -4; q <= 4; q++) { const dvec2 p = m.from + dvec2(m.clipDir.y, -m.clipDir.x) * (q * 4.0) + m.clipDir * lz; char b[24]; std::snprintf(b, sizeof b, " %.2f", fullAt_(p.x, p.y) - m.floor); row += b; }
           SL_INFO("village:      (old site)      :%s", row.c_str());
         }
       }
@@ -365,12 +366,12 @@ void Village::liftSites(const std::function<double(double, double)>& cut, const 
   cutAt_ = cut; fullAt_ = full;
   for (Move& m : moves_) {
     if (m.clipMax > 1e29) continue;   // (roadside sites only: the heliport stands on the open meadow)
-    for (const SiteHall& H : HALLS) if (m.name == H.site) m.floor = H.y;
+    for (const SiteHall& H : HALLS) if (m.name == H.site && m.floor > 1e29) m.floor = H.y;
     const double c = std::cos(m.rot), s = std::sin(m.rot);
     const dvec2 dir(m.clipDir.x * c + m.clipDir.y * s, -m.clipDir.x * s + m.clipDir.y * c);   // (toward the road, turned)
     const dvec2 front = m.to + dir * (m.clipMax + 4.0);
     m.lift = std::max(0.0, cut(front.x, front.y));
-    for (const SiteHall& H : HALLS) if (m.name == H.site && H.level > 0) m.lift = H.level - H.y - m.dy;
+    for (const SiteHall& H : HALLS) if (m.name == H.site && H.level > 0) m.lift = H.level - m.floor - m.dy;
     if (std::fabs(m.lift) < 0.02) { m.lift = 0; continue; }
     m.dy += m.lift;
     SL_INFO("village: '%s' raised %.2f m to the road in front of it (the exported cuts there)", m.name.c_str(), m.lift);

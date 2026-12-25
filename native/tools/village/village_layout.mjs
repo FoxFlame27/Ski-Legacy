@@ -1049,7 +1049,7 @@ const out = {
     square: [0, -4, 15],
   },
   walk: { nodes, edges },
-  moves: MOVES.map((m) => ({ name: m.name, from: m.from, r: m.r, to: m.to, rot: m.rot, dy: m.dy, ...(m.clip ? { clip: m.clip } : {}) })),
+  moves: MOVES.map((m) => ({ name: m.name, from: m.from, r: m.r, to: m.to, rot: m.rot, dy: m.dy, ...(m.floor !== undefined ? { floor: r3(m.floor) } : {}), ...(m.clip ? { clip: m.clip } : {}) })),
   roads: VROADS.map((R) => ({ name: R.name, pts: R.pts, kmh: R.kmh, half: R.half })),
   rentalPark: RPARK,
   buildings: buildings.map((b) => ({ id: b.id, name: b.name, kind: b.kind, x: r3(b.x), z: r3(b.z), yaw: r3(b.yaw), w: r3(b.w), d: r3(b.d), h: r3(b.h) })),

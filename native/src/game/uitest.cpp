@@ -46,13 +46,10 @@ void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& na
     drawRaceHud(ui, h);
   } else if (name == "race_trick" || name == "race_trick_free") {
     static Popups pp;
-    static std::string forName;
-    if (forName != name) {
-      forName = name;
-      pp = Popups();
-      if (name == "race_trick") pp.trick("360 Mute Grab", 1250, 4300, 0, now - 0.7);
-      else { pp.trick("Switch Double Backflip Japan Grab", 0, 0, 2, now - 0.7); pp.best("PERSONAL BEST", "Top speed", "112", "KM/H", now - 0.7); }
-    }
+    // (always 0.7 s old: the test's frames can take longer than the lettering stays)
+    pp = Popups();
+    if (name == "race_trick") pp.trick("360 Mute Grab", 1250, 4300, 0, now - 0.7);
+    else { pp.trick("Switch Double Backflip Japan Grab", 0, 0, 0, now - 0.7); pp.best("PERSONAL BEST", "Top speed", "112", "KM/H", now - 0.7); }
     if (name == "race_trick") { RaceHudState h = hudState(); h.standings.clear(); drawRaceHud(ui, h); }
     pp.draw(ui, name == "race_trick", now);
   } else if (name == "race_podium") {

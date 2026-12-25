@@ -4330,6 +4330,9 @@ int runGame(const GameOptions& opt) {
       const char* want = std::getenv("SKI_LEGACY_CAR");
       const int per = 260, k = cf / per, f = cf % per, n = want ? 1 : int(sizeof ALL / sizeof ALL[0]);
       cf++;
+      // (SKI_LEGACY_QUICK: only the frames round each picture)
+      if (std::getenv("SKI_LEGACY_QUICK")) for (int q = cf % per; !(q <= 6 || (q >= 57 && q <= 180 && (q % 30 == 0 || q % 30 >= 27)) || (q >= 204 && q <= 215) || q >= 246); q = cf % per) cf++;
+      if (k >= n && std::getenv("SKI_LEGACY_QUICK")) running = false;
       if (k < n) {
         const std::string model = want ? want : ALL[k], tag = model.rfind("car_", 0) == 0 ? model.substr(4) : model;
         if (f == 5) {
@@ -5686,6 +5689,47 @@ int runGame(const GameOptions& opt) {
       if (nm && !opt.png.empty() && pendingPng.empty()) { pendingPng = pngVariant(opt.png, ("brk_" + std::string(k ? "rail_" : "pole_") + nm).c_str()); SL_INFO("[breaktest] %s %s: %d down, %d flying", k ? "guardrail" : "pole", nm, breakFx.down(), breakFx.flying()); }
       if (bf >= 600) running = false;
     }
+    if (opt.autotest && at == AT::Ski && off("treetest")) {
+      // (debug: on skis past a spruce at the Gratweg's edge, through its boughs, then into its trunk, at 50 km/h: the speed
+      // before and after, o_tree_<boughs|trunk>_<0..5>.png as the player sees it)
+      static int tf = 0, leg = 0; static const Tree* T = nullptr; static dvec2 dir(0); static double v0 = 0, minV = 0; static std::vector<Tree> keep;
+      static int warm = 0;   // (the woods there grown first)
+      if (warm == 0) { if (save.skis.empty()) save.skis = "rental"; player.hasSkis = true; player.view = Player::View::Third; player.setSkisOn(true); player.teleport(-1059, -297, 0); }
+      if (warm < 45) { warm++; player.release(0); }
+      else if (tf == 0 && leg == 0) {
+        double bd = 1e30;
+        for (double x = -1130; x < -960; x += 1.5) for (double z = -370; z < -230; z += 1.5)
+          if (const Tree* t = scenery.treeAt(x, z, 0.2, true)) {
+            const double d = std::hypot(t->x + 1059, t->z + 297);
+            if (t->type != 4 && t->crown > 1.6 && d > 6 && d < bd) { bd = d; keep.assign(1, *t); }
+          }
+        if (!keep.empty()) {
+          T = &keep[0];
+          const double e = 6, gx = world.height(T->x + e, T->z) - world.height(T->x - e, T->z), gz = world.height(T->x, T->z + e) - world.height(T->x, T->z - e);
+          dir = -dvec2(gx, gz) / std::max(1e-6, std::hypot(gx, gz));
+          SL_INFO("[treetest] a spruce at (%.1f, %.1f), type %d, trunk %.2f m, crown %.2f m", T->x, T->z, T->type, T->trunk, T->crown);
+        } else { SL_INFO("[treetest] no tree FAILED"); running = false; }
+      }
+      if (T) {
+        const double side = leg == 0 ? T->trunk + 0.35 + 0.55 * std::max(0.2, T->crown - T->trunk - 0.35) : 0.0;
+        if (tf == 0) {
+          const dvec2 s = dvec2(T->x, T->z) - dir * 13.0 + dvec2(-dir.y, dir.x) * side;
+          player.setSkisOn(true); player.teleport(s.x, s.y, std::atan2(dir.x, dir.y)); player.release(14); v0 = 14; minV = 99;
+        }
+        const double along = glm::dot(dvec2(player.pos.x, player.pos.z) - dvec2(T->x, T->z), dir), v = std::hypot(player.vel.x, player.vel.z);
+        if (along < -T->crown - 0.6) v0 = v;
+        if (along > T->crown + 0.6 && minV > 90) { minV = v; SL_INFO("[treetest] %s: %.1f km/h before, %.1f km/h after (%.0f %% lost), %s", leg ? "trunk" : "boughs", v0 * 3.6, v * 3.6, (1 - v / std::max(0.1, v0)) * 100, player.mode == PlayerMode::Ski ? "on skis" : "down"); }
+        static int shot = 0;
+        const double at0[6] = {-6, -1.5, 0.4, 2.5, 5.5, 10};
+        if (tf == 0) shot = 0;
+        if (shot < 6 && (along > at0[shot] || (leg == 1 && shot > 1 && tf > 60 + shot * 14)) && !opt.png.empty() && pendingPng.empty())
+          pendingPng = pngVariant(opt.png, (std::string("tree_") + (leg ? "trunk_" : "boughs_") + char('0' + shot++)).c_str());
+        if (++tf > 170) {
+          if (minV > 90) SL_INFO("[treetest] %s: %.1f km/h before, not past it: %s", leg ? "trunk" : "boughs", v0 * 3.6, player.mode == PlayerMode::Ski ? "on skis" : "down");
+          tf = 0; if (++leg > 1) running = false;
+        }
+      }
+    }
     if (opt.autotest && at == AT::Ski && off("brkdrive")) {
       // (debug: a car driven into a road sign by the village, a snow pole up a mountain road and a guardrail there at
       // 125 km/h: the car's own collisions knock them (drive.cpp, breakfx.cpp), o_brkdrive_<sign|pole|rail>_
@@ -6109,8 +6153,14 @@ int runGame(const GameOptions& opt) {
         for (double x = std::floor((c.x - e) / 16) * 16; x <= c.x + e; x += 16) for (double z = std::floor((c.z - e) / 16) * 16; z <= c.z + e; z += 16) near[k16(x, z)].push_back(i);
       }
       size_t whyNot[9] = {};
-      auto no = [&](int k) { whyNot[k]++; return true; };
+      double lk[3] = {0, 0, -1};   // (debug SKI_LEGACY_BANKS=x,z,r: why there are none round a place)
+      size_t lw[9] = {};
+      dvec2 lq(0);
+      if (const char* e = std::getenv("SKI_LEGACY_BANKS")) std::sscanf(e, "%lf,%lf,%lf", lk, lk + 1, lk + 2);
+      auto count = [&](int k) { whyNot[k]++; if (std::hypot(lq.x - lk[0], lq.y - lk[1]) < lk[2]) lw[k]++; };
+      auto no = [&](int k) { count(k); return true; };
       banks.build(*dev, lines, [&](double x, double z) { return world.meshHeight(x, z); }, [&](double x, double z) {
+        lq = dvec2(x, z);
         for (const dvec3& q : doors) if (std::hypot(x - q.x, z - q.y) < q.z + 0.6) return no(0);
         if (transport.loaded()) {
           if (transport.laneDistance(x, z) < Transport::ROAD_HALF + 0.6) return no(1);
@@ -6137,10 +6187,11 @@ int runGame(const GameOptions& opt) {
           const double cs = std::cos(c.rot), sn = std::sin(c.rot);
           if (std::fabs(dx * cs + dz * sn) < c.hw + 0.25 && std::fabs(-dx * sn + dz * cs) < c.hd + 0.25) return no(7);
         }
-        whyNot[8]++;
+        count(8);
         return false;
       });
       world.bankOver = [&banks](double x, double z) { return banks.over(x, z); };
+      if (lk[2] > 0) SL_INFO("banks round (%.0f, %.0f): door %zu, lane %zu, tarmac %zu, bridge %zu, street %zu, run %zu, thing %zu, wall %zu; kept %zu", lk[0], lk[1], lw[0], lw[1], lw[2], lw[3], lw[4], lw[5], lw[6], lw[7], lw[8]);
       SL_INFO("ploughed banks along %.1f km (points left out: door %zu, lane %zu, tarmac %zu, bridge / tunnel %zu, street %zu, run %zu, thing %zu, wall %zu; kept %zu)", banks.metres() / 1000,
               whyNot[0], whyNot[1], whyNot[2], whyNot[3], whyNot[4], whyNot[5], whyNot[6], whyNot[7], whyNot[8]);
     }

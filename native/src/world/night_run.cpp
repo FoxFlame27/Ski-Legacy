@@ -123,14 +123,14 @@ void NightRuns::build(gfx::Device& dev, AssetManager& assets, World& world, cons
       return true;
     };
     auto at = [&](int i, int side, double off) { const dvec2 d = dir[size_t(i)]; return P[size_t(i)] + dvec2(d.y, -d.x) * (double(side) * (hw[size_t(i)] + off)); };
-    auto raise = [&](const dvec2& q, const dvec2& to) {   // (a mast at q, its lamps on the point `to` away from it)
+    auto raise = [&](const dvec2& q, const dvec2& to, float power = 1) {   // (a mast at q, its lamps on the point `to` away from it)
       const double y = world.height(q.x, q.y), yaw = std::atan2(to.x, to.y);
       Piece p; p.m = mast; p.at = dvec3(q.x, y, q.y); p.rot = glm::rotate(mat4(1), float(yaw), vec3(0, 1, 0)); p.rad = 11.5f; p.far = 1500; p.shadow = 120;
       pieces_.push_back(p);
       const dvec2 n = to / glm::length(to), aim = q + to * 1.05;
       Lamp l; l.pos = dvec3(q.x + n.x * 0.7, y + MAST_H - 0.5, q.y + n.y * 0.7);
       l.dir = glm::normalize(vec3(dvec3(aim.x, world.height(aim.x, aim.y), aim.y) - l.pos));
-      lamps_.push_back(l);
+      l.power = power; lamps_.push_back(l);
       Collider c; c.x = q.x; c.z = q.y; c.r = 0.3; c.top = y + MAST_H; cols_.push_back(c);
     };
     // ---- the masts, left and right in turn
@@ -248,8 +248,8 @@ void NightRuns::build(gfx::Device& dev, AssetManager& assets, World& world, cons
       // (two masts light the last slope and the gate, two more the run-out behind it, whatever runs meet there)
       for (double s : {-1.0, 1.0}) {
         const dvec2 q0 = c + x * ((half + 5.5) * s) - d * 9.0, q1 = c + x * ((half + 7.5) * s) + d * 24.0;
-        raise(q0, c - d * 17.0 - q0);
-        raise(q1, c + d * 13.0 - q1);
+        raise(q0, c - d * 17.0 - q0, 0.34f);   // (four close together: each at a third)
+        raise(q1, c + d * 13.0 - q1, 0.34f);
       }
       for (float yy : {H - 1.12f, H}) K.bar(0, vec3(-B, yy, 0), vec3(B, yy, 0), 0.07f, galv, true);
       // (black ends with the resort's name, chequers, FINISH in red on white in the middle)
@@ -294,7 +294,7 @@ void NightRuns::submit(Renderer& r, const dvec3& cam, float night) {
     const vec3 to(float(D.x / flat), 0, float(D.z / flat));
     l.pos = n.second->pos + dvec3(to) * (reach * 0.45) + dvec3(0, 15, 0);
     l.dir = glm::normalize(to * 0.35f + vec3(0, -1, 0));
-    l.color = vec3(1.0f, 0.92f, 0.80f) * (2600.f * std::min(1.f, night * 1.4f) * float(1 - smoothstep(330.0, 420.0, n.first)));
+    l.color = vec3(1.0f, 0.92f, 0.80f) * (2600.f * n.second->power * std::min(1.f, night * 1.4f) * float(1 - smoothstep(330.0, 420.0, n.first)));
     l.range = 120; l.cosOuter = 0.30f; l.cosInner = 0.86f;
     r.addLight(l);
   }

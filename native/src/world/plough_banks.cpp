@@ -59,7 +59,8 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
         const bool no = blocked(f.x + o.x * 0.3, f.y + o.y * 0.3) || blocked(f.x + o.x * 1.4, f.y + o.y * 1.4);
         H[size_t(i)] = no ? 0 : ln.low + (ln.high - ln.low) * smoothstep(0.15, 0.85, w);
       }
-      // it slopes down to its openings
+      // it slopes down to its openings and to its own ends
+      H[0] = H[size_t(n - 1)] = 0;
       const double fall = 0.55 * step;
       for (int i = 1; i < n; i++) H[size_t(i)] = std::min(H[size_t(i)], H[size_t(i - 1)] + fall);
       for (int i = n - 2; i >= 0; i--) H[size_t(i)] = std::min(H[size_t(i)], H[size_t(i + 1)] + fall);
@@ -89,7 +90,7 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
           const float dirt = float(j < 5 ? (0.55 - 0.11 * j) * (0.4 + 0.6 * wave(p.x * 0.8, p.y * 0.8)) * std::min(1.0, ln.half / 3.4) : 0);
           // (its thin back edge in the ground's own tone: the two run into each other)
           const float thin = float(j >= R - 4 ? 0.34 * (j - (R - 5)) / 4.0 * 1.0 : 0) + float(0.2 * (1 - std::min(1.0, h * 2.5)));
-          const vec3 snow = vec3(0.90f, 0.888f, 0.87f) * glm::mix(vec3(1), vec3(0.88f, 0.925f, 0.965f), std::min(1.f, thin * 2.2f));
+          const vec3 snow = vec3(0.872f, 0.882f, 0.888f) * glm::mix(vec3(1), vec3(0.93f, 0.95f, 0.97f), std::min(1.f, thin * 2.2f));
           G->second.col.push_back(glm::mix(snow, vec3(0.50f, 0.48f, 0.46f), dirt * 0.75f));
           if (up > 0.03 && j > 0) {
             // (between this point and the one before it across the bank)

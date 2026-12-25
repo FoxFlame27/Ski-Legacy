@@ -4,6 +4,7 @@
 #include "core/log.h"
 #include "core/prompts.h"
 #include "game/play_data.h"
+#include "game/ui_widgets.h"
 #include "platform/platform.h"
 #include "world/lifts.h"
 #include "world/transport.h"
@@ -22,9 +23,10 @@ using namespace ui_color;
 namespace {
 constexpr double MIN_S = 0.028, MAX_S = 1.6;   // trailmap.js zoom range (CSS px per m)
 constexpr float PIf = 3.14159265f;
-const uint32_t PISTE_COLORS[4] = {0x1f9d4a, 0x1f5fd6, 0xd42525, 0x161616};
+const uint32_t PISTE_COLORS[4] = {0x2fa35c, 0x2b6fe0, 0xe0342b, 0x15181d};   // (ui_widgets.h runSign)
+const uint32_t PISTE_INKS[4] = {0x1a7a40, 0x1c55bd, 0xb8221b, 0x15181d};     // (their names: darker, small type on white)
 const char* GRADES[4] = {"Easy", "Intermediate", "Difficult", "Expert"};
-const uint32_t C_BLUE = 0x1546c8, C_NAVY = 0x15214a, C_RED = 0xe2231a, C_PARK = 0xff7a1a, C_GOLD = 0xe7a500, C_EXPRESS = 0x6a22c9;
+const uint32_t C_BLUE = 0x1546c8, C_NAVY = 0x15214a, C_RED = 0xe2231a, C_PARK = 0xff7a1a, C_GOLD = 0xe7a500, C_EXPRESS = 0x6a22c9, C_ROUTE = 0xffd02e;
 struct Level { double tile, from, contour; };
 const Level LEVELS[3] = {{2048, 0, 250}, {512, 0.1, 50}, {128, 0.42, 25}};
 constexpr int TPX = 64;
@@ -34,6 +36,7 @@ const LayerDef LAYERS[7] = {{"pistes", "Pistes & lifts", 0x2f7bff}, {"races", "R
                             {"transit", "Buses & train", C_EXPRESS}, {"places", "Places", 0x1f5fd6}, {"jobs", "Jobs", 0x7a4a22}, {"mine", "Mine", C_GOLD}};
 enum { L_PISTES, L_RACES, L_ROADS, L_TRANSIT, L_PLACES, L_JOBS, L_MINE };
 
+double clampedStep(double e0, double e1, double v) { const double t = std::clamp((v - e0) / (e1 - e0), 0.0, 1.0); return t * t * (3 - 2 * t); }
 double fadeIn(double s, double from) { return std::clamp((s - from * 0.75) / (from * 0.25), 0.0, 1.0); }
 double segDist(double px, double pz, double ax, double az, double bx, double bz) {
   double dx = bx - ax, dz = bz - az, l = dx * dx + dz * dz, t = l > 0 ? std::clamp(((px - ax) * dx + (pz - az) * dz) / l, 0.0, 1.0) : 0;
@@ -49,15 +52,7 @@ std::string fmtInt(long v) {
   for (size_t i = 0; i < s.size(); i++) { if (i && (s.size() - i) % 3 == 0) o += ','; o += s[i]; }
   return (v < 0 ? "-" : "") + o;
 }
-std::string upper(const std::string& s) {
-  std::string o;
-  for (size_t i = 0; i < s.size(); i++) {
-    unsigned char c = static_cast<unsigned char>(s[i]);
-    if (c == 0xC3 && i + 1 < s.size()) { unsigned char n = static_cast<unsigned char>(s[i + 1]); o += char(c); o += char(n >= 0xA0 && n != 0xB7 ? n - 0x20 : n); i++; }   // (ä ö ü -> Ä Ö Ü)
-    else o += char(std::toupper(c));
-  }
-  return o;
-}
+using uiw::upper;
 std::string stripParen(const std::string& s) { size_t p = s.find(" ("); return p == std::string::npos ? s : s.substr(0, p); }
 const char* DOT = " \xC2\xB7 ";
 
@@ -67,13 +62,19 @@ const IcoDef ICO[] = {{C_BLUE, false}, {0xc99400, false}, {C_BLUE, false}, {C_RE
                       {0x1f3fa8, false}, {C_RED, false}, {C_RED, true}, {0x1f3fa8, true}, {C_RED, true}, {0x7a4a22, false}, {C_GOLD, true}, {0xc98a00, true},
                       {C_GOLD, false}, {0x8a3a12, false}, {C_GOLD, false}, {0x6f7788, false}, {C_GOLD, false}, {C_RED, true}};
 
-struct Tip { std::string title; std::vector<std::string> lines; };
+/// the canvas px in drawable px: the screen's own, growing with the window like the HUD (a 4K desktop at 100 %)
+float mapScale(const Ui& ui) { return std::max(ui.dpr(), 0.95f * uiw::hudU(ui)); }
+
+struct Tip { std::string title; std::vector<std::string> lines; int diff = -1, number = 0; };   // (diff: a run, with its sign)
 struct Box { float x0, y0, x1, y1; };
 struct Cand { float dx, dy; int align; float ang; bool hasAng; };   // align: 0 left, 1 center, 2 right
 Cand C(float dx, float dy, int align) { return Cand{dx, dy, align, 0, false}; }
 Cand CA(float dx, float dy, float ang) { return Cand{dx, dy, 1, ang, true}; }
 struct Card { std::string title, more; std::vector<std::pair<std::string, uint32_t>> sub; uint32_t color = C_BLUE; bool hot = false; };
-struct LabelOpt { float size = 14; int weight = 700; uint32_t color = C_NAVY; float prio = 5; float alpha = 1; bool force = false; bool hasAlpha = false; };
+struct LabelOpt {
+  float size = 14; int weight = 700; uint32_t color = C_NAVY; float prio = 5; float alpha = 1; bool force = false; bool hasAlpha = false;
+  int plate = 0; float dir = 0;   // plate: a lift's name on its line (1 dark, 2 white); dir: +1 / -1 an arrow at its right / left end
+};
 struct Label {
   std::string text;
   float x = 0, y = 0;
@@ -185,18 +186,25 @@ struct TrailMap::Impl {
   double now = 0, openT = 0, lastClickT = -10;
   vec2 lastClickAt{-100};
   bool dragging = false;
-  vec2 dragStart{0};
-  dvec2 dragView{0};
+  vec2 dragStart{0}, dragLast{0}, fling{0};
   float dragMoved = 0;
-  std::string hotRace, hotStation;
+  double zoomGoal = 0;           // the zoom it is on its way to (0: there), about the canvas point zoomAbout
+  vec2 zoomAbout{0};
+  bool gliding = false;
+  dvec2 glide{0};                // the centre it is on its way to
+  std::string hotRace, hotStation, hotWay;
   std::string where;
   // the frame
   Ui* ui = nullptr;
   float d = 1, u = 1;            // dpr, --u (drawable px)
   float ox = 0, oy = 0;          // the canvas's top-left (drawable px)
   float W = 10, H = 10;          // the canvas (CSS px)
-  std::vector<Box> boxes;
+  std::vector<Box> boxes, panels;   // (what labels keep clear of; panels: the glass over the map)
   std::vector<Label> queue;
+  struct Seen { size_t cand = 0; float k = 0; int frame = 0; };
+  std::unordered_map<std::string, Seen> seen;   // the labels fade in where they turn up
+  int frameNo = 0;
+  float frameDt = 0;
   std::vector<Spot> spots, dynSpots;
   std::vector<Icon> icons;
   struct Pin { float x, cy, r; uint32_t col; };
@@ -352,7 +360,7 @@ struct TrailMap::Impl {
   void pisteBadge(float x, float y, float r, uint32_t col, int num, float alpha = 1) {
     disc(x, y, r + 1, a(white, alpha));
     disc(x, y, r - 1, hex(col, alpha));
-    text(std::to_string(num), x, y + 0.5f, std::round(r * (num > 9 ? 1.2f : 1.4f)), UiFont::CondItalic, a(white, alpha), 1);
+    text(std::to_string(num), x, y, r * (num > 9 ? 1.1f : 1.25f), UiFont::BodyBold, a(white, alpha), 1);
     drawn++;
   }
   /// you: a red arrow in a white halo; ang on the canvas (0 = +x)
@@ -368,6 +376,52 @@ struct TrailMap::Impl {
     ui->tri(P(p0.x, p0.y), P(p1.x, p1.y), P(p2.x, p2.y), hex(C_RED));
     ui->tri(P(p0.x, p0.y), P(p2.x, p2.y), P(p3.x, p3.y), hex(C_RED));
     polyS({p0, p1, p2, p3}, 1 / d, hex(C_RED));
+  }
+
+  /// your place kept free of icons' names: the arrow and its plate
+  void reserveYou(const dvec3& you) {
+    const float x = X(you.x), y = Z(you.z);
+    if (x < 20 || y < 20 || x > W - 20 || y > H - 20) return;
+    reserve(x, y, 18);
+    const float w = youPlateW(), up = y > 62 ? -1.f : 1.f;
+    boxes.push_back({x - w / 2 - 3, std::min(y + up * 22, y + up * 50), x + w / 2 + 3, std::max(y + up * 22, y + up * 50)});
+  }
+  float youPlateW() const { return measure("You are here", 12.5f, UiFont::BodyBold) + 20; }
+  /// you: the arrow in its halo under a soft pulse, named; off the map an arrow at the edge and how far it is
+  void drawYou(const dvec3& you, double heading) {
+    const float x = X(you.x), y = Z(you.z), mg = 30, ex = std::clamp(x, mg, W - mg), ey = std::clamp(y, mg, H - mg);
+    if (ex != x || ey != y) {
+      const float ang = std::atan2(y - ey, x - ex), c = std::cos(ang), s = std::sin(ang);
+      auto R = [&](float px, float py) { return vec2(ex + px * c - py * s, ey + px * s + py * c); };
+      disc(ex, ey, 19, a(white, 0.9f));
+      const vec2 p0 = R(13, 0), p1 = R(-8, -9), p2 = R(-3.5f, 0), p3 = R(-8, 9);
+      ui->tri(P(p0.x, p0.y), P(p1.x, p1.y), P(p2.x, p2.y), hex(C_RED));
+      ui->tri(P(p0.x, p0.y), P(p2.x, p2.y), P(p3.x, p3.y), hex(C_RED));
+      return;
+    }
+    const float ph = float(std::fmod(now / 1.8, 1.0));
+    ringS(x, y, 17 + ph * 22, 2, hex(C_RED, 0.5f * (1 - ph) * (1 - ph)));
+    arrow(x, y, std::atan2(float(std::cos(heading)), float(std::sin(heading))));
+    const float w = youPlateW(), h = 23, up = y > 62 ? -1.f : 1.f, py = y + up * 37;
+    const vec2 p = P(x, py);
+    ui->boxShadow(p.x - w / 2 * d, p.y - h / 2 * d, w * d, h * d, h / 2 * d, 0, 2 * d, 7 * d, hex(0x08143c, 0.35f));
+    ui->tri(P(x - 5, py - up * (h / 2 - 1)), P(x + 5, py - up * (h / 2 - 1)), P(x, py - up * (h / 2 + 5)), hex(C_RED));
+    ui->roundRect(p.x - w / 2 * d, p.y - h / 2 * d, w * d, h * d, h / 2 * d, hex(C_RED));
+    text("You are here", x, py, 12.5f, UiFont::BodyBold, white, 1);
+  }
+  /// the way to the mark (game/navguide.h), under the icons: a dark-edged line with dots running along it
+  void drawWay() {
+    if (!owner->mark.on || !owner->route || owner->route->size() < 2) return;
+    const std::vector<vec2> p = path(*owner->route);
+    stroke(p, 9.5f, white); stroke(p, 7.5f, hex(C_NAVY)); stroke(p, 4.6f, hex(C_ROUTE));
+    float next = float(std::fmod(now * 26, 20.0)), done = 0;
+    for (size_t i = 1; i < p.size(); i++) {
+      const float l = glm::length(p[i] - p[i - 1]);
+      if (l < 1e-3f) continue;
+      const bool vis = segVisible(p[i - 1], p[i], 4);
+      for (; next <= done + l; next += 20) if (vis) { const vec2 c = p[i - 1] + (p[i] - p[i - 1]) * ((next - done) / l); disc(c.x, c.y, 1.3f, hex(C_NAVY)); }
+      done += l;
+    }
   }
 
   // ---------------------------------------------------------------- spots, icons, labels
@@ -414,44 +468,63 @@ struct TrailMap::Impl {
   }
 
   vec2 cardSize(const Card& c) const {
-    float w = measure(c.title, 16, UiFont::CondItalic), sw = 0;
-    for (const auto& [t, col] : c.sub) sw += measure(t, 13.5f, UiFont::CondItalic);
+    float w = measure(c.title, 15, UiFont::CondItalic), sw = 0;
+    for (const auto& [t, col] : c.sub) sw += measure(t, 12, UiFont::BodySemi);
     w = std::max(w, sw);
-    if (!c.more.empty()) w = std::max(w, measure(c.more, 13, UiFont::CondSemiItalic));
-    return vec2(std::ceil(w) + 21, c.more.empty() ? 36 : 48);
+    if (!c.more.empty()) w = std::max(w, measure(c.more, 12, UiFont::BodyMed));
+    return vec2(std::ceil(w) + 25, 22 + (c.sub.empty() ? 0.f : 16.f) + (c.more.empty() ? 0.f : 16.f));
   }
   void drawCard(const Card& c, float x, float y, float w, float h, float alpha) {
     vec2 p = P(x, y);
     ui->pushAlpha(alpha);
-    ui->boxShadow(p.x, p.y, w * d, h * d, 4 * d, 0, 2 * d, 7 * d, hex(0x08143c, 0.3f));
-    ui->roundRect(p.x, p.y, w * d, h * d, 4 * d, a(white, 0.97f));
-    ui->pushClip(p.x, p.y, 5 * d, h * d);
-    ui->roundRect(p.x, p.y, w * d, h * d, 4 * d, hex(c.color));
-    ui->popClip();
-    if (c.hot) ui->roundRectStroke(p.x - 1.25f * d, p.y - 1.25f * d, (w + 2.5f) * d, (h + 2.5f) * d, 5.25f * d, 2.5f * d, hex(c.color));
-    text(c.title, x + 12, y + 12.5f, 16, UiFont::CondItalic, hex(C_NAVY));
-    float sx = x + 12;
-    for (const auto& [t, col] : c.sub) { text(t, sx, y + 26.5f, 13.5f, UiFont::CondItalic, hex(col)); sx += measure(t, 13.5f, UiFont::CondItalic); }
-    if (!c.more.empty()) text(c.more, x + 12, y + 39, 13, UiFont::CondSemiItalic, hex(0x4a5a85));
+    ui->boxShadow(p.x, p.y, w * d, h * d, 6 * d, 0, 2 * d, 9 * d, hex(0x08143c, 0.28f));
+    ui->roundRect(p.x, p.y, w * d, h * d, 6 * d, a(white, 0.97f));
+    ui->roundRect(p.x + 5 * d, p.y + 5 * d, 3.5f * d, (h - 10) * d, 1.75f * d, hex(c.color));
+    if (c.hot) ui->roundRectStroke(p.x - 1.5f * d, p.y - 1.5f * d, (w + 3) * d, (h + 3) * d, 7.5f * d, 2 * d, hex(c.color));
+    text(c.title, x + 15, y + 11.5f, 15, UiFont::CondItalic, hex(C_NAVY));
+    float sx = x + 15, ly = y + 28;
+    for (const auto& [t, col] : c.sub) { text(t, sx, ly, 12, UiFont::BodySemi, hex(col)); sx += measure(t, 12, UiFont::BodySemi); }
+    if (!c.sub.empty()) ly += 16;
+    if (!c.more.empty()) text(c.more, x + 15, ly, 12, UiFont::BodyMed, hex(0x4a5a85));
     ui->popAlpha();
     drawn++;
+  }
+  /// a lift's name on its line: the plate, the name, the way up
+  void drawPlate(const Label& L, float w, float h, float x, float y, float ang, float alpha) {
+    const vec2 p = P(x, y);
+    const bool dark = L.o.plate == 1;
+    const vec4 ink = dark ? a(white, alpha) : hex(C_NAVY, alpha);
+    ui->pushRotate(p.x, p.y, ang);
+    ui->roundRect(p.x - w / 2 * d - 1.5f * d, p.y - h / 2 * d - 1.5f * d, (w + 3) * d, (h + 3) * d, (h / 2 + 1.5f) * d, dark ? a(white, 0.95f * alpha) : hex(C_NAVY, alpha));
+    ui->roundRect(p.x - w / 2 * d, p.y - h / 2 * d, w * d, h * d, h / 2 * d, dark ? hex(C_NAVY, alpha) : a(white, alpha));
+    const float shift = L.o.dir * 5.5f;
+    text(L.text, x - shift, y, L.o.size, UiFont::BodyBold, ink, 1);
+    if (L.o.dir != 0) {
+      const float ax = p.x + L.o.dir * (w / 2 - 6.5f) * d, k = 3.6f * d * L.o.dir;
+      ui->polyAA({vec2(ax + k, p.y), vec2(ax - k * 0.8f, p.y - 3.6f * d), vec2(ax - k * 0.8f, p.y + 3.6f * d)}, ink);
+    }
+    ui->popTransform();
   }
 
   void placeLabels() {
     auto hit = [&](const Box& b) { for (const Box& q : boxes) if (q.x0 < b.x1 && q.x1 > b.x0 && q.y0 < b.y1 && q.y1 > b.y0) return true; return false; };
     std::stable_sort(queue.begin(), queue.end(), [](const Label& p, const Label& q) { return p.o.prio < q.o.prio; });
-    struct Pick { float x, y; int align; float ang; Box box; float o; bool ok = false; };
+    struct Pick { float x, y; int align; float ang; Box box; float o; size_t cand; bool ok = false; };
+    frameNo++;
+    std::unordered_map<std::string, int> again;
     for (Label& L : queue) {
       if (L.o.alpha < 0.05f) continue;
       float size = L.o.size, w, h;
       UiFont f = fontOf(L.o.weight);
       if (L.isCard) { vec2 cs = cardSize(L.card); w = cs.x; h = cs.y; }
+      else if (L.o.plate) { w = measure(L.text, size, UiFont::BodyBold) + size * 1.1f + (L.o.dir != 0 ? 11.f : 0.f); h = size * 1.45f; }
       else { w = measure(L.text, size, f); h = size * 0.9f; }
       std::vector<Cand> cands = L.candFn ? L.candFn(w, h) : L.cands;
       if (cands.empty()) cands.push_back(C(0, 0, 0));
       float pad = L.isCard ? 1.f : 2.f;
       Pick pick, fb;
-      for (const Cand& cd : cands) {
+      for (size_t ci = 0; ci < cands.size(); ci++) {
+        const Cand& cd = cands[ci];
         float x = L.x + cd.dx, y = L.y + cd.dy, ang = cd.hasAng ? cd.ang : 0;
         Box box;
         if (ang != 0) {
@@ -462,17 +535,23 @@ struct TrailMap::Impl {
           box = {x0 - pad, y - h / 2 - pad, x0 + w + pad, y + h / 2 + pad};
         }
         if (!(box.x0 > 4 && box.y0 > 4 && box.x1 < W - 4 && box.y1 < H - 4)) continue;
-        if (!hit(box)) { pick = {x, y, cd.align, ang, box, 0, true}; break; }
+        if (!hit(box)) { pick = {x, y, cd.align, ang, box, 0, ci, true}; break; }
         if (L.o.force) {
           float o = 0;
           for (const Box& q : boxes) o += std::max(0.f, std::min(q.x1, box.x1) - std::max(q.x0, box.x0)) * std::max(0.f, std::min(q.y1, box.y1) - std::max(q.y0, box.y0));
-          if (!fb.ok || o < fb.o) fb = {x, y, cd.align, ang, box, o, true};
+          if (!fb.ok || o < fb.o) fb = {x, y, cd.align, ang, box, o, ci, true};
         }
       }
       if (!pick.ok) pick = fb;
       if (!pick.ok) continue;
       boxes.push_back(pick.box);
+      const int nth = again[L.text]++;
+      Seen& sn = seen[nth ? L.text + "#" + std::to_string(nth) : L.text];
+      if (sn.frame != frameNo - 1 || sn.cand != pick.cand) sn.k = sn.frame == frameNo - 1 ? 0.35f : 0.f;
+      sn.frame = frameNo; sn.cand = pick.cand; sn.k = std::min(1.f, sn.k + frameDt / 0.16f);
+      L.o.alpha *= sn.k;
       if (L.isCard) { drawCard(L.card, pick.box.x0 + pad, pick.box.y0 + pad, w, h, L.o.alpha); if (L.onPlace) L.onPlace(pick.box); continue; }
+      if (L.o.plate) { drawPlate(L, w, h, pick.x, pick.y, pick.ang, L.o.alpha); drawn++; continue; }
       const vec4 halo = a(white, 0.94f * L.o.alpha), col = hex(L.o.color, L.o.alpha);
       float hr = std::max(3.f, size * 0.3f) / 2;
       if (pick.ang != 0) {
@@ -491,7 +570,7 @@ struct TrailMap::Impl {
     for (size_t i = 1; i < p.pts.size(); i++) len += glm::length(p.pts[i] - p.pts[i - 1]);
     int drop = 0;
     if (world && p.pts.size() > 1) drop = int(std::lround(std::fabs(world->height(p.pts.front().x, p.pts.front().y) - world->height(p.pts.back().x, p.pts.back().y))));
-    return {std::to_string(p.number) + DOT + p.name, {std::string(GRADES[p.diff]) + " piste" + (p.lane ? std::string(DOT) + "ski lane" : ""), fmtLen(len) + DOT + std::to_string(drop) + " m drop"}};
+    return {p.name, {std::string(GRADES[p.diff]) + " run" + (p.lane ? std::string(DOT) + "ski lane" : ""), fmtLen(len) + DOT + std::to_string(drop) + " m drop"}, p.diff, p.number};
   }
   Tip liftTip(const Lift& l) const {
     double len = glm::length(l.top - l.bottom);
@@ -510,6 +589,9 @@ struct TrailMap::Impl {
     double T = LEVELS[li].tile, hw = W / 2 / vs, hh = H / 2 / vs;
     return {int(std::floor((vx - hw) / T)), int(std::floor((vx + hw) / T)), int(std::floor((vz - hh) / T)), int(std::floor((vz + hh) / T))};
   }
+  // Shaded like a painted piste map: the sun from the north-west with a little light from two more sides, hollows darker
+  // and crests lighter, snow from blue shade to warm white, rock grey, the woods green with the runs and lift lines cut
+  // through them (single trees close in), thin contour lines.
   static void buildTile(const World* w, TileJob& J) {
     const Level& L = LEVELS[J.li];
     const double STEP = L.tile / TPX;
@@ -517,30 +599,90 @@ struct TrailMap::Impl {
     const double x0 = J.tx * L.tile - STEP, z0 = J.tz * L.tile - STEP;
     std::vector<float> Hh(size_t(M) * M);
     for (int j = 0; j < M; j++) for (int i = 0; i < M; i++) Hh[size_t(j) * M + size_t(i)] = float(w->height(x0 + (i - 0.5) * STEP, z0 + (j - 0.5) * STEP));
+    // the land around each place: a 64 m grid of the mean height within about 200 m
+    constexpr double G = 64;
+    constexpr int B = 3;
+    const int g0 = int(std::floor(x0 / G)), h0 = int(std::floor(z0 / G)), gn = int(std::ceil((L.tile + 2 * STEP) / G)) + 2, rn = gn + 2 * B;
+    std::vector<float> raw(size_t(rn) * size_t(rn)), mean(size_t(gn) * size_t(gn));
+    for (int j = 0; j < rn; j++) for (int i = 0; i < rn; i++) raw[size_t(j) * size_t(rn) + size_t(i)] = float(w->height((g0 + i - B) * G, (h0 + j - B) * G));
+    for (int j = 0; j < gn; j++) for (int i = 0; i < gn; i++) {
+      double sum = 0, ws = 0;
+      for (int q = -B; q <= B; q++) for (int p = -B; p <= B; p++) { const double k = std::exp(-(p * p + q * q) / 6.0); sum += k * raw[size_t(j + B + q) * size_t(rn) + size_t(i + B + p)]; ws += k; }
+      mean[size_t(j) * size_t(gn) + size_t(i)] = float(sum / ws);
+    }
+    auto meanAt = [&](double x, double z) {
+      const double fx = std::clamp(x / G - g0, 0.0, gn - 1.001), fz = std::clamp(z / G - h0, 0.0, gn - 1.001);
+      const int i = int(fx), j = int(fz);
+      const double ax = fx - i, az = fz - j;
+      const float* q = &mean[size_t(j) * size_t(gn) + size_t(i)];
+      return (q[0] * (1 - ax) + q[1] * ax) * (1 - az) + (q[gn] * (1 - ax) + q[gn + 1] * ax) * az;
+    };
+    // (world-aligned, so that tiles meet without a seam)
+    auto rnd = [](int i, int j, int k) {
+      uint32_t h = uint32_t(i) * 73856093u ^ uint32_t(j) * 19349663u ^ uint32_t(k) * 83492791u;
+      h ^= h >> 13; h *= 2654435761u; h ^= h >> 15; h *= 1274126177u; h ^= h >> 16;
+      return double(h & 0xffffffu) / 16777216.0;
+    };
     J.px.assign(size_t(N) * N * 4, 255);
-    const double Lx = -0.55, Ly = 0.62, Lz = -0.56;
     auto ci = [&](double h) { return std::floor(h / L.contour); };
     auto cj = [&](double h) { return std::floor(h / (L.contour * 5)); };
+    struct V3 { double r, g, b; };
+    auto mix = [](const V3& p, const V3& q, double k) { return V3{p.r + (q.r - p.r) * k, p.g + (q.g - p.g) * k, p.b + (q.b - p.b) * k}; };
+    const V3 SNOW[4] = {{148, 168, 212}, {196, 212, 234}, {241, 245, 250}, {255, 253, 248}};
+    const double AT[4] = {0, 0.45, 0.8, 1};
+    const V3 ROCK0{122, 130, 150}, ROCK1{186, 187, 195}, WOOD0{78, 104, 110}, WOOD1{126, 156, 146}, TREE0{62, 88, 92}, TREE1{108, 140, 126};
+    const double soft = std::max(4.0, STEP / 2), CELL = 8;
     for (int j = 0; j < N; j++)
       for (int i = 0; i < N; i++) {
-        size_t k = size_t(j + 1) * M + size_t(i + 1);
-        double h = Hh[k];
-        double gx = (Hh[k + 1] - Hh[k - 1]) / (2 * STEP), gz = (Hh[k + size_t(M)] - Hh[k - size_t(M)]) / (2 * STEP);
-        double slope = std::hypot(gx, gz);
-        double nx = -gx * 1.5, nz = -gz * 1.5, nl = std::sqrt(nx * nx + 1 + nz * nz);
-        double t = std::clamp(((nx * Lx + Ly + nz * Lz) / nl / Ly - 0.3) / 0.85, 0.0, 1.0);
-        double r = 200 + 51 * t, g = 212 + 40 * t, b = 236 + 19 * t;
-        double rock = std::clamp((slope - 0.85) / 0.35, 0.0, 1.0);
-        if (rock > 0) { double rt = 0.8 + 0.2 * t; r += (170 * rt - r) * rock * 0.85; g += (182 * rt - g) * rock * 0.85; b += (206 * rt - b) * rock * 0.85; }
-        double x = x0 + (i + 0.5) * STEP, z = z0 + (j + 0.5) * STEP;
-        double f = w->forest(x, z, h, slope);
-        if (f > 0.12) { double ft = std::min(1.0, (f - 0.12) / 0.55) * 0.5, fl = 0.8 + 0.2 * t; r += (150 * fl - r) * ft; g += (176 * fl - g) * ft; b += (206 * fl - b) * ft; }
+        const size_t k = size_t(j + 1) * M + size_t(i + 1);
+        const double h = Hh[k], x = x0 + (i + 0.5) * STEP, z = z0 + (j + 0.5) * STEP;
+        const double gx = (Hh[k + 1] - Hh[k - 1]) / (2 * STEP), gz = (Hh[k + size_t(M)] - Hh[k - size_t(M)]) / (2 * STEP), slope = std::hypot(gx, gz);
+        const double nx = -gx * 1.35, nz = -gz * 1.35, nl = std::sqrt(nx * nx + 1 + nz * nz);
+        auto lit = [&](double lx, double ly, double lz) { return std::max(0.0, (nx * lx + ly + nz * lz) / nl); };
+        // (0.655: level ground under the three lights)
+        double t = 0.8 + (lit(-0.55, 0.62, -0.56) * 0.68 + lit(0.30, 0.80, -0.52) * 0.16 + lit(-0.72, 0.66, 0.20) * 0.16 - 0.655) * 1.05;
+        t = std::clamp(t + std::clamp((h - meanAt(x, z)) / 140, -1.0, 1.0) * 0.1, 0.0, 1.0);
+        int seg = t < AT[1] ? 0 : t < AT[2] ? 1 : 2;
+        V3 c = mix(SNOW[seg], SNOW[seg + 1], (t - AT[seg]) / (AT[seg + 1] - AT[seg]));
+        const int wi = int(std::floor(x / STEP)), wj = int(std::floor(z / STEP));
+        const double grain = rnd(wi, wj, 7) - 0.5;
+        const double rock = std::clamp((slope - 0.92) / 0.45, 0.0, 1.0);
+        if (rock > 0) { V3 r = mix(ROCK0, ROCK1, t); const double g = 1 + grain * 0.1; c = mix(c, {r.r * g, r.g * g, r.b * g}, rock * 0.8); }
+        double f = std::max(w->forest(x, z, h, slope), w->groves(x, z, h, slope, CorridorHit{}));   // (world/terrain.cpp: the woods along the runs too)
+        CorridorHit cor;
+        if (J.li > 0 || f > 0.08) cor = w->corridorAt(x, z);
+        if (cor.any) f *= clampedStep(-soft, soft, cor.d);
+        if (cor.any && cor.kind == CorridorKind::Piste) c = mix(c, {251, 253, 255}, 0.45 * (1 - clampedStep(-soft, soft, cor.d)) * (1 - rock));   // (the groomed snow)
+        if (f > 0.06) {
+          V3 wood = mix(WOOD0, WOOD1, t);
+          double cover;
+          if (J.li == 2) {
+            double tree = 0, sun = 0;
+            const int cx = int(std::floor(x / CELL)), cz = int(std::floor(z / CELL));
+            for (int q = -1; q <= 1; q++) for (int p = -1; p <= 1; p++) {
+              const double big = rnd(cx + p, cz + q, 3);
+              if (big > f * 1.1) continue;
+              const double ex = x - (cx + p + rnd(cx + p, cz + q, 1)) * CELL, ez = z - (cz + q + rnd(cx + p, cz + q, 2)) * CELL, R = 2.8 + 2 * big;
+              const double on = std::clamp((1.15 - std::hypot(ex, ez) / R) / 0.5, 0.0, 1.0);
+              if (on > tree) { tree = on; sun = std::clamp(-(ex + ez) / R * 0.7, 0.0, 1.0); }
+            }
+            V3 tr = mix(TREE0, TREE1, t);
+            const double g = 1 + sun * 0.35;
+            wood = mix(wood, {tr.r * g, tr.g * g, tr.b * g}, tree);
+            cover = std::min(1.0, std::min(1.0, f * 1.3) * 0.55 + tree * 0.5);
+          } else {
+            const double g = 1 + grain * 0.16;
+            wood = {wood.r * g, wood.g * g, wood.b * g};
+            cover = std::clamp((f - 0.1) / 0.5, 0.0, 1.0);
+          }
+          c = mix(c, wood, cover * 0.68 * std::min(1.0, f * 8));
+        }
         if (ci(Hh[k + 1]) != ci(h) || ci(Hh[k + size_t(M)]) != ci(h)) {
-          double m = cj(Hh[k + 1]) != cj(h) || cj(Hh[k + size_t(M)]) != cj(h) ? 0.87 : 0.94;
-          r *= m; g *= m; b *= m;
+          const double m = cj(Hh[k + 1]) != cj(h) || cj(Hh[k + size_t(M)]) != cj(h) ? 0.88 : 0.95;
+          c = {c.r * m, c.g * m, c.b * (0.35 + 0.65 * m)};
         }
         uint8_t* o = &J.px[(size_t(j) * N + size_t(i)) * 4];
-        o[0] = uint8_t(std::clamp(r, 0.0, 255.0)); o[1] = uint8_t(std::clamp(g, 0.0, 255.0)); o[2] = uint8_t(std::clamp(b, 0.0, 255.0));
+        o[0] = uint8_t(std::clamp(c.r, 0.0, 255.0)); o[1] = uint8_t(std::clamp(c.g, 0.0, 255.0)); o[2] = uint8_t(std::clamp(c.b, 0.0, 255.0));
       }
     J.done = true;
   }
@@ -806,30 +948,99 @@ struct TrailMap::Impl {
     spot(X(d0.x), Z(d0.y), 10, d0.x, d0.y, parkName, {parkName, {"Terrain park", std::to_string(parkFeatures.size()) + " features"}});
   }
 
+  /// where a name (tw wide) fits along a way on the canvas: upright, beside its straighter stretches, from the middle out
+  std::vector<Cand> along(const std::vector<vec2>& p, float tw, float off) const {
+    std::vector<Cand> o;
+    if (p.size() < 2) return o;
+    std::vector<float> at(p.size(), 0.f);
+    for (size_t i = 1; i < p.size(); i++) at[i] = at[i - 1] + glm::length(p[i] - p[i - 1]);
+    const float len = at.back();
+    if (len < tw * 1.2f) return o;
+    auto pt = [&](float q) {
+      const size_t i = std::clamp<size_t>(size_t(std::lower_bound(at.begin(), at.end(), q) - at.begin()), 1, p.size() - 1);
+      const float g = at[i] - at[i - 1];
+      return g > 0 ? p[i - 1] + (p[i] - p[i - 1]) * std::clamp((q - at[i - 1]) / g, 0.f, 1.f) : p[i];
+    };
+    // (a long run zoomed right in: a try every 90 px or so)
+    const int half = std::clamp(int(len / 180), 4, 40);
+    for (int k = 0; k <= 2 * half; k++) {
+      const float m = len * (0.5f + (k % 2 ? 0.5f : -0.5f) * float((k + 1) / 2) / float(half + 1));
+      if (m < tw * 0.5f + 10 || m > len - tw * 0.5f - 10) continue;
+      const vec2 c = pt(m);
+      if (!inView(c.x, c.y, -16)) continue;
+      const vec2 e0 = pt(m - tw * 0.5f), e1 = pt(m + tw * 0.5f), ch = e1 - e0;
+      const float cl = glm::length(ch);
+      if (cl < tw * 0.84f) continue;
+      const vec2 n(-ch.y / cl, ch.x / cl), mid = (e0 + e1) * 0.5f;
+      const float bow = glm::dot(c - mid, n);
+      if (std::fabs(bow) > 10) continue;
+      float ang = std::atan2(ch.y, ch.x);
+      if (ang > PIf / 2) ang -= PIf; else if (ang < -PIf / 2) ang += PIf;
+      for (float sd : {-1.f, 1.f}) { const vec2 q = mid + n * (sd * (off + std::max(0.f, bow * sd))); o.push_back(CA(q.x, q.y, ang)); }
+    }
+    return o;
+  }
+
   void drawPistes() {
     const double s = vs;
-    const float w = float(std::min(7.0, std::max(2.6, s * 13)));
-    std::vector<std::pair<const Piste*, std::vector<vec2>>> ps;
-    for (int i : pisteOrder) { const Piste& p = pistes[size_t(i)]; if (boxVisible(p.lo, p.hi)) ps.push_back({&p, path(p.pts)}); }
-    for (auto& [p, pt] : ps) stroke(pt, w + 3.5f, a(white, 0.95f));
-    for (auto& [p, pt] : ps) { if (p->lane) dash(pt, w, hex(PISTE_COLORS[p->diff]), w * 2.2f, w * 1.2f, true); else stroke(pt, w, hex(PISTE_COLORS[p->diff])); }
-    // number badges from a little way in (the name written zoomed right in; else in the tooltip)
-    float al = float(fadeIn(s, 0.07));
+    const float w = float(std::clamp(s * 13, 2.8, 8.0));
+    struct Run { const Piste* p; std::vector<vec2> pt; bool on; };
+    std::vector<Run> ps;
+    for (int i : pisteOrder) { const Piste& p = pistes[size_t(i)]; if (boxVisible(p.lo, p.hi)) ps.push_back({&p, path(p.pts), !hotWay.empty() && hotWay == p.name}); }
+    // a soft edge, a white rim, the colour of the grade; the run you point at last and wider
+    for (const Run& r : ps) { std::vector<vec2> q; q.reserve(r.pt.size()); for (const vec2& v : r.pt) q.push_back(P(v.x, v.y)); ui->band(q, (w + 6.5f) * d, hex(0x1c2f58, 0.13f)); }
+    for (const Run& r : ps) stroke(r.pt, w + 3.4f, a(white, 0.97f));
+    auto ink = [&](const Run& r, float ww) {
+      const vec4 c = hex(PISTE_COLORS[r.p->diff]);
+      if (r.p->lane) dash(r.pt, ww, c, ww * 2.2f, ww * 1.2f, true); else stroke(r.pt, ww, c);
+    };
+    for (const Run& r : ps) if (!r.on) ink(r, w);
+    for (const Run& r : ps) if (r.on) { stroke(r.pt, w + 7, white); ink(r, w + 2.5f); }
+    // which way is down: small chevrons in the line
+    if (s >= 0.32) for (const Run& r : ps) {
+      const float k = w * 0.27f, al = float(fadeIn(s, 0.42));
+      float next = 46, done = 0;
+      for (size_t i = 1; i < r.pt.size(); i++) {
+        const vec2 e = r.pt[i] - r.pt[i - 1];
+        const float l = glm::length(e);
+        if (l < 1e-3f) continue;
+        const vec2 t = e / l, n(-t.y, t.x);
+        for (; next <= done + l; next += 92) {
+          const vec2 c = r.pt[i - 1] + t * (next - done);
+          if (!inView(c.x, c.y, 8)) continue;
+          const vec2 tip = c + t * k, p0 = c - t * k + n * k * 1.15f, p1 = c - t * k - n * k * 1.15f;
+          line(p0.x, p0.y, tip.x, tip.y, 1.5f, a(white, 0.95f * al)); line(p1.x, p1.y, tip.x, tip.y, 1.5f, a(white, 0.95f * al));
+        }
+        done += l;
+      }
+    }
+    // the number on the run (on a long one again further down), the name along it
+    const float al = float(fadeIn(s, 0.07));
     if (al <= 0) return;
-    for (int i : pisteOrder) {
-      const Piste* p = &pistes[size_t(i)];
-      if (p->pts.empty()) continue;
-      const dvec2& q = p->pts[size_t(std::floor(double(p->pts.size()) * 0.38))];
-      uint32_t col = PISTE_COLORS[p->diff];
-      Icon o;
-      o.x = X(q.x); o.y = Z(q.y); o.r = 10; o.prio = 3; o.alpha = al;
-      float bx = o.x, by = o.y;
-      int num = p->number;
-      o.draw = [this, bx, by, col, num] { pisteBadge(bx, by, 10, col, num); };
-      o.wx = q.x; o.wz = q.y; o.label = p->name; o.tipFn = [this, p] { return pisteTip(*p); };
-      if (s >= 0.45) o.lab = p->name;
-      o.labo.size = 14; o.labo.color = p->diff == 3 ? 0x161616 : col; o.labo.prio = 6; o.labo.alpha = float(fadeIn(s, 0.45)); o.labo.hasAlpha = true;
-      icon(std::move(o));
+    for (const Run& r : ps) {
+      const Piste* p = r.p;
+      const uint32_t col = PISTE_COLORS[p->diff];
+      const int num = p->number;
+      float len = 0;
+      for (size_t i = 1; i < r.pt.size(); i++) len += glm::length(r.pt[i] - r.pt[i - 1]);
+      const double at[3] = {0.38, 0.8, 0.1};
+      for (int k = 0; k < (len > 1100 ? 3 : len > 520 ? 2 : 1); k++) {
+        const dvec2& q = p->pts[size_t(std::floor(double(p->pts.size() - 1) * at[k]))];
+        Icon o;
+        o.x = X(q.x); o.y = Z(q.y); o.r = 9.5f; o.prio = k ? 6.f : 3.f; o.alpha = al;
+        const float bx = o.x, by = o.y;
+        o.draw = [this, bx, by, col, num] { pisteBadge(bx, by, 9.5f, col, num); };
+        o.wx = q.x; o.wz = q.y;
+        if (!k) o.label = p->name;
+        o.tipFn = [this, p] { return pisteTip(*p); };
+        icon(std::move(o));
+      }
+      const float nameAt = p->diff == 3 || len > 420 ? 0.12f : 0.18f;
+      if (s < nameAt) continue;
+      LabelOpt o;
+      o.size = s >= 0.4 ? 14.5f : 13.f; o.color = PISTE_INKS[p->diff]; o.prio = 3.6f; o.alpha = float(fadeIn(s, nameAt));
+      std::vector<Cand> c = along(r.pt, measure(p->name, o.size, UiFont::CondItalic), w / 2 + 10);
+      if (!c.empty()) label(p->name, 0, 0, o, std::move(c));
     }
   }
 
@@ -883,10 +1094,12 @@ struct TrailMap::Impl {
       Label L;
       L.text = e->name; L.x = x; L.y = cy; L.o.prio = 0.5f; L.o.force = on; L.o.alpha = float(fadeIn(s, 0.09));
       L.isCard = true;
-      L.card.title = upper(e->name); L.card.color = col; L.card.hot = on;
-      if (e->bus) L.card.sub = {{"FREE RACE", col}, {std::string("  \xC2\xB7  ski bus: ") + e->stop, C_NAVY}};
-      else L.card.sub = {{upper(e->diff), col}, {std::string("  \xC2\xB7  up to $") + fmtInt(e->rewardMax ? e->rewardMax : e->reward), C_NAVY}};
-      if (s >= 0.3) {
+      L.card.title = e->name; L.card.color = col; L.card.hot = on;
+      if (on || s >= 0.3) {
+        if (e->bus) L.card.sub = {{"Free race", col}, {std::string("  \xC2\xB7  ski bus: ") + e->stop, 0x33426b}};
+        else L.card.sub = {{e->diff, col}, {std::string("  \xC2\xB7  up to $") + fmtInt(e->rewardMax ? e->rewardMax : e->reward), 0x33426b}};
+      }
+      if (on) {
         char b[160];
         std::snprintf(b, sizeof b, "%.1f km  \xC2\xB7  %d m drop", e->length / 1000, e->drop);
         L.card.more = b;
@@ -996,45 +1209,49 @@ struct TrailMap::Impl {
       const Lift* l = &l0;
       float ax = X(l->bottom.x), ay = Z(l->bottom.y), bx = X(l->top.x), by = Z(l->top.y);
       if (std::max(ax, bx) < -60 || std::min(ax, bx) > W + 60 || std::max(ay, by) < -60 || std::min(ay, by) > H + 60) continue;
-      bool gondola = l->gondola;
+      const bool gondola = l->gondola, on = !hotWay.empty() && hotWay == l->name;
       float len = std::hypot(bx - ax, by - ay), ux = (bx - ax) / (len > 0 ? len : 1), uy = (by - ay) / (len > 0 ? len : 1);
-      float al = !gondola && s < 0.06 ? 0.55f : 1.f;
+      const float al = !gondola && s < 0.06 ? 0.6f : 1.f, lw = (gondola ? 2.8f : 2.f) + (on ? 1.4f : 0.f);
       const vec4 navy_ = hex(C_NAVY, al);
-      // (the part of the line in view: a long line's capsule is clipped on the canvas)
-      line(ax, ay, bx, by, gondola ? 6.f : 5.f, a(white, 0.95f * al));
-      line(ax, ay, bx, by, gondola ? 2.6f : 1.8f, navy_);
-      if (s >= 0.1) {
-        if (!gondola) {
-          for (float dd = 10; dd < len - 6; dd += 13) {
-            float cx = ax + ux * dd, cy = ay + uy * dd;
-            if (!inView(cx, cy, 6)) continue;
-            line(cx - uy * 3.5f, cy + ux * 3.5f, cx + uy * 3.5f, cy - ux * 3.5f, 1.4f, navy_);
-          }
-        } else {
-          for (float dd = 16; dd < len - 10; dd += 26) { float cx = ax + ux * dd, cy = ay + uy * dd; if (inView(cx, cy, 6)) disc(cx, cy, 2.1f, navy_); }
+      line(ax, ay, bx, by, lw + 3.4f, a(white, 0.96f * al));
+      line(ax, ay, bx, by, lw, navy_);
+      // the cabins, the chairs hanging to both sides of the rope
+      if (s >= 0.09) {
+        const float gap = gondola ? 30.f : 17.f;
+        for (float dd = gap * 0.6f; dd < len - 8; dd += gap) {
+          const float cx = ax + ux * dd, cy = ay + uy * dd;
+          if (!inView(cx, cy, 8)) continue;
+          if (gondola) { disc(cx, cy, 4.1f, white); disc(cx, cy, 3, navy_); disc(cx, cy, 1.2f, white); }
+          else line(cx - uy * 3.6f, cy + ux * 3.6f, cx + uy * 3.6f, cy - ux * 3.6f, 1.6f, navy_);
         }
       }
       auto st = [&](float x, float y, float q) {
-        fillRect(x - q - 0.75f, y - q - 0.75f, 2 * q + 1.5f, 2 * q + 1.5f, a(white, al));
-        fillRect(x - q + 0.75f, y - q + 0.75f, 2 * q - 1.5f, 2 * q - 1.5f, navy_);
+        const vec2 p = P(x, y);
+        ui->roundRect(p.x - (q + 1.6f) * d, p.y - (q + 1.6f) * d, 2 * (q + 1.6f) * d, 2 * (q + 1.6f) * d, 2.6f * d, a(white, al));
+        ui->roundRect(p.x - q * d, p.y - q * d, 2 * q * d, 2 * q * d, 1.6f * d, navy_);
         reserve(x, y, q + 1);
       };
-      st(ax, ay, gondola ? 4.5f : 3.5f); st(bx, by, gondola ? 4.5f : 3.5f);
-      spot(ax, ay, 6, l->bottom.x, l->bottom.y, l->name + DOT + "valley station", {}, [this, l] { Tip t = liftTip(*l); t.title = l->name + DOT + "valley station"; return t; });
-      spot(bx, by, 6, l->top.x, l->top.y, l->name + DOT + "top station", {}, [this, l] { Tip t = liftTip(*l); t.title = l->name + DOT + "top station"; return t; });
-      if (l->hasMid) st(X(l->mid.x), Z(l->mid.y), 3.5f);
+      st(ax, ay, gondola ? 4.6f : 3.6f); st(bx, by, gondola ? 4.6f : 3.6f);
+      auto end = [&](float x, float y, const dvec2& w, const std::string& nm, const char* what) {
+        const std::string title = nm.empty() || nm == l->name ? l->name : nm, line1 = l->name + DOT + what;
+        spot(x, y, 6, w.x, w.y, l->name + DOT + what, {}, [this, l, title, line1] { Tip t = liftTip(*l); t.title = title; t.lines.insert(t.lines.begin(), line1); return t; });
+        if (s >= 0.5 && !nm.empty() && nm != l->name) { LabelOpt o; o.size = 13; o.weight = 600; o.color = C_NAVY; o.prio = 5.5f; o.alpha = float(fadeIn(s, 0.5)); label(nm, x, y, o, around(6, 4)); }
+      };
+      end(ax, ay, l->bottom, l->bottomName, "valley station");
+      end(bx, by, l->top, l->topName, "top station");
+      if (l->hasMid) st(X(l->mid.x), Z(l->mid.y), 3.6f);
       drawn++;
-      if (len > 80 && s >= (gondola ? 0.07 : 0.14)) {
-        float ang = std::atan2(by - ay, bx - ax);
-        if (ang > PIf / 2) ang -= PIf; else if (ang < -PIf / 2) ang += PIf;
-        float nx = -std::sin(ang), ny = std::cos(ang), off = 11;
-        std::vector<Cand> cands;
-        const float tsM[3] = {0.28f, 0.72f, 0.5f}, tsN[3] = {0.5f, 0.32f, 0.68f};
-        for (float t : (l->hasMid ? tsM : tsN)) for (float sd : {-1.f, 1.f}) cands.push_back(CA((bx - ax) * t + nx * off * sd, (by - ay) * t + ny * off * sd, ang));
-        LabelOpt o;
-        o.size = gondola ? 15.f : 14.f; o.color = C_NAVY; o.prio = gondola ? 2.f : 3.f; o.alpha = float(fadeIn(s, gondola ? 0.07 : 0.14));
-        label(l->name, ax, ay, o, std::move(cands));
-      }
+      // the name on the rope, with the way up
+      const double from = gondola ? 0.05 : 0.1;
+      LabelOpt o;
+      o.size = gondola ? 12.5f : 11.5f; o.plate = gondola ? 1 : 2; o.prio = gondola ? 2.f : 3.f; o.alpha = float(fadeIn(s, from));
+      if (s < from || len < measure(l->name, o.size, UiFont::BodyBold) * 1.15f + 34) continue;
+      float ang = std::atan2(by - ay, bx - ax);
+      o.dir = 1;
+      if (ang > PIf / 2) { ang -= PIf; o.dir = -1; } else if (ang < -PIf / 2) { ang += PIf; o.dir = -1; }
+      std::vector<Cand> cands;
+      for (float t : {0.5f, 0.4f, 0.6f, 0.3f, 0.7f, 0.22f, 0.78f, 0.14f, 0.86f, 0.08f, 0.92f}) cands.push_back(CA((bx - ax) * t, (by - ay) * t, ang));
+      label(l->name, ax, ay, o, std::move(cands));
     }
   }
 
@@ -1172,7 +1389,8 @@ struct TrailMap::Impl {
     reserve(x, y, 16);
     LabelOpt o;
     o.size = 14; o.color = C_RED; o.prio = -1; o.force = true;
-    label("MARKED" + std::string(DOT) + t.label, x, y, o, {C(0, -27, 1), C(0, 27, 1), C(21, 0, 0), C(-21, 0, 2)});
+    o.size = 15;
+    label(t.label, x, y, o, {C(0, -27, 1), C(0, 27, 1), C(21, 0, 0), C(-21, 0, 2)});
   }
 
   // ---------------------------------------------------------------- picking
@@ -1259,6 +1477,24 @@ struct TrailMap::Impl {
     vz = wz - (py - H / 2) / vs;
   }
 
+  /// the wheel, the buttons, a double click: on its way to k times the zoom, about (px, py)
+  void zoomTo(float px, float py, double k) { zoomGoal = std::clamp((zoomGoal > 0 ? zoomGoal : vs) * k, minS, MAX_S); zoomAbout = vec2(px, py); gliding = false; }
+  void glideTo(double x, double z) { glide = dvec2(x, z); gliding = true; zoomAbout = vec2(W / 2, H / 2); fling = vec2(0); }
+  void still() { zoomGoal = 0; gliding = false; fling = vec2(0); }
+  void moveView(double dt) {
+    if (zoomGoal > 0) {
+      const double r = std::log(zoomGoal / vs);
+      if (std::fabs(r) < 0.0015) { zoomAt(zoomAbout.x, zoomAbout.y, zoomGoal / vs); zoomGoal = 0; }
+      else zoomAt(zoomAbout.x, zoomAbout.y, std::exp(r * (1 - std::exp(-dt * 12))));
+    }
+    if (gliding) {
+      const double k = 1 - std::exp(-dt * 9), dx = glide.x - vx, dz = glide.y - vz;
+      if (std::hypot(dx, dz) * vs < 0.4) { vx = glide.x; vz = glide.y; gliding = false; }
+      else { vx += dx * k; vz += dz * k; }
+    }
+    if (!dragging && glm::length(fling) > 6) { vx -= fling.x * dt / vs; vz -= fling.y * dt / vs; fling *= float(std::exp(-dt * 5.5)); }
+  }
+
   /// trailmap.js locationName (main.js)
   std::string locationName(const dvec3& p) const {
     if (std::hypot(p.x, p.z) < 260) return "Legacy Village";
@@ -1276,24 +1512,26 @@ struct TrailMap::Impl {
     return p.y > 900 ? "High Alpine \xC2\xB7 Off-piste" : "Backcountry";
   }
 
-  /// .tm-scale: the scale bar at the sheet's bottom left (mx, my, mh: the sheet)
-  void drawScale(float mx, float my, float mh) {
+  /// the scale bar, its left end on (x, y) (drawable px), y its foot; in canvas px it takes 26 up
+  void drawScale(float x, float y) {
     static const int steps[] = {50, 100, 200, 250, 500, 1000, 2000, 2500, 5000};
     int m = steps[0];
-    for (int v : steps) if (v * vs <= 190) m = v;
-    float bw = std::round(float(m * vs)) * d, bh = 7 * u, bx = mx + 30 * u, fs = 17 * u;
-    float rowHs = std::max(bh + 2 * d, fs), by = my + mh - 28 * u - rowHs / 2 - bh / 2;
-    ui->roundRectStroke(bx - 2 * d, by - 2 * d, bw + 4 * d, bh + 4 * d, 0, 2 * d, a(white, 0.85f));
-    ui->rect(bx, by, 2 * d, bh, blue); ui->rect(bx + bw - 2 * d, by, 2 * d, bh, blue); ui->rect(bx, by + bh - 2 * d, bw, 2 * d, blue);
+    for (int v : steps) if (v * vs <= 170) m = v;
+    const float bw = std::round(float(m * vs) * d), bh = 6 * d, t = 2 * d;
+    for (int k = 0; k < 2; k++) {
+      const vec4 c = k ? hex(C_NAVY) : a(white, 0.9f);
+      const float g = k ? 0.f : 1.5f * d;
+      ui->rect(x - g, y - bh - g, t + 2 * g, bh + 2 * g, c); ui->rect(x + bw - t - g, y - bh - g, t + 2 * g, bh + 2 * g, c); ui->rect(x - g, y - t - g, bw + 2 * g, t + 2 * g, c);
+    }
     char b[32];
     if (m >= 1000) std::snprintf(b, sizeof b, "%g km", m / 1000.0); else std::snprintf(b, sizeof b, "%d m", m);
-    float ty = my + mh - 28 * u - rowHs / 2 - ui->lineHeight(fs, UiFont::CondItalic) / 2;
-    ui->textHalo(bx + bw + 8 * u, ty, fs, UiFont::CondItalic, blue, a(white, 0.9f), 2 * d, b);
+    ui->textHalo(x + bw / 2, y - bh - 17 * d, 12.5f * d, UiFont::BodyBold, hex(C_NAVY), a(white, 0.92f), 2 * d, b, UiAlign::Center);
   }
 
   // ---------------------------------------------------------------- the route picker's map (travel.js)
   struct TvSpot { float x, y, r; int i; };
   std::vector<TvSpot> tvSpots;
+  Box fitTo{0, 0, 10, 10};   // (the part of the window the panels leave free, canvas px)
   void tvFit() {
     double x0 = 1e18, x1 = -1e18, z0 = 1e18, z1 = -1e18;
     auto add = [&](double x, double z) { if (std::isfinite(x) && std::isfinite(z)) { x0 = std::min(x0, x); x1 = std::max(x1, x); z0 = std::min(z0, z); z1 = std::max(z1, z); } };
@@ -1303,8 +1541,9 @@ struct TrailMap::Impl {
     for (const auto& L : tv.lines) for (const dvec3& p : L) add(p.x, p.y);
     if (x0 > x1) { x0 = x1 = tv.from.x; z0 = z1 = tv.from.z; }
     const double pad = tv.chart ? 0.16 : 0.13, w = std::max(400.0, x1 - x0), h = std::max(300.0, z1 - z0);
-    vs = std::clamp(std::min(W * (1 - 2 * pad) / w, H * (1 - 2 * pad) / h), 0.02, 1.2);
-    vx = (x0 + x1) / 2; vz = (z0 + z1) / 2;
+    const double fw = std::max(80.f, fitTo.x1 - fitTo.x0), fh = std::max(80.f, fitTo.y1 - fitTo.y0);
+    vs = std::clamp(std::min(fw * (1 - 1.5 * pad) / w, fh * (1 - 1.5 * pad) / h), 0.012, 1.2);
+    vx = (x0 + x1) / 2 - (fitTo.x0 + fw / 2 - W / 2) / vs; vz = (z0 + z1) / 2 - (fitTo.y0 + fh / 2 - H / 2) / vs;
   }
   const RaceM* tvRaceOf(const std::string& race, const std::string& name) const {
     for (const RaceM& e : races) if ((!race.empty() && e.id == race) || e.name == name) return &e;
@@ -1478,7 +1717,7 @@ struct TrailMap::Impl {
   /// travel.js draw(): the quiet map under the line
   void tvDrawMap(const dvec3& you, double heading) {
     drawRelief();
-    boxes.clear(); queue.clear(); spots.clear(); icons.clear(); pins.clear(); tvSpots.clear();
+    boxes = panels; queue.clear(); spots.clear(); icons.clear(); pins.clear(); tvSpots.clear();
     fillRect(0, 0, W, H, tv.chart ? hex(0xfafcff, 0.42f) : a(white, 0.22f));   // a soft wash calms the relief so the line reads first (more on the pilot's chart)
     if (tv.chart) {   // a 1 km grid
       const double STEP = 1000, wx0 = vx - W / 2 / vs, wx1 = vx + W / 2 / vs, wz0 = vz - H / 2 / vs, wz1 = vz + H / 2 / vs;
@@ -1504,25 +1743,12 @@ struct TrailMap::Impl {
       label(upper(p.name), x, y, o, {C(0, 16, 1), C(0, -16, 1), C(11, 0, 0), C(-11, 0, 2)});
     }
     if (tv.chart) tvDrawChart(); else tvDrawRoute();
-    // you (trailmap.js drawPlayer)
-    float x = X(you.x), y = Z(you.z), mg = 20, ex = std::clamp(x, mg, W - mg), ey = std::clamp(y, mg, H - mg);
-    if (ex != x || ey != y) {
-      float ang = std::atan2(y - ey, x - ex), c = std::cos(ang), s = std::sin(ang);
-      auto R = [&](float px, float py) { return vec2(ex + px * c - py * s, ey + px * s + py * c); };
-      vec2 p0 = R(13, 0), p1 = R(-9, -9), p2 = R(-4, 0), p3 = R(-9, 9);
-      polyS({p0, p1, p2, p3}, 2.5f, white);
-      ui->tri(P(p0.x, p0.y), P(p1.x, p1.y), P(p2.x, p2.y), hex(C_RED));
-      ui->tri(P(p0.x, p0.y), P(p2.x, p2.y), P(p3.x, p3.y), hex(C_RED));
-    } else {
-      float ph = float(std::fmod(now / 1.4, 1.0));
-      ringS(x, y, 17 + ph * 20 - 1.25f, 2.5f, hex(C_RED, 0.55f * (1 - ph)));
-      arrow(x, y, std::atan2(float(std::cos(heading)), float(std::sin(heading))));
-      reserve(x, y, 17);
-    }
+    drawYou(you, heading);
+    reserveYou(you);
   }
 
   // ---------------------------------------------------------------- the legend's symbols
-  enum class Sym { Sw, Gondola, Chair, Park, Pin, Finish, Tape, Road, Scenic, Ring, Express, XTunnel, Icon, You, Peak, MarkS, Cluster, XStop, PNum };
+  enum class Sym { Sw, Gondola, Chair, Park, Pin, Finish, Tape, Road, Scenic, Ring, Express, XTunnel, Icon, You, Peak, MarkS, Cluster, XStop, PNum, Way };
   struct LegRow { Sym sym; uint32_t col; Ico ico; const char* label; };
   /// draws a legend symbol in its box (x, y = top-left in drawable px; cw x ch drawable px)
   void legendSym(const LegRow& r, float x, float y, float cw, float ch) {
@@ -1537,13 +1763,14 @@ struct TrailMap::Impl {
         ui->roundRect(x, cy - 3.5f * u, cw, 7 * u, 99 * u, hex(r.col));
         break;
       case Sym::Gondola:
-        ui->rect(x, cy - d, cw, 2 * d, hex(C_NAVY));
-        ui->circle(x + cw * 0.25f + 2.5f * u, cy, 2.5f * u, hex(C_NAVY)); ui->circle(x + cw * 0.25f + 11.5f * u, cy, 2.5f * u, hex(C_NAVY));
+        line(1, 10, 23, 10, 6, white); line(1, 10, 23, 10, 2.8f, hex(C_NAVY));
+        for (float tx : {7.f, 17.f}) { disc(tx, 10, 4.1f, white); disc(tx, 10, 3, hex(C_NAVY)); disc(tx, 10, 1.2f, white); }
         break;
       case Sym::Chair:
-        ui->rect(x, cy - d, cw, 2 * d, hex(C_NAVY));
-        for (float tx = x + cw * 0.2f; tx < x + cw * 0.8f; tx += 7 * u) ui->rect(tx, cy - 4 * u, 1.5f * d, 8 * u, hex(C_NAVY));
+        line(1, 10, 23, 10, 5.2f, white); line(1, 10, 23, 10, 2, hex(C_NAVY));
+        for (float tx : {5.f, 12.f, 19.f}) line(tx, 6.4f, tx, 13.6f, 1.6f, hex(C_NAVY));
         break;
+      case Sym::Way: line(2, 10, 22, 10, 7.5f, hex(C_NAVY)); line(2, 10, 22, 10, 4.6f, hex(C_ROUTE)); for (float tx : {5.f, 12.f, 19.f}) disc(tx, 10, 1.3f, hex(C_NAVY)); break;
       case Sym::Park: ui->polyAA({vec2(cx, cy - 7 * u), vec2(cx + 7 * u, cy), vec2(cx, cy + 7 * u), vec2(cx - 7 * u, cy)}, hex(C_PARK)); break;
       case Sym::Pin: { float rr = 7.5f * u / d; racePin(12, 10 + rr * 1.75f * 0.5f + rr * 0.35f, rr * 0.82f, r.col); break; }
       case Sym::Finish: finishMark(12, 10, 12 * u / d * 0.8f, C_NAVY); break;
@@ -1587,7 +1814,7 @@ TrailMap::~TrailMap() {
 
 bool TrailMap::layer(int i) const { return i >= 0 && i < 7 && m_->layers[i]; }
 void TrailMap::setLayer(int i, bool on) { if (i >= 0 && i < 7) m_->layers[i] = on; }
-void TrailMap::setView(double x, double z, double s) { m_->vx = x; m_->vz = z; m_->vs = std::clamp(s, 0.004, MAX_S); }
+void TrailMap::setView(double x, double z, double s) { m_->vx = x; m_->vz = z; m_->vs = std::clamp(s, 0.004, MAX_S); m_->still(); }
 void TrailMap::showLegend(bool on) { m_->legendOpen = on; }
 bool TrailMap::reliefReady() const { return m_->missing == 0 && m_->pending.empty(); }
 void TrailMap::buildRelief(JobSystem& jobs, const World& world, gfx::Device& dev) { m_->jobs = &jobs; m_->world = &world; m_->dev = &dev; }
@@ -1611,7 +1838,10 @@ void TrailMap::load(platform::Platform& p, const AssetPaths& paths, const World&
         pl.lane = q.value("lane", false);
         for (auto& pt : q["pts"]) pl.pts.push_back(dvec2(pt[0].get<double>(), pt[1].get<double>()));
         bounds(pl.pts, pl.lo, pl.hi);
-        if (pl.pts.size() > 1) M.pistes.push_back(std::move(pl));
+        if (pl.pts.size() < 2) continue;
+        // (from the top down)
+        if (world.height(pl.pts.front().x, pl.pts.front().y) < world.height(pl.pts.back().x, pl.pts.back().y)) std::reverse(pl.pts.begin(), pl.pts.end());
+        M.pistes.push_back(std::move(pl));
       }
       for (auto& h : j["layout"]["huts"]) M.huts.push_back({h.value("name", std::string("Hut")), "", h.value("x", 0.0), h.value("z", 0.0)});
     }
@@ -1690,6 +1920,77 @@ void TrailMap::load(platform::Platform& p, const AssetPaths& paths, const World&
     for (const Lot& L : t.lots) if (!L.building || L.depot) M.lots.push_back({L.x, L.z, L.hw, L.hd, L.ux, L.uz, L.vx, L.vz, L.name, "", L.depot});
     for (const Lot& L : t.lots) if (L.hospital) M.services.push_back({L.ex != 0 ? L.ex : L.x, L.ez != 0 ? L.ez : L.z, "Medical centre", "Hospital", Ico::Med});
     M.village = {{-40, -18}, {15, -50}, {62, 34}, {-74, 44}, {100, -34}, {-108, -60}, {22, 92}, {-36, 108}, {118, 70}, {-128, 22}};
+  }
+  // The roads are drawn where the game's are (the network with the village's own streets), named by the export's nearest
+  // line; an end that stops just short of another road is carried on to it.
+  if (haveMap && !t.roads.empty()) {
+    std::vector<Impl::RoadM> named = std::move(M.roads);
+    M.roads.clear();
+    b.clear();
+    if (paths.readData(p, "village.json", b)) {
+      auto j = nlohmann::json::parse(b.begin(), b.end(), nullptr, false);
+      if (!j.is_discarded()) for (auto& r : j.value("roads", nlohmann::json::array())) {
+        Impl::RoadM R;
+        R.name = r.value("name", std::string()); R.what = "Village street"; R.kind = 2;
+        if (r.contains("pts")) for (auto& q : r["pts"]) R.pts.push_back(dvec2(q[0].get<double>(), q[1].get<double>()));
+        if (R.pts.size() > 1) named.push_back(std::move(R));
+      }
+    }
+    auto distTo = [](const dvec2& q, const std::vector<dvec2>& pts) {
+      double m = 1e18;
+      for (size_t i = 1; i < pts.size(); i++) m = std::min(m, segDist(q.x, q.y, pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y));
+      return m;
+    };
+    for (const Road& r : t.roads) {
+      if (r.n < 2) continue;
+      Impl::RoadM R;
+      const int step = std::max(1, int(6 * double(r.n) / std::max(6.0, r.length)));
+      for (int i = 0; i < r.n - 1; i += r.ring ? 1 : step) R.pts.push_back(dvec2(r.X[size_t(i)], r.Z[size_t(i)]));
+      R.pts.push_back(dvec2(r.X[size_t(r.n - 1)], r.Z[size_t(r.n - 1)]));
+      R.length = r.length;
+      const Impl::RoadM* like = nullptr;
+      double bd = 9;
+      for (const Impl::RoadM& q : named) {
+        if ((q.kind == 4) != r.ring || (q.what == "Village street") != r.village) continue;
+        double m = 0;
+        for (int k = 1; k < 10; k++) m += distTo(R.pts[R.pts.size() * size_t(k) / 10], q.pts) / 9;
+        if (m < bd) { bd = m; like = &q; }
+      }
+      if (like) { R.name = like->name; R.what = like->what; R.kind = like->kind; }
+      else {
+        R.kind = r.ring ? 4 : r.village ? 2 : r.scenic && !r.chalet ? 1 : r.access || r.chalet ? 2 : 0;
+        R.what = r.village ? "Village street" : r.scenic && !r.chalet ? "Scenic road" : r.chalet ? "Chalet road" : r.access ? "Car park access" : "Valley road";
+      }
+      M.roads.push_back(std::move(R));
+    }
+    for (size_t i = 0; i < M.roads.size(); i++) {
+      if (M.roads[i].kind == 4) continue;
+      for (int e = 0; e < 2; e++) {
+        std::vector<dvec2>& P0 = M.roads[i].pts;
+        const dvec2 q = e ? P0.back() : P0.front();
+        dvec2 to = q;
+        double nd = 16;
+        for (size_t k = 0; k < M.roads.size(); k++) if (k != i) for (const dvec2& v : M.roads[k].pts) if (const double dd = glm::length(v - q); dd < nd) { nd = dd; to = v; }
+        if (nd > 0.5 && nd < 16) P0.insert(e ? P0.end() : P0.begin(), to);
+      }
+    }
+    for (Impl::RoadM& R : M.roads) {
+      bounds(R.pts, R.lo, R.hi);
+      M.roadBox = glm::dvec4(std::min(M.roadBox.x, R.lo.x), std::min(M.roadBox.y, R.lo.y), std::max(M.roadBox.z, R.hi.x), std::max(M.roadBox.w, R.hi.y));
+      if (R.what != "Village street" || R.name.empty()) continue;
+      // (a village street's name along it, a try every 24 m)
+      Impl::RoadLabel L;
+      L.name = R.name; L.length = R.length; L.minor = true;
+      double acc = 12;
+      for (size_t i = 1; i < R.pts.size(); i++) {
+        acc += glm::length(R.pts[i] - R.pts[i - 1]);
+        if (acc < 24) continue;
+        acc = 0;
+        const dvec2 g = R.pts[std::min(i + 2, R.pts.size() - 1)] - R.pts[i >= 3 ? i - 3 : 0];
+        L.pts.push_back(dvec3(R.pts[i].x, R.pts[i].y, std::atan2(g.y, g.x)));
+      }
+      if (!L.pts.empty()) M.roadLabels.push_back(std::move(L));
+    }
   }
   // the railways: a point every ~16 m with its tunnel flag
   auto railPts = [&](const Line& L, const std::vector<Span>& tunnels, std::vector<Impl::RailPt>& out) {
@@ -1770,6 +2071,15 @@ void TrailMap::setPlay(const PlayData* play) {
   }
 }
 
+std::vector<NavGuide::Way> TrailMap::navWays() const {
+  const Impl& M = *m_;
+  std::vector<NavGuide::Way> o;
+  for (const Impl::RoadM& r : M.roads) o.push_back({stripParen(r.name.empty() ? r.what : r.name), r.kind == 4 ? NavGuide::Kind::Ring : NavGuide::Kind::Road, r.pts});
+  for (const Impl::Piste& p : M.pistes) o.push_back({p.name, NavGuide::Kind::Run, p.pts});
+  for (const Impl::Lift& l : M.lifts) o.push_back({l.name, NavGuide::Kind::Lift, {l.bottom, l.top}});
+  return o;
+}
+
 void TrailMap::open(const dvec3& at) {
   Impl& M = *m_;
   open_ = true;
@@ -1778,7 +2088,8 @@ void TrailMap::open(const dvec3& at) {
   M.opened = true;
   M.openT = M.now;
   M.dragging = false;
-  M.hotRace.clear(); M.hotStation.clear();
+  M.still();
+  M.hotRace.clear(); M.hotStation.clear(); M.hotWay.clear();
   M.where = M.locationName(at);
   hover.clear();
 }
@@ -1786,83 +2097,106 @@ void TrailMap::close() { open_ = false; m_->dragging = false; }
 
 bool TrailMap::frame(Ui& ui, const UiNav& nav, const Input& in, double dt, const dvec3& you, double heading, const dvec3* car) {
   if (!open_) return false;
+  namespace tone = uiw::tone;
   Impl& M = *m_;
   M.ui = &ui;
   M.now += dt;
-  const float d = ui.dpr(), u = ui.cssU();
+  M.frameDt = float(dt);
+  const float d = mapScale(ui), u = ui.cssU();
   M.d = d; M.u = u;
-  const float SW = float(ui.width()), SH = float(ui.height());
-  // ---- layout (style.css #map.trailmap)
-  const float padT = 30 * u, padX = 56 * u, padB = 24 * u, gap = 14 * u, headH = 90 * u, hintH = ui.kcHeight(u);
-  const float mx = padX, my = padT + headH + gap, mw = SW - 2 * padX, mh = std::max(40 * u, SH - my - gap - hintH - padB);
-  const float cxp = mx + 14 * u, cyp = my + 14 * u, cw = mw - 28 * u, chh = mh - 28 * u;
-  M.ox = cxp; M.oy = cyp; M.W = std::max(10.f, cw / d); M.H = std::max(10.f, chh / d);
+  const float SW = float(ui.width()), SH = float(ui.height()), mg = 18 * u;
+  // ---- layout: the map fills the window, the glass lies on it
+  M.ox = 0; M.oy = 0; M.W = std::max(10.f, SW / d); M.H = std::max(10.f, SH / d);
   M.fitBounds();
-  const float tXs = std::max(11 * d, 11 * u), tSm = std::max(12 * d, 13 * u), tMd = std::max(13 * d, 15 * u);
-  // the layer switches and the Legend button (.tm-over: inset 24u 24u 60u; .tm-bar)
-  struct Chip { float x, y, w, h; };
-  Chip chips[7], legBtn;
-  const float ovX = mx + 24 * u, ovY = my + 24 * u, ovW = mw - 48 * u, ovB = my + mh - 60 * u;
-  const float chipH = 10 * d + std::max(10 * d, tXs);
+  struct R4 { float x, y, w, h; };
+  auto inR = [](vec2 p, const R4& r) { return p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h; };
+  // the head: the map, where you are, what is marked
+  double way = 0;
+  if (mark.on) {
+    if (route && route->size() > 1) for (size_t i = 1; i < route->size(); i++) way += glm::length((*route)[i] - (*route)[i - 1]);
+    else way = std::hypot(mark.x - you.x, mark.z - you.z);
+  }
+  const float headTx = 14 * u, headMax = std::max(150 * u, std::min(300 * u, SW * 0.3f));
+  const std::string whereS = uiw::ellipsis(ui, M.where.empty() ? "Legacy Valley" : M.where, 14 * u, UiFont::BodySemi, headMax - 20 * u);
+  const std::string wayS = mark.on ? fmtLen(way) : std::string();
+  const float wayW = mark.on ? ui.textWidth(wayS, 14 * u, UiFont::BodyBold) + 10 * u : 0;
+  const std::string markS = mark.on ? uiw::ellipsis(ui, mark.label, 14 * u, UiFont::BodySemi, headMax - 20 * u - wayW) : std::string();
+  const float headW = 2 * headTx + std::max({ui.textWidth("Trail map", 27 * u, UiFont::CondItalic), 20 * u + ui.textWidth(whereS, 14 * u, UiFont::BodySemi), mark.on ? 20 * u + ui.textWidth(markS, 14 * u, UiFont::BodySemi) + wayW : 0.f});
+  const R4 head{mg, mg, headW, 12 * u + 30 * u + 22 * u + (mark.on ? 22 * u : 0) + 12 * u};
+  // the layer switches in a row beside it (a second row where the window is narrow), the Legend button at the right
+  const float chH = 32 * u, chFs = 13 * u, dotR = 5.5f * u;
+  const float legBtnW = ui.textWidth("Legend", chFs, UiFont::BodyBold) + 28 * u;
+  const R4 legBtn{SW - mg - legBtnW, mg, legBtnW, chH};
+  R4 chips[7];
   {
-    float lbw = 24 * d + ui.textWidth("Legend", tXs, UiFont::BodyBold);
-    legBtn = {ovX + ovW - lbw, ovY, lbw, chipH};
-    float rowW = ovW - lbw - 8 * d, x = ovX, y = ovY;
+    const float x0 = head.x + head.w + 12 * u, x1 = legBtn.x - 12 * u;
+    float x = x0, y = mg;
     for (int i = 0; i < 7; i++) {
-      float w = 8 * d + 10 * d + 6 * d + ui.textWidth(LAYERS[i].name, tXs, UiFont::BodyBold) + 10 * d;
-      if (x + w > ovX + rowW && x > ovX) { x = ovX; y += chipH + 5 * d; }
-      chips[i] = {x, y, w, chipH};
-      x += w + 5 * d;
+      const float w = 13 * u + 2 * dotR + 8 * u + ui.textWidth(LAYERS[i].name, chFs, UiFont::BodySemi) + 14 * u;
+      if (x + w > x1 && x > x0) { x = x0; y += chH + 7 * u; }
+      chips[i] = {x, y, w, chH};
+      x += w + 7 * u;
     }
   }
-  const float barBottom = std::max(chips[6].y, legBtn.y) + chipH;
-  // the legend panel (.tm-legend.menu-panel): its rows
+  // the foot: the hints on the left, what the lines mean on the right
+  const float fh = 40 * u;
+  std::vector<uiw::Hint> hs;
+  if (nav.usingPad) {
+    platform::PadFamily f = in.padFamily();
+    hs = {{{prompts::padGlyph(prompts::backButton(f), f)}, "Close"}, {{"L STICK"}, "Move"}, {{prompts::padGlyph(6, f), prompts::padGlyph(7, f)}, "Zoom"}, {{prompts::padGlyph(prompts::confirmButton(f), f)}, "Mark"},
+          {{prompts::padGlyph(3, f)}, "Back to you"}, {{prompts::padGlyph(2, f)}, "Legend"}};
+  } else hs = {{{prompts::K(in, Action::Map)}, "Close"}, {{"DRAG"}, "Move"}, {{"SCROLL"}, "Zoom"}, {{"CLICK"}, "Mark"}, {{"R"}, "Back to you"}, {{"L"}, "Legend"}};
+  struct KeyIt { int diff; Impl::Sym sym; const char* label; };
+  static const KeyIt KEY[6] = {{0, Impl::Sym::Sw, "Easy"}, {1, Impl::Sym::Sw, "Intermediate"}, {2, Impl::Sym::Sw, "Difficult"}, {3, Impl::Sym::Sw, "Expert"}, {-1, Impl::Sym::Gondola, "Gondola"}, {-1, Impl::Sym::Chair, "Chairlift"}};
+  const float keyFs = 13 * u, keyGap = 17 * u, signR = 7.5f * u, symW = std::max(30 * d, 34 * u), symH = 22 * d;
+  auto keyW = [&](const KeyIt& k) { return (k.diff >= 0 ? 2 * signR : symW) + 7 * u + ui.textWidth(k.label, keyFs, UiFont::BodySemi); };
+  float keyTotal = 28 * u - keyGap;
+  for (const KeyIt& k : KEY) keyTotal += keyW(k) + keyGap;
+  const bool showKey = M.layers[L_PISTES] && !M.legendOpen && keyTotal < SW * 0.56f;
+  const R4 keyBox{SW - mg - keyTotal, SH - mg - fh, keyTotal, fh};
+  ui.pushAlpha(0);
+  const float hintRight = (showKey ? keyBox.x : M.legendOpen ? SW - 380 * u : SW) - mg - 16 * u, hintW = uiw::hints(ui, 0, 0, u, hs, white, white, hintRight - mg - 14 * u) - 22 * u;
+  ui.popAlpha();
+  const R4 hintBox{mg, SH - mg - fh, hintW + 28 * u, fh};
+  // the zoom's buttons over the scale at the left
+  const float bs = 36 * u;
+  const R4 zoomBox{mg, hintBox.y - 12 * u - 26 * d - 14 * u - 3 * bs, bs, 3 * bs};
+  const float barBottom = std::max(chips[6].y, legBtn.y) + chH;
+  // the legend: its rows
   using Sym = Impl::Sym;
   using LegRow = Impl::LegRow;
   struct LegSec { int layer; const char* head; std::vector<LegRow> rows; };
   static const std::vector<LegSec> LEGEND = {
-    {-1, "MAP", {{Sym::You, 0, Ico::Dot, "You"}, {Sym::Peak, 0, Ico::Dot, "Summit"}, {Sym::MarkS, 0, Ico::Dot, "Marked spot"}, {Sym::Cluster, 0, Ico::Dot, "More here"}}},
-    {L_PISTES, "PISTES & LIFTS", {{Sym::Sw, PISTE_COLORS[0], Ico::Dot, GRADES[0]}, {Sym::Sw, PISTE_COLORS[1], Ico::Dot, GRADES[1]}, {Sym::Sw, PISTE_COLORS[2], Ico::Dot, GRADES[2]}, {Sym::Sw, PISTE_COLORS[3], Ico::Dot, GRADES[3]},
-                                  {Sym::Gondola, 0, Ico::Dot, "Gondola"}, {Sym::Chair, 0, Ico::Dot, "Chairlift"}, {Sym::Park, 0, Ico::Dot, "Terrain park"}, {Sym::Icon, 0, Ico::Heli, "Heli-ski"},
-                                  {Sym::Icon, 0, Ico::Drop, "Drop zone"}, {Sym::PNum, 0, Ico::Dot, "Piste number"}}},
-    {L_RACES, "RACES", {{Sym::Pin, 0x2fbf5b, Ico::Dot, "Easy"}, {Sym::Pin, 0x2f7bff, Ico::Dot, "Medium"}, {Sym::Pin, 0xe23b3b, Ico::Dot, "Hard"}, {Sym::Pin, 0x161616, Ico::Dot, "Expert"},
-                        {Sym::Finish, 0, Ico::Dot, "Finish"}, {Sym::Tape, 0x2f7bff, Ico::Dot, "Race line"}}},
+    {L_PISTES, "RUNS & LIFTS", {{Sym::Sw, PISTE_COLORS[0], Ico::Dot, GRADES[0]}, {Sym::Sw, PISTE_COLORS[1], Ico::Dot, GRADES[1]}, {Sym::Sw, PISTE_COLORS[2], Ico::Dot, GRADES[2]}, {Sym::Sw, PISTE_COLORS[3], Ico::Dot, GRADES[3]},
+                                {Sym::Gondola, 0, Ico::Dot, "Gondola"}, {Sym::Chair, 0, Ico::Dot, "Chairlift"}, {Sym::PNum, 0, Ico::Dot, "Run number"}, {Sym::Park, 0, Ico::Dot, "Terrain park"},
+                                {Sym::Icon, 0, Ico::Heli, "Heli-ski"}, {Sym::Icon, 0, Ico::Drop, "Drop zone"}}},
+    {-1, "MAP", {{Sym::You, 0, Ico::Dot, "You"}, {Sym::Peak, 0, Ico::Dot, "Summit"}, {Sym::MarkS, 0, Ico::Dot, "Your mark"}, {Sym::Way, 0, Ico::Dot, "The way there"}, {Sym::Cluster, 0, Ico::Dot, "More here"}}},
     {L_ROADS, "ROADS & CAR PARKS", {{Sym::Road, 0, Ico::Dot, "Road"}, {Sym::Scenic, 0, Ico::Dot, "Scenic road"}, {Sym::Icon, 0, Ico::Lot, "Car park"}, {Sym::Ring, 0, Ico::Dot, "Roundabout"}, {Sym::Icon, 0, Ico::Depot, "Bus depot"}}},
     {L_TRANSIT, "BUSES & TRAIN", {{Sym::Express, 0, Ico::Dot, "Legacy Express"}, {Sym::XTunnel, 0, Ico::Dot, "Tunnel"}, {Sym::XStop, 0, Ico::Dot, "Station"}, {Sym::Icon, 0, Ico::Bus, "Ski bus"}, {Sym::Icon, 0, Ico::Train, "Railway"}}},
+    {L_RACES, "RACES", {{Sym::Pin, 0x2fbf5b, Ico::Dot, "Easy"}, {Sym::Pin, 0x2f7bff, Ico::Dot, "Medium"}, {Sym::Pin, 0xe23b3b, Ico::Dot, "Hard"}, {Sym::Pin, 0x161616, Ico::Dot, "Expert"},
+                        {Sym::Finish, 0, Ico::Dot, "Finish"}, {Sym::Tape, 0x2f7bff, Ico::Dot, "Race line"}}},
     {L_PLACES, "PLACES", {{Sym::Icon, 0, Ico::ChaletV, "Chalet village"}, {Sym::Icon, 0, Ico::Hut, "Mountain hut"}, {Sym::Icon, 0, Ico::Shop, "Ski shop"}, {Sym::Icon, 0, Ico::Car, "Autohaus"},
                           {Sym::Icon, 0, Ico::Garage, "Werkstatt"}, {Sym::Icon, 0, Ico::Med, "Medical centre"}, {Sym::Icon, 0, Ico::Police, "Police"}, {Sym::Icon, 0, Ico::Secret, "Landmark"}}},
     {L_JOBS, "JOBS", {{Sym::Icon, 0, Ico::Board, "Job board"}, {Sym::Icon, 0, Ico::Job, "Job target"}}},
     {L_MINE, "MINE", {{Sym::Icon, 0, Ico::Chalet, "Your chalet"}, {Sym::Icon, 0, Ico::MyCar, "Your car"}, {Sym::Icon, 0, Ico::Impound, "Impounded"}, {Sym::Icon, 0, Ico::MyHeli, "Your heli"}}},
   };
-  const float rowH = std::max(27 * u, tSm * 1.2f), headLine = tXs;
-  auto legSymW = [&](const LegRow& r) { return r.sym == Sym::Icon || r.sym == Sym::You || r.sym == Sym::Peak || r.sym == Sym::MarkS || r.sym == Sym::Cluster || r.sym == Sym::XStop || r.sym == Sym::PNum ? 24 * d : 22 * u; };
-  // (the rows never wrap: where the type stops shrinking with the window (t-sm's 12 px floor) the panel grows to hold them)
-  float legNeed = 0;
-  for (const LegSec& sec : LEGEND) {
-    float c0 = 0, c1 = 0;
-    for (size_t i = 0; i < sec.rows.size(); i++) { float w = legSymW(sec.rows[i]) + 7 * u + ui.textWidth(sec.rows[i].label, tSm, UiFont::BodySemi); (i % 2 ? c1 : c0) = std::max(i % 2 ? c1 : c0, w); }
-    legNeed = std::max(legNeed, c0 + 14 * u + c1);
-  }
-  const float legW = std::min(ovW, std::max(std::max(210 * d, 290 * u), legNeed + 60 * u)), legX = ovX + ovW - legW, legY = barBottom + 8 * d;
-  float legContent = 18 * u + 16 * u;
-  {
-    bool first = true;
-    for (const LegSec& sec : LEGEND) {
-      if (sec.layer >= 0 && !M.layers[sec.layer]) continue;
-      legContent += (first ? 0 : 12 * u) + headLine + 8 * u + rowH * float((sec.rows.size() + 1) / 2);
-      first = false;
-    }
-  }
-  const float legH = std::min(legContent, std::max(40 * u, ovB - legY));
-  auto inRect = [&](vec2 p, float x, float y, float w, float h) { return p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h; };
+  const float rowH = std::max(30 * u, symH + 6 * u), secHead = 14 * u + 9 * u, secGap = 16 * u, lx0 = 16 * u;
+  float col = 0;
+  for (const LegSec& sec : LEGEND) for (const LegRow& r : sec.rows) col = std::max(col, symW + 9 * u + ui.textWidth(r.label, keyFs, UiFont::BodySemi));
+  float legContent = 14 * u;
+  for (const LegSec& sec : LEGEND) if (sec.layer < 0 || M.layers[sec.layer]) legContent += secHead + rowH * float((sec.rows.size() + 1) / 2) + secGap;
+  const float legW = std::min(2 * lx0 + 2 * col + 16 * u, SW - 2 * mg), legY = barBottom + 10 * u, legH = std::min(legContent, std::max(80 * u, SH - mg - legY));
+  const R4 legBox{SW - mg - legW, legY, legW, legH};
+
   const bool mouseOk = nav.mouse.x >= 0 && !nav.usingPad;
-  const bool overLegend = M.legendOpen && mouseOk && inRect(nav.mouse, legX, legY, legW, legH);
-  int overChip = -1;
-  bool overLegBtn = mouseOk && inRect(nav.mouse, legBtn.x, legBtn.y, legBtn.w, legBtn.h);
-  if (mouseOk && !overLegend) for (int i = 0; i < 7; i++) if (inRect(nav.mouse, chips[i].x, chips[i].y, chips[i].w, chips[i].h)) overChip = i;
-  const bool overCanvas = mouseOk && !overLegend && overChip < 0 && !overLegBtn && inRect(nav.mouse, cxp, cyp, cw, chh);
-  // the pointer on the canvas (CSS px): the mouse, or the centre on a controller
-  vec2 ptr = nav.usingPad ? vec2(M.W / 2, M.H / 2) : vec2((nav.mouse.x - cxp) / d, (nav.mouse.y - cyp) / d);
+  const bool overLegend = M.legendOpen && mouseOk && inR(nav.mouse, legBox), overLegBtn = mouseOk && inR(nav.mouse, legBtn);
+  int overChip = -1, overZoom = -1;
+  if (mouseOk && !overLegend) for (int i = 0; i < 7; i++) if (inR(nav.mouse, chips[i])) overChip = i;
+  if (mouseOk && inR(nav.mouse, zoomBox)) overZoom = std::clamp(int((nav.mouse.y - zoomBox.y) / bs), 0, 2);
+  const bool overCanvas = mouseOk && !overLegend && overChip < 0 && overZoom < 0 && !overLegBtn && !inR(nav.mouse, head) && !inR(nav.mouse, hintBox) && !(showKey && inR(nav.mouse, keyBox)) &&
+                          nav.mouse.x <= SW && nav.mouse.y <= SH;
+  // the pointer on the canvas (canvas px): the mouse, or the centre on a controller
+  const vec2 ptr = nav.usingPad ? vec2(M.W / 2, M.H / 2) : nav.mouse / d;
   const bool ptrOn = nav.usingPad || overCanvas;
 
   // ---- input
@@ -1870,90 +2204,80 @@ bool TrailMap::frame(Ui& ui, const UiNav& nav, const Input& in, double dt, const
   bool pickNow = false;
   vec2 pickAt(0);
   if (nav.wheel != 0) {
-    if (overLegend) M.legendScroll = std::clamp(M.legendScroll - nav.wheel * 40 * u, 0.f, std::max(0.f, legContent - legH));
-    else if (overCanvas || nav.usingPad) M.zoomAt(ptr.x, ptr.y, std::pow(1.197, double(nav.wheel)));
+    if (overLegend) M.legendScroll -= nav.wheel * 40 * u;
+    else if (overCanvas || nav.usingPad) M.zoomTo(ptr.x, ptr.y, std::pow(1.197, double(nav.wheel)));
   }
-  double zk = double(nav.zoomIn - nav.zoomOut);
-  if (zk != 0) M.zoomAt(M.W / 2, M.H / 2, std::exp(zk * dt * 1.8));
-  if (glm::length(nav.stickL) > 0.18f) { M.vx += double(nav.stickL.x) * dt * 520 / M.vs; M.vz += double(nav.stickL.y) * dt * 520 / M.vs; }
+  const double zk = double(nav.zoomIn - nav.zoomOut);
+  if (zk != 0) M.zoomTo(M.W / 2, M.H / 2, std::exp(zk * dt * 1.8));
+  if (glm::length(nav.stickL) > 0.18f) { M.gliding = false; M.vx += double(nav.stickL.x) * dt * 520 / M.vs; M.vz += double(nav.stickL.y) * dt * 520 / M.vs; }
+  auto legendTo = [&](bool on) { M.legendOpen = on; M.legendScroll = 0; };
   if (!nav.usingPad) {
     // the arrows: a step of 140 px (trailmap.js keydown); R: back to you
     const double step = 140 / M.vs;
+    auto stepBy = [&](double sx, double sz) { const dvec2 from = M.gliding ? M.glide : dvec2(M.vx, M.vz); M.glideTo(from.x + sx * step, from.y + sz * step); };
     for (platform::Key k : nav.keys) {
-      if (k == platform::Key::KeyR) { M.vx = you.x; M.vz = you.z; }
-      else if (k == platform::Key::Equal) M.zoomAt(M.W / 2, M.H / 2, 1.35);
-      else if (k == platform::Key::Minus) M.zoomAt(M.W / 2, M.H / 2, 1 / 1.35);
-      else if (k == platform::Key::ArrowLeft) M.vx -= step;
-      else if (k == platform::Key::ArrowRight) M.vx += step;
-      else if (k == platform::Key::ArrowUp) M.vz -= step;
-      else if (k == platform::Key::ArrowDown) M.vz += step;
+      if (k == platform::Key::KeyR) M.glideTo(you.x, you.z);
+      else if (k == platform::Key::KeyL) legendTo(!M.legendOpen);
+      else if (k == platform::Key::Equal) M.zoomTo(M.W / 2, M.H / 2, 1.35);
+      else if (k == platform::Key::Minus) M.zoomTo(M.W / 2, M.H / 2, 1 / 1.35);
+      else if (k == platform::Key::ArrowLeft) stepBy(-1, 0);
+      else if (k == platform::Key::ArrowRight) stepBy(1, 0);
+      else if (k == platform::Key::ArrowUp) stepBy(0, -1);
+      else if (k == platform::Key::ArrowDown) stepBy(0, 1);
     }
   } else {
-    if (in.padPressed(3)) { M.vx = you.x; M.vz = you.z; }
+    if (in.padPressed(3)) M.glideTo(you.x, you.z);
+    if (in.padPressed(2)) legendTo(!M.legendOpen);
     if (nav.confirm) { pickNow = true; pickAt = ptr; }
   }
   if (nav.click && mouseOk) {
     if (overLegend) { /* (clicks inside the panel stay there) */ }
-    else if (overLegBtn) { M.legendOpen = !M.legendOpen; M.legendScroll = 0; }
+    else if (overLegBtn) legendTo(!M.legendOpen);
     else if (overChip >= 0) { M.layers[overChip] = !M.layers[overChip]; M.hotRace.clear(); M.hotStation.clear(); }
-    else if (overCanvas) { M.dragging = true; M.dragStart = nav.mouse; M.dragView = dvec2(M.vx, M.vz); M.dragMoved = 0; }
-    else if (!inRect(nav.mouse, mx, my, mw, mh) && !inRect(nav.mouse, padX, padT, SW - 2 * padX, headH) && nav.mouse.y < my + mh + gap * 0.5f) { close(); return false; }   // (a click outside closes the map)
+    else if (overZoom == 0) M.zoomTo(M.W / 2, M.H / 2, 1.6);
+    else if (overZoom == 1) M.zoomTo(M.W / 2, M.H / 2, 1 / 1.6);
+    else if (overZoom == 2) M.glideTo(you.x, you.z);
+    else if (overCanvas) { M.dragging = true; M.dragStart = M.dragLast = nav.mouse; M.dragMoved = 0; M.gliding = false; M.fling = vec2(0); }
   }
   if (M.dragging) {
     if (nav.mouseDown) {
-      vec2 dm = (nav.mouse - M.dragStart) / d;
-      M.dragMoved = std::max(M.dragMoved, glm::length(dm));
-      M.vx = M.dragView.x - dm.x / M.vs; M.vz = M.dragView.y - dm.y / M.vs;
+      const vec2 dm = (nav.mouse - M.dragLast) / d;
+      M.dragLast = nav.mouse;
+      M.dragMoved = std::max(M.dragMoved, glm::length(nav.mouse - M.dragStart) / d);
+      M.vx -= double(dm.x) / M.vs; M.vz -= double(dm.y) / M.vs;
+      M.fling += (dm / float(std::max(dt, 1e-3)) - M.fling) * float(1 - std::exp(-dt * 18));
     } else {
       M.dragging = false;
       if (M.dragMoved < 5) {
-        vec2 at = (M.dragStart - vec2(cxp, cyp)) / d;
+        const vec2 at = M.dragStart / d;
+        M.fling = vec2(0);
         // a double click zooms in (trailmap.js dblclick); a single one marks
-        if (M.now - M.lastClickT < 0.35 && glm::length(at - M.lastClickAt) < 6) { M.zoomAt(at.x, at.y, 1.8); M.lastClickT = -10; }
+        if (M.now - M.lastClickT < 0.35 && glm::length(at - M.lastClickAt) < 6) { M.zoomTo(at.x, at.y, 1.8); M.lastClickT = -10; }
         else { M.lastClickT = M.now; M.lastClickAt = at; }
         pickNow = true; pickAt = at;
       }
     }
   }
+  M.moveView(dt);
+  M.legendScroll = std::clamp(M.legendScroll, 0.f, std::max(0.f, legContent - legH));
   M.mk = Live();
   if (live) live(M.mk);
   if (car) { bool have = false; for (const Marker& m : M.mk.mine) have = have || m.kind != "heli"; if (!have) { Marker m; m.x = car->x; m.z = car->z; m.kind = "car"; m.label = "Your car"; M.mk.mine.push_back(std::move(m)); } }
   M.buildTiles();
 
-  // ---- draw: the dimmed game, the head
-  const float fade = float(std::clamp((M.now - M.openT) / 0.25, 0.0, 1.0));
+  // ---- the map (trailmap.js drawBase)
+  const float fade = uiw::ease((M.now - M.openT) / 0.28);
   M.drawn = 0;
   ui.pushAlpha(fade);
-  ui.rectGradient(0, 0, SW * 0.6f, SH, hex(0x040e22, 0.84f), hex(0x040e22, 0.62f));
-  ui.rectGradient(SW * 0.6f, 0, SW * 0.4f, SH, hex(0x040e22, 0.62f), hex(0x040e22, 0.5f));
-  {
-    Ui::Shadow sh{0, 6 * u, 14 * u, a(hex(0x000000), 0.25f)};
-    ui.brushStroke(padX, padT, 290 * u, headH, white, 77, 320, 100, &sh);
-    ui.textLH(padX + 40 * u, padT, headH, 44 * u, UiFont::CondItalic, blue, "TRAIL MAP", UiAlign::Left, 0.04f);
-    float x = padX + 290 * u + 26 * u + 12 * u, lh = tMd * 1.35f, y = padT + (headH - lh) / 2;
-    const vec4 shc = hex(0x000a1e, 0.6f), col = a(white, 0.92f);
-    std::string pre = M.where.empty() ? "Legacy Valley" : "You are here \xC2\xB7 ";
-    ui.textShadow(x, y + (lh - ui.lineHeight(tMd, UiFont::BodySemi)) / 2, tMd, UiFont::BodySemi, pre, UiAlign::Left, 0.02f, 0, d, 8 * d, shc);
-    x += ui.textLH(x, y, lh, tMd, UiFont::BodySemi, col, pre, UiAlign::Left, 0.02f);
-    if (!M.where.empty()) {
-      float fs = 22 * u;
-      // (the bold name sits on the line's baseline)
-      float base = y + lh / 2 + (ui.ascent(UiFont::BodySemi) + ui.descent(UiFont::BodySemi)) / 2 * tMd;
-      float yt = base - (ui.ascent(UiFont::CondItalic) + ui.descent(UiFont::CondItalic)) / 2 * fs - ui.lineHeight(fs, UiFont::CondItalic) / 2;
-      ui.textShadow(x, yt, fs, UiFont::CondItalic, M.where, UiAlign::Left, 0.02f, 0, d, 8 * d, shc);
-      ui.text(x, yt, fs, UiFont::CondItalic, col, M.where, UiAlign::Left, 0.02f);
-    }
-  }
-  // the sheet
-  {
-    Ui::Shadow sh{0, 12 * u, 26 * u, hex(0x000e2c, 0.38f)};
-    ui.brushClip(mx, my, mw, mh, white, 171, 3, 4, u, &sh);
-  }
-  // ---- the map (trailmap.js drawBase)
-  ui.pushClip(cxp, cyp, cw, chh);
-  ui.rect(cxp, cyp, cw, chh, hex(0xeef2fa));
+  ui.rect(0, 0, SW, SH, hex(0xe9eff8));
   M.drawRelief();
   M.boxes.clear(); M.queue.clear(); M.spots.clear(); M.icons.clear(); M.pins.clear(); M.dynSpots.clear();
+  auto keep = [&](const R4& r) { M.boxes.push_back({r.x / d - 4, r.y / d - 4, (r.x + r.w) / d + 4, (r.y + r.h) / d + 4}); };
+  keep(head); keep(legBtn); keep(hintBox); keep(zoomBox);
+  keep({mg, zoomBox.y + zoomBox.h, 200 * d, hintBox.y - zoomBox.y - zoomBox.h});   // (the scale)
+  for (const R4& c : chips) keep(c);
+  if (showKey) keep(keyBox);
+  if (M.legendOpen) keep(legBox);
   if (M.layers[L_ROADS]) M.drawRoads();
   M.drawVillage();
   M.drawChalets();
@@ -1962,22 +2286,17 @@ bool TrailMap::frame(Ui& ui, const UiNav& nav, const Input& in, double dt, const
   if (M.layers[L_RACES]) M.drawRaceLines();
   if (M.layers[L_PISTES]) M.drawLifts();
   if (M.layers[L_TRANSIT]) M.drawRailway();
+  M.drawWay();
   M.drawPlaces();
   if (M.layers[L_TRANSIT]) M.drawExpressStops();
   if (M.layers[L_RACES]) M.drawRaceMarks();
   M.drawTarget();
-  // you reserve your spot before the labels are placed (drawPlayer's reserve)
-  {
-    float x = M.X(you.x), y = M.Z(you.z);
-    if (x >= 20 && y >= 20 && x <= M.W - 20 && y <= M.H - 20) M.reserve(x, y, 17);
-  }
+  M.reserveYou(you);
   M.placeIcons();
-  ui.popClip();
   M.placeLabels();
   // ---- what moves (trailmap.js drawLive)
-  ui.pushClip(cxp, cyp, cw, chh);
   if (mark.on) {
-    float x = M.X(mark.x), y = M.Z(mark.z), r = 13 + float(std::sin(M.now * 1000 / 260)) * 2;
+    float x = M.X(mark.x), y = M.Z(mark.z), r = 13 + float(std::sin(M.now * 1000 / 260)) * 1.5f;
     if (M.inView(x, y, 0)) { M.ringS(x, y, r - 3, 6, a(white, 0.95f)); M.ringS(x, y, r - 1.5f, 3, hex(C_RED)); }
   }
   if (!M.hotRace.empty()) {
@@ -1991,11 +2310,12 @@ bool TrailMap::frame(Ui& ui, const UiNav& nav, const Input& in, double dt, const
     float x = M.X(m.x), y = M.Z(m.z);
     if (!M.inView(x, y)) continue;
     float ux = float(std::sin(m.yaw)), uy = float(std::cos(m.yaw));
-    M.polyS({vec2(x + ux * 12, y + uy * 12), vec2(x - uy * 5.5f, y + ux * 5.5f), vec2(x + uy * 5.5f, y - ux * 5.5f)}, 1, hex(0x12a150));
-    M.polyF({vec2(x + ux * 12, y + uy * 12), vec2(x - uy * 5.5f, y + ux * 5.5f), vec2(x + uy * 5.5f, y - ux * 5.5f)}, hex(0x12a150));
-    M.disc(x, y, 8, white); M.disc(x, y, 6, hex(0x12a150));
+    M.disc(x, y, 8.5f, white);
+    M.polyS({vec2(x + ux * 13, y + uy * 13), vec2(x - uy * 6, y + ux * 6), vec2(x + uy * 6, y - ux * 6)}, 2.5f, white);
+    M.polyF({vec2(x + ux * 13, y + uy * 13), vec2(x - uy * 6, y + ux * 6), vec2(x + uy * 6, y - ux * 6)}, hex(0x12a150));
+    M.disc(x, y, 6.3f, hex(0x12a150));
     if (!m.label.empty()) {
-      M.text(m.label, x + 11, y, 14, UiFont::CondItalic, hex(0x0d7a3c), 0, a(white, 0.94f), 2);
+      M.text(m.label, x + 14, y, 13.5f, UiFont::BodyBold, hex(0x0b6a34), 0, a(white, 0.94f), 2);
       Spot s; s.x = x; s.y = y; s.r = 9; s.wx = m.x; s.wz = m.z; s.label = m.label; s.tip = {m.label, {"Player"}};
       M.dynSpots.push_back(std::move(s));
     }
@@ -2015,46 +2335,28 @@ bool TrailMap::frame(Ui& ui, const UiNav& nav, const Input& in, double dt, const
     }
     M.dynSpots.push_back(std::move(s));
   }
-  {
-    // you: off the map an arrow at the edge pointing to you; else a soft pulse, then the arrow in its halo
-    float x = M.X(you.x), y = M.Z(you.z), mg = 20, ex = std::clamp(x, mg, M.W - mg), ey = std::clamp(y, mg, M.H - mg);
-    if (ex != x || ey != y) {
-      float ang = std::atan2(y - ey, x - ex), c = std::cos(ang), s = std::sin(ang);
-      auto R = [&](float px, float py) { return vec2(ex + px * c - py * s, ey + px * s + py * c); };
-      vec2 p0 = R(13, 0), p1 = R(-9, -9), p2 = R(-4, 0), p3 = R(-9, 9);
-      M.polyS({p0, p1, p2, p3}, 2.5f, white);
-      ui.tri(M.P(p0.x, p0.y), M.P(p1.x, p1.y), M.P(p2.x, p2.y), hex(C_RED));
-      ui.tri(M.P(p0.x, p0.y), M.P(p2.x, p2.y), M.P(p3.x, p3.y), hex(C_RED));
-    } else {
-      float ph = float(std::fmod(M.now / 1.4, 1.0));
-      M.ringS(x, y, 17 + ph * 20 - 1.25f, 2.5f, hex(C_RED, 0.55f * (1 - ph)));
-      M.arrow(x, y, std::atan2(float(std::cos(heading)), float(std::sin(heading))));
-    }
+  M.drawYou(you, heading);
+  if (nav.usingPad) {
+    const float cx = M.W / 2, cy = M.H / 2;
+    M.ringS(cx, cy, 9, 4, a(white, 0.9f)); M.ringS(cx, cy, 9, 2, hex(C_NAVY)); M.disc(cx, cy, 2, hex(C_NAVY));
   }
-  if (nav.usingPad) { M.line(M.W / 2 - 8, M.H / 2, M.W / 2 + 8, M.H / 2, 2, hex(C_NAVY, 0.7f)); M.line(M.W / 2, M.H / 2 - 8, M.W / 2, M.H / 2 + 8, 2, hex(C_NAVY, 0.7f)); }
-  ui.popClip();
-  // the canvas's rounded corners (border-radius 4u): the paper over them
-  ui.roundRectStroke(cxp - 3 * u, cyp - 3 * u, cw + 6 * u, chh + 6 * u, 7 * u, 3 * u, white);
 
   // ---- the pointer: the pick, the hover and its tooltip
   if (pickNow) {
     const Spot* s = M.spotAt(pickAt.x, pickAt.y);
     Spot ln;
-    if (!s && M.lineAt(pickAt.x, pickAt.y, ln)) s = &ln;
-    if (s) {
-      if (mark.on && std::hypot(mark.x - s->wx, mark.z - s->wz) < 1) mark.on = false;
-      else { mark.on = true; mark.x = s->wx; mark.z = s->wz; mark.label = s->label; }
-    } else {
-      double wx = M.vx + (pickAt.x - M.W / 2) / M.vs, wz = M.vz + (pickAt.y - M.H / 2) / M.vs;
-      if (mark.on && std::hypot(mark.x - wx, mark.z - wz) * M.vs < 14) mark.on = false;
-      else { mark.on = true; mark.x = wx; mark.z = wz; mark.label = "Marked spot"; }
-    }
+    const double wx = M.vx + (pickAt.x - M.W / 2) / M.vs, wz = M.vz + (pickAt.y - M.H / 2) / M.vs;
+    if (!s && M.lineAt(pickAt.x, pickAt.y, ln)) { s = &ln; ln.wx = wx; ln.wz = wz; }
+    const bool on = mark.on && (s && s != &ln ? std::hypot(mark.x - s->wx, mark.z - s->wz) < 1 : std::hypot(mark.x - wx, mark.z - wz) * M.vs < 14);
+    if (on) mark.on = false;
+    else if (s) { mark.on = true; mark.x = s->wx; mark.z = s->wz; mark.label = s->label; }
+    else { mark.on = true; mark.x = wx; mark.z = wz; mark.label = "Marked spot"; }
   }
   hover.clear();
   Tip tip;
   std::vector<std::string> tipMore;
   bool haveTip = false;
-  M.hotRace.clear(); M.hotStation.clear();
+  M.hotRace.clear(); M.hotStation.clear(); M.hotWay.clear();
   if (ptrOn && !(M.dragging && M.dragMoved > 4)) {
     const Spot* s = M.spotAt(ptr.x, ptr.y);
     Spot ln;
@@ -2062,6 +2364,7 @@ bool TrailMap::frame(Ui& ui, const UiNav& nav, const Input& in, double dt, const
     if (!s && M.lineAt(ptr.x, ptr.y, ln)) { s = &ln; isLine = true; }
     if (s) {
       if (!isLine || !s->race.empty()) { M.hotRace = s->race; M.hotStation = s->station; }
+      if (s->race.empty()) M.hotWay = s->label;
       tip = s->tipFn ? s->tipFn() : s->tip;
       if (tip.title.empty()) tip.title = s->label;
       tipMore = s->more;
@@ -2070,129 +2373,113 @@ bool TrailMap::frame(Ui& ui, const UiNav& nav, const Input& in, double dt, const
     }
   }
 
-  // ---- the scale bar (.tm-scale)
+  // ---- the head
+  uiw::pane(ui, head.x, head.y, head.w, head.h, 13 * u, u);
   {
-    static const int steps[] = {50, 100, 200, 250, 500, 1000, 2000, 2500, 5000};
-    int m = steps[0];
-    for (int v : steps) if (v * M.vs <= 190) m = v;
-    float bw = std::round(float(m * M.vs)) * d, bh = 7 * u, bx = mx + 30 * u, fs = 17 * u;
-    float rowHs = std::max(bh + 2 * d, fs), by = my + mh - 28 * u - rowHs / 2 - bh / 2;
-    ui.roundRectStroke(bx - 2 * d, by - 2 * d, bw + 4 * d, bh + 4 * d, 0, 2 * d, a(white, 0.85f));
-    ui.rect(bx, by, 2 * d, bh, blue); ui.rect(bx + bw - 2 * d, by, 2 * d, bh, blue); ui.rect(bx, by + bh - 2 * d, bw, 2 * d, blue);
-    char b[32];
-    if (m >= 1000) std::snprintf(b, sizeof b, "%g km", m / 1000.0); else std::snprintf(b, sizeof b, "%d m", m);
-    float ty = my + mh - 28 * u - rowHs / 2 - ui.lineHeight(fs, UiFont::CondItalic) / 2;
-    ui.textHalo(bx + bw + 8 * u, ty, fs, UiFont::CondItalic, blue, a(white, 0.9f), 2 * d, b);
+    const float x = head.x + headTx;
+    float y = head.y + 12 * u;
+    ui.textLH(x, y, 28 * u, 27 * u, UiFont::CondItalic, white, "Trail map");
+    y += 30 * u;
+    ui.circle(x + 5 * u, y + 11 * u, 5 * u, white); ui.circle(x + 5 * u, y + 11 * u, 3.6f * u, hex(C_RED));
+    ui.textLH(x + 20 * u, y, 22 * u, 14 * u, UiFont::BodySemi, tone::dim, whereS);
+    y += 22 * u;
+    if (mark.on) {
+      ui.ring(x + 5 * u, y + 11 * u, 5 * u, 2 * u, hex(C_ROUTE));
+      ui.textLH(x + 20 * u, y, 22 * u, 14 * u, UiFont::BodySemi, white, markS);
+      ui.textLH(head.x + head.w - headTx, y, 22 * u, 14 * u, UiFont::BodyBold, hex(C_ROUTE), wayS, UiAlign::Right);
+    }
   }
   // ---- the layer switches, the Legend button
   for (int i = 0; i < 7; i++) {
-    const Chip& c = chips[i];
-    bool on = M.layers[i], hv = overChip == i;
-    ui.boxShadow(c.x, c.y, c.w, c.h, c.h / 2, 0, 1 * d, 4 * d, hex(0x08143c, 0.25f));
-    ui.roundRect(c.x, c.y, c.w, c.h, c.h / 2, a(white, hv ? 1.f : on ? 0.94f : 0.7f));
-    float dx = c.x + 8 * d + 5 * d, dy = c.y + c.h / 2;
-    if (on) ui.circle(dx, dy, 6.5f * d, hex(LAYERS[i].col));
-    else ui.ring(dx, dy, 5 * d, 1.5f * d, hex(0x9aa3bb));
-    ui.textLH(c.x + 8 * d + 10 * d + 6 * d, c.y, c.h, tXs, UiFont::BodyBold, on ? blue : hex(0x7d88a6), LAYERS[i].name);
+    const R4& c = chips[i];
+    const bool on = M.layers[i], hv = overChip == i;
+    uiw::pane(ui, c.x, c.y, c.w, c.h, c.h / 2, u, on ? 1.f : 0.72f);
+    if (hv) ui.roundRect(c.x, c.y, c.w, c.h, c.h / 2, a(white, 0.1f));
+    const float dx = c.x + 13 * u + dotR, dy = c.y + c.h / 2;
+    if (on) { ui.circle(dx, dy, dotR, white); ui.circle(dx, dy, dotR - 1.4f * u, hex(LAYERS[i].col)); }
+    else ui.ring(dx, dy, dotR, 1.5f * u, a(white, 0.45f));
+    ui.textLH(dx + dotR + 8 * u, c.y, c.h, chFs, UiFont::BodySemi, on ? white : tone::faint, LAYERS[i].name);
   }
-  {
-    bool on = M.legendOpen;
-    ui.boxShadow(legBtn.x, legBtn.y, legBtn.w, legBtn.h, legBtn.h / 2, 0, 1 * d, 4 * d, hex(0x08143c, 0.25f));
-    ui.roundRect(legBtn.x, legBtn.y, legBtn.w, legBtn.h, legBtn.h / 2, on ? blue : a(white, overLegBtn ? 1.f : 0.94f));
-    ui.textLH(legBtn.x + legBtn.w / 2, legBtn.y, legBtn.h, tXs, UiFont::BodyBold, on ? white : blue, "Legend", UiAlign::Center);
+  if (M.legendOpen) { ui.boxShadow(legBtn.x, legBtn.y, legBtn.w, legBtn.h, legBtn.h / 2, 0, 3 * u, 14 * u, hex(0x020814, 0.3f)); ui.roundRect(legBtn.x, legBtn.y, legBtn.w, legBtn.h, legBtn.h / 2, white); }
+  else { uiw::pane(ui, legBtn.x, legBtn.y, legBtn.w, legBtn.h, legBtn.h / 2, u); if (overLegBtn) ui.roundRect(legBtn.x, legBtn.y, legBtn.w, legBtn.h, legBtn.h / 2, a(white, 0.1f)); }
+  ui.textLH(legBtn.x + legBtn.w / 2, legBtn.y, legBtn.h, chFs, UiFont::BodyBold, M.legendOpen ? tone::dark : white, "Legend", UiAlign::Center);
+  // ---- the zoom's buttons, the scale, the hints
+  uiw::pane(ui, zoomBox.x, zoomBox.y, zoomBox.w, zoomBox.h, 10 * u, u);
+  for (int i = 0; i < 3; i++) {
+    const float cx = zoomBox.x + bs / 2, cy = zoomBox.y + (float(i) + 0.5f) * bs, k = 7 * u;
+    if (overZoom == i) ui.roundRect(zoomBox.x + 3 * u, cy - bs / 2 + 3 * u, bs - 6 * u, bs - 6 * u, 7 * u, a(white, 0.14f));
+    if (i) ui.rect(zoomBox.x + 8 * u, cy - bs / 2, bs - 16 * u, std::max(1.f, u), tone::line);
+    if (i < 2) ui.capsule(vec2(cx - k, cy), vec2(cx + k, cy), 2 * u, white);
+    if (i == 0) ui.capsule(vec2(cx, cy - k), vec2(cx, cy + k), 2 * u, white);
+    if (i == 2) uiw::dart(ui, cx, cy, 8 * u, 0.6f, white);
+  }
+  M.drawScale(mg + 2 * u, hintBox.y - 12 * u);
+  uiw::pane(ui, hintBox.x, hintBox.y, hintBox.w, hintBox.h, 11 * u, u);
+  uiw::hints(ui, hintBox.x + 14 * u, hintBox.y + (fh - ui.kcHeight(u)) / 2, u, hs, a(white, 0.88f), a(white, 0.5f), hintRight);
+  // ---- what the lines mean
+  if (showKey) {
+    uiw::pane(ui, keyBox.x, keyBox.y, keyBox.w, keyBox.h, 11 * u, u);
+    float x = keyBox.x + 14 * u;
+    const float cy = keyBox.y + fh / 2;
+    for (const KeyIt& k : KEY) {
+      float w = 2 * signR;
+      if (k.diff >= 0) uiw::runSign(ui, x + signR, cy, signR, k.diff);
+      else { w = symW; ui.roundRect(x, cy - symH / 2, symW, symH, 5 * u, hex(0xe9eff8)); M.legendSym({k.sym, 0, Ico::Dot, ""}, x + 4 * u, cy - symH / 2, symW - 8 * u, symH); }
+      ui.textLH(x + w + 7 * u, keyBox.y, fh, keyFs, UiFont::BodySemi, a(white, 0.9f), k.label);
+      x += keyW(k) + keyGap;
+    }
   }
   // ---- the legend
   if (M.legendOpen) {
-    M.legendScroll = std::clamp(M.legendScroll, 0.f, std::max(0.f, legContent - legH));
-    Ui::Shadow sh{0, 10 * u, 24 * u, hex(0x000e2c, 0.3f)};
-    ui.brushClip(legX, legY, legW, legH, a(white, 0.95f), 172, 5, 4, u, &sh);
-    ui.pushClip(legX, legY + 6 * u, legW, legH - 12 * u);
-    float y = legY + 18 * u - M.legendScroll, x0 = legX + 30 * u, colGap = 14 * u, innerW = legW - 60 * u;
-    bool first = true;
+    uiw::pane(ui, legBox.x, legBox.y, legBox.w, legBox.h, 13 * u, u);
+    ui.pushClip(legBox.x, legBox.y + 3 * u, legBox.w, legBox.h - 6 * u);
+    float y = legBox.y + 14 * u - M.legendScroll;
+    const float x0 = legBox.x + lx0;
     for (const LegSec& sec : LEGEND) {
       if (sec.layer >= 0 && !M.layers[sec.layer]) continue;
-      if (!first) y += 12 * u;
-      first = false;
-      ui.textLH(x0, y, headLine, tXs, UiFont::BodyHeavy, red, sec.head, UiAlign::Left, 0.18f);
-      y += headLine + 8 * u;
-      // .tm-grid: two columns (auto 1fr): the first as wide as its widest entry
-      auto symW = legSymW;
-      float col0 = 0;
-      for (size_t i = 0; i < sec.rows.size(); i += 2) col0 = std::max(col0, symW(sec.rows[i]) + 7 * u + ui.textWidth(sec.rows[i].label, tSm, UiFont::BodySemi));
-      (void)innerW;
+      uiw::heading(ui, x0, y, u, tone::faint, sec.head);
+      y += secHead;
       for (size_t i = 0; i < sec.rows.size(); i++) {
         const LegRow& r = sec.rows[i];
-        float rx = x0 + (i % 2 ? col0 + colGap : 0), ry = y + rowH * float(i / 2), sw = symW(r), sh2 = sw > 22 * u + 0.01f || r.sym == Sym::Icon ? 20 * d : 18 * u;
-        if (ry + rowH > legY && ry < legY + legH) {
-          M.legendSym(r, rx, ry + (rowH - sh2) / 2, sw, sh2);
-          ui.textLH(rx + sw + 7 * u, ry, rowH, tSm, UiFont::BodySemi, blue, r.label);
-        }
+        const float rx = x0 + (i % 2 ? col + 16 * u : 0), ry = y + rowH * float(i / 2);
+        if (ry + rowH < legBox.y || ry > legBox.y + legBox.h) continue;
+        ui.roundRect(rx, ry + (rowH - symH) / 2, symW, symH, 5 * u, hex(0xe9eff8));
+        M.legendSym(r, rx + 4 * u, ry + (rowH - symH) / 2, symW - 8 * u, symH);
+        ui.textLH(rx + symW + 9 * u, ry, rowH, keyFs, UiFont::BodySemi, a(white, 0.92f), r.label);
       }
-      y += rowH * float((sec.rows.size() + 1) / 2);
+      y += rowH * float((sec.rows.size() + 1) / 2) + secGap;
     }
     ui.popClip();
+    if (legContent > legH + 1) {
+      const float th = std::max(24 * u, legH * legH / legContent), ty = legBox.y + 4 * u + (legH - 8 * u - th) * (M.legendScroll / (legContent - legH));
+      ui.roundRect(legBox.x + legBox.w - 7 * u, ty, 3 * u, th, 1.5f * u, a(white, 0.35f));
+    }
   }
-  // ---- the tooltip (.tm-tip)
+  // ---- the tooltip
   if (haveTip) {
-    const float tfs = std::max(15 * d, 16 * u), lfs = tXs, llh = lfs * 1.35f, maxW = 240 * d - 20 * d;
-    auto wrap = [&](const std::string& s, float fs, UiFont f) {
-      std::vector<std::string> out;
-      std::string lineS, word;
-      for (size_t i = 0; i <= s.size(); i++) {
-        char ch = i < s.size() ? s[i] : ' ';
-        if (ch != ' ') { word += ch; continue; }
-        if (word.empty()) continue;
-        std::string cand = lineS.empty() ? word : lineS + " " + word;
-        if (!lineS.empty() && ui.textWidth(cand, fs, f) > maxW) { out.push_back(lineS); lineS = word; } else lineS = cand;
-        word.clear();
-      }
-      if (!lineS.empty()) out.push_back(lineS);
-      return out;
-    };
+    const float tfs = 18 * u, lfs = 13 * u, maxW = 260 * u, signW = tip.diff >= 0 ? 30 * u : 0.f;
     struct TL { std::string s; float fs, lh, top; UiFont f; vec4 c; };
     std::vector<TL> L;
-    for (const std::string& s : wrap(tip.title, tfs, UiFont::CondItalic)) L.push_back({s, tfs, tfs * 1.1f, 0, UiFont::CondItalic, blue});
-    for (const std::string& ln : tip.lines) if (!ln.empty()) for (const std::string& s : wrap(ln, lfs, UiFont::BodyMed)) L.push_back({s, lfs, llh, 0, UiFont::BodyMed, hex(0x4a5a85)});
+    for (const std::string& s : uiw::wrap(ui, tip.title, tfs, UiFont::CondItalic, maxW - signW)) L.push_back({s, tfs, 21 * u, 0, UiFont::CondItalic, white});
+    const size_t titles = L.size();
+    for (const std::string& ln : tip.lines) if (!ln.empty()) for (const std::string& s : uiw::wrap(ui, ln, lfs, UiFont::BodyMed, maxW)) L.push_back({s, lfs, 18 * u, 0, UiFont::BodyMed, tone::dim});
     if (!tipMore.empty()) {
       std::string all = "Also here: ";
       for (size_t i = 0; i < tipMore.size(); i++) all += (i ? DOT : "") + tipMore[i];
       bool f1 = true;
-      for (const std::string& s : wrap(all, lfs, UiFont::BodyMed)) { L.push_back({s, lfs, llh, f1 ? 3 * d : 0, UiFont::BodyMed, hex(0x15214a)}); f1 = false; }
+      for (const std::string& s : uiw::wrap(ui, all, lfs, UiFont::BodyMed, maxW)) { L.push_back({s, lfs, 18 * u, f1 ? 4 * u : 0, UiFont::BodyMed, a(white, 0.9f)}); f1 = false; }
     }
-    L.push_back({"Click to mark", lfs * 0.9f, lfs * 0.9f * 1.35f, 3 * d, UiFont::BodyMed, hex(0x8a94b0)});
-    float w = 0, h = 7 * d + 8 * d;
-    for (const TL& t : L) { w = std::max(w, ui.textWidth(t.s, t.fs, t.f)); h += t.lh + t.top; }
-    w += 20 * d;
-    float px = ptr.x * d, py = ptr.y * d, Wp = M.W * d, Hp = M.H * d;
-    float x = px + 16 * d + w > Wp ? px - 12 * d - w : px + 16 * d, y = py + 18 * d + h > Hp ? py - 12 * d - h : py + 18 * d;
-    x = std::round(cxp + std::max(4 * d, x)); y = std::round(cyp + std::max(4 * d, y));
-    ui.boxShadow(x, y, w, h, 6 * d, 0, 3 * d, 12 * d, hex(0x08143c, 0.3f));
-    ui.roundRect(x, y, w, h, 6 * d, a(white, 0.97f));
-    float ty = y + 7 * d;
-    for (const TL& t : L) { ty += t.top; ui.textLH(x + 10 * d, ty, t.lh, t.fs, t.f, t.c, t.s); ty += t.lh; }
-  }
-  // ---- the hints (.tm-hints)
-  {
-    const vec4 col = a(white, 0.88f), shc = a(hex(0x000000), 0.5f);
-    float x = padX, y = my + mh + gap, hgap = std::max(4 * d, 6 * u);
-    auto hint = [&](const std::string& cap, const std::string& labelS) {
-      float w = ui.kcWidth(u, cap) + hgap + ui.textWidth(labelS, tXs, UiFont::BodySemi, 0.1f);
-      if (x + w > SW - padX && x > padX) return;   // (flex-wrap: the row's height is fixed here; the rest is dropped on a narrow window)
-      x += ui.kc(x, y, u, cap, col) + hgap;
-      float ty = y + (hintH - ui.lineHeight(tXs, UiFont::BodySemi)) / 2;
-      ui.textShadow(x, ty, tXs, UiFont::BodySemi, labelS, UiAlign::Left, 0.1f, 0, d, 6 * d, shc);
-      x += ui.text(x, ty, tXs, UiFont::BodySemi, col, labelS, UiAlign::Left, 0.1f) + 22 * u;
-    };
-    if (nav.usingPad) {
-      platform::PadFamily f = in.padFamily();
-      hint(prompts::padGlyph(prompts::backButton(f), f), "CLOSE");
-      hint("L STICK", "MOVE");
-      hint(std::string(prompts::padGlyph(6, f)) + " " + prompts::padGlyph(7, f), "ZOOM");
-      hint(prompts::padGlyph(prompts::confirmButton(f), f), "MARK A PLACE");
-      hint(prompts::padGlyph(3, f), "BACK TO YOU");
-    } else {
-      hint(prompts::K(in, Action::Map), "CLOSE"); hint("DRAG", "MOVE"); hint("SCROLL", "ZOOM"); hint("POINT", "INFO"); hint("CLICK", "MARK A PLACE"); hint("R", "BACK TO YOU");
-    }
+    L.push_back({nav.usingPad ? std::string(prompts::padGlyph(prompts::confirmButton(in.padFamily()), in.padFamily())) + "  to mark it" : "Click to mark it", 12 * u, 16 * u, 5 * u, UiFont::BodySemi, tone::faint});
+    float w = 0, h = 20 * u;
+    for (size_t i = 0; i < L.size(); i++) { w = std::max(w, ui.textWidth(L[i].s, L[i].fs, L[i].f) + (i < titles ? signW : 0)); h += L[i].lh + L[i].top; }
+    w += 26 * u;
+    const float px = ptr.x * d, py = ptr.y * d;
+    float x = px + 18 * d + w > SW - mg ? px - 14 * d - w : px + 18 * d, y = py + 20 * d + h > SH - mg ? py - 14 * d - h : py + 20 * d;
+    x = std::round(std::max(mg, x)); y = std::round(std::max(mg, y));
+    uiw::pane(ui, x, y, w, h, 10 * u, u);
+    float ty = y + 10 * u;
+    if (tip.diff >= 0) uiw::runSign(ui, x + 13 * u + 10.5f * u, ty + 10.5f * u, 10.5f * u, tip.diff, std::to_string(tip.number));
+    for (size_t i = 0; i < L.size(); i++) { ty += L[i].top; ui.textLH(x + 13 * u + (i < titles ? signW : 0), ty, L[i].lh, L[i].fs, L[i].f, L[i].c, L[i].s); ty += L[i].lh; }
   }
   ui.popAlpha();
   drawnItems = M.drawn;
@@ -2430,65 +2717,56 @@ void TrailMap::travelChoose() {
 bool TrailMap::frameTravel(Ui& ui, const UiNav& nav, const Input& in, double dt, const dvec3& you, double heading) {
   Impl& M = *m_;
   if (!M.tvOpen) return false;
+  namespace tone = uiw::tone;
   M.ui = &ui;
   M.now += dt;
-  const float d = ui.dpr(), u = ui.cssU();
+  M.frameDt = float(dt);
+  const float d = mapScale(ui), u = ui.cssU();
   M.d = d; M.u = u;
-  const float SW = float(ui.width()), SH = float(ui.height());
-  const float tXs = std::max(11 * d, 11 * u), tSm = std::max(12 * d, 13 * u), tMd = std::max(13 * d, 15 * u);
+  const float SW = float(ui.width()), SH = float(ui.height()), mg = 18 * u;
   Travel& T = M.tv;
   const int n = int(T.dests.size());
-  // ---- layout (travel.css #travel)
-  const float padT = 28 * u, padX = 56 * u, padB = 24 * u, gap = 14 * u, headH = 90 * u, hintH = ui.kcHeight(u);
-  const float by = padT + headH + gap, bh = std::max(40 * u, SH - by - gap - hintH - padB);
-  const float sideW = std::min(360 * u, (SW - 2 * padX) * 0.46f), mx = padX, my = by, mw = SW - 2 * padX - sideW - 26 * u, mh = bh;
-  const float cxp = mx + 14 * u, cyp = my + 14 * u, cw = mw - 28 * u, chh = mh - 28 * u;
-  M.ox = cxp; M.oy = cyp; M.W = std::max(10.f, cw / d); M.H = std::max(10.f, chh / d);
+  M.ox = 0; M.oy = 0; M.W = std::max(10.f, SW / d); M.H = std::max(10.f, SH / d);
+  // ---- layout: the map fills the window; the head at its top left, the list on the right, the keys at the foot
+  const float subFs = 14.5f * u, boldFs = 19 * u;
+  const float subW = ui.textWidth(T.subPre, subFs, UiFont::BodySemi) + ui.textWidth(T.subBold, boldFs, UiFont::CondItalic) + ui.textWidth(T.subPost, subFs, UiFont::BodySemi);
+  const float headW = 32 * u + std::max({ui.textWidth(T.title, 30 * u, UiFont::CondItalic), subW, ui.textWidth(T.kicker, std::max(10 * ui.dpr(), 10.5f * u), UiFont::BodyHeavy, 0.14f)});
+  const float headH = 13 * u + (T.kicker.empty() ? 0 : 19 * u) + 33 * u + 26 * u + 12 * u, fh = 40 * u;
+  const float sideW = std::min(380 * u, SW * 0.42f), sx = SW - mg - sideW, sy = mg, bh = SH - 2 * mg, inX = sx + 18 * u, inW = sideW - 36 * u;
+  std::vector<uiw::Hint> hs;
+  hs.push_back(nav.usingPad ? uiw::Hint{{prompts::K(in, "updown")}, "Choose"} : uiw::Hint{{"\xE2\x86\x91", "\xE2\x86\x93"}, "Choose"});
+  hs.push_back({{prompts::K(in, "confirm")}, T.go == "FLY" ? "Fly" : "Ride"});
+  if (!nav.usingPad) hs.push_back({{"CLICK"}, "A stop on the map"});
+  hs.push_back({{prompts::K(in, "cancel")}, "Cancel"});
+  ui.pushAlpha(0);
+  const float hintRight = sx - mg, hintW = uiw::hints(ui, 0, 0, u, hs, white, white, hintRight - mg - 14 * u) - 22 * u;
+  ui.popAlpha();
+  const float hx = mg, hy = SH - mg - fh, hw = hintW + 28 * u;
+  M.fitTo = {(mg + 8 * u) / d, (mg + headH + 6 * u) / d, (sx - 14 * u) / d, (hy - 40 * d) / d};
   M.tvFit();
-  // the side panel: the list's rows (each as tall as its text), the plan, the ride button, cancel
-  const float sx = mx + mw + 26 * u, sy = by, inX = sx + 24 * u, inW = sideW - 48 * u;
-  auto wrap = [&](const std::string& s, float fs, UiFont f, float maxW, float tracking) {
-    std::vector<std::string> out;
-    std::string lineS, word;
-    for (size_t i = 0; i <= s.size(); i++) {
-      char ch = i < s.size() ? s[i] : ' ';
-      if (ch != ' ') { word += ch; continue; }
-      if (word.empty()) continue;
-      std::string cand = lineS.empty() ? word : lineS + " " + word;
-      if (!lineS.empty() && ui.textWidth(cand, fs, f, tracking) > maxW) { out.push_back(lineS); lineS = word; } else lineS = cand;
-      word.clear();
-    }
-    if (!lineS.empty()) out.push_back(lineS);
-    return out;
-  };
+  // the list's rows, each as tall as its text
   struct Row { float y, h, prW; std::vector<std::string> meta; std::string pr; bool tag; };
   std::vector<Row> rows(static_cast<size_t>(n));
-  const float dotW = std::max(9 * d, 14 * u), nameFs = 23 * u, rowW = inW + 16 * u - 16 * u;
+  const float dotW = 18 * u, nameFs = 20 * u, metaFs = 13 * u, chipH = 21 * u;
   float listH = 0;
   for (int i = 0; i < n; i++) {
     const TravelDest& q = T.dests[size_t(i)];
     Row& r = rows[size_t(i)];
     r.tag = !q.tag.empty();
-    r.pr = r.tag ? q.tag : q.price >= 0 ? "$" + std::to_string(q.price) : std::string();
-    r.prW = r.pr.empty() ? 0 : r.tag ? ui.textWidth(r.pr, 16 * u, UiFont::CondItalic, 0.08f) + 20 * u : ui.textWidth(r.pr, 24 * u, UiFont::CondItalic, 0.02f);
-    float textW = rowW - 12 * u - dotW - 12 * u - (r.prW > 0 ? r.prW + 12 * u : 0) - 14 * u;
-    if (!q.meta.empty()) r.meta = wrap(q.meta, tXs, UiFont::BodySemi, textW, 0.04f);
-    r.h = 10 * u + nameFs * 1.05f + (r.meta.empty() ? 0 : 3 * u + float(r.meta.size()) * tXs * 1.25f) + 11 * u;
+    r.pr = r.tag ? q.tag : q.price >= 0 ? "$" + fmtInt(q.price) : std::string();
+    r.prW = r.pr.empty() ? 0 : r.tag ? uiw::chipWidth(ui, chipH, r.pr) : ui.textWidth(r.pr, 18 * u, UiFont::CondSemiItalic);
+    const float textW = inW - 14 * u - dotW - 11 * u - (r.prW > 0 ? r.prW + 12 * u : 0) - 10 * u;
+    if (!q.meta.empty()) r.meta = uiw::wrap(ui, q.meta, metaFs, UiFont::BodySemi, textW);
+    r.h = 9 * u + 23 * u + float(r.meta.size()) * 18 * u + 9 * u;
     r.y = listH;
-    listH += r.h + (i + 1 < n ? 6 * u : 0);
+    listH += r.h + (i + 1 < n ? 4 * u : 0);
   }
   const TravelDest* cur = M.tvFi >= 0 && M.tvFi < n ? &T.dests[size_t(M.tvFi)] : nullptr;
-  float planH = 0;
-  if (cur && !cur->plan.empty()) planH = 14 * u + 2 * d + 14 * u + 34 * u + 12 * u + tXs + 5 * u + 28 * u;
-  const float goH = 64 * u, cancelH = std::max(ui.kcHeight(u), tXs) + 8 * u;
-  const float fixedH = 18 * u + tXs + 10 * u + planH + 16 * u + goH + 12 * u + cancelH + 22 * u;
-  const float listVis = std::min(listH + 4 * u, std::max(60 * u, bh - fixedH)), sideH = fixedH + listVis;
-  const float listY = sy + 18 * u + tXs + 10 * u;
-  const float maxScroll = std::max(0.f, listH + 4 * u - listVis);
-  const float goY = listY + listVis + planH + 16 * u, goX = inX - 4 * u, goW = inW + 10 * u;
-  const float cancelY = goY + goH + 12 * u;
-  std::string cancelCap = prompts::K(in, "cancel");
-  const float cancelW = ui.kcWidth(u, cancelCap) + 8 * u + ui.textWidth("CANCEL", tXs, UiFont::BodyHeavy, 0.14f);
+  const float planH = cur && !cur->plan.empty() ? 14 * u + 1 * u + 14 * u + 26 * u + 10 * u + 14 * u + 4 * u + 26 * u : 0.f;
+  const float goH = 46 * u, cancelH = 34 * u, listTop = 16 * u + 14 * u + 11 * u;
+  const float fixedH = listTop + planH + 16 * u + goH + 9 * u + cancelH + 16 * u;
+  const float listVis = std::min(listH, std::max(60 * u, bh - fixedH)), sideH = fixedH + listVis, listY = sy + listTop, maxScroll = std::max(0.f, listH - listVis);
+  const float goY = listY + listVis + planH + 16 * u, cancelY = goY + goH + 9 * u;
   auto inRect = [&](vec2 p, float x, float y, float w, float h) { return p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h; };
   const bool mouseOk = nav.mouse.x >= 0 && !nav.usingPad;
 
@@ -2508,13 +2786,14 @@ bool TrailMap::frameTravel(Ui& ui, const UiNav& nav, const Input& in, double dt,
   if (step && n) { M.tvFi = ((M.tvFi + step) % n + n) % n; moved = true; }
   if (nav.wheel != 0 && mouseOk && inRect(nav.mouse, sx, listY, sideW, listVis)) M.tvScroll = std::clamp(M.tvScroll - nav.wheel * 40 * u, 0.f, maxScroll);
   if (std::fabs(nav.stickR.y) > 0.2f) M.tvScroll = std::clamp(M.tvScroll + nav.stickR.y * float(dt) * 700 * u, 0.f, maxScroll);
+  const bool overSide = mouseOk && inRect(nav.mouse, sx, sy, sideW, sideH);
   int overRow = -1;
-  bool overGo = mouseOk && inRect(nav.mouse, goX, goY, goW, goH), overCancel = mouseOk && inRect(nav.mouse, inX, cancelY, cancelW, cancelH);
+  const bool overGo = mouseOk && inRect(nav.mouse, inX, goY, inW, goH), overCancel = mouseOk && inRect(nav.mouse, inX, cancelY, inW, cancelH);
   if (mouseOk && inRect(nav.mouse, sx, listY, sideW, listVis))
-    for (int i = 0; i < n; i++) { float ry = listY + 2 * u + rows[size_t(i)].y - M.tvScroll; if (nav.mouse.y >= ry && nav.mouse.y <= ry + rows[size_t(i)].h) overRow = i; }
+    for (int i = 0; i < n; i++) { float ry = listY + rows[size_t(i)].y - M.tvScroll; if (nav.mouse.y >= ry && nav.mouse.y <= ry + rows[size_t(i)].h) overRow = i; }
   int overSpot = -1;
-  if (mouseOk && inRect(nav.mouse, cxp, cyp, cw, chh)) {
-    float px = (nav.mouse.x - cxp) / d, py = (nav.mouse.y - cyp) / d, bd = 1e9f;
+  if (mouseOk && !overSide) {
+    float px = nav.mouse.x / d, py = nav.mouse.y / d, bd = 1e9f;
     for (const auto& s : M.tvSpots) { float dd = std::hypot(s.x - px, s.y - py) - s.r; if (dd < 6 && dd < bd) { bd = dd; overSpot = s.i; } }
   }
   if (nav.mouseMoved || nav.click) { if (overRow >= 0) M.tvFi = overRow; else if (overSpot >= 0) M.tvFi = overSpot; }
@@ -2526,165 +2805,110 @@ bool TrailMap::frameTravel(Ui& ui, const UiNav& nav, const Input& in, double dt,
   if (moved && M.tvFi < n) {   // (scrollIntoView: nearest)
     const Row& r = rows[size_t(M.tvFi)];
     if (r.y < M.tvScroll) M.tvScroll = r.y;
-    else if (r.y + r.h > M.tvScroll + listVis - 4 * u) M.tvScroll = r.y + r.h - listVis + 4 * u;
+    else if (r.y + r.h > M.tvScroll + listVis) M.tvScroll = r.y + r.h - listVis;
   }
   M.tvScroll = std::clamp(M.tvScroll, 0.f, maxScroll);
   cur = M.tvFi >= 0 && M.tvFi < n ? &T.dests[size_t(M.tvFi)] : nullptr;
   M.mk = Live();
   M.buildTiles();
 
-  // ---- draw: the dimmed game, the head
-  const float fade = float(std::clamp((M.now - M.tvOpenT) / 0.25, 0.0, 1.0));
+  // ---- draw: the map
+  const float fade = uiw::ease((M.now - M.tvOpenT) / 0.28);
   M.drawn = 0;
   ui.pushAlpha(fade);
-  ui.rectGradient(0, 0, SW * 0.6f, SH, hex(0x040e22, 0.84f), hex(0x040e22, 0.64f));
-  ui.rectGradient(SW * 0.6f, 0, SW * 0.4f, SH, hex(0x040e22, 0.64f), hex(0x040e22, 0.52f));
-  {
-    std::string title = upper(T.title);
-    int seed = 17;
-    for (char c : title) seed = (seed * 31 + static_cast<unsigned char>(c)) % 9973;
-    float vw = std::max(240.f, std::round(float(utf8Decode(title).size()) * 25 + 120)), tw = std::round(vw * 0.92f) * u;
-    Ui::Shadow sh{0, 6 * u, 14 * u, a(hex(0x000000), 0.25f)};
-    ui.brushStroke(padX, padT, tw, headH, white, seed, vw, 100, &sh);
-    ui.textLH(padX + 40 * u, padT, headH, 44 * u, UiFont::CondItalic, blue, title, UiAlign::Left, 0.04f);
-    // the kicker over the line "From <b>stop</b> · pick your stop"
-    float x = padX + tw + 24 * u, lh = tMd * 1.35f, blockH = (T.kicker.empty() ? 0 : tXs + 8 * u) + lh, y = padT + (headH - blockH) / 2;
-    const vec4 shc = hex(0x000a1e, 0.6f), col = a(white, 0.92f);
-    if (!T.kicker.empty()) {
-      ui.rect(x, y + tXs / 2 - 2 * u, 22 * u, 4 * u, red);
-      ui.textShadow(x + 32 * u, y + (tXs - ui.lineHeight(tXs, UiFont::BodyHeavy)) / 2, tXs, UiFont::BodyHeavy, T.kicker, UiAlign::Left, 0.22f, 0, d, 6 * d, shc);
-      ui.textLH(x + 32 * u, y, tXs, tXs, UiFont::BodyHeavy, white, T.kicker, UiAlign::Left, 0.22f);
-      y += tXs + 8 * u;
-    }
-    auto part = [&](const std::string& s, bool bold) {
-      if (s.empty()) return;
-      if (!bold) {
-        ui.textShadow(x, y + (lh - ui.lineHeight(tMd, UiFont::BodySemi)) / 2, tMd, UiFont::BodySemi, s, UiAlign::Left, 0.02f, 0, d, 8 * d, shc);
-        x += ui.textLH(x, y, lh, tMd, UiFont::BodySemi, col, s, UiAlign::Left, 0.02f);
-      } else {
-        float fs = 22 * u, base = y + lh / 2 + (ui.ascent(UiFont::BodySemi) + ui.descent(UiFont::BodySemi)) / 2 * tMd;
-        float yt = base - (ui.ascent(UiFont::CondItalic) + ui.descent(UiFont::CondItalic)) / 2 * fs - ui.lineHeight(fs, UiFont::CondItalic) / 2;
-        ui.textShadow(x, yt, fs, UiFont::CondItalic, s, UiAlign::Left, 0.02f, 0, d, 8 * d, shc);
-        x += ui.text(x, yt, fs, UiFont::CondItalic, col, s, UiAlign::Left, 0.02f);
-      }
-    };
-    part(T.subPre, false); part(T.subBold, true); part(T.subPost, false);
-  }
-  // ---- the map sheet
-  {
-    Ui::Shadow sh{0, 12 * u, 26 * u, hex(0x000e2c, 0.38f)};
-    ui.brushClip(mx, my, mw, mh, white, 181, 3, 4, u, &sh);
-  }
-  ui.pushClip(cxp, cyp, cw, chh);
-  ui.rect(cxp, cyp, cw, chh, hex(0xeef2fa));
+  ui.rect(0, 0, SW, SH, hex(0xe9eff8));
+  M.panels.clear();
+  auto keep = [&](float x, float y, float w, float h) { M.panels.push_back({x / d - 4, y / d - 4, (x + w) / d + 4, (y + h) / d + 4}); };
+  keep(mg, mg, headW, headH); keep(sx, sy, sideW, sideH); keep(hx, hy, hw, fh); keep(mg, hy - 40 * d, 200 * d, 40 * d);
   M.tvDrawMap(you, heading);
-  ui.popClip();
   M.placeLabels();
-  ui.roundRectStroke(cxp - 3 * u, cyp - 3 * u, cw + 6 * u, chh + 6 * u, 7 * u, 3 * u, white);
-  M.drawScale(mx, my, mh);
-  // ---- the side panel
+  M.panels.clear();
+  // ---- the head
+  uiw::pane(ui, mg, mg, headW, headH, 13 * u, u);
   {
-    Ui::Shadow sh{0, 10 * u, 24 * u, hex(0x000e2c, 0.3f)};
-    ui.brushClip(sx, sy, sideW, sideH, a(white, 0.95f), 183, 5, 4, u, &sh);
-    std::string head = !T.listHead.empty() ? T.listHead : "WHERE TO?";
-    ui.textLH(inX, sy + 18 * u, tXs, tXs, UiFont::BodyHeavy, red, head, UiAlign::Left, 0.18f);
-    ui.pushClip(sx, listY, sideW + 12 * u, listVis);
+    float x = mg + 16 * u, y = mg + 13 * u;
+    if (!T.kicker.empty()) { uiw::heading(ui, x, y, u, tone::amber, T.kicker); y += 19 * u; }
+    ui.textLH(x, y, 31 * u, 30 * u, UiFont::CondItalic, white, T.title);
+    y += 33 * u;
+    x += ui.textLH(x, y, 26 * u, subFs, UiFont::BodySemi, tone::dim, T.subPre);
+    x += ui.textLH(x, y, 26 * u, boldFs, UiFont::CondItalic, white, T.subBold);
+    ui.textLH(x, y, 26 * u, subFs, UiFont::BodySemi, tone::dim, T.subPost);
+  }
+  // ---- the list
+  uiw::pane(ui, sx, sy, sideW, sideH, 13 * u, u);
+  {
+    uiw::heading(ui, inX, sy + 16 * u, u, tone::faint, !T.listHead.empty() ? upper(T.listHead) : "WHERE TO?");
+    ui.pushClip(sx, listY, sideW, listVis);
     for (int i = 0; i < n; i++) {
       const TravelDest& q = T.dests[size_t(i)];
       const Row& r = rows[size_t(i)];
-      bool sel = i == M.tvFi, hv = overRow == i && !sel;
-      float rx = inX - 8 * u + 8 * u + (sel ? 8 * u : 0), ry = listY + 2 * u + r.y - M.tvScroll;
+      const bool sel = i == M.tvFi;
+      const float rx = inX - 4 * u, rw = inW + 8 * u, ry = listY + r.y - M.tvScroll, cy = ry + r.h / 2;
       if (ry + r.h < listY || ry > listY + listVis) continue;
-      if (sel) ui.rect(rx - 10 * u, ry + r.h * 0.22f, 5 * u, r.h * 0.56f, red);
-      ui.brushPanel(rx, ry, rowW, r.h, sel ? blue : hv ? bluePale : ice, 1);
-      // the dot (a race: a pin in its colour)
-      float dx = rx + 12 * u, cy = ry + r.h / 2;
+      uiw::rowBack(ui, rx, ry, rw, r.h, u, sel ? 1.f : 0.f, overRow == i && !sel);
+      ui.pushAlpha(q.disabled ? 0.5f : 1.f);
+      // the stop on its line, a race's pin in its colour
+      const float dx = inX + 14 * u, rr = dotW / 2;
       if (q.color) {
-        uint32_t c = q.color == 0x141414 ? 0x161616 : q.color;
-        float rr = dotW / 2, ring = std::max(1.5f * d, 2 * u);
-        vec2 ctr(dx + rr, cy - rr * 0.2f);
-        auto pin = [&](float k, const vec4& colr) {
+        const vec2 ctr(dx + rr, cy - rr * 0.25f);
+        auto pin = [&](float k, const vec4& c) {
           std::vector<vec2> pts;
-          for (int a2 = 0; a2 <= 16; a2++) { float t = PIf * (0.75f + 1.5f * float(a2) / 16) + PIf / 2; pts.push_back(ctr + vec2(std::cos(t), std::sin(t)) * (rr * k)); }
-          pts.push_back(ctr + vec2(0, rr * 1.41f * k + (k > 1 ? ring * 0.4f : 0)));
-          ui.circle(ctr.x, ctr.y, rr * k, colr);
-          ui.polyAA(pts, colr);
+          for (int a2 = 0; a2 <= 16; a2++) { const float t = PIf * (0.75f + 1.5f * float(a2) / 16); pts.push_back(ctr + vec2(std::cos(t), std::sin(t)) * (rr * 0.8f * k)); }
+          pts.push_back(ctr + vec2(0, rr * 1.2f * k));
+          ui.polyAA(pts, c);
         };
-        pin(1 + ring / rr, white);
-        pin(1, hex(c));
-      } else if (sel) { ui.circle(dx + dotW / 2, cy, dotW / 2 + std::max(2 * d, 2 * u), white); ui.circle(dx + dotW / 2, cy, dotW / 2, red); }
-      else { ui.circle(dx + dotW / 2, cy, dotW / 2, blue); ui.circle(dx + dotW / 2, cy, dotW / 2 - std::max(2 * d, 3 * u), white); }
-      float tx = dx + dotW + 12 * u, textW = rowW - 12 * u - dotW - 12 * u - (r.prW > 0 ? r.prW + 12 * u : 0) - 14 * u;
-      float ty = ry + 10 * u;
-      ui.pushClip(tx, ry, textW, r.h);
-      ui.textLH(tx, ty, nameFs * 1.05f, nameFs, UiFont::CondItalic, sel ? white : blue, q.name, UiAlign::Left, 0.02f);
-      ui.popClip();
-      ty += nameFs * 1.05f + 3 * u;
-      for (const std::string& ml : r.meta) { ui.textLH(tx, ty, tXs * 1.25f, tXs, UiFont::BodySemi, sel ? a(white, 0.85f) : blueDim, ml, UiAlign::Left, 0.04f); ty += tXs * 1.25f; }
+        pin(1.24f, white);
+        pin(1, hex(q.color == 0x141414 ? 0x161616 : q.color));
+        ui.circle(ctr.x, ctr.y, rr * 0.28f, white);
+      } else { ui.ring(dx + rr, cy, rr * 0.72f, 2.4f * u, sel ? tone::accent : a(white, 0.6f)); if (sel) ui.circle(dx + rr, cy, rr * 0.3f, white); }
+      const float tx = dx + dotW + 11 * u, textW = inW - 14 * u - dotW - 11 * u - (r.prW > 0 ? r.prW + 12 * u : 0) - 10 * u;
+      float ty = ry + 9 * u;
+      ui.textLH(tx, ty, 23 * u, nameFs, UiFont::CondItalic, white, uiw::ellipsis(ui, q.name, nameFs, UiFont::CondItalic, textW));
+      ty += 23 * u;
+      for (const std::string& ml : r.meta) { ui.textLH(tx, ty, 18 * u, metaFs, UiFont::BodySemi, sel ? tone::dim : tone::faint, ml); ty += 18 * u; }
       if (!r.pr.empty()) {
-        float px = rx + rowW - 14 * u - r.prW;
-        if (r.tag) {
-          bool fr = r.pr.find("FREE") != std::string::npos || r.pr.find("Free") != std::string::npos;
-          float chH = 16 * u + 8 * u;
-          ui.brushPanel(px, cy - chH / 2, r.prW, chH, sel ? white : fr ? ok : blue, 1);
-          ui.textLH(px + 10 * u, cy - chH / 2, chH, 16 * u, UiFont::CondItalic, sel ? (fr ? ok : blue) : white, r.pr, UiAlign::Left, 0.08f);
-        } else ui.textLH(px, ry, r.h, 24 * u, UiFont::CondItalic, q.shortMoney ? (sel ? hex(0xffd0cb) : ko) : sel ? white : blue, r.pr, UiAlign::Left, 0.02f);
+        const float px = inX + inW - 6 * u - r.prW;
+        if (r.tag) uiw::chip(ui, px, cy - chipH / 2, chipH, upper(r.pr).find("FREE") != std::string::npos ? tone::green : tone::sky, r.pr);
+        else ui.textLH(px, ry, r.h, 18 * u, UiFont::CondSemiItalic, q.shortMoney ? tone::accent : tone::amber, r.pr);
       }
+      ui.popAlpha();
     }
     ui.popClip();
-    if (maxScroll > 0) {
-      float th = std::max(24 * d, listVis * listVis / (listH + 4 * u)), ty = listY + (listVis - th) * (M.tvScroll / maxScroll);
-      ui.roundRect(sx + sideW - 12 * u, ty, 4 * d, th, 2 * d, hex(0x1546c8, 0.45f));
+    if (maxScroll > 1) {
+      const float th = std::max(24 * u, listVis * listVis / listH), ty = listY + (listVis - th) * (M.tvScroll / maxScroll);
+      ui.roundRect(sx + sideW - 7 * u, ty, 3 * u, th, 1.5f * u, a(white, 0.35f));
     }
-    // the plan card (.tv-plan)
+    // the plan
     if (cur && planH > 0) {
       float py = listY + listVis + 14 * u;
-      ui.rect(inX, py, inW, 2 * d, hex(0x1546c8, 0.12f));
-      py += 2 * d + 14 * u;
-      ui.textLH(inX, py, 34 * u, 34 * u, UiFont::CondItalic, cur->planColor ? hex(cur->planColor == 0x141414 ? 0x161616 : cur->planColor) : blue, upper(cur->planName), UiAlign::Left, 0.02f);
-      py += 34 * u + 12 * u;
-      float cwid = (inW - 16 * u) / 3;
+      ui.rect(inX, py, inW, std::max(1.f, u), tone::line);
+      py += 15 * u;
+      float px = inX;
+      if (cur->planColor) { ui.circle(px + 7 * u, py + 13 * u, 7 * u, white); ui.circle(px + 7 * u, py + 13 * u, 5.6f * u, hex(cur->planColor == 0x141414 ? 0x161616 : cur->planColor)); px += 22 * u; }
+      ui.textLH(px, py, 26 * u, 22 * u, UiFont::CondItalic, white, uiw::ellipsis(ui, cur->planName, 22 * u, UiFont::CondItalic, inX + inW - px));
+      py += 36 * u;
+      const float cw = (inW - 20 * u) / 3;
       for (size_t k = 0; k < cur->plan.size() && k < 3; k++) {
-        float cx = inX + float(k) * (cwid + 8 * u);
-        ui.textLH(cx, py, tXs, tXs, UiFont::BodyHeavy, blueDim, cur->plan[k].k, UiAlign::Left, 0.14f);
-        float vw = ui.textFit(cx, py + tXs + 5 * u - (ui.lineHeight(28 * u, UiFont::CondItalic) - 28 * u) / 2, cwid - (cur->plan[k].unit.empty() ? 0 : 22 * u), 28 * u, UiFont::CondItalic, blue, cur->plan[k].v);
-        if (!cur->plan[k].unit.empty()) {
-          float us = 28 * u * 0.55f, base = py + tXs + 5 * u + 28 * u * 0.5f + (ui.ascent(UiFont::CondItalic) + ui.descent(UiFont::CondItalic)) / 2 * 28 * u;
-          ui.text(cx + vw + 28 * u * 0.15f, base - (ui.ascent(UiFont::CondItalic) + ui.descent(UiFont::CondItalic)) / 2 * us - ui.lineHeight(us, UiFont::CondItalic) / 2 - us * 0.0f, us, UiFont::CondItalic, blueDim, cur->plan[k].unit);
-        }
+        const float cx = inX + float(k) * (cw + 10 * u);
+        const auto& cell = cur->plan[k];
+        uiw::heading(ui, cx, py, u, tone::faint, cell.k);
+        const float uw = cell.unit.empty() ? 0 : ui.textWidth(cell.unit, 13 * u, UiFont::BodySemi) + 5 * u, fs = 23 * u;
+        const float vw = ui.textFit(cx, py + 18 * u + (26 * u - ui.lineHeight(fs, UiFont::CondSemiItalic)) / 2, cw - uw, fs, UiFont::CondSemiItalic, white, cell.v);
+        if (uw > 0) ui.textLH(cx + vw + 5 * u, py + 20 * u, 26 * u, 13 * u, UiFont::BodySemi, tone::dim, cell.unit);
       }
     }
-    // the ride button (.tv-go): a red brush, the label fitted (long labels smaller), the confirm key
     if (cur) {
-      std::string gl = upper(T.goLabel ? T.goLabel(*cur) : T.go + " \xC2\xB7 " + cur->name);
-      bool off = cur->disabled, lng = utf8Decode(gl).size() > 17;
-      float gx = goX + (overGo && !off ? 6 * u : 0), fs = (lng ? 21 : 26) * u, tr = lng ? 0.04f : 0.05f;
-      ui.brushPanel(gx, goY, goW, goH, off ? hex(0x9aa9cf) : red, 1);
-      ui.textFit(gx + 24 * u, goY + (goH - ui.lineHeight(fs, UiFont::CondItalic)) / 2, goW - 24 * u - 30 * u, fs, UiFont::CondItalic, a(white, off ? 0.85f : 1.f), gl, UiAlign::Left, tr);
+      auto cap1 = [](std::string s) { for (size_t i = 0; i < s.size(); i++) s[i] = char(i ? std::tolower(static_cast<unsigned char>(s[i])) : std::toupper(static_cast<unsigned char>(s[i]))); return s; };
+      const std::string gl = T.goLabel ? T.goLabel(*cur) : cap1(T.go) + DOT + cur->name;
+      uiw::button(ui, inX, goY, inW, goH, 17 * u, gl, !cur->disabled, uiw::Btn::Main, prompts::K(in, "confirm"), cur->disabled ? 0.5f : overGo ? 1.f : 0.96f);
     }
-    {
-      const vec4 c = overCancel ? blue : blueDim;
-      float kx = inX + ui.kc(inX, cancelY + (cancelH - ui.kcHeight(u)) / 2, u, cancelCap, c, vec4(0), hex(0x1546c8, 0.35f)) + 8 * u;
-      ui.textLH(kx, cancelY, cancelH, tXs, UiFont::BodyHeavy, c, "CANCEL", UiAlign::Left, 0.14f);
-    }
+    uiw::button(ui, inX, cancelY, inW, cancelH, 14 * u, "Cancel", overCancel, uiw::Btn::Plain, prompts::K(in, "cancel"));
   }
-  // ---- the hints (.tv-hints)
-  {
-    const vec4 col = a(white, 0.88f), bc = a(white, 0.7f), shc = a(hex(0x000000), 0.5f);
-    float x = padX, y = by + bh + gap, hgap = std::max(4 * d, 6 * u);
-    auto hint = [&](const std::vector<std::string>& caps, const std::string& labelS) {
-      for (size_t i = 0; i < caps.size(); i++) x += ui.kc(x, y, u, caps[i], col, vec4(0), bc) + (i + 1 < caps.size() ? 4 * u : hgap);
-      float ty = y + (hintH - ui.lineHeight(tXs, UiFont::BodySemi)) / 2;
-      ui.textShadow(x, ty, tXs, UiFont::BodySemi, labelS, UiAlign::Left, 0.1f, 0, d, 6 * d, shc);
-      x += ui.text(x, ty, tXs, UiFont::BodySemi, col, labelS, UiAlign::Left, 0.1f) + 22 * u;
-    };
-    if (nav.usingPad) hint({prompts::K(in, "updown")}, "CHOOSE"); else hint({"\xE2\x86\x91", "\xE2\x86\x93"}, "CHOOSE");
-    hint({prompts::K(in, "confirm")}, T.go == "FLY" ? "FLY" : "RIDE");
-    if (!nav.usingPad) hint({"CLICK"}, "A STOP ON THE MAP");
-    hint({prompts::K(in, "cancel")}, "CANCEL");
-  }
+  // ---- the scale, the hints
+  M.drawScale(mg + 2 * u, hy - 12 * u);
+  uiw::pane(ui, hx, hy, hw, fh, 11 * u, u);
+  uiw::hints(ui, hx + 14 * u, hy + (fh - ui.kcHeight(u)) / 2, u, hs, a(white, 0.88f), a(white, 0.5f), hintRight);
   ui.popAlpha();
-  (void)tSm;
   return true;
 }
 

@@ -705,6 +705,9 @@ int runGame(const GameOptions& opt) {
   TrailMap tmap;
   tmap.load(*plat, paths, world, transport, lifts);
   tmap.buildRelief(jobs, world, *dev);
+  NavGuide guide;   // (the way to the map's mark: the HUD's next turn, the line on the map)
+  guide.load(tmap.navWays());
+  tmap.route = &guide.route();
   memAt("trail map");
 
   // spawn: the village plaza (main.js), or the top of a run on the Legacy face
@@ -5770,6 +5773,13 @@ int runGame(const GameOptions& opt) {
     }
     // (Phase 4) the 2D layer: HUD, menus / dialogs, the trail map (drawn after the 3D frame)
     ui.begin(renderer.width(), renderer.height());
+    {
+      const bool car = rideKind == Ride::Car;
+      const dvec3 gp = car ? drive.pos() : player.pos;
+      const double gy = car ? drive.yaw() : player.heading;
+      const NavGuide::Mode gm = !started || rooms.inside() ? NavGuide::Mode::Off : car ? NavGuide::Mode::Drive : rideKind == Ride::None && player.hasSkis ? NavGuide::Mode::Ski : NavGuide::Mode::Off;
+      guide.update(plat->timeSeconds(), gm, dvec2(gp.x, gp.z), dvec2(std::sin(gy), std::cos(gy)), tmap.mark.on, dvec2(tmap.mark.x, tmap.mark.z));
+    }
     if (started && !off("nohud") && !tmap.isOpen() && !tmap.travelOpen() && !(uiTest && uiT.step >= 10) && (!menus.isOpen() || menus.dialogOpen()) && !admin.hidesHud()) {   // (a card dialog: over the HUD, as the web's modal; the route picker: the HUD steps aside)
       HudFrame hf;
       // (main.js hud.frame: a vehicle shows its own speed; on foot the speedometer reads 0, indoors too; it is hidden on
@@ -5795,6 +5805,7 @@ int runGame(const GameOptions& opt) {
       else {
         double bd = 45;
         for (const Piste& ps : pistes) for (size_t i = 0; i < ps.pts.size(); i += 2) { double d = glm::length(ps.pts[i] - dvec2(player.pos.x, player.pos.z)); if (d < bd) { bd = d; hf.location = ps.name; } }
+        if (hf.location.empty()) hf.location = guide.roadAt(dvec2(player.pos.x, player.pos.z));
         if (hf.location.empty()) hf.location = rideKind == Ride::Car || transport.laneDistance(player.pos.x, player.pos.z) < 6 ? "On the road" : "Backcountry";
       }
       if (save.skis.empty()) hf.objective = "Buy skis at the ski shop in Legacy Village";
@@ -5807,7 +5818,9 @@ int runGame(const GameOptions& opt) {
         hf.wpAngle = wrapPi(std::atan2(tmap.mark.x - player.pos.x, tmap.mark.z - player.pos.z) - camYaw);
         hf.wpAngle = -hf.wpAngle;   // (screen: + = right)
         if (hf.wpDist < 25) tmap.mark.on = false;
+        if (!heli.active() && (rideKind == Ride::Car || (rideKind == Ride::None && player.mode == PlayerMode::Ski))) hf.nav = guide.state();
       }
+      hf.skiing = rideKind == Ride::None && player.mode == PlayerMode::Ski && !rooms.inside();
       hf.weather = weather.label();
       hf.forecast = weather.forecast();
       {

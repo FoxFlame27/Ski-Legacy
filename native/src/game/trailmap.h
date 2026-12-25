@@ -1,22 +1,22 @@
-// The trail map (src/ui/trailmap.js, ported whole): the resort as a piste map in the house style.
-// A white paper sheet over the dimmed game: the TRAIL MAP stroke, "You are here · <place>", the layer switches (Pistes &
-// lifts, Races, Roads & car parks, Buses & train, Places, Jobs, Mine), the Legend button and its panel, the scale bar,
-// the tooltip of what you point at and the hint row. The relief underneath is shaded from the terrain itself
-// (trailmap.js buildTile: hillshade lit from the north-west, snow white to pale blue, rock grey-blue on steep faces,
-// forest a light blue-green, faint contour lines) in tiles at three detail levels, computed on the worker threads while
-// the map is open (coarse ones first) and kept for the session. Over it, as the JS draws them: the roads (valley grey,
-// scenic amber, tunnels dashed with portal marks, roundabouts, the car parks, the road names along them), the village,
-// the chalet village, Legacy Park, the pistes in their grade colours with number badges, the Legacy Express (violet,
-// dashed in tunnels) and its stations, the race tapes with pins, finishes and cards, the lifts (chairlift ticks,
-// gondola cabins, stations, names along the line), the Wolkenspitzbahn, and every place as an icon in the one style
+// The trail map: the resort as a piste map over the whole window, with the game's glass panels on it (ui_widgets.h):
+// the head (where you are, what is marked and how far it is), the layer switches (Pistes & lifts, Races, Roads & car
+// parks, Buses & train, Places, Jobs, Mine), the legend, the zoom, the scale, the hints and what the lines mean.
+// The relief underneath is shaded from the terrain itself like a painted piste map (buildTile) in tiles at three detail
+// levels, computed on the worker threads while the map is open (coarse ones first) and kept for the session. Over it:
+// the roads as the game has them (valley grey, scenic amber, tunnels dashed with portal marks, roundabouts, the car
+// parks, the names along them), the village, the chalet village, Legacy Park, the runs in the colours of their grades
+// with number badges, chevrons down them and their names along them, the lifts with their names on the rope and an
+// arrow the way up, the Legacy Express (violet, dashed in tunnels) and its stations, the race tapes with pins, finishes
+// and cards, the Wolkenspitzbahn, the way to your mark (navguide.h), and every place as an icon in the one style
 // (placed by priority, folded into "+n" where they would overlap; labels never overlap), your car, the mark, you.
-// Controls: drag / left stick / arrows = move, wheel / trackpad / Q E / triggers = zoom (about the pointer), double
-// click = zoom in, R / Y = back to you, point = info, click = mark a place (the HUD's waypoint points there; click it
-// again to clear), M / Esc / B / a click outside the sheet = close.
+// Controls: drag / left stick / arrows = move, wheel / trackpad / Q E / triggers / the buttons = zoom (about the
+// pointer), double click = zoom in, R / Y = back to you, L / X = the legend, point = info, click = mark a place (the
+// guide leads there; click it again to clear), M / Esc / B = close.
 #pragma once
 #include "core/math.h"
 #include "engine/ui.h"
 #include "game/menus.h"
+#include "game/navguide.h"
 #include <functional>
 #include <memory>
 #include <string>
@@ -48,6 +48,9 @@ public:
   /// input + drawing; returns false when it closed itself (cancel)
   bool frame(Ui& ui, const UiNav& nav, const Input& in, double dt, const dvec3& you, double heading, const dvec3* car);
   struct Mark { bool on = false; double x = 0, z = 0; std::string label; } mark;
+  /// the ways the guide to the mark follows (game/navguide.h): the roads, the runs from the top down, the lifts up
+  std::vector<NavGuide::Way> navWays() const;
+  const std::vector<dvec2>* route = nullptr;   // (the guide's way to the mark: drawn while there is one)
   std::string hover;
   int drawnItems = 0;               // (autotest) what the last frame drew
   /// the other systems' markers (trailmap.js markers()): filled by the game each frame the map is open
@@ -62,7 +65,7 @@ public:
   void showLegend(bool on);
 
   // ---------------------------------------------------------------- the route picker (src/ui/travel.js RoutePicker)
-  // Where E at a ski bus stop, a railway station or a Legacy Express station takes you: the line on the house-style map
+  // Where E at a ski bus stop, a railway station or a Legacy Express station takes you: the line on the trail map
   // (the relief, pistes and lifts quiet underneath), its stops, where you are, and the destinations as a list beside
   // it. The arrows / W S / the D-pad / [ ] or the pointer highlight a stop (the route there lights up), Enter / click
   // rides there, 1-9 pick directly, Esc cancels.

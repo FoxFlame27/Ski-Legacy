@@ -413,8 +413,8 @@ function addPiste(name, diff, pts, extra = {}) {
   return piste;
 }
 
-const VALLEY_LINE = [[330, 0], [430, 4], [530, -6], [615, -62], [680, -148], [765, -186], [850, -140], [905, -40], [955, 70], [1030, 150],
-  [1130, 168], [1225, 118], [1290, 20], [1345, -80], [1425, -150], [1520, -146], [1590, -84], [1650, -12]];
+// (its bends stay west of the valley road: the road never crosses a run, and it carries the whole road network)
+const VALLEY_LINE = [[330, 0], [430, 6], [530, -23], [610, -101], [690, -167], [770, -166], [840, -105], [905, -58], [975, -68], [1045, -153], [1110, -273], [1185, -364], [1265, -367], [1335, -292], [1400, -214], [1470, -185], [1545, -197], [1610, -168], [1650, -112]];
 const handDrawn = (C) => {
   const q = C.map(([z, o]) => [valleyCenter(z) + o, z]), out = [];
   for (let i = 0; i + 1 < q.length; i++) {

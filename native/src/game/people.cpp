@@ -408,16 +408,35 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
 
 // Somebody new on the pistes near p: most alone, many in twos and threes down the same run, now and then a ski class in
 // a snake behind its teacher, and some standing at the edge of the run, having a rest or waiting for the others
-void Npcs::spawnSkier(const dvec3& p) {
+// (filling: you have only just come here, by lift, car or travel, so the run is already busy)
+void Npcs::spawnSkier(const dvec3& p, bool filling) {
   if (paths_.empty()) return;
-  for (int tries = 0; tries < 40; tries++) {
-    const int pi = int(rnd() * double(paths_.size())) % int(paths_.size());
+  // every place on the runs round about; the run you are on yourself gets most of them, above and below you
+  struct Spot { int path; size_t u; };
+  std::vector<Spot> own, others;
+  int mine = -1;
+  double best = 70;
+  for (size_t i = 0; i < paths_.size(); i++)
+    for (size_t u = 14; u + 66 < paths_[i].size(); u += 5) {
+      const double d = std::hypot(paths_[i][u].x - p.x, paths_[i][u].y - p.z);
+      if (d < best) { best = d; mine = int(i); }
+    }
+  const double least = filling ? 26 : 90;
+  for (size_t i = 0; i < paths_.size(); i++) {
+    if (paths_[i].size() < 100) continue;
+    for (size_t u = 14; u + 66 < paths_[i].size(); u += 5) {
+      const double d = std::hypot(paths_[i][u].x - p.x, paths_[i][u].y - p.z);
+      if (d > least && d < 320) (int(i) == mine ? own : others).push_back({int(i), u});
+    }
+  }
+  const std::vector<Spot>& from = own.empty() || (!others.empty() && rnd() > 0.62) ? others : own;
+  if (from.empty()) return;
+  {
+    const Spot at = from[std::min(from.size() - 1, size_t(rnd() * double(from.size())))];
+    const int pi = at.path;
     const auto& path = paths_[size_t(pi)];
-    if (path.size() < 100) continue;
-    const size_t u = size_t(std::floor(rnd() * double(path.size() - 80))) + 14;
+    const size_t u = at.u;
     const dvec2 q = path[u];
-    const double d = std::hypot(q.x - p.x, q.y - p.z);
-    if (d < 60 || d > (tries < 25 ? 260 : 450)) continue;
     const double what = rnd();
     const bool rest = what < 0.20, lesson = !rest && what < 0.30;
     const int n = lesson ? 5 : rest ? 2 + int(rnd() * 2.5) : what < 0.62 ? 1 : what < 0.88 ? 2 : 3;
@@ -507,6 +526,11 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
     SL_INFO("npcs: %zu skiers on the pistes (want %d, nearest %.0f m), %zu walkers, %zu drawn", skiers_.size(), want, skiers_.empty() ? 0.0 : nearest, walkers_.size(), drawn_);
   }
   spawnTimer_ -= dt;
+  if (glm::length(playerPos - fillAt_) > 400 || (skiers_.empty() && spawnTimer_ <= 0)) {
+    // (come from somewhere else in one go: everybody is on the runs already)
+    for (int k = 0; k < 24 && int(skiers_.size()) < want; k++) spawnSkier(playerPos, true);
+  }
+  fillAt_ = playerPos;
   if (int(skiers_.size()) < want && spawnTimer_ <= 0) { spawnTimer_ = 0.35; spawnSkier(playerPos); }
   for (int i = int(skiers_.size()) - 1; i >= 0; i--) {
     Skier& s = skiers_[size_t(i)];

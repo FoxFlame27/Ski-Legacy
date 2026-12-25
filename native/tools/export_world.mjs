@@ -51,6 +51,11 @@ const { layout } = L;
 globalThis.localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
 try { L.planPisteFences(); } catch (e) { log('piste fences skipped:', e.message); }
 try { (await import(pathToFileURL(path.join(SRC, 'game/bus/roads.js')).href)).planBusRoads(layout.busStops); log('bus roads planned'); } catch (e) { log('bus roads skipped:', e.message); }
+{ // a run laid across the valley road silently costs the whole road network: never write such a map
+  const { busRoads } = await import(pathToFileURL(path.join(SRC, 'game/bus/roads.js')).href), n = busRoads.roads.length, t = busRoads.tunnels?.length ?? 0;
+  log('roads', n, 'road tunnels', t);
+  if (n < 20 || t < 6) { console.error(`ROADS LOST: only ${n} roads and ${t} tunnels (20 and 6 wanted): a run or lift lies in the way of a road`); process.exit(1); }
+}
 const FREE = await import(pathToFileURL(path.join(SRC, 'modes/parkour/freeworld.js')).href);
 try { await FREE.registerFreeWorldCourses(); log('courses registered:', world.regions.length); } catch (e) { log('courses skipped:', e.message); }
 try { (await import(pathToFileURL(path.join(SRC, 'world/expressscenery.js')).href)).planExpressScenery(FREE.freeCourses()); } catch (e) { log('express scenery skipped:', e.message); }

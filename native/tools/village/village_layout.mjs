@@ -72,7 +72,8 @@ const MODELS = {
 };
 // (the houses modelled for this village, tools/houses: made in metres, so they stand at their own size whatever width is
 // asked for; their doors, windows and storeys then match from house to house)
-const TRUE_SIZE = new Set(['chalet_classic', 'chalet_stone', 'chalet_small', 'hotel_tyrol', 'hotel_lodge']);
+const TRUE_SIZE = new Set(['chalet_classic', 'chalet_stone', 'chalet_small', 'hotel_tyrol', 'hotel_lodge', 'shop_timber',
+  ...['schirmbar', 'skischool', 'fire_station'].filter((id) => fs.existsSync(path.join(root, 'public/models/village', `${id}.glb`)))]);
 for (const id of [...TRUE_SIZE]) {
   const b = fs.readFileSync(path.join(root, 'public/models/village', `${id}.glb`)), J = JSON.parse(b.subarray(20, 20 + b.readUInt32LE(12)).toString());
   if (J.extensionsUsed?.includes('EXT_meshopt_compression')) { TRUE_SIZE.delete(id); continue; }   // (still the old model)
@@ -416,12 +417,16 @@ building('apartment_lodge', 40, 102, facing(-0.5, -0.86), 14, { name: 'Residenz 
 // south-west, toward the Silberhorn Gondola
 building('apartment_modern', -33, 76, E, 24, { name: 'Hotel Silberhorn', kind: 'hotel', weight: 1.2 });
 building('apartment_modern', -32, 112, E, 20, { name: 'Appartements Lärchenhof', kind: 'house' });
-building('garages', -28, 140, E, 18, { name: 'Garagen', kind: 'house' });
+if (MODELS.fire_station) building('fire_station', -30, 140, E, 18, { name: 'Freiwillige Feuerwehr', kind: 'civic' });
+else building('garages', -28, 140, E, 18, { name: 'Garagen', kind: 'house' });
 // north-east by the Bergbahnstrasse, east of the Legacy Express (over its tunnel): an old Valais hotel, the ski
 // service and chalets (Nov 2026 audit: they stood on the open track by the portal)
 building('hotel_valais', 97, -62, facing(-1, -0.1), 13, { name: 'Hotel Walliserhof', kind: 'hotel', weight: 0.8 });
 building('chalet_classic', 108, -88, facing(-1, 0.1), 13, { name: 'Chalet Bergkristall' });
-building('shop_timber', 72, -78, facing(1, 0.3), 16, { name: 'Ski Service Pro', kind: 'shop' });
+if (MODELS.skischool) building('skischool', 72, -78, facing(1, 0.3), 16, { name: 'Skischule · Skiverleih', kind: 'shop' });
+else building('shop_timber', 72, -78, facing(1, 0.3), 16, { name: 'Ski Service Pro', kind: 'shop' });
+// the après-ski umbrella bar, where the runs and the gondola come down into the square
+if (MODELS.schirmbar) building('schirmbar', 22, -29, facing(-1, 0.2), 13, { name: 'Schirmbar', kind: 'shop' });
 building('chalet_stone', 82, -104, facing(1, 0.3), 11, { name: 'Haus Enzian' });
 // the Oberdorf terraces: apartment houses low down, chalets higher up, facing south-east over the village
 const SE = facing(0.6, 0.8);
@@ -519,7 +524,7 @@ log(`buildings settled: ${nSettled} moved clear`);
 // walked and each plot that is clear of everything gets a house, facing the street, set back a little unevenly.
 {
   let sd = 20261225; const rnd = () => ((sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296);
-  const SHOPS = [['shop_timber', 15], ['shop_townhouse', 7.5], ['hotel_tyrol', 21], ['shop_timber', 15], ['chalet_stone', 11]];
+  const SHOPS = [['shop_timber', 15], ['chalet_stone', 11], ['shop_timber', 15], ['chalet_stone', 11]];
   const HOMES = [['chalet_classic', 14], ['chalet_small', 9], ['chalet_stone', 11], ['chalet_small', 9], ['chalet_classic', 14]];
   const small = keptPts.filter((q) => q[2] < 9), VIEW = (x, z) => Math.hypot(x, z + 4) < 25 || (Math.abs(x) < 9 && z < 6 && z > -75) || (Math.abs(x - 3) < 19 && z > 6 && z < 82);   // (the square and the sight of the gondola stay open)
   const keptHit = (p, x, z) => { const b = { x, z, yaw: p.yaw, w: p.w, d: p.d }; return small.some(([a, c, r]) => Math.abs(a - x) < 24 && Math.abs(c - z) < 24 && inRect(b, a, c, Math.max(0, r - 3.5))); };

@@ -167,7 +167,8 @@ public:
 private:
   std::unique_ptr<RigInst> takeRig(int k, int& gear);
   void releaseRig(std::unique_ptr<RigInst> r);
-  void spawnSkier(const dvec3& p);
+  void spawnSkier(const dvec3& p, bool filling = false);
+  dvec3 fillAt_{1e9};   // (where the player was at the last update)
   std::vector<dvec2> route(const dvec2& from, const dvec2& to);
   void ensureWalkers(const dvec3& p);
   People* people_ = nullptr;

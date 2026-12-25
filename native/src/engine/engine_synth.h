@@ -48,7 +48,7 @@ private:
   int voice_ = -1;
   uint32_t nz_ = 0x7f4a7c15u;
   // eased parameters
-  float rpm_ = 800, load_ = 0, speed_ = 0, eng_ = 0, bus_ = 0, in_ = 0, slip_ = 0, sq_ = 0, tar_ = 1, snow_ = 0, deep_ = 0, cut_ = 1, horn_ = 0, crank_ = 0, brake_ = 0;
+  float rpm_ = 800, load_ = 0, speed_ = 0, eng_ = 0, bus_ = 0, in_ = 0, slip_ = 0, sq_ = 0, tar_ = 1, snow_ = 0, deep_ = 0, cut_ = 1, horn_ = 0, brake_ = 0;
   // the engine
   double cyc_ = 0;              // 0..1 over two turns of the crank
   int next_ = 0;                // the cylinder that fires next
@@ -58,7 +58,7 @@ private:
   float hl_[2] = {0, 0}, tl_ = 0, tick_ = 0, hunt_ = 0, huntT_ = 0, pop_ = 0, popWait_ = 0;
   float boost_ = 0, bov_ = 0, wasLoad_ = 0;
   bool wasShift_ = false;
-  double wh_ = 0, ev_[6] = {0, 0, 0, 0, 0, 0}, sq1_ = 0, sq2_ = 0, h1_ = 0, h2_ = 0, st_ = 0, lfo_ = 0;
+  double wh_ = 0, ev_[6] = {0, 0, 0, 0, 0, 0}, sq1_ = 0, sq2_ = 0, h1_ = 0, h2_ = 0, lfo_ = 0;
   Filt grit_, dc_, body_[3], lp_, air_, intake_, mech_, turbo_, bovF_, cabin_, boom_, evLp_;
   // the tyres and the air
   Filt rumble_, hiss_, snowLp_, grain_, scrape_, sqF_[2], wind_, outside_, hornF_;

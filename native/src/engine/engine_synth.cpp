@@ -79,7 +79,11 @@ void CarSynth::Filt::bp(float f, float q) {
   b0 = al * k; b1 = 0; b2 = -b0; a1 = -2 * c * k; a2 = (1 - al) * k;
 }
 
-CarSynth::CarSynth() { load(0); }
+CarSynth::CarSynth() {
+  // (room for the longest pipes: a change of car never allocates on the audio thread)
+  for (std::vector<float>* p : {&head_[0], &head_[1], &tail_}) p->reserve(size_t(SR * 0.02f));
+  load(0);
+}
 
 void CarSynth::load(int voice) {
   voice_ = voice;
@@ -152,7 +156,8 @@ float CarSynth::combustion() {
     y += bovF_.run(white()) * bov_ * 0.42f * v.bov;
     bov_ *= 0.99985f;
   }
-  return y * v.gain;
+  // (a real engine's idle is some 20 dB under its full throttle: under the wind and the music it was lost)
+  return y * v.gain * (1 + 0.95f * (1 - load_) * (1 - 0.5f * x));
 }
 
 // an electric car: the reduction gear's teeth, the motor's poles, the inverter; and the drive sound its maker plays

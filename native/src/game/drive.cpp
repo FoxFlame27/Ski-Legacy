@@ -140,7 +140,9 @@ int Drive::addOwned(const std::string& model, const std::string& plate, double d
   e.uid = nextUid_++;
   parked.push_back(e);
   // (its cockpit model and its instruments made now, at the load or the purchase, not in the frame you get in: ~175 ms)
-  if (const VehicleModel* full = models_.full(model)) { if (!cockpit_) cockpit_ = std::make_unique<Cockpit>(models_, world_, t_); if (!d_.on) cockpit_->use(model, full); }
+  const VehicleModel* full = models_.full(model);
+  if (!cockpit_) cockpit_ = std::make_unique<Cockpit>(models_, world_, t_);
+  if (!d_.on) cockpit_->use(model, full);
   return int(parked.size()) - 1;
 }
 void Drive::dress(int idx, const std::string& paint, const std::string& rims) {
@@ -988,7 +990,7 @@ void Drive::unstuck() {
   d.y = world_.groundHeight(bx, bz, d.y + 3) + 0.25;
   d.vx = d.vz = d.vy = 0; d.yawRate = 0; d.air = true; d.steer = 0;
   d.pitch = d.roll = d.pitchV = d.rollV = 0; d.flipT = 0; d.stuckT = 0; d.restSet = false;
-  d.la = d.lat = d.ltX = d.ltY = d.fyF = d.fyR = d.spin = d.lock = 0; d.thrP = d.brkP = 0; d.gear = 'D'; d.gi = 0; d.railT = 0; d.railSlide = 0;
+  d.la = d.lat = d.ltX = d.ltY = d.fyF = d.fyR = d.spin = d.lock = d.slip = d.squeal = 0; d.gripSet = false; d.thrP = d.brkP = 0; d.gear = 'D'; d.gi = 0; d.railT = 0; d.railSlide = 0;
   camReady_ = false;
   events.push_back({VehicleEvent::Type::Bump, 0, "Unstuck"});
 }
@@ -997,6 +999,7 @@ void Drive::unflip() {
   d.y = world_.groundHeight(d.x, d.z, d.y + 3) + 0.25;
   d.vx = d.vz = d.vy = 0; d.yawRate = 0; d.air = true;
   d.pitch = d.roll = d.pitchV = d.rollV = 0; d.flipT = 0; d.crashRoll = d.crashRollTo = 0;
+  d.la = d.lat = d.ltX = d.ltY = d.fyF = d.fyR = 0;
 }
 
 void Drive::addDraw(VehicleDraw& draw, const dvec3& cam) const {

@@ -4,7 +4,9 @@
 #include "game/car_dyn.h"
 #include "world/world.h"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace sl {
@@ -549,7 +551,7 @@ void Cockpit::update(double dt, const State& s) {
       needle(3, p >= 0 ? Accent : Green, m, t, 0.0370f, 0.0475f, 0.0011f, 0.0008f);
       number(2, White, shown_, {0.0177f, 0.0120f}, 0.0320f); text(2, Grey, "km/h", {0.0177f, -0.0075f}, 0.0066f, 1, 0);
       text(2, White, gear, {0.0177f, -0.0210f}, 0.0120f);
-      std::snprintf(buf, sizeof buf, "%d km", 388 - int(trip_ * 1.3)); text(2, White, buf, {-0.0800f, 0.0100f}, 0.0120f);
+      std::snprintf(buf, sizeof buf, "%d km", std::max(0, 388 - int(trip_ * 1.3))); text(2, White, buf, {-0.0800f, 0.0100f}, 0.0120f);
       std::snprintf(buf, sizeof buf, "%.1f kWh/100km", use_ * 2.1); text(2, White, buf, {0.1150f, 0.0290f}, 0.0082f);
       rect(1, p < 0 ? Green : Accent, 0.0880f, 0.0170f, 0.0880f + 0.0540f * sat(float(use_) / 30), 0.0190f);
       limitSign({0.1150f, -0.0060f}, 0.0100f);
@@ -638,8 +640,12 @@ void Cockpit::draw(Renderer& r, const glm::dmat4& M, double wheelTurn) {
 
 // ---------------------------------------------------------------- the cars
 void Cockpit::use(const std::string& car, const VehicleModel* vm) {
+  // (each time you get in: a new trip, the needles at rest, nothing left over from the car before)
+  fade_ = trip_ = sweep_ = 0; rpm_ = kmh_ = power_ = boost_ = 0; tick_ = 0;
+  for (auto& l : ink_) for (auto& v : l) v.clear();
   if (car == car_ && look_) return;
-  car_ = car; look_ = nullptr; kind_ = -1; fade_ = 0; trip_ = 0; rpm_ = kmh_ = power_ = boost_ = 0;
+  car_ = car; look_ = nullptr; kind_ = -1;
+  if (!vm) vm = models_.car(car);   // (most cars have their interior in their one model: no full-detail one beside it)
   for (int i = 0; i < NCAR; i++) if (car == NAMES[i]) kind_ = i;
   if (kind_ < 0 || !vm || !models_.device() || !models_.fonts()) { kind_ = -1; return; }
   if (!made_) { made_ = true; atlas(); buffers(); }
@@ -727,6 +733,7 @@ Cockpit::Look Cockpit::build(const std::string&, const VehicleModel* vm) {
       for (int i = 0; i < 7; i++) { const float x = -0.0180f + 0.0053f * float(i); h.rect(x, -0.0010f, x + 0.0036f, 0.0015f + 0.0014f * float(i), 0.0004f, i < 3 ? "#ff3040" : "#33383f"); }
       { const char* M[] = {"A/C", "SYNC", "REAR", "SEAT", "FAN"}; for (int i = 0; i < 5; i++) { const float x = -0.1020f + 0.0500f * float(i); h.rect(x - 0.0210f, -0.0360f, x + 0.0210f, -0.0150f, 0.002f, "#1a1d22"); h.text(M[i], x, -0.0255f, 0.0066f, i == 0 ? "#ffffff" : "#b7bec6"); } }
       put(L.s[2], box(-0.1255f, -0.0450f, 0.1215f, 0.0540f, 0.003f), h, 0.0012f);
+      rings(L, *vm);
       L.ambient = {1.0f, 0.16f, 0.14f};
       break;
     }
@@ -906,6 +913,26 @@ Cockpit::Look Cockpit::build(const std::string&, const VehicleModel* vm) {
   L.eye = L.steerC + vec3(0, 0.27f, -0.6f);
   L.lampA = dvec3(L.s[0].o) + dvec3(0, -0.42, -0.12); L.lampB = dvec3(-double(L.s[0].o.x), double(L.s[0].o.y) - 0.42, double(L.s[0].o.z) - 0.12);
   return L;
+}
+
+// the RS 6's four rings in polished metal on the hub (its own badge is black on black there: it could not be read),
+// following the badge's slight curve; they turn with the wheel
+void Cockpit::rings(Look& L, const VehicleModel& vm) const {
+  const vec3 n = -glm::normalize(vm.steerAxis), a = vec3(-1, 0, 0);
+  vec3 u = glm::cross(n, a);
+  if (u.y < 0) u = -u;
+  Geo g;
+  for (int k = 0; k < 4; k++) {
+    Geo t = torusArcGeo(0.0092f, 0.0009f, 14, 72, float(TAU));
+    const float x0 = (float(k) - 1.5f) * 0.01313f;
+    for (vec3& p : t.pos) { const float x = p.x + x0; p = a * x + u * (p.y - 0.0189f) + n * (0.0220f - 0.040f * std::fabs(x) + p.z * 0.8f); }
+    for (vec3& q : t.nor) q = glm::normalize(a * q.x + u * q.y + n * q.z);
+    t.col.assign(t.pos.size(), vec3(1));
+    g.append(t);
+  }
+  Material m;
+  m.baseColor = vec4(0.80f, 0.81f, 0.83f, 1); m.metallic = 1; m.roughness = 0.2f; m.shading = 7; m.doubleSided = true;
+  L.wheelTrim = buildModel(*models_.device(), {{g, m}}, "cockpit_rings");
 }
 
 // the Model 3's bare dash: the air slot under the suede with its two vanes, the seam above it, a satin edge on the

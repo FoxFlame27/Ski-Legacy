@@ -32,7 +32,8 @@ public:
   };
   Cockpit(VehicleModels& m, const World& w, const Transport& t);
   ~Cockpit();
-  /// the car's own instruments made ready (once per car; quick when it is the same one again)
+  /// the car's own instruments made ready (once per car; quick when it is the same one again); vm: its full-detail
+  /// model, null when it has only the one
   void use(const std::string& car, const VehicleModel* vm);
   void update(double dt, const State& s);
   /// M: the car's frame; wheelTurn: the steering wheel's angle as drawn
@@ -47,7 +48,7 @@ private:
   struct Look {   // one car's instruments
     Screen s[4];
     std::shared_ptr<Model> panels;            // the glass and the painted faces
-    std::shared_ptr<Model> trim, wheelTrim;   // (the Model 3: vents, seams; the scroll wheels on the steering wheel)
+    std::shared_ptr<Model> trim, wheelTrim;   // (the Model 3: vents, seams, the steering wheel's scroll wheels; the RS 6: the rings on its hub)
     std::array<vec3, NCOL> col;
     vec3 ambient{0};
     dvec3 lampA{0}, lampB{0};
@@ -62,6 +63,7 @@ private:
   void buffers();
   Look build(const std::string& car, const VehicleModel* vm);
   void tesla(Look& L) const;
+  void rings(Look& L, const VehicleModel& vm) const;
   // drawing (metres on the screen's face from its middle: a to the right, b up)
   void on(const Screen& s, float proud = 0.0016f) { cur_ = s; proud_ = proud; }
   vec3 at(float a, float b, int layer) const { return cur_.o + cur_.R * a + cur_.U * b + cur_.N * (proud_ + 0.0004f * float(layer + 1)); }

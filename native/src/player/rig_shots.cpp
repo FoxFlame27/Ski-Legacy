@@ -202,6 +202,7 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
   if (const char* only = std::getenv("SKI_LEGACY_RIGSHOTS"); only && std::string(only) == "body") {
     const char* whoE = std::getenv("SKI_LEGACY_RIGCHAR");
     const char* pickE = std::getenv("SKI_LEGACY_BODY");
+    const bool ownEyes = std::getenv("SKI_LEGACY_BODYEYE") != nullptr;   // (looking down at yourself in first person instead: 46 and 69 degrees)
     const std::string pick = pickE ? "," + std::string(pickE) + "," : "";
     auto M = rigModel(assets, whoE ? whoE : "skier_red", ground);
     auto G = rigGear(assets, "ski_rental", true);
@@ -247,6 +248,7 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
         V3 p(0);
         st.hasNormal = true;
         q.f(t, st, p);
+        if (ownEyes) { st.fp = 1; x.rig.setHeadHidden(true); }
         x.rig.rootPos = p;
         x.rig.update(dt, st);
         if (t < q.t0 + shotN * q.every) continue;
@@ -256,6 +258,14 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
           Camera cam;
           cam.lookAt(c + (view == 0 ? dvec3(1.5, 1.35, 3.1) : dvec3(3.4, 1.1, 0.1)), c + dvec3(0, 0.88, 0));
           cam.fovY = 38; cam.nearZ = 0.05f; cam.aspect = float(dw) / float(std::max(1, dh));
+          if (ownEyes) {   // (Player::updateFirstPerson's eye when you look down)
+            const double pitch = view == 0 ? -0.8 : -1.2;
+            auto ss = [](double a, double b, double v) { const double k = std::clamp((v - a) / (b - a), 0.0, 1.0); return k * k * (3 - 2 * k); };
+            const double nod = ss(0.45, 1.4, -pitch), k = ss(0.55, 1.25, -pitch), back = st.mode == RigMode::Ski ? 0.85 * (1 - ss(0.5, 1.15, -pitch)) : 0;
+            cam.pos = dvec3(x.rig.eyeStable) + dvec3(0, -0.03 * nod - 0.05 * k, 0.085 * nod + 0.16 * k - back);
+            cam.basis = mat3(glm::mat3_cast(three::mul(three::axisAngle(V3(0, 1, 0), PI), three::axisAngle(V3(1, 0, 0), pitch))));
+            cam.fovY = 74;
+          }
           Lighting L;
           for (int rep = 0; rep < (warm ? 1 : 6); rep++) {
             renderer.beginFrame(cam, L, c);

@@ -857,22 +857,24 @@ export class Lifts {
   }
 
   /**
-   * Nearest boarding point: { line, up, dist } at a bottom station or a chairlift's top station, or at a gondola's
-   * mid-station { line, up: true, dist, stop: { name } } (up to the summit only: gondolas take nobody down).
+   * Nearest boarding point: { line, up, dist } at a bottom / top station, or at a mid-station
+   * { line, up: true, dist, stop: { name }, options: [{ up: true, label }, { up: false, label }] }
+   * (a mid-station serves both directions: let the rider pick, then call board(line, up, stop)).
    */
   nearestStation(p) {
     let best = null;
     for (const l of this.lines) {
       const db = Math.hypot(p.x - l.spec.bottom.x, p.z - l.spec.bottom.z);
       if (!best || db < best.dist) best = { line: l, up: true, dist: db };
-      // a chairlift also takes you back down from its top station; a gondola only goes up (Dec 25 2026, the user:
-      // "make it so you cant take a gondola back down"): its summit station boards nobody
-      const dt = l.spec.type === 'gondola' ? Infinity : Math.hypot(p.x - l.spec.top.x, p.z - l.spec.top.z);
+      // every lift also takes you back down from its top station (gondolas and chairlifts alike)
+      const dt = Math.hypot(p.x - l.spec.top.x, p.z - l.spec.top.z);
       if (dt < best.dist) best = { line: l, up: false, dist: dt };
       if (l.mid) {
         const dm = Math.hypot(p.x - l.mid.x, p.z - l.mid.z);
         if (dm < best.dist) {
-          best = { line: l, up: true, dist: dm, stop: { name: l.mid.name } };
+          const base = l.spec.name.replace(/ Gondola$/, '');
+          best = { line: l, up: true, dist: dm, stop: { name: l.mid.name },
+            options: [{ up: true, label: `Up to ${l.spec.topName || base + ' summit'}` }, { up: false, label: `Down to ${l.spec.bottomName || base + ' base'}` }] };
         }
       }
     }

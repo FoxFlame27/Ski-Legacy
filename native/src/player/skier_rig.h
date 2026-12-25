@@ -421,6 +421,7 @@ private:
   int carFrames_ = 0;                  // (drive.js rigFrames: hidden until posed seated)
   OutfitLook look_;
   std::shared_ptr<class FpHands> fpHands_;
+  bool fpFoot_ = false;   // (first person on foot: only your shadow is drawn)
   double fpBack_ = 0;
   std::string fpColourKey_;
 };

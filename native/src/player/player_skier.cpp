@@ -221,6 +221,7 @@ void PlayerSkier::updateFpView(double dt, const Camera& cam, const Player& p, gf
   if (!rig.ready()) return;
   SkierRig::FpViewState o;
   fpBack_ = rig.firstPerson() ? p.fpBack : 0;
+  fpFoot_ = rig.firstPerson() && p.mode == PlayerMode::Walk && !bed.on && !car.on && !showcase && !cine.on && !forceThird;
   o.skiing = p.view == Player::View::First && p.mode == PlayerMode::Ski && !showcase && !cine.on && !forceThird;
   if (o.skiing) {
     o.speed = p.speed(); o.air = p.air; o.absorb = p.absorb; o.brake = p.skidAmt();
@@ -264,7 +265,9 @@ void PlayerSkier::submit(Renderer& r, bool hideBody) const {
   const bool seated = car.on && (car.passenger || carFrames_ > 0);
   // (first person on skis: the eye sits back over the heels, so your own body would stand in the picture: only its
   // shadow is drawn. Looking down, the eye is over the boots again and the body is there)
-  const bool shadowOnly = fpBack_ > 0.14;
+  // (on foot, too: with the arms folded away the jacket's shoulders and collar stood in front of the eye as black jagged
+  // pieces when you looked down. Dec 25 2026, the user's picture from the medical centre: "this is bad")
+  const bool shadowOnly = fpBack_ > 0.14 || fpFoot_;
   if (!hideBody && rig.bodyVisible && (!car.on || car.passenger || carFrames_ > 3)) r.submitModel(body, o, B, &pose_, true, 0, !shadowOnly);
   if (fpHands_ && !hideBody) fpHands_->submit(r, rig.fpView, gear_.get());
   if (!rig.gearVisible || seated) return;

@@ -201,6 +201,23 @@ void Village::prepareRoads(const std::function<double(double, double)>& ground) 
     pads_.push_back(b);
     SL_INFO("village: the Autohaus car park levelled at %.2f m", b.level);
   }
+  // (debug) SKI_LEGACY_SITES: the ground along the walls of the buildings moved onto the Dorfstrasse, against their floors
+  if (std::getenv("SKI_LEGACY_SITES"))
+    for (const Hall& H : HALLS) {
+      std::string line;
+      for (int side = 0; side < 4; side++) {
+        double lo = 1e30, hi = -1e30;
+        for (int k = -8; k <= 8; k++) {
+          const double x = side < 2 ? H.x + k / 8.0 * H.hw : H.x + (side == 2 ? -H.hw : H.hw), z = side < 2 ? H.z + (side == 0 ? -H.hd : H.hd) : H.z + k / 8.0 * H.hd;
+          const double g = padLevel(x, z, ground(x, z)) - H.floor;
+          lo = std::min(lo, g); hi = std::max(hi, g);
+        }
+        char b[96];
+        std::snprintf(b, sizeof b, " %s %.2f..%.2f", side == 0 ? "back" : side == 1 ? "front" : side == 2 ? "west" : "east", lo, hi);
+        line += b;
+      }
+      SL_INFO("village: %s, the ground against the floor:%s", H.name, line.c_str());
+    }
 }
 
 double Village::padLevel(double x, double z, double h) const {

@@ -1745,7 +1745,7 @@ int runGame(const GameOptions& opt) {
   struct UiT { int step = 0, f = 0; } uiT;
   if (uiTest) at = AT::Map;
   // (SKI_LEGACY_UISTEP=<name>: from that sample screen on; SKI_LEGACY_UIONLY=1: just that one)
-  if (const char* from = std::getenv("SKI_LEGACY_UISTEP")) for (size_t i = 0; i < uiTestScreens().size(); i++) if (uiTestScreens()[i] == from) uiT.step = 11 + int(i);
+  if (const char* from = std::getenv("SKI_LEGACY_UISTEP")) for (size_t i = 0; i < uiTestScreens().size(); i++) if (uiTestScreens()[i] == from) uiT.step = 10 + int(i);
   const bool uiOnly = std::getenv("SKI_LEGACY_UIONLY") != nullptr;
   if ((off("p5test") || off("racetest")) && opt.autotest) at = AT::Race;   // (debug: straight to the Phase 5 checks)
   if ((off("rescuetest") || off("ambtest") || off("wardtest") || off("helitest") || off("helicheck")) && opt.autotest) at = AT::Heli;   // (debug: the helicopter, the rescue, the ward)
@@ -2558,6 +2558,7 @@ int runGame(const GameOptions& opt) {
     // (Phase 4 autotest) the main menu -> PLAY -> SINGLEPLAYER -> CHOOSE YOUR SKIER -> START; pause -> SETTINGS -> a
     // value changed -> back; the ski shop: rent skis (money goes down); save, reload, compare
     if (opt.autotest && at == AT::Menu) {
+      if (menuStep == 0 && off("skipmenu")) menuStep = 7;   // (debug: straight into the world, for the fixed cameras)
       int f = phaseFrame;
       auto expect = [&](bool ok, const char* what) { if (!ok) { menuOk = false; SL_WARN("[autotest] menu: %s (screen %d, focus '%s')", what, int(menus.screen()), menus.focusedLabel().c_str()); } };
       auto next = [&]() { menuStep++; phaseFrame = -1; input.releaseInjected(); };

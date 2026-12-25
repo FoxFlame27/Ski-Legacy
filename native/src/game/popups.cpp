@@ -13,13 +13,14 @@ constexpr double KMH = 3.6, SPEED_MIN = 50 / KMH, SPEED_STEP = 2 / KMH, SPEED_SE
 const int MILESTONES_KM[] = {5, 10, 25, 50, 100, 250, 500, 1000};
 }
 
-void Popups::trick(const std::string& name, int points, int total, int landed, double now) {
-  static const char* LAND[3] = {"CLEAN", "SKETCHY", "BAILED"};
-  Card c;
-  c.name = uiw::upper(name); c.q = std::clamp(landed, 0, 2); c.tag = LAND[c.q];
-  if (c.q != 2) { c.value = "+" + uiw::thousands(points); if (total > points) c.total = total; }
-  c.at = now; c.life = 2.3; c.seed = 340 + (trickN_++ % 9);
-  trick_ = c;
+// (Dec 25 2026, the user: "remove the score message when you do a trick, just say 360 degree switch"): the trick's name
+// alone; a trick that ended in a fall says nothing
+void Popups::trick(const std::string& name, int, int, int landed, double now) {
+  trickN_++;
+  if (landed >= 2 || name.empty()) return;
+  trick_ = Card();
+  trick_.name = name; trick_.q = std::max(0, landed);
+  trick_.at = now; trick_.life = 1.9;
 }
 
 void Popups::best(const std::string& kicker, const std::string& title, const std::string& value, const std::string& unit, double now) {
@@ -85,61 +86,51 @@ bool Popups::updateBests(double dt, bool skiing, double speed, bool airIn, doubl
   return shown;
 }
 
+// the trick's name: large white lettering in the upper middle of the picture, settling into place as you land
+void Popups::drawTrick(Ui& ui, float top, double now) const {
+  const double age = now - trick_.at;
+  if (trick_.name.empty() || age < 0 || age > trick_.life + 0.4) return;
+  const float u = ui.cssU(), W = float(ui.width()), in = float(std::clamp(age / 0.22, 0.0, 1.0)), out = float(std::clamp((age - trick_.life) / 0.4, 0.0, 1.0));
+  const float e = 1 - (1 - in) * (1 - in) * (1 - in), al = std::min(1.f, in * 1.6f) * (1 - out);
+  const UiFont F = UiFont::CondItalic;
+  float fs = 58 * u * (1.22f - 0.22f * e);
+  const float w0 = ui.textWidth(trick_.name, fs, F, 0.01f);
+  if (w0 > W * 0.8f) fs *= W * 0.8f / w0;
+  const float w = ui.textWidth(trick_.name, fs, F, 0.01f), cy = top + 34 * u - out * 14 * u;
+  ui.pushAlpha(al);
+  uiw::inkLH(ui, W / 2, cy - fs * 0.6f, fs * 1.2f, fs, F, vec4(1), trick_.name, UiAlign::Center, 0.01f);
+  // a thin line under it that runs out from the middle
+  const float lw = w * 0.5f * std::min(1.f, float(age / 0.45)), ly = cy + fs * 0.56f;
+  ui.rect(W / 2 - lw / 2, ly + 1.5f * u, lw, 2.5f * u, vec4(0.02f, 0.05f, 0.1f, 0.25f));
+  ui.rect(W / 2 - lw / 2, ly, lw, 2.5f * u, vec4(1, 1, 1, 0.9f));
+  ui.popAlpha();
+}
+
+// a personal best: a glass card at the right, what it is over its value
 void Popups::drawCard(Ui& ui, const Card& c, float top, double now) const {
   const double age = now - c.at;
   if (age < 0 || age > c.life + 0.45) return;
-  const float d = ui.dpr(), u = ui.cssU(), W = float(ui.width());
-  const float tXs = std::max(11 * d, 11 * u), tSm = std::max(12 * d, 13 * u);
-  const UiFont NUM = UiFont::CondItalic;
+  const float d = ui.dpr(), u = ui.cssU(), W = float(ui.width()), xs = std::max(11 * d, 11 * u);
+  const float in = float(std::clamp(age / 0.35, 0.0, 1.0)), out = float(std::clamp((age - c.life) / 0.4, 0.0, 1.0)), e = 1 - (1 - in) * (1 - in) * (1 - in);
   Ui::Tabular tab(ui);
-  // tpIn 0.4 s (from 60u to the right, a little overshoot), tpOut 0.4 s
-  float in = float(std::clamp(age / 0.4, 0.0, 1.0)), out = float(std::clamp((age - c.life) / 0.4, 0.0, 1.0));
-  float e = 1 - std::pow(1 - in, 3.f), dx = 60 * u * (1 - e) + 60 * u * out, al = std::min(1.f, in * 2) * (1 - out);
-  static const uint32_t QC[4] = {0x129a46, 0xe09a00, 0xd0342c, 0x1546c8};
-  const vec4 qc = hex(QC[std::clamp(c.q, 0, 3)]);
-  const bool bailed = c.q == 2 && !c.best;
-  const float tagFs = bailed ? tSm : tXs, tagTr = c.best ? 0.12f : 0.18f;
-  // (the card is as wide as its widest line; a very long trick name is fitted to the window)
-  float nameFs = 24 * u, nameW = ui.textWidth(c.name, nameFs, NUM, 0.02f), maxName = W - 56 * u - 56 * u;
-  if (nameW > maxName) { nameFs *= maxName / nameW; nameW = maxName; }
-  float valW = c.value.empty() ? 0 : ui.textWidth(c.value, 30 * u, NUM), tagW = ui.textWidth(c.tag, tagFs, UiFont::BodyHeavy, tagTr);
-  float lineW = valW + (valW > 0 ? 10 * u : 0) + tagW;
-  std::string tot = c.total >= 0 ? uiw::thousands(c.total) : "";
-  float totW = tot.empty() ? 0 : ui.textWidth("SCORE", tXs, UiFont::BodyHeavy, 0.14f) + 4 * u + ui.textWidth(tot, 18 * u, NUM, 0.02f);
-  float kickW = c.kicker.empty() ? 0 : ui.textWidth(c.kicker, tXs, UiFont::BodyHeavy, 0.18f);
-  float inner = std::max({nameW, lineW, totW, kickW}), w = inner + 56 * u;
-  float h = 9 * u + (c.kicker.empty() ? 0 : tXs + 4 * u) + 24 * u * 1.05f + 3 * u + 30 * u + (tot.empty() ? 0 : 5 * u + 18 * u) + 10 * u;
-  float x = W - 28 * u - w + dx, y = top;
-  ui.pushAlpha(al);
-  uiw::paper(ui, x, y, w, h, c.seed, 4, 3, u);
-  ui.rect(x + 12 * u, y + h * 0.22f, 5 * u, h * 0.56f, qc);
-  float tx = x + 32 * u, ty = y + 9 * u;
-  if (!c.kicker.empty()) { ui.textLH(tx, ty, tXs, tXs, UiFont::BodyHeavy, red, c.kicker, UiAlign::Left, 0.18f); ty += tXs + 4 * u; }
-  ui.textLH(tx, ty, 24 * u * 1.05f, nameFs, NUM, blue, c.name, UiAlign::Left, 0.02f);
-  ty += 24 * u * 1.05f + 3 * u;
-  {
-    float base = ty + 15 * u + (ui.ascent(NUM) + ui.descent(NUM)) / 2 * 30 * u;
-    auto baseText = [&](float bx, float size, UiFont f, const vec4& col, const std::string& t, float tr) {
-      float topY = base - ui.ascent(f) * size - (ui.lineHeight(size, f) - (ui.ascent(f) - ui.descent(f)) * size) * 0.5f;
-      return ui.text(bx, topY, size, f, col, t, UiAlign::Left, tr);
-    };
-    float lx = tx;
-    if (!c.value.empty()) lx += baseText(lx, 30 * u, NUM, blue, c.value, 0) + 10 * u;
-    baseText(lx, tagFs, UiFont::BodyHeavy, c.best ? blueDim : qc, c.tag, tagTr);
-    ty += 30 * u;
-    if (!tot.empty()) {
-      ty += 5 * u;
-      base = ty + 9 * u + (ui.ascent(NUM) + ui.descent(NUM)) / 2 * 18 * u;
-      float sx = tx + baseText(tx, tXs, UiFont::BodyHeavy, blueDim, "SCORE", 0.14f) + 4 * u;
-      baseText(sx, 18 * u, NUM, blue, tot, 0.02f);
-    }
-  }
+  const vec4 white(1), dim(1, 1, 1, 0.72f);
+  const float valFs = 38 * u, unitFs = 16 * u, head = 15 * u;
+  const float valW = ui.textWidth(c.value, valFs, UiFont::CondItalic), unitW = ui.textWidth(c.tag, unitFs, UiFont::BodySemi);
+  const float w = std::max({ui.textWidth(c.kicker, xs, UiFont::BodyHeavy, 0.12f), ui.textWidth(c.name, head, UiFont::BodySemi), valW + 7 * u + unitW}) + 40 * u;
+  const float h = 14 * u + xs * 1.3f + 4 * u + head * 1.3f + valFs * 1.1f + 12 * u, x = W - 28 * u - w + 40 * u * (1 - e) + 30 * u * out, y = top;
+  ui.pushAlpha(std::min(1.f, in * 2) * (1 - out));
+  uiw::glass(ui, x, y, w, h, 12 * u, d);
+  float ty = y + 14 * u;
+  ui.textLH(x + 20 * u, ty, xs * 1.3f, xs, UiFont::BodyHeavy, hex(0xffc76a), c.kicker, UiAlign::Left, 0.12f); ty += xs * 1.3f + 4 * u;
+  ui.textLH(x + 20 * u, ty, head * 1.3f, head, UiFont::BodySemi, dim, c.name); ty += head * 1.3f;
+  ui.textLH(x + 20 * u, ty, valFs * 1.1f, valFs, UiFont::CondItalic, white, c.value);
+  ui.textLH(x + 20 * u + valW + 7 * u, ty + valFs * 0.42f, unitFs * 1.2f, unitFs, UiFont::BodySemi, dim, c.tag);
   ui.popAlpha();
 }
 
 void Popups::draw(Ui& ui, bool inRace, double now) {
   const float u = ui.cssU();
-  drawCard(ui, trick_, (inRace ? 176 : 24) * u, now);
+  drawTrick(ui, (inRace ? 190 : 120) * u, now);
   if (!inRace) drawCard(ui, best_, 150 * u, now);
 }
 

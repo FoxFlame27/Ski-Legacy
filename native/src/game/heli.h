@@ -72,6 +72,7 @@ private:
   std::vector<dvec2> route_;           // the exported way (Ambulance.plan + setPath from the pad)
   std::vector<dvec2> pts_;
   std::vector<double> S_, TX_, TZ_;
+  std::vector<dvec2> room_;            // the free width right (x) and left (y) of the way, every 2 m
   double length_ = 0;
   bool hasPath_ = false;
   int iSeg_ = 0;
@@ -197,10 +198,6 @@ public:
   std::function<std::string()> mpWait;
   /// (net/heli.js frame) multiplayer: no helicopter stands on the pad (out with someone): not drawn, not solid
   bool padHidden = false;
-  /// the flight planner (ui/travel.js mode 'chart', TrailMap::heliTravel): the game opens the chart; planner() gives its
-  /// destinations their flights and adds the race courses' landing spots (heli.js openDialog)
-  std::function<void()> openChart;
-  void planner(TrailMap::Travel& T);
   int price() const { return price_; }
   const std::string& hudPrompt() const { return promptText_; }
   bool away() const { return away_; }
@@ -208,7 +205,7 @@ public:
   void debugPlace(double x, double z, double agl, double yaw = 0);
   /// (debug: helitest) aboard at once on a flight plan to zone i, paid
   /// (debug: mplive) aboard on a flight plan to zone i, paid as FLY pays (multiplayer: rented at the server)
-  void debugRent(int zone) { if (state == State::Parked && !away_) payFly(zone >= 0 && size_t(zone) < zones_.size() ? &zones_[size_t(zone)] : nullptr); }
+  void debugRent(int) { fly(); }
   void debugFly(int zone) { if (state != State::Parked) return; c_.spend(price_); plan_ = zone >= 0 && size_t(zone) < zones_.size() ? &zones_[size_t(zone)] : nullptr; board(); }
 
   // the parts the rescue flies
@@ -231,8 +228,6 @@ public:
   bool liftLineNear(double x, double z, double d) const;
 
 private:
-  void payFly(const DropZone* z);
-  void openDialog();
   void board();
   void jumpOut();
   void getOut();
@@ -263,7 +258,7 @@ private:
   dvec3 handPos_{0}, handLook_{0};
   double handFov_ = 62;
   bool parkSkier_ = false;
-  void fly(const DropZone* z);
+  void fly();
   int flights_ = 0;
   struct { bool ok = false, warn = false, onPad = false, landed = false; std::string label; } jump_;
   struct { bool ok = false, warn = false, pad = false; double hold = 0, t = 0; std::string label; } land_;

@@ -1,8 +1,8 @@
-// The HUD (src/ui/hud.js + style.css's house style): white brush-paper pills with blue italic lettering.
-//   top left      location (Barlow Condensed italic), clock and weather, the objective line (red bullet)
-//   top centre    the waypoint arrow and distance (a trail-map mark), the flash messages below it
-//   bottom left   money ($ in red; the last change fades beside it), the controls hint card above it (once per save)
-//   bottom right  speedometer (km/h or mph) and the skis / car you are on
+// The HUD: quiet white lettering on the picture and slim dark glass, so that the mountain stays the main thing.
+//   top left      where you are, clock and weather; the objective card under it
+//   top centre    the compass strip with the mark's diamond, its name and distance; the flash messages below it
+//   bottom left   money (the last change beside it), the controls hint card above it (once per save)
+//   bottom right  the speed in big thin figures, the unit, the skis / car you are on
 //   bottom centre the interaction prompt with its keycap (the key or button in use), the ride hint
 // SETTINGS: HUD full / minimal / off (showSpeedo, showInfo, showMoney, showForecast), HUD size, speed unit, 12 / 24 h
 // clock, show FPS.
@@ -24,6 +24,7 @@ struct HudFrame {
   std::string objective;
   bool waypoint = false;
   double wpAngle = 0, wpDist = 0;   // angle relative to the view (rad, + = right)
+  double heading = 0;               // the view's compass heading (rad, 0 = north, + = clockwise)
   std::string wpLabel;
   std::string rideHint;
   float fps = 0;
@@ -46,6 +47,8 @@ private:
   Flash flashKind_ = Flash::Good;
   double flashUntil_ = -1, flashAt_ = -1, hintAt_ = -1, hintUntil_ = -1;
   bool hintSeen_ = false;
+  std::string obj_;                 // the objective shown, and when it changed (it slides in)
+  double objAt_ = -10;
 };
 
 } // namespace sl

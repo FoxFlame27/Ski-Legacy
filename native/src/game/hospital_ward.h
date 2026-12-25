@@ -77,6 +77,8 @@ private:
   bool ok_ = false;
   std::shared_ptr<Model> mesh_;
   std::vector<Furn> furn_;
+  std::shared_ptr<Model> blanket_;   // over whoever lies in bed: the folded sheet at the chest, the legs under it
+  int blanketProp_ = -1;
   std::vector<Pane> panes_;
   std::vector<std::array<double, 4>> obstacles_;
   std::vector<Chair> chairs_;
@@ -86,7 +88,7 @@ private:
   double doorYaw_ = 0;
   bool hasDoor_ = false;
   int bed_ = 1, seat_ = -1;
-  double left_ = 0, t_ = 0, wakeT_ = -1, flashT_ = -1;
+  double stayFull_ = 20, left_ = 0, t_ = 0, wakeT_ = -1, flashT_ = -1;
   bool discharged_ = false, third_ = false, notified_ = false;
   double yaw_ = 0, pitch_ = -0.3, tpYaw_ = PI, tpPitch_ = -0.45;
   dvec3 eye_{0}, body_{0};

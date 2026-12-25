@@ -126,7 +126,7 @@ void main() {
   float c = cos(aMisc.x), s = sin(aMisc.x);
   vec2 k = mat2(c, s, -s, c) * aCorner;
   vec3 right = vec3(uView[0][0], uView[1][0], uView[2][0]), up = vec3(uView[0][1], uView[1][1], uView[2][1]);
-  if (aMisc.z > 2.5) k.y *= aMisc.w;   // (a lamp's halo: seed = its height / width)
+  if (aMisc.z > 2.5 && aMisc.z < 3.5) k.y *= aMisc.w;   // (a lamp's halo: seed = its height / width)
   vec3 p = aPos.xyz + (right * k.x + up * k.y) * aPos.w;
   vUV = aCorner;
   vCol = aCol;
@@ -154,6 +154,17 @@ void main() {
   if (r > 1.0) discard;
   float a;
   float hgt = sqrt(max(1.0 - r * r, 0.0));
+  if (vMisc.y > 3.5) {
+    // an ice crystal: turning over as it falls, it flashes when a face throws the sun at the eye; a small star
+    vec2 suv1 = gl_FragCoord.xy * uRes.zw;
+    float d1 = texture(uDepth, suv1).x, n1 = uNearFar.x, f1 = uNearFar.y;
+    if (2.0 * n1 * f1 / (f1 + n1 - (d1 * 2.0 - 1.0) * (f1 - n1)) < dot(vRel, uCamFwd.xyz)) discard;
+    float tw = pow(abs(sin(uCamPos.w * (5.0 + 9.0 * vMisc.z) + vMisc.z * 61.0)), 14.0);
+    float star = max(1.0 - r * 1.6, 0.0) + 0.55 * max(0.0, 1.0 - 9.0 * min(abs(vUV.x), abs(vUV.y))) * (1.0 - r);
+    vec3 lit = uSunColor.rgb * (0.15 + 0.85 * shadowAt(vCenter, vec3(0.0, 1.0, 0.0))) * (0.05 + 1.1 * tw);
+    oColor = vec4(lit * star * vCol.a, 0.0);
+    return;
+  }
   if (vMisc.y > 2.5) {
     // a lamp's glow (carlights.js's halo sprites): a hot core and a soft halo, added to the image; it sinks into the
     // bodywork it touches and never shows as a quad
@@ -495,7 +506,7 @@ void main() {
   vec3 toCam = -base; toCam.y = 0.0;
   float tl = length(toCam);
   vec3 side = tl > 1e-3 ? vec3(toCam.z, 0.0, -toCam.x) / tl : vec3(1.0, 0.0, 0.0);
-  float H = aInst0.w, W = H * (aInst1.y > 0.5 ? 0.24 : 0.28);   // (as wide as the 3D firs they take over from)
+  float H = aInst0.w, W = H * aInst1.y;   // (as wide as the 3D firs they take over from)
   vec3 p = base + side * aCorner.x * W + vec3(0.0, aCorner.y * H, 0.0);
   vUV = aCorner;
   vRel = p;
@@ -536,7 +547,7 @@ void main() {
   float up = smoothstep(0.55, 1.0, ty) * 0.8;
   vec3 n = normalize(side * nx + toCam * sqrt(max(1.0 - nx * nx, 0.0)) + vec3(0.0, up, 0.0));
   // pine colours (vegetation.js pineNeedle range), snow on the tiers' tops
-  vec3 alb = mix(vec3(0.012, 0.024, 0.019), vec3(0.030, 0.055, 0.044), jag) * (0.8 + 0.4 * ty);
+  vec3 alb = mix(vec3(0.011, 0.023, 0.015), vec3(0.040, 0.066, 0.034), jag) * (0.8 + 0.4 * ty);
   // (as much snow on the tiers as the 3D firs carry at the hand-over distance: they read half white from afar)
   float snow = smoothstep(0.48, 0.88, ty) * smoothstep(0.34, 0.66, jag + uMisc.y * 0.3) * 0.85;
   alb = mix(alb, vec3(0.83, 0.85, 0.88), snow);

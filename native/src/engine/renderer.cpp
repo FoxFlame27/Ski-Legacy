@@ -111,8 +111,8 @@ void ImpostorBatch::upload(gfx::Device& d, const std::vector<Inst>& inst) {
 // ---------------------------------------------------------------- set-up
 gfx::Program Renderer::build(const char* name, const char* defines, const char* vs, const char* fs, bool lit, const char* extra) {
   char head[512];
-  std::snprintf(head, sizeof head, "#version 410 core\n%s\n%s%s%s#define SL_MAX_LIGHTS %d\n#define SL_FX %d\n#define SL_CASCADES %d\n#define TERRAIN_DETAIL %d\n",
-                defines, set_.lowShaders ? "#define SL_LOW 1\n" : "", set_.msaa > 1 ? "#define SL_A2C 1\n" : "", set_.pcss ? "" : "#define SL_NO_PCSS 1\n", set_.lowShaders ? 4 : 16, set_.fx, std::max(1, nCasc_), set_.terrainDetail);
+  std::snprintf(head, sizeof head, "#version 410 core\n%s\n%s%s%s%s#define SL_MAX_LIGHTS %d\n#define SL_FX %d\n#define SL_CASCADES %d\n#define TERRAIN_DETAIL %d\n",
+                defines, set_.lowShaders ? "#define SL_LOW 1\n" : "", set_.msaa > 1 ? "#define SL_A2C 1\n" : "", set_.pcss ? "" : "#define SL_NO_PCSS 1\n", snowScan_ ? "#define SL_SCANS 1\n" : "", set_.lowShaders ? 4 : 16, set_.fx, std::max(1, nCasc_), set_.terrainDetail);
   std::string h = std::string(head) + shaders::kCommon;
   std::string fsrc = h + (lit ? shaders::kLighting : "") + (extra ? extra : "") + fs;
   gfx::Program p = dev_->createProgram(name, h + vs, fsrc);
@@ -122,7 +122,7 @@ gfx::Program Renderer::build(const char* name, const char* defines, const char* 
     dev_->setUniformBlock("Lights", 1);
     dev_->setInt("uBase", U_BASE); dev_->setInt("uMR", U_MR); dev_->setInt("uNormalMap", U_NORMAL); dev_->setInt("uNoise", U_NOISE);
     dev_->setInt("uEmissiveMap", U_EMISSIVE); dev_->setInt("uShadowMap", U_SHADOW); dev_->setInt("uEnvMap", U_ENV);
-    dev_->setInt("uTrailMap", U_TRAIL); dev_->setInt("uDetail", U_DETAIL); dev_->setInt("uSnowTex", U_SNOW); dev_->setInt("uRockTex", U_ROCK);
+    dev_->setInt("uTrailMap", U_TRAIL); dev_->setInt("uDetail", U_DETAIL); dev_->setInt("uTracks", U_MR); dev_->setInt("uSnowTex", U_SNOW); dev_->setInt("uRockTex", U_ROCK);
     dev_->setInt("uSkyNoise", U_SKYNOISE); dev_->setInt("uDepth", U_DEPTH); dev_->setInt("uBloom", U_BLOOM); dev_->setInt("uAO", U_AO);
     dev_->setInt("uHdr", 0); dev_->setInt("uSrc", 0);
     dev_->setInt("uGround", U_GROUND);
@@ -268,8 +268,87 @@ void Renderer::makeDetailTexture() {
   detail_ = dev_->createTexture(td, d.data());
 }
 
+// The runs' surface (shaders_terrain.h uTracks): what a day's skiers leave on groomed snow. A 32 m tile, x down the
+// run: pairs of thin grooves swinging from edge to edge (deeper and wider where the turn is loaded, light as the skis
+// change), a few straight ones and some that cross the run, skidded turns that scrape a broad, combed band, and worn
+// patches where the corduroy is gone. RG the slope, B the groove, A the scraped snow.
+void Renderer::bakeTracks() {
+  const int S = set_.detailTex >= 2048 ? 2048 : 1024;
+  const float px = 32.f / float(S);
+  std::vector<float> H(size_t(S) * size_t(S), 0.f), G(H.size(), 0.f), A(H.size(), 0.f);
+  uint32_t seed = 20261;
+  auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / 16777216.f; };
+  auto at = [&](int x, int y) { return size_t((y % S + S) % S) * size_t(S) + size_t((x % S + S) % S); };
+  // one stamp of a groove: across it (nx, ny), its half width and depth (m), how much it scrapes
+  auto stamp = [&](float x, float y, float w, float depth, float scrape, float wS) {
+    const float reach = std::max(w * 2.6f, wS) / px + 1;
+    const int R = int(std::ceil(reach)), cx = int(std::floor(x / px)), cy = int(std::floor(y / px));
+    for (int j = -R; j <= R; j++)
+      for (int i = -R; i <= R; i++) {
+        const float dx = (float(cx + i) + 0.5f) * px - x, dy = (float(cy + j) + 0.5f) * px - y, d = std::sqrt(dx * dx + dy * dy);
+        const size_t k = at(cx + i, cy + j);
+        const float g = std::exp(-(d * d) / (w * w)), b = std::exp(-((d - w * 1.9f) * (d - w * 1.9f)) / (w * w * 0.36f));
+        H[k] = std::min(H[k], -depth * g) + 0.f;
+        if (b > 0.05f && g < 0.2f) H[k] = std::max(H[k], depth * 0.38f * b);
+        G[k] = std::max(G[k], g * std::min(1.f, depth / 0.03f));
+        if (scrape > 0 && d < wS) A[k] = std::max(A[k], scrape * (1 - d / wS));
+      }
+  };
+  const int N = 54;
+  for (int n = 0; n < N; n++) {
+    const float kind = rnd();
+    const int turns = kind < 0.16f ? 0 : 1 + int(rnd() * 3.2f), wind = kind > 0.86f ? (rnd() < 0.5f ? 1 : -1) : 0;
+    const float amp = turns ? (1.0f + 3.6f * rnd()) / (0.6f + 0.4f * float(turns)) : 0.4f * rnd(), ph = rnd() * 6.2832f, ph2 = rnd() * 6.2832f, v0 = rnd() * 32.f;
+    const float gap = 0.17f + 0.26f * rnd(), depth = 0.007f + 0.022f * rnd() * rnd(), w = 0.030f + 0.022f * rnd();
+    const bool skid = turns > 0 && rnd() < 0.42f;
+    // (a track that comes in or runs out: faded over part of the tile)
+    const float cut0 = rnd() * 32.f, cutL = rnd() < 0.6f ? 6.f + 14.f * rnd() : 0.f;
+    const float k = 6.2832f * float(turns) / 32.f, k2 = 6.2832f / 32.f;
+    for (float u = 0; u < 32.f; u += px * 1.1f) {
+      const float s = std::sin(u * k + ph), v = v0 + amp * s + 0.7f * std::sin(u * k2 + ph2) + u * float(wind);
+      const float dv = amp * k * std::cos(u * k + ph) + 0.7f * k2 * std::cos(u * k2 + ph2) + float(wind), il = 1.f / std::sqrt(1 + dv * dv);
+      float load = turns ? 0.25f + 0.75f * std::fabs(s) : 0.6f;
+      if (cutL > 0) { float d = std::fmod(u - cut0 + 64.f, 32.f); if (d < cutL) load *= std::max(0.f, std::max(1 - d / 2.f, 1 - (cutL - d) / 2.f)); }
+      if (load < 0.04f) continue;
+      for (int e = -1; e <= 1; e += 2) {
+        const float x = u - dv * il * gap * 0.5f * float(e), y = v + il * gap * 0.5f * float(e);
+        // (the outer ski of the turn carries the load)
+        const float side = turns ? 0.72f + 0.28f * float(e) * (s > 0 ? 1.f : -1.f) : 0.8f;
+        stamp(x, y, w * (0.8f + 0.5f * load), depth * load * side, 0, 0);
+      }
+      if (skid && load > 0.62f) stamp(u + (rnd() - 0.5f) * 0.1f, v + (s > 0 ? 0.22f : -0.22f) + (rnd() - 0.5f) * 0.5f, 0.018f + 0.02f * rnd(), 0.006f * rnd(), 0.8f * (load - 0.62f) / 0.38f, 0.55f);
+    }
+  }
+  // the worn patches: lumps of loose snow pushed about
+  for (int n = 0; n < 34; n++) {
+    const float x = rnd() * 32, y = rnd() * 32, rx = 0.8f + 2.6f * rnd(), ry = 0.4f + 1.1f * rnd();
+    for (int m = 0; m < 46; m++) {
+      const float a = rnd() * 6.2832f, r = std::sqrt(rnd()), X = x + std::cos(a) * r * rx, Y = y + std::sin(a) * r * ry, q = 0.05f + 0.10f * rnd(), h = (rnd() - 0.35f) * 0.018f;
+      const int R = int(q * 2 / px) + 1, cx = int(X / px), cy = int(Y / px);
+      for (int j = -R; j <= R; j++) for (int i = -R; i <= R; i++) {
+        const float dx = float(i) * px, dy = float(j) * px * 1.5f, g = std::exp(-(dx * dx + dy * dy) / (q * q));
+        const size_t c = at(cx + i, cy + j);
+        H[c] += h * g; A[c] = std::max(A[c], 0.75f * g * (1 - r * 0.5f));
+      }
+    }
+  }
+  std::vector<uint8_t> d(H.size() * 4);
+  auto u8 = [](float v) { return uint8_t(std::lround(std::clamp(v, 0.f, 1.f) * 255.f)); };
+  for (int y = 0; y < S; y++)
+    for (int x = 0; x < S; x++) {
+      const size_t k = at(x, y);
+      const float sx = (H[at(x + 1, y)] - H[at(x - 1, y)]) / (2 * px), sy = (H[at(x, y + 1)] - H[at(x, y - 1)]) / (2 * px);
+      d[k * 4] = u8(0.5f + 0.5f * sx); d[k * 4 + 1] = u8(0.5f + 0.5f * sy); d[k * 4 + 2] = u8(G[k]); d[k * 4 + 3] = u8(A[k]);
+    }
+  gfx::TextureDesc td;
+  td.width = td.height = S;
+  td.anisotropy = float(dev_->info().maxAnisotropy);
+  tracksTex_ = dev_->createTexture(td, d.data());
+}
+
 // the 2048 px snow / rock detail maps, baked on the GPU once (periodic noise, mip-mapped, maximum anisotropy)
 void Renderer::bakeTextures() {
+  bakeTracks();
   int S = set_.detailTex;
   if (S <= 0) { snowTex_ = rockTex_ = flatN_; return; }
   auto bake = [&](const char* name, const char* fs, gfx::RenderTarget& rt, gfx::Texture& tex) {
@@ -288,14 +367,34 @@ void Renderer::bakeTextures() {
     dev_->setSampling(tex, gfx::Filter::Trilinear, gfx::Wrap::Repeat, float(dev_->info().maxAnisotropy));
     dev_->destroy(p);
   };
-  bake("bake_snow", shaders::kBakeSnowFS, snowRT_, snowTex_);
-  bake("bake_rock", shaders::kBakeRockFS, rockRT_, rockTex_);
+  auto scan = [&](Surface& s, gfx::Texture& tex) {
+    if (s.w < 2 || s.h < 2 || s.px.size() < size_t(s.w) * size_t(s.h) * 4) return false;
+    while (s.w > S && s.w % 2 == 0 && s.h % 2 == 0) {   // (the preset's size)
+      std::vector<uint8_t> o(size_t(s.w / 2) * size_t(s.h / 2) * 4);
+      for (int y = 0; y < s.h / 2; y++)
+        for (int x = 0; x < s.w / 2; x++)
+          for (int c = 0; c < 4; c++) {
+            auto p = [&](int i, int j) { return int(s.px[(size_t(y * 2 + j) * size_t(s.w) + size_t(x * 2 + i)) * 4 + size_t(c)]); };
+            o[(size_t(y) * size_t(s.w / 2) + size_t(x)) * 4 + size_t(c)] = uint8_t((p(0, 0) + p(1, 0) + p(0, 1) + p(1, 1) + 2) / 4);
+          }
+      s.px.swap(o); s.w /= 2; s.h /= 2;
+    }
+    gfx::TextureDesc td;
+    td.width = s.w; td.height = s.h;
+    td.anisotropy = float(dev_->info().maxAnisotropy);
+    tex = dev_->createTexture(td, s.px.data());
+    s = Surface{};
+    return true;
+  };
+  if (!snowScan_ || !scan(snowScan, snowTex_)) bake("bake_snow", shaders::kBakeSnowFS, snowRT_, snowTex_);
+  if (!snowScan_ || !scan(cliffScan, rockTex_)) bake("bake_rock", shaders::kBakeRockFS, rockRT_, rockTex_);
   dev_->bindRenderTarget({}, w_, h_);
 }
 
 bool Renderer::init(gfx::Device& dev, const RenderSettings& s) {
   dev_ = &dev;
   set_ = s;
+  snowScan_ = set_.detailTex > 0 && snowScan.w > 1 && cliffScan.w > 1;   // (both or none: the ground shader samples them differently)
   // (dev: SKI_LEGACY_GFX=noao,noshafts,noclouds,nomsaa,nofxaa,nobloom,notrails,nodetail,cascades=N,fx=N switches the
   // look's parts off for profiling / comparisons)
   if (const char* g = std::getenv("SKI_LEGACY_GFX")) {
@@ -1122,7 +1221,9 @@ void Renderer::setMaterial(const Material& m, bool pine, float height) {
 void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps, gfx::Program& cur) {
   auto use = [&](gfx::Program p) { if (p.id != cur.id) { dev_->useProgram(p); cur = p; lastMat_ = nullptr; } };
   if (it.kind == Item::Kind::Terrain) {
+    const uint32_t was = cur.id;
     use(shadowPass ? depthTerrain_ : abB_ && terrainB_ ? terrainB_ : terrain_);
+    if (!shadowPass && was != cur.id) dev_->bindTexture(U_MR, tracksTex_);   // (the meshes' slot: they bind their own again after a change of program)
     ps.cull = shadowPass ? gfx::Cull::None : gfx::Cull::Back;
     ps.alphaToCoverage = false;
     dev_->setPipeline(ps);

@@ -226,6 +226,7 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
       {"japan", 1.0, 0.14, true, false, [](double t, RigState& s, V3& p) { s.mode = RigMode::Ski; s.speed = 12; s.air = true; p.y = 2.5; s.grabType = GrabType::Japan; s.grab = smoothT(t, 1.0, 1.25) * (1 - smoothT(t, 1.7, 1.9)); }},
       {"fall", 0.9, 0.25, true, false, [](double t, RigState& s, V3& p) { if (t < 0.9) { s.mode = RigMode::Ski; s.speed = 10; p.z = 0; return; }
         const double u = t - 0.9; s.mode = RigMode::Fall; s.hasFall = true; s.fallSide = 1; s.fallT = u / 0.6; s.flail = 0.7 * (1 - smoothT(u, 0.2, 0.9)); s.fall.roll = PI / 2 * smoothT(u, 0, 0.6); }},
+      {"belly", 0.9, 0.2, true, false, [](double t, RigState& s, V3& p) { s.mode = RigMode::Fall; s.hasFall = true; s.fallSide = 1; s.fallT = 3; s.fall.pitch = PI / 2; p.z = 8 * t; }},
       {"getup", 0.5, 0.2, true, false, [](double t, RigState& s, V3&) { s.mode = RigMode::Fall; s.hasFall = true; s.fallSide = 1; s.fallT = 3; const double g = std::min(1.0, std::max(0.0, (t - 0.5) / 1.3)); s.fall.getUp = g; s.fall.roll = PI / 2 * (1 - smoothT(g, 0.1, 0.75)); }},
     };
     int dw, dh;

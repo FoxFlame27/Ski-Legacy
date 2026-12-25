@@ -14,7 +14,10 @@
 
 namespace sl {
 
-static const double CROWN = 0.16;   // branch spread low on the tree / height (vegetation.js measures it per model)
+// the mountain's trees, grown by tools/trees/make_trees.py: the crown's radius / height, how far out its boughs stop you
+struct TreeKind { const char* model; double r, crown; };
+static const TreeKind TREES[Scenery::TREE_KINDS] = {
+  {"trees/spruce_a", 0.185, 0.115}, {"trees/spruce_b", 0.140, 0.09}, {"trees/fir", 0.225, 0.135}, {"trees/laden", 0.165, 0.10}, {"trees/young", 0.33, 0.18}};
 
 // ---- the rocks (boulders.js ROCKS, vegetation.js rockSpot / placeRock)
 // the models' proportions (unit width = the longest horizontal side, base at y = 0): h height / width, d depth / width,
@@ -28,42 +31,27 @@ enum { R_GRANITE = 0, R_LIMESTONE, R_SLAB, R_CRAG, R_SCREE };
 static const double VILLAGE_CLEAR = 160, BIG_ROCK = 2.6, LOW_ROCK = 0.55, BIG_FAR = 4;
 static const double PI_D = 3.14159265358979323846;
 
-// the far trees' clustering cell (fraction of the height; dev: SKI_LEGACY_GFX=lod3c=0.12 for look tests)
-static float lod3Cluster() {
-  const char* g = std::getenv("SKI_LEGACY_GFX");
-  const char* p = g ? std::strstr(g, "lod3c=") : nullptr;
-  return p ? float(std::atof(p + 6)) : 0.14f;
-}
-
 Scenery::Scenery(gfx::Device& dev, World& world, JobSystem& jobs, AssetManager& assets, const VegetationSettings& vs)
   : dev_(dev), world_(world), jobs_(jobs), assets_(assets), vs_(vs), alive_(std::make_shared<int>(1)) {
   ModelLoadOptions o;
-  // (the trees' LODs as the JS makes them: vertex clustering at DEC_FINE / DEC_COARSE of the tree's height, here with
-  // the map's colour per vertex. The edge-collapse / sloppy simplifier at 20 % and 2 % shredded the branches and
-  // sampled the atlas across its islands: mushy grey-green blobs from 40 m)
-  o.lodRatios = {0.2f, 0.02f};
-  o.lodVertexColor = true;
-  // (and a fourth, coarser one for the trees past lod3R: on High 2,180 triangles a tree out to 900 m, where one is
-  // a few dozen pixels tall: tens of thousands of trees' micro-triangles)
-  o.lodCluster = {0.032f, 0.08f, lod3Cluster()};
-  o.maxTextureSize = 1024;
-  const char* names[2] = {"pine_tree", "pine_tree2"};
-  for (int t = 0; t < 2; t++) {
-    treeModel_[t] = assets_.model(names[t], o);
+  // (the models bring their four levels: ~6,500 triangles, ~2,000, ~700 and 200)
+  o.maxTextureSize = 2048;
+  for (int t = 0; t < TREE_KINDS; t++) {
+    treeModel_[t] = assets_.model(TREES[t].model, o);
     if (!treeModel_[t]) continue;
-    treeFit_[t] = treeModel_[t]->fitTransform(1.f, 1);   // unit height, base at 0 (bakeGeometry size 1, axis y)
+    treeFit_[t] = mat4(1);   // (1 tall, the snow's surface at 0, the trunk a little below it)
     // vegetation.js pineMaterial: needle colour from the texture's luminance (NEEDLE_LUM), snow, sway, translucency
     for (auto* mats : {&treeModel_[t]->materials, &treeModel_[t]->lodMaterials})
       for (Material& m : *mats) {
         m.shading = 1;
-        m.lumNorm = 1.f / (t == 0 ? 0.077f : 0.23f);
+        m.lumNorm = 1.f / 0.08f;
         m.emissive = vec3(0); m.emissiveTex = {};
         m.metallic = 0;
       }
     for (int l = 0; l < TREE_LODS; l++) {
-      batches_[t][l].init(dev_, *treeModel_[t], l >= 2 ? 40000 : l == 1 ? 16000 : 4000);
+      batches_[t][l].init(dev_, *treeModel_[t], l >= 2 ? 24000 : l == 1 ? 16000 : 4000);
       fadeBatch_[t][l].init(dev_, *treeModel_[t], l >= 2 ? 12000 : l == 1 ? 6000 : 2000);
-      for (int k = 0; k < std::clamp(vs_.treeCascades, 1, 4); k++) shadowBatch_[t][l][k].init(dev_, *treeModel_[t], l >= 2 ? 40000 : l == 1 ? 16000 : 4000);
+      for (int k = 0; k < std::clamp(vs_.treeCascades, 1, 4); k++) shadowBatch_[t][l][k].init(dev_, *treeModel_[t], l >= 2 ? 24000 : l == 1 ? 16000 : 4000);
     }
   }
   if (vs_.impostorR > vs_.farR) impostors_.init(dev_, uint32_t(std::max(1000, vs_.maxImpostors)));
@@ -114,14 +102,25 @@ void Scenery::genCell(const World& wd, const RailBedFn& rb, int64_t cx, int64_t 
       double slope = std::hypot(hx, hz);
       double f = wd.forest(x, z, h, slope);
       double rr = hash2(gx, gz, 5);
-      if (r3 < f * 0.85) {
-        CorridorHit c = wd.corridorAt(x, z);
-        if (c.d < 3 + r1 * 4) continue;
+      const double r6 = hash2(gx, gz, 6);
+      // (the free forest; along the runs, where it is thin, the belts the pistes are cut through)
+      bool tree = r3 < f * 0.85;
+      CorridorHit c;
+      if (tree || r3 < 0.82) c = wd.corridorAt(x, z);
+      if (!tree && r3 < 0.82) { const double g = wd.groves(x, z, h, slope, c); if (r3 < g * 0.85) { tree = !wd.groveFree || wd.groveFree(x, z); f = std::max(f, g * 0.6); } }
+      if (tree) {
+        if (c.d < 2.4 + r1 * 3) continue;   // (the wood stands right at the run's edge)
         if (wd.nearPad(x, z)) continue;
-        double s = 7 + r1 * 9 + f * 5;
-        uint8_t type = rr < 0.6 ? 0 : 1;
-        out.trees.push_back({float(x), float(h - 0.3), float(z), float(s), float(r2 * 6.283), float(0.15 + s * 0.012),
-                             float(std::max(0.6, s * CROWN)), type});
+        const double s = (7 + r1 * 9 + f * 5) * (0.78 + 0.34 * r6), k = hash2(gx, gz, 8) + (h > 520 ? 0.14 : 0);
+        const uint8_t type = k < 0.32 ? 0 : k < 0.56 ? 1 : k < 0.80 ? 2 : 3;
+        out.trees.push_back({float(x), float(h - 0.05), float(z), float(s), float(r2 * 6.283), float(0.13 + s * 0.011), float(std::max(0.6, s * TREES[type].crown)), type});
+      } else if (r6 > 0.52 && c.any && c.kind != CorridorKind::Lift && c.d > 2 && c.d < 34 && r3 < 0.82 && slope < 1) {
+        // (the young ones at the wood's edge, half in the snow)
+        const double g = std::max(f, wd.groves(x, z, h, slope, c));
+        if (r6 > 1 - 0.48 * g && !wd.nearPad(x, z) && (!wd.groveFree || wd.groveFree(x, z))) {
+          const double s = 1.3 + 2.6 * hash2(gx, gz, 9);
+          out.trees.push_back({float(x), float(h - 0.06 * s), float(z), float(s), float(r2 * 6.283), 0.06f, float(s * TREES[4].crown), 4});
+        }
       } else if (rr < 0.055 && rocks) {
         rockSpot(wd, rb, gx, gz, x, z, h, hx, hz, slope, f, rr, out.rocks);
       }
@@ -349,7 +348,7 @@ void Scenery::rebuildImpostors(const dvec3& cam) {
     for (const FarTree& t : c.trees) {
       double dx = t.x - cam.x, dz = t.z - cam.z, d2 = dx * dx + dz * dz;
       if (d2 < r0 || d2 > R2) continue;
-      list.push_back({float(d2), {vec4(t.x, t.y, t.z, t.s), vec4(t.seed, float(t.type), f0, fl)}});
+      list.push_back({float(d2), {vec4(t.x, t.y, t.z, t.s), vec4(t.seed, float(TREES[t.type].r * 1.15), f0, fl)}});
     }
   if (list.size() > size_t(vs_.maxImpostors)) {
     std::nth_element(list.begin(), list.begin() + vs_.maxImpostors, list.end(), [](const C& a, const C& b) { return a.d2 < b.d2; });
@@ -451,7 +450,7 @@ void Scenery::rebuildRocks(const dvec3& cam) {
 void Scenery::submitView(Renderer& r) {
   if (!viewInit_) {
     viewInit_ = true;
-    for (int t = 0; t < 2; t++) if (treeModel_[t]) for (int l = 0; l < TREE_LODS; l++) viewBatch_[t][l].init(dev_, *treeModel_[t], l >= 2 ? 40000 : l == 1 ? 16000 : 4000);
+    for (int t = 0; t < TREE_KINDS; t++) if (treeModel_[t]) for (int l = 0; l < TREE_LODS; l++) viewBatch_[t][l].init(dev_, *treeModel_[t], l >= 2 ? 24000 : l == 1 ? 16000 : 4000);
     for (int v = 0; v < ROCK_KINDS; v++) if (rockModel_[v]) for (int l = 0; l < 3; l++) viewRock_[v][l].init(dev_, *rockModel_[v], l == 0 ? 300 : 1500);
     viewImp_.init(dev_, 40000);
   }
@@ -470,7 +469,7 @@ void Scenery::submitView(Renderer& r) {
     return r.visible(glm::min(lo, lo + d), glm::max(hi, hi + d));
   };
   static std::vector<InstanceBatch::Inst> keep;
-  for (int t = 0; t < 2; t++) {
+  for (int t = 0; t < TREE_KINDS; t++) {
     if (!treeModel_[t]) continue;
     for (int l = 0; l < TREE_LODS; l++) {
       keep.clear();
@@ -481,7 +480,7 @@ void Scenery::submitView(Renderer& r) {
         const double d = glm::length(b - eye);
         if (d > R && (l == 3 || (l == 2 && treeList_[t][3].empty()) || i.rot.w <= 0 || d < i.rot.w)) {   // (once per tree: from the list it is drawn in out there)
           const float seed = float(hash2(int(b.x * 3), int(b.z * 3), 9));
-          imp.push_back({vec4(i.posScale), vec4(seed, float(t), float(R), float(RB))});
+          imp.push_back({vec4(i.posScale), vec4(seed, float(TREES[t].r * 1.15), float(R), float(RB))});
         }
         if (d > R + RB + 2 || i.rot.z > R + RB) continue;
         InstanceBatch::Inst q = i;
@@ -519,7 +518,7 @@ void Scenery::submitForest(Renderer& r) {
   static std::vector<InstanceBatch::Inst> vis, fade, sh[4];
   // (dev: SKI_LEGACY_GFX=nocull: the old way, every tree of the lists to the main pass and both cascades: A/B timings)
   static const bool noCull = [] { const char* g = std::getenv("SKI_LEGACY_GFX"); return g && std::strstr(g, "nocull"); }();
-  for (int t = 0; t < 2; t++) {
+  for (int t = 0; t < TREE_KINDS; t++) {
     if (!treeModel_[t]) continue;
     for (int l = 0; l < TREE_LODS; l++) {
       const bool cast = l < vs_.shadowLods;

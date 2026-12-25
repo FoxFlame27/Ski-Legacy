@@ -386,6 +386,58 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
   // (Nov 2026) the native village's own layout over the exported one (world/village.h)
   world_.village().applyToPack(name, j, bin, world_, [&](const std::string& m) { return assets_.model(m, optFor(m)); });
 
+  // (debug) SKI_LEGACY_GROUNDCHECK: everything laid on the ground (paving, lots, roads: flat see-through or road-snow
+  // meshes) and every prop's foot against the ground it stands on, over the whole map: what hovers or is buried
+  if (std::getenv("SKI_LEGACY_GROUNDCHECK")) {
+    std::map<std::pair<int, int>, std::array<double, 5>> cells;   // 12 m cell: count, worst gap, x, z, material
+    size_t nFlat = 0;
+    for (auto& mj : j["meshes"]) {
+      const auto& mat = j["materials"][mj["mat"].get<size_t>()];
+      const bool laid = mat.value("transparent", false) || mat.contains("tag");
+      if (!laid || mat.value("tag", std::string()) == "express-info") continue;
+      const size_t verts = mj["verts"], tris = mj["tris"], vOff = mj["vOff"], iOff = mj["iOff"];
+      const bool i16 = mj.value("i16", false);
+      const dvec3 o(mj["origin"][0].get<double>(), mj["origin"][1].get<double>(), mj["origin"][2].get<double>());
+      auto pos = [&](size_t k) {
+        uint32_t v; if (i16) { uint16_t q; std::memcpy(&q, bin.data() + iOff + k * 2, 2); v = q; } else std::memcpy(&v, bin.data() + iOff + k * 4, 4);
+        float q[3]; std::memcpy(q, bin.data() + vOff + size_t(std::min<uint32_t>(v, uint32_t(verts - 1))) * 28, 12); return dvec3(q[0], q[1], q[2]) + o;
+      };
+      for (size_t t = 0; t < tris; t++) {
+        const dvec3 A = pos(t * 3), B = pos(t * 3 + 1), C = pos(t * 3 + 2), n = glm::cross(B - A, C - A), c = (A + B + C) / 3.0;
+        const double area = glm::length(n) / 2;
+        if (area < 0.05 || std::fabs(n.y) / (2 * area) < 0.85) continue;
+        nFlat++;
+        const double gap = c.y - world_.meshHeight(c.x, c.z);
+        if ((gap < 0.14 && gap > -0.06) || std::fabs(gap) > 1.6) continue;   // (over 1.6 m: a roof, a window sill, a bridge)
+        auto& e = cells[{int(std::floor(c.x / 12)), int(std::floor(c.z / 12))}];
+        e[0]++; if (std::fabs(gap) > std::fabs(e[1])) { e[1] = gap; e[2] = c.x; e[3] = c.z; e[4] = mj["mat"].get<double>(); }
+      }
+    }
+    size_t np = 0, bad = 0;
+    std::map<std::string, std::array<double, 6>> props;   // model: instances off, worst float, x, z, worst sunk, instances
+    for (auto& p : j["props"]) {
+      if (!p.contains("inst")) continue;
+      auto m = assets_.model(p["model"].get<std::string>(), optFor(p["model"].get<std::string>()));
+      if (!m) continue;
+      for (auto& r : p["inst"]) {
+        np++;
+        const double sy = std::hypot(r[1].get<double>(), r[5].get<double>(), r[9].get<double>()), x = r[3], z = r[11], base = r[7].get<double>() + double(m->bmin.y) * sy;
+        const double hx = 0.3 * double(m->bmax.x - m->bmin.x) * std::hypot(r[0].get<double>(), r[8].get<double>()), hz = 0.3 * double(m->bmax.z - m->bmin.z) * std::hypot(r[2].get<double>(), r[10].get<double>());
+        double lo = 1e30, hi = -1e30;
+        for (int a = -1; a <= 1; a++) for (int b = -1; b <= 1; b++) { const double g = world_.groundHeight(x + a * std::min(hx, hz), z + b * std::min(hx, hz), base + 0.5); lo = std::min(lo, g); hi = std::max(hi, g); }
+        auto& e = props[p["model"].get<std::string>()]; e[5]++;
+        const double fl = base - lo, sink = hi - base;
+        if (fl > 0.12) { e[0]++; bad++; if (fl > e[1]) { e[1] = fl; e[2] = x; e[3] = z; } }
+        if (sink > e[4]) e[4] = sink;
+      }
+    }
+    SL_INFO("[groundcheck] %s: %zu flat triangles laid on the ground, %zu cells of 12 m off it; %zu props, %zu hover", name.c_str(), nFlat, cells.size(), np, bad);
+    std::vector<std::pair<std::pair<int, int>, std::array<double, 5>>> v(cells.begin(), cells.end());
+    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return std::fabs(a.second[1]) > std::fabs(b.second[1]); });
+    for (size_t i = 0; i < std::min<size_t>(v.size(), 60); i++) { const auto& e = v[i].second; SL_INFO("[groundcheck]   %s paving %+.2f m at (%.1f, %.1f), %d triangles, material %d", name.c_str(), e[1], e[2], e[3], int(e[0]), int(e[4])); }
+    for (auto& [m, e] : props) if (e[0] > 0 || e[4] > 0.6) SL_INFO("[groundcheck]   %s prop %s: %d of %d hover, worst %.2f m at (%.1f, %.1f); deepest sunk %.2f m", name.c_str(), m.c_str(), int(e[0]), int(e[5]), e[1], e[2], e[3], e[4]);
+  }
+
   // ---- canvas textures (on demand) and materials
   std::map<int, gfx::Texture> canvasTex;
   auto canvas = [&](const nlohmann::json& ref) -> gfx::Texture {
@@ -475,7 +527,9 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
     }
     props_.push_back(std::move(ps));
   };
-  for (auto& p : j["props"]) addSet(assets_.model(p["model"].get<std::string>(), optFor(p["model"].get<std::string>())), instList(p, bin), p.value("glow", 0.f), true);
+  // (the lifts' towers, terminals and cars are our own models: world/chair_station.h)
+  auto ownLift = [](const std::string& m) { return m == "lift_tower" || m == "chair_terminal" || m == "chair_bullwheel"; };
+  for (auto& p : j["props"]) if (!ownLift(p["model"].get<std::string>())) addSet(assets_.model(p["model"].get<std::string>(), optFor(p["model"].get<std::string>())), instList(p, bin), p.value("glow", 0.f), true);
   std::vector<int> instSet;   // (the pack's instanced set k -> props_ index, -1: not drawn)
   for (auto& m : j["instanced"]) {
     const size_t n0 = props_.size();
@@ -587,7 +641,17 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
   }
 
   // ---- lifts, colliders, walkable surfaces
-  if (j.contains("lifts")) lifts_.load(dev_, assets_, j["lifts"]);
+  if (j.contains("lifts")) {
+    lifts_.load(dev_, j["lifts"], &fonts_, &assets_);
+    lifts_.buildStations(dev_, world_, fonts_);
+    for (auto& t : lifts_.takeTowers()) addSet(t.model, t.at, 0, true);
+    for (auto& l : lifts_.lines()) if (!l.gondola) for (int top = 0; top < 2; top++) {   // (the terminals' second column)
+      const dvec3 o = top ? l.top : l.bottom;
+      Collider k;
+      k.x = o.x + l.dir.x * (top ? -5.2 : 5.2); k.z = o.z + l.dir.y * (top ? -5.2 : 5.2); k.r = 0.8;
+      cols.push_back(k);
+    }
+  }
   for (auto& c : j["colliders"]) {
     Collider k;
     k.x = c["x"]; k.z = c["z"];

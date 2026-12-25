@@ -53,7 +53,9 @@ struct RampSurface {
   double over(double x, double z) const;
 };
 
-struct CorridorHit { double d = 1e9; CorridorKind kind = CorridorKind::Piste; bool any = false; double dx = 0, dz = 1, lat = 0; bool groomed = false; };
+struct CorridorHit { double d = 1e9; CorridorKind kind = CorridorKind::Piste; bool any = false; double dx = 0, dz = 1, lat = 0; bool groomed = false, island = false; };
+/// A stand of trees in the middle of a run, which splits in two round it: a lens half a length L long, half a width B wide.
+struct RunIsland { double x, z, dx, dz, L, B, H; };
 
 class World {
 public:
@@ -65,6 +67,10 @@ public:
 
   double baseHeight(double x, double z, double spacing = 0) const;
   double height(double x, double z, double spacing = 0) const;
+  double groomedRise(double x, double z) const;
+  /// how much of its laid-out width a run has here (0.52 .. 1: it narrows in the woods and opens again)
+  double runWidth(double x, double z) const;
+  void planIslands();
   /// The physics surface: world.js meshHeight (2 m grid, same triangulation as the near terrain mesh).
   double meshHeight(double x, double z);
   /// world.js groundHeight: the terrain, or the highest walkable surface not far above yHint
@@ -83,6 +89,9 @@ public:
   /// the scenery's worker threads (must be thread-safe: read-only).
   struct ForestCut { dvec2 bmin, bmax; std::function<double(double, double, double)> fn; };
   std::vector<ForestCut> forestCuts;
+  /// scenery.cpp's trees along the pistes: is (x, z) free of roads, car parks and buildings (null: yes)
+  std::function<bool(double, double)> groveFree;
+  double groves(double x, double z, double h, double slope, const CorridorHit& c) const;
   double cragAllow(double x, double z) const;
   double thinned(double x, double z, double f) const;
   double cutDelta(double x, double z) const;
@@ -123,6 +132,8 @@ private:
   std::vector<Pad> pads_;
   std::unordered_map<int64_t, std::vector<int>> padGrid_;       // 256 m cells
   std::vector<CorridorSeg> corridors_;
+  std::vector<RunIsland> islands_;
+  std::unordered_map<int64_t, std::vector<int>> islandGrid_;   // 64 m cells
   std::unordered_map<int64_t, std::vector<int>> corridorGrid_;  // 64 m cells
 
   struct Crag { double x0 = 0, z0 = 0, cell = 10; int nx = 0, nz = 0; std::vector<float> d; } crag_;

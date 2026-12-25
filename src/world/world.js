@@ -42,6 +42,63 @@ export const MASSIFS = [
   { id: 'sonnenkopf', name: 'Sonnenkopf', base: { x: 505, z: 1545 }, top: { x: 2330, z: 2290 },
     h: 760, rFace: 1700, rBack: 740, rLeft: 820, rRight: 1000, horn: { back: 340, h: 420, r: 400 }, crown: 270, bowl: 400, apron: 0, foot: 0.44 },
 ];
+// The C++ version's own mountains (Dec 25 2026, "i rlly want a different mountain layout"): alpine summits round the
+// resort, each a pyramid of n ridges and as many hollowed faces with gullies running down them:
+//   x, z, h, face / ridge  how far its faces and its ridges reach (m), n, turn (rad)
+const ALPS_ON = !!globalThis.SL_ALPS;
+export const ALPS = [
+  // the Wetterwand, the wall in the west and north-west behind the Silberhorn
+  [-3850, -700, 1750, 1250, 2000, 3, 0.35], [-3050, -1950, 2050, 1350, 2100, 4, 0.75], [-1850, -2500, 1650, 1050, 1650, 3, 2.3],
+  // the Zwölfer group in the south-west, over the valley
+  [-2350, 1750, 1350, 1050, 1750, 3, 0.2], [-1900, 3500, 1200, 1050, 1600, 4, 0.5], [-3800, 3000, 1600, 1250, 2000, 3, 1.0],
+  // the Drei Schwestern between the main mountain and the Wolkenspitze
+  [1900, -1950, 1750, 1000, 1500, 3, 0.9], [2080, -3150, 1950, 1050, 1500, 4, 0.2],
+  // the Ostgrat behind the Hochalm, and the south-east
+  [5050, -700, 1900, 1250, 1900, 3, 2.7], [5250, 1500, 1650, 1200, 1800, 4, 0.6], [3900, 3900, 1500, 1150, 1700, 3, 0.4], [2050, 3750, 1250, 1000, 1500, 3, 1.6],
+].map(([x, z, h, face, ridge, n, turn], i) => ({ x, z, h, face, ridge, n, turn, seed: i * 3.7 + 1.3 }));
+// what they keep clear of: the runs and lifts laid out by hand on the ground as it was [ax, az, bx, bz, r]
+const ALPS_KEEP = [[2430, -455, 2905, 150, 560], [2905, 150, 3070, 930, 700], [3740, 1010, 3880, 150, 620], [3462, 2396, 3300, 950, 420], [1386, -1053, 2430, -455, 420], [1500, 1900, 2330, 2290, 500], [3000, -3500, 4000, -4200, 1500]];
+function alpsFree(x, z) {
+  let f = 1;
+  for (const [ax, az, bx, bz, r] of ALPS_KEEP) {
+    const ex = bx - ax, ez = bz - az, t = clamp(((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez), 0, 1);
+    f = Math.min(f, smoothstep(r, r + 520, Math.hypot(ax + ex * t - x, az + ez * t - z)));
+  }
+  return f;
+}
+// one pyramid's height at (dx, dz) from its summit
+function pyramid(dx, dz, h, face, ridge, n, turn, seed, spacing) {
+  const r = Math.sqrt(dx * dx + dz * dz);
+  if (r >= ridge) return 0;
+  const th = Math.atan2(dz, dx) + (r > 1 ? N2.noise(r * 0.0016 + seed, seed * 1.7) * 0.15 * smoothstep(60, 500, r) : 0);
+  const c = Math.abs(Math.cos((th + turn) * n * 0.5));                 // (1 on a ridge's crest, 0 down the middle of a face)
+  const crest = 1 - Math.sqrt(1 - c * c);                              // (sharp at the crest)
+  const R = face + (ridge - face) * crest, t = Math.min(1, r / R);
+  let g = h * Math.pow(1 - t, 1.42);
+  // gullies and ribs down the faces, finer and shallower near the crest lines
+  if (t < 0.98) {
+    const u = th * 3.1 + seed, w = N2.noise(r * 0.0014 - seed, u) * 0.12;
+    const rib = 1 - Math.abs(N.noise((u + w) * 1.7, r * 0.00035 + seed)), fine = 1 - Math.abs(N2.noise((u + w) * 4.3, r * 0.0007 - seed));
+    const deep = smoothstep(0.04, 0.3, t) * (1 - t);
+    g -= h * (0.085 * (1 - rib * rib) * (1 - 0.7 * crest) + (spacing < 40 ? 0.022 * (1 - fine * fine) * smoothstep(0.12, 0.4, t) : 0)) * deep;
+  }
+  // broken teeth and shoulders along the ridges
+  if (crest > 0.4) g += h * 0.055 * N.noise(r * 0.0045 + seed * 5, seed) * smoothstep(0.4, 0.85, crest) * smoothstep(0.05, 0.25, t) * (1 - t);
+  return Math.max(0, g);
+}
+function alpsHeight(x, z, spacing) {
+  let top = 0;
+  const wx = x + N.fbm(x * 0.0011 + 4.1, z * 0.0011 - 2.7, 2) * 70, wz = z + N.fbm(x * 0.0011 - 9.3, z * 0.0011 + 6.2, 2) * 70;
+  for (const p of ALPS) {
+    const dx = wx - p.x, dz = wz - p.z;
+    if (Math.abs(dx) > p.ridge || Math.abs(dz) > p.ridge) continue;
+    const g = pyramid(dx, dz, p.h, p.face, p.ridge, p.n, p.turn, p.seed, spacing);
+    if (g <= 0) continue;
+    const k = Math.max(0, 60 - Math.abs(g - top)); top = Math.max(top, g) + (top > 0 ? k * k / 240 : 0);
+  }
+  return top;
+}
+
 const Q_CUT = 4.6; // a massif's influence ends where its dome has fallen to 1% (exactly zero beyond)
 for (const m of MASSIFS) {
   const dx = m.base.x - m.top.x, dz = m.base.z - m.top.z, l = Math.hypot(dx, dz);
@@ -239,7 +296,7 @@ class World {
       let fade = (1 - smoothstep(Q_CUT * 0.4, Q_CUT, q)) * protect;
       if (m.apron) fade *= smoothstep(VILLAGE_R * 0.6, VILLAGE_R * 0.6 + m.apron, d); // the foot settles into the village
       const hx = x - m.hx, hz = z - m.hz, hq = (hx * hx + hz * hz) * m.kHorn;
-      let g = (m.h * Math.exp(-q) + (hq < 12 ? m.horn.h * Math.exp(-hq) : 0)) * fade; // (horn < 1 cm beyond 3.5 radii)
+      let g = (m.h * Math.exp(-q) + (ALPS_ON ? pyramid(hx, hz, m.horn.h * 1.75, m.horn.r * 1.55, m.horn.r * 2.6, 3, m.seed * 9, m.seed, spacing) : hq < 12 ? m.horn.h * Math.exp(-hq) : 0)) * fade; // (horn < 1 cm beyond 3.5 radii)
       // toward the Legacy Valley the massif comes down a steady ramp onto the valley floor (a smooth min,
       // exactly zero on the floor itself, so the endless descent is untouched)
       const ramp = Math.max(0, vcDist - 450) * m.foot + (1 - vMouth) * 4000;
@@ -270,6 +327,12 @@ class World {
       if (u > -120 && u < 1000 && v < 260) pkH += pk.stationSlope * 130 * smoothstep(-120, 70, u) * (1 - smoothstep(70, 1000, u)) * (1 - smoothstep(110, 260, v)) * pkFade;
     }
     let mountains = (Math.pow(rid, 1.7) * 1150 + big * 650) * range * (1 - 0.82 * inZone) * (1 - 0.985 * valley);
+    if (ALPS_ON) {
+      const keep = alpsFree(x, z), free = keep * range * (1 - inZone) * (1 - valley) * (1 - smoothstep(0.10, 0.34, mainG)) * (1 - pkBowl);
+      const low = lerp(mountains, (Math.pow(rid, 1.9) * 480 + big * 420) * range * (1 - 0.82 * inZone) * (1 - 0.985 * valley), keep);   // (the forested foothills between them)
+      const al = free > 0 ? alpsHeight(x, z, spacing) * free : 0, k = 120, m = Math.max(0, k - Math.abs(al - low));
+      mountains = al > 0 ? Math.max(al, low) + m * m * 0.25 / k * Math.min(1, al / 60) : low;
+    }
     if (pkCalm > 0) mountains *= 1 - 0.88 * pkCalm;
 
     // Main ski mountain: broad massif with a gentle shoulder toward the village

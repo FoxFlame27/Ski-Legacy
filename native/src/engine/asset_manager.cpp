@@ -437,8 +437,23 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
       std::vector<uint32_t> idx;
       if (pr.indices) { idx.resize(pr.indices->count); cgltf_accessor_unpack_indices(pr.indices, idx.data(), 4, idx.size()); }
       else { idx.resize(n); for (size_t v = 0; v < n; v++) idx[v] = uint32_t(v); }
+      // (tools/trees) the model brings its own levels of detail: extras.lods, the index count of each, one after the other
+      std::vector<uint32_t> own;
+      if (pr.extras.data)
+        if (const char* q = std::strstr(pr.extras.data, "\"lods\"")) {
+          q = std::strchr(q, '[');
+          size_t sum = 0;
+          while (q && *q && *q != ']') {
+            char* e = nullptr;
+            const unsigned long c = std::strtoul(q + 1, &e, 10);
+            if (e == q + 1) break;
+            own.push_back(uint32_t(c)); sum += c; q = e;
+            while (*q && *q != ',' && *q != ']') q++;
+          }
+          if (sum != idx.size()) own.clear();
+        }
       // (Phase 7) over the triangle budget: LOD 0 simplified, then only the vertices still used kept
-      if (triRatio < 1 && !skinned && idx.size() > 300) {
+      if (own.empty() && triRatio < 1 && !skinned && idx.size() > 300) {
         size_t target = std::max<size_t>(36, size_t(double(idx.size() / 3) * triRatio) * 3);
         std::vector<uint32_t> s(idx.size());
         size_t cnt = meshopt_simplify(s.data(), idx.data(), idx.size(), P.data(), n, sizeof(float) * 3, target, 0.02f, 0, nullptr);
@@ -456,7 +471,18 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
       }
       // LODs: same vertices, simplified index ranges appended
       std::vector<uint32_t> all = idx;
-      op.lods.push_back({0, uint32_t(idx.size())});
+      if (own.empty()) op.lods.push_back({0, uint32_t(idx.size())});
+      else {
+        uint32_t at0 = 0;
+        for (uint32_t c : own) { op.lods.push_back({at0, c}); at0 += c; }
+        idx.resize(own[0]);
+        // (its far levels are closed shapes: opaque, no alpha test)
+        if (model->lodMaterials.empty()) {
+          model->lodMaterials = model->materials;
+          for (Material& m : model->lodMaterials) if (m.alpha == Material::Alpha::Mask) m.alpha = Material::Alpha::Opaque;
+          model->lodMaterialFrom = 2;
+        }
+      }
       // (lodCluster) vertex clustering: new vertices (the cells' means) appended to the vertex buffer
       if (hasCol && !opt.lodCluster.empty()) {
         const float height = std::max(1e-6f, op.bmax.y - op.bmin.y);
@@ -510,7 +536,7 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
         }
       }
       for (float ratio : opt.lodRatios) {
-        if (skinned || (hasCol && !opt.lodCluster.empty())) break;
+        if (skinned || !own.empty() || (hasCol && !opt.lodCluster.empty())) break;
         size_t target = size_t(double(idx.size() / 3) * ratio) * 3;
         if (target < 36) target = 36;
         std::vector<uint32_t> lod(idx.size());

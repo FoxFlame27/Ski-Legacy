@@ -187,8 +187,8 @@ bool Heli::interact(std::string& prompt, bool pressed) {
   // (multiplayer: out with someone, the next copy later)
   if (mpRent && !away_ && mpReady && !mpReady()) { prompt = mpWait ? mpWait() : "Heli-ski \xC2\xB7 next helicopter soon"; if (pressed) c_.flash(prompt, 1); return true; }
   if (away_) { prompt = "Heli-ski \xC2\xB7 call the helicopter back to the pad"; if (pressed) callHome(false); return true; }
-  prompt = "Heli-ski \xC2\xB7 fly to the far peaks \xC2\xB7 " + fmtMoney(price_);
-  if (pressed) openDialog();
+  prompt = "Fly the helicopter \xC2\xB7 " + fmtMoney(price_);
+  if (pressed) fly();
   return true;
 }
 
@@ -200,102 +200,13 @@ void Heli::callHome(bool quiet) {
   if (!quiet) c_.flash("The helicopter is on its way back to the pad", 0);
 }
 
-// The heli-ski desk (heli.js openDialog): the pilot's chart of the drop zones (ui/travel.js, TrailMap::heliTravel).
-// Pick one as your flight plan (the compass and the red smoke flare lead you there) or a free flight; either way you
-// fly it yourself, same price. The race courses on the mountains follow the drop zones: the helicopter's spot beside
-// the start house.
-void Heli::fly(const DropZone* z) {
+// No desk, no flight plan: you get in and fly wherever you like (multiplayer: the server rents it, one copy at a time)
+void Heli::fly() {
   if (blocked && blocked()) return;
   if (state != State::Parked || away_) return;
-  payFly(z);
-}
-
-// (heli.js fly) multiplayer: the server rents it (its price; one copy at a time, net/heli.js); else paid here
-void Heli::payFly(const DropZone* z) {
-  if (mpRent) { mpRent([this, z](bool ok) { if (ok && state == State::Parked) { plan_ = z; board(); } }); return; }
-  if (c_.spend(price_)) { plan_ = z; board(); }
-}
-
-void Heli::planner(TrailMap::Travel& T) {
-  const bool broke = c_.save->money < price_;
-  auto eta = [](double km) { return (40 + (km * 1000) / 42) / 60; };   // spool-up and climb, then ~150 km/h
-  std::vector<TrailMap::TravelDest> out;
-  TrailMap::TravelDest freeD;
-  bool hasFree = false;
-  for (TrailMap::TravelDest& d : T.dests) {
-    if (d.id < 0) { freeD = d; hasFree = true; continue; }
-    const DropZone* zn = nullptr;
-    for (const DropZone& z : zones_) if (!z.race && (z.name == d.name || std::hypot(z.x - d.x, z.z - d.z) < 30)) zn = &z;
-    d.act = [this, zn]() { fly(zn); };
-    out.push_back(d);
-  }
-  std::vector<std::pair<double, const DropZone*>> races;
-  for (const DropZone& z : zones_) if (z.race) races.push_back({std::hypot(z.x - home.x, z.z - home.z) / 1000, &z});
-  std::sort(races.begin(), races.end());
-  for (auto& [km, z] : races) {
-    TrailMap::TravelDest d;
-    char b[160];
-    std::snprintf(b, sizeof b, "Race course \xC2\xB7 %s \xC2\xB7 %.1f km \xC2\xB7 %d min", z->label.c_str(), km, std::max(1, int(std::lround(eta(km)))));
-    d.name = z->name; d.meta = b; d.tag = "RACE"; d.x = z->x; d.z = z->z; d.id = int(z - zones_.data()) + 1000;
-    d.shortMoney = broke; d.disabled = broke;
-    std::snprintf(b, sizeof b, "%.1f", km);
-    d.plan = {{"DISTANCE", b, "KM"}, {"FLIGHT", std::to_string(std::max(1, int(std::lround(eta(km))))), "MIN"}};
-    d.act = [this, z = z]() { fly(z); };
-    out.push_back(std::move(d));
-  }
-  if (hasFree) { freeD.act = [this]() { fly(nullptr); }; out.push_back(std::move(freeD)); }
-  T.dests = std::move(out);
-}
-
-void Heli::openDialog() {
-  if (!c_.menus) return;
-  if (c_.player->hasSkis && openChart) { openChart(); return; }
-  Dialog d;
-  d.kicker = "HELI-SKI BASE";
-  d.title = "Heli-Ski";
-  if (!c_.player->hasSkis) {
-    d.rebuild = [](Dialog& D) {
-      D.say = "You will need skis up there. Buy a pair at the ski shop in the village, then come back.";
-      D.options.clear();
-      DialogOption o; o.label = "OK"; o.secondary = true;
-      D.options.push_back(o);
-    };
-    c_.menus->openDialog(d);
-    return;
-  }
-  d.kicker = "FLIGHT PLANNER";
-  d.rebuild = [this](Dialog& D) {
-    bool broke = c_.save->money < price_;
-    D.say = "Pick a drop zone: the compass leads the way \xC2\xB7 you are the pilot" + (broke ? " \xC2\xB7 you need " + fmtMoney(price_) + " \xC2\xB7 you have " + fmtMoney(c_.save->money) : std::string());
-    D.options.clear();
-    auto eta = [](double km) { return (40 + (km * 1000) / 42) / 60; };   // spool-up and climb, then ~150 km/h
-    auto fly = [this](const DropZone* z) {
-      if (blocked && blocked()) return;
-      if (state != State::Parked || away_) return;
-      payFly(z);
-    };
-    std::vector<std::pair<double, const DropZone*>> order;
-    for (const DropZone& z : zones_) order.push_back({std::hypot(z.x - home.x, z.z - home.z) / 1000 + (z.race ? 1000 : 0), &z});
-    std::sort(order.begin(), order.end());
-    for (auto& [k, z] : order) {
-      double km = std::hypot(z->x - home.x, z->z - home.z) / 1000;
-      char b[160];
-      if (z->race) std::snprintf(b, sizeof b, "Race course \xC2\xB7 %s \xC2\xB7 %.1f km \xC2\xB7 %d min", z->label.c_str(), km, std::max(1, int(std::round(eta(km)))));
-      else std::snprintf(b, sizeof b, "%.1f km \xC2\xB7 %d min \xC2\xB7 %d m vertical", km, std::max(1, int(std::round(eta(km)))), z->vertical);
-      DialogOption o;
-      o.label = z->name; o.sub = b; o.price = price_; o.disabled = broke;
-      if (z->race) o.state = "RACE";
-      o.act = [fly, z = z]() { fly(z); };
-      D.options.push_back(o);
-    }
-    DialogOption fr;
-    fr.label = "Free flight"; fr.sub = "No flight plan \xC2\xB7 fly anywhere"; fr.price = price_; fr.disabled = broke;
-    fr.act = [fly]() { fly(nullptr); };
-    D.options.push_back(fr);
-    DialogOption n; n.label = "Not now"; n.secondary = true;
-    D.options.push_back(n);
-  };
-  c_.menus->openDialog(d);
+  if (!c_.player->hasSkis) { c_.flash("You will need skis up there \xC2\xB7 the ski shop in the village has them", 1); return; }
+  if (mpRent) { mpRent([this](bool ok) { if (ok && state == State::Parked) { plan_ = nullptr; board(); } }); return; }
+  if (c_.spend(price_)) { plan_ = nullptr; board(); }
 }
 
 void Heli::board() {
@@ -446,6 +357,7 @@ void Heli::update(double dt, bool fly) {
     if (c.fwd == 0 && std::fabs(in.moveY()) > 0.15f) c.fwd = clamp(double(in.moveY()), -1.0, 1.0);    // (the left stick)
     if (c.turn == 0 && std::fabs(in.moveX()) > 0.15f) c.turn = clamp(-double(in.moveX()), -1.0, 1.0);
     c.lift = (in.down(Action::Jump) ? 1 : 0) - (in.down(Action::Sprint) ? 1 : 0);
+    c.you = true;
   } else if (state == State::Rescue) {
     c = rescue.controls(dt);
   } else if (state == State::Auto) {
@@ -472,7 +384,7 @@ void Heli::update(double dt, bool fly) {
   } else if (state == State::Parked && away_ && awayT_ < IDLE_WAIT) want = IDLE_RPM;
   const bool rfast = state == State::Rescue && rescue.fast;
   double sdt = rfast ? dt * 4 : dt;   // (SPACE speeds a rescue up)
-  if (want > rpm) rpm = std::min(1.0, rpm + sdt * (0.07 + 0.75 * rpm * (1.04 - rpm)));   // ~5 s to lift-off power
+  if (want > rpm) rpm = std::min(1.0, rpm + sdt * (0.12 + 1.3 * rpm * (1.04 - rpm)));   // ~3 s to lift-off power
   else if (want < rpm) rpm = std::max(0.0, rpm - dt * (0.03 + 0.1 * rpm));
 
   if (state != State::Parked || !f.landed || rpm > 0) {
@@ -820,7 +732,7 @@ const DropZone* Heli::targetZone(double skip) const {
 }
 
 bool Heli::waypoint(std::string& label, double& x, double& z) const {
-  if (!active()) return false;
+  if (!active() || !plan_) return false;   // (you fly where you like: nothing on the compass)
   const DropZone* zn = targetZone(250);
   if (!zn) return false;
   label = "Drop zone \xC2\xB7 " + zn->name; x = zn->x; z = zn->z;
@@ -829,8 +741,7 @@ bool Heli::waypoint(std::string& label, double& x, double& z) const {
 
 std::string Heli::objective() const {
   if (state == State::Rescue) return rescue.hudLine();
-  if (!active()) return "";
-  return "Set down on flat open snow (" + c_.K(Action::Sprint) + "), or hover low over a steep slope and jump out (" + c_.K(Action::Interact) + ")";
+  return "";
 }
 
 bool Heli::rotorAt(dvec3& out, double& rpmOut, bool& inside) const {
@@ -1021,34 +932,8 @@ void Heli::draw(Renderer& r, const Camera& camera) {
 void Heli::hud(Ui& ui, float u) {
   if (!ok_ || state != State::Flying) return;
   using namespace ui_color;
-  const HeliFlight& f = flight;
   float W = float(ui.width()), H = float(ui.height());
   Ui::Shadow sh{0, 6 * u, 14 * u, hex(0x00143c, 0.28f)};
-  // speed + height above the snow bottom-right where the speedometer sits, the rotor gauge while it spools up
-  bool spool = rpm < 0.995;
-  float pw = 214 * u, ph = (spool ? 150 : 124) * u, px = W - 22 * u - pw, py = H - 22 * u - ph;
-  ui.brushPanel(px, py, pw, ph, white, 0, &sh);
-  ui.rect(px + 16 * u, py + ph * 0.32f, 5 * u, ph * 0.36f, red);
-  float right = px + pw - 28 * u, unitW = 44 * u;
-  char b[32];
-  std::snprintf(b, sizeof b, "%d", int(std::round(f.speed() * 3.6)));
-  ui.text(right - unitW - 8 * u, py + 8 * u, 56 * u, UiFont::CondSemiItalic, blue, b, UiAlign::Right);
-  ui.text(right - unitW, py + 40 * u, 11 * u, UiFont::BodyHeavy, blueDim, "KM/H", UiAlign::Left, 0.14f);
-  std::snprintf(b, sizeof b, "%d", int(std::max(0.0, std::round(f.agl))));
-  float aw = ui.text(right - unitW - 8 * u, py + 68 * u, 40 * u, UiFont::CondSemiItalic, blue, b, UiAlign::Right);
-  ui.text(right - unitW, py + 88 * u, 11 * u, UiFont::BodyHeavy, blueDim, "M ALT", UiAlign::Left, 0.14f);
-  if (std::fabs(f.vel.y) > 0.8) {   // the climb / sink arrow
-    float ax = right - unitW - 8 * u - aw - 12 * u, ay = py + 90 * u;
-    if (f.vel.y > 0) ui.tri(vec2(ax - 6 * u, ay + 4 * u), vec2(ax + 6 * u, ay + 4 * u), vec2(ax, ay - 5 * u), ui_color::ok);
-    else ui.tri(vec2(ax - 6 * u, ay - 5 * u), vec2(ax + 6 * u, ay - 5 * u), vec2(ax, ay + 4 * u), red);
-  }
-  if (spool) {
-    float bx = px + 40 * u, by = py + 124 * u;
-    ui.text(bx, by - 5 * u, 11 * u, UiFont::BodyHeavy, blueDim, "ROTOR", UiAlign::Left, 0.14f);
-    float x0 = bx + 58 * u, bw = right - x0;
-    ui.rect(x0, by, bw, 6 * u, bluePale);
-    ui.rect(x0, by, bw * float(rpm), 6 * u, red);
-  }
   // the prompt bottom-centre
   if (!promptText_.empty()) {
     float ts = 14 * u, tw = ui.textWidth(promptText_, ts, UiFont::BodyBold);

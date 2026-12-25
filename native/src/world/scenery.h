@@ -99,6 +99,7 @@ public:
   bool noTrees = false;
 
   static constexpr double CELL = 64, SPACING = 6.5;
+  static constexpr int TREE_KINDS = 5;   // two spruces, a fir, one deep in snow, a young one
 
 private:
   struct Cell { std::vector<Tree> trees; std::vector<Rock> rocks; };
@@ -122,22 +123,22 @@ private:
   JobSystem& jobs_;
   AssetManager& assets_;
   VegetationSettings vs_;
-  std::shared_ptr<Model> treeModel_[2];
-  mat4 treeFit_[2];
-  static constexpr int TREE_LODS = 4;   // full mesh, clustered at 3.2 %, 8 % and (far, lod3R) 14 % of the height
-  InstanceBatch batches_[2][TREE_LODS];      // (each frame: the lists below culled to the view frustum)
-  InstanceBatch fadeBatch_[2][TREE_LODS];    // (...those of them inside a LOD fade band: drawn with the dither)
-  InstanceBatch shadowBatch_[2][TREE_LODS][4];   // (...and to the first two shadow cascades' boxes: the only ones trees cast into)
+  std::shared_ptr<Model> treeModel_[TREE_KINDS];
+  mat4 treeFit_[TREE_KINDS];
+  static constexpr int TREE_LODS = 4;   // all boughs, fewer and wider ones, closed skirts, (far, lod3R) a few skirts
+  InstanceBatch batches_[TREE_KINDS][TREE_LODS];      // (each frame: the lists below culled to the view frustum)
+  InstanceBatch fadeBatch_[TREE_KINDS][TREE_LODS];    // (...those of them inside a LOD fade band: drawn with the dither)
+  InstanceBatch shadowBatch_[TREE_KINDS][TREE_LODS][4];   // (...and to the first two shadow cascades' boxes: the only ones trees cast into)
   static constexpr int ROCK_KINDS = 5;
   std::shared_ptr<Model> rockModel_[ROCK_KINDS];
   mat4 rockFit_[ROCK_KINDS];
   MatrixInstanceBatch rockBatch_[ROCK_KINDS][3];   // full mesh (close), 25 %, 8 % (crags and outcrops far off)
   dvec3 rockOrigin_{0}, lastRocks_{1e18};
   // (the lists the batches above were uploaded from, kept for a window's view: culled to its frustum each time)
-  std::vector<InstanceBatch::Inst> treeList_[2][TREE_LODS];
+  std::vector<InstanceBatch::Inst> treeList_[TREE_KINDS][TREE_LODS];
   struct RockInst { MatrixInstanceBatch::Inst i; vec3 c; float r; };   // (c: world centre minus rockOrigin_)
   std::vector<RockInst> rockList_[ROCK_KINDS][3];
-  InstanceBatch viewBatch_[2][TREE_LODS];
+  InstanceBatch viewBatch_[TREE_KINDS][TREE_LODS];
   ImpostorBatch viewImp_;   // (a window's view: the trees past viewTreeR() as impostors)
   MatrixInstanceBatch viewRock_[ROCK_KINDS][3];
   // (each frame: the rock lists culled to the view and to the cascades they cast into, as the forest)

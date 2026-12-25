@@ -57,7 +57,14 @@ public:
     uint32_t crew = 0;                         // (carpeople.js fill) who sits in it: a seed per trip
     int pass = 0;                              // (traffic.js c.pass) round a crash ahead: 0 no, 1 by its own edge ('right'), 2 through the other lane ('left')
     double passT = 0;                          // (its plan looked at again every 0.4 s)
-    double uT = -1, uAx = 0, uAz = 0, uFx = 0, uFz = 0, uRx = 0, uRz = 0, uRad = 0;   // turning round in the road: progress 0..1 (-1 not), from A along its old heading F and across R, the arc's radius
+    // a driven manoeuvre off the lane line: round a junction's corner, into and out of a parking bay, a three-point turn.
+    // Each leg a cubic curve between two poses (rev: backwards), then onto road `road` at `s`, or parked in `lot` / `bay`
+    struct Leg { dvec2 p[4]; bool rev = false; double len = 0; };
+    std::vector<Leg> legs;
+    size_t legI = 0;
+    double legU = 0, legD = 0, yield = 0;      // along the leg (0..1, metres), how long it has given way at a junction
+    bool legPark = false;
+    double steer = 0, yaw0 = 0;                // the front wheels' angle, from how it turns
     double fixX = 0, fixZ = 0, fixYaw = 0, fixT = 0;   // onto the road that runs on from this one: what the join's kink would jump, eased out
   };
   std::vector<Car> list;
@@ -76,7 +83,12 @@ private:
   void planPass(Car& c, const Drive* you, const std::vector<Obb>& buses);
   void toRoad(Car& c, int ri, double s, int dir, double v);
   void deadEnd(Car& c, const dvec3& player);
-  bool inSight(double x, double z, double d = 260) const;
+  void addLeg(Car& c, dvec2 from, double yaw0, dvec2 to, double yaw1, bool rev) const;
+  void turnOnto(Car& c, int ri, double s, int dir);        // a curve from where it stands onto road ri's lane at s
+  void driveLegs(Car& c, double dt, const dvec3& player, const Drive* you, const std::vector<Obb>& buses);
+  bool mayJoin(const Car& c, int road, double s, bool both, const Drive* you, const std::vector<Obb>& buses) const;   // nobody coming through the junction
+  void leaveBay(Car& c, int access);
+  bool inSight(double x, double z, double d = 330) const;   // (further than cars are drawn)
   bool recycle(Car& c, const dvec3& player);
   void putOnRoad(Car& c, int ri, double s, int dir, double v);
   void despawn(Car& c, double wait);

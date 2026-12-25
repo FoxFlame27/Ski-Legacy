@@ -11,6 +11,7 @@
 #include "core/math.h"
 #include "engine/renderer.h"
 #include "player/tricks.h"
+#include "world/scenery.h"
 #include <string>
 #include <vector>
 
@@ -48,6 +49,7 @@ struct FallState {
   double axisHeading = 0, pitch = 0, pitchVel = 0, roll = 0, rollVel = 0;
   bool hasPitchTarget = false, hasRollTarget = false;
   double pitchTarget = 0, rollTarget = 0, rollRest = 0, ball = 0, getUp = 0, lieT = 0;
+  bool belly = false;   // sliding head first on the belly, till it has slowed down
 };
 
 class Player {
@@ -61,6 +63,10 @@ public:
   void sitOn(const dvec3& seat, const dvec3& fwd);
   void setSeat(const dvec3& seat, const dvec3& fwd);
   void standUp(double x, double z, double heading);
+  /// moved by the game for a moment (getting on and off a lift): one tick to p, sliding on the skis at `speed` or on foot
+  void scriptTo(const dvec3& p, double heading, double speed, bool ski);
+  void standInPlace() { mode = skisOn ? PlayerMode::Ski : PlayerMode::Walk; fall = FallState{}; parked = false; }
+  void release(double speed) { vel = dvec3(std::sin(heading), 0, std::cos(heading)) * speed; parked = false; prevVelYaw_ = heading; }
   void setSkisOn(bool on);
   void fixedUpdate(double h, const PlayerControls& c);
   void frameUpdate(double dt, double alpha, const PlayerFrameControls& f, const PlayerControls& c);
@@ -79,6 +85,8 @@ public:
   /// (Phase 5, vehiclehits.js / peoplehits.js knock) thrown over by a vehicle or a person: velocity v, kind 0 slam,
   /// 1 tumble, 2 roll; `strike`: a Crash event (counts toward the rescue), else a Bump (you just get up)
   void knockDown(int side, const dvec3& v, int kind, bool strike);
+  /// somebody skied into you: pushed, knocked over by a hard one
+  void bumped(const dvec3& push, bool hard) { vel += dvec3(push.x, 0, push.z); if (hard && mode == PlayerMode::Ski && !air) crash(push.x * std::cos(heading) - push.z * std::sin(heading) > 0 ? 1 : -1, FallState::Kind::Slam, true); }
   void debugWipeout() { crash(1, FallState::Kind::Tumble, true); }   // (debug: a ski wipeout at whatever speed it is going)
   /// (heli.js jumpOut) dropped from the helicopter's skid: in the air at height y over where you stand, falling
   void dropFrom(double y);
@@ -109,6 +117,8 @@ public:
   int fallSide = 1;
   double distance = 0, topSpeed = 0;
   enum class View : uint8_t { Third, First } view = View::Third;
+  struct TreeHit { Tree tree; dvec3 at, v; bool trunk; };
+  std::vector<TreeHit> treeHits;     // trees skied into (game/treefx breaks their branches), drained each frame too
   std::vector<PlayerEvent> events;   // drained by the game each frame (audio, rumble, HUD)
   // freestyle tricks (player/tricks: spins, flips, grabs after a deliberate jump; judged and scored on landing)
   Tricks tricks;

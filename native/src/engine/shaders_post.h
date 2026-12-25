@@ -263,7 +263,15 @@ void main() {
     c = mix(c, c * c * (3.0 - 2.0 * c), 0.22);
     float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
     l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    c = mix(vec3(l), c, uToneMap >= 1 ? 1.07 + 0.13 * (1.0 - sat) : 1.1 + 0.22 * (1.0 - sat));
+    c = mix(vec3(l), c, uToneMap >= 1 ? 1.02 + 0.08 * (1.0 - sat) : 1.06 + 0.14 * (1.0 - sat));
+    // (the air's blues as a camera records them on a winter's day: a deep slate sky and grey-blue ranges, the reds,
+    // woods and lamps untouched)
+    float blue = smoothstep(0.05, 0.55, (c.b - max(c.r, c.g * 0.92)) / max(c.b, 0.08));
+    l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c = mix(vec3(l), c, 1.0 - 0.46 * blue) * (1.0 - 0.10 * blue);
+    // (a camera's shoulder: sunlit snow stays a clear step under white, so its ripples and tracks read)
+    l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c *= l > 0.62 ? (0.62 + (l - 0.62) * 0.74) / l : 1.0;
     // (a touch of warmth in the highlights; the cool push in the shadows halved: the sky light is cool already)
     c += vec3(-0.004, -0.001, 0.006) * (1.0 - l) * (1.0 - l) + vec3(0.012, 0.006, -0.01) * l * l;
     c = clamp(c, 0.0, 1.0);

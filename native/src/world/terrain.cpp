@@ -114,6 +114,10 @@ void Terrain::build(const Key& k, CpuNode& out) const {
       o[3] = float(nx); o[4] = float(ny); o[5] = float(nz);
       double wx = x0 + i * st, wz = z0 + j * st;
       double forest = world_.forest(wx, wz, h, std::sqrt(std::max(0.0, 1 - ny * ny)) / std::max(ny, 0.05));
+      // (the closed woods along the runs too, less the runs and lift lanes themselves: the far slopes' dark canopy)
+      const double grove = world_.groves(wx, wz, h, std::sqrt(std::max(0.0, 1 - ny * ny)) / std::max(ny, 0.05), CorridorHit{});
+      if (grove > forest) forest = grove;
+      if (!near && forest > 0.05) { const CorridorHit c = world_.corridorAt(wx, wz); if (c.any && c.d < 5) forest = 0; }
       double g = 0, dx = 0, dz = 0;
       if (near) {
         CorridorHit c = world_.corridorAt(wx, wz);

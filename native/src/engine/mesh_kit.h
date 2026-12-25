@@ -16,6 +16,7 @@ struct Geo {
   std::vector<vec3> pos, nor, col;
   std::vector<vec2> uv;
   std::vector<uint32_t> idx;
+  std::vector<uint32_t> lods;   // index counts of its levels of detail, one after the other in idx (empty: one level)
   void append(const Geo& g);
   void transform(const mat4& m);
   Geo& translate(float x, float y, float z) { transform(glm::translate(mat4(1), vec3(x, y, z))); return *this; }

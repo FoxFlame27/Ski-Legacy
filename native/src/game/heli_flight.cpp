@@ -85,9 +85,10 @@ void HeliFlight::sub(double dt, const HeliCtl& ctl, const GroundFn& ground, doub
   double g0 = ground(p.x, p.z);
   groundY = g0;
   double aglNow = p.y - fr.cgH - g0;
-  double vyT = lift > 0 ? CLIMB * lift : lift < 0 ? SINK * lift : 0;   // (the autopilot may sink a little faster than -1)
-  if (aglNow > AGL_MAX - 80) vyT = std::min(vyT, (AGL_MAX - aglNow) * 0.12);
-  if (vyT < 0 && aglNow < 9) vyT = std::max(vyT, -(0.45 + aglNow * 0.7));   // ground cushion: touch down gently
+  double vyT = lift > 0 ? (ctl.you ? YOU_CLIMB : CLIMB) * lift : lift < 0 ? (ctl.you ? YOU_SINK : SINK) * lift : 0;   // (the autopilot may sink a little faster than -1)
+  const double top = ctl.you ? YOU_AGL : AGL_MAX;
+  if (aglNow > top - 80) vyT = std::min(vyT, (top - aglNow) * 0.12);
+  if (vyT < 0 && (aglNow < 9 || ctl.you)) vyT = std::max(vyT, -(0.45 + aglNow * 0.7));   // ground cushion: touch down gently
 
   // ---- look-out: climb over what's ahead of the nose (and brake when it rises faster than we can climb). Slow, the
   // clearance shrinks to nothing so you can still set down anywhere.
@@ -112,12 +113,13 @@ void HeliFlight::sub(double dt, const HeliCtl& ctl, const GroundFn& ground, doub
     }
   }
   climbAssist = 0;
-  double vAcc = std::fabs(vyT) < std::fabs(v.y) && vyT * v.y >= 0 ? V_STOP : V_ACC;
+  double vAcc = std::fabs(vyT) < std::fabs(v.y) && vyT * v.y >= 0 ? (ctl.you ? YOU_ACC : V_STOP) : ctl.you ? YOU_ACC : V_ACC;
   if (need > vyT) {
     climbAssist = clamp(need / 10, 0.0, 1.0);
-    vyT = std::min(need, 18.0);
+    const double most = ctl.you ? YOU_CLIMB + 6 : 18.0, brakeAt = most - 4;   // (what it can climb over a rising slope; it slows down for a steeper one)
+    vyT = std::min(need, most);
     vAcc = 16 + 10 / needT;
-    if (need > 14) uu -= BRAKE * clamp((need - 14) / 8, 0.0, 1.6) * dt * sign(uu);
+    if (need > brakeAt) uu -= BRAKE * clamp((need - brakeAt) / 8, 0.0, 1.6) * dt * sign(uu);
   }
   // a slope too steep to settle on: hold a low hover over it instead
   bool stp = aglNow < 3 && sp < 4 ? slopeAt(ground) > LAND_SLOPE : false;

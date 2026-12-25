@@ -158,6 +158,10 @@ private:
 
 class Renderer {
 public:
+  /// The scanned surfaces of the snow (RG powder's slope, BA wind crust's slope) and the cliffs (RG slope, B hollows,
+  /// A brightness); set before init, freed by it. Without them the renderer bakes its own from noise.
+  struct Surface { int w = 0, h = 0; std::vector<uint8_t> px; };
+  Surface snowScan, cliffScan;
   bool init(gfx::Device& dev, const RenderSettings& s);
   void resize(int w, int h);
   /// (SETTINGS) 3D resolution scale and the sun's shadows, live
@@ -368,7 +372,9 @@ private:
   void bloomPass();
   gfx::VertexInput hudVi_, emptyVi_;
   gfx::Program mesh_, meshOpq_, meshSkin_, meshInst_, meshPine_, meshInstEq_, preInst_, meshInstMOpq_, meshInstM_, terrain_, depthMesh_, depthSkin_, depthInst_, depthInstM_, depthTerrain_, sky_, hud_;
-  gfx::Texture noise_, white_, flatN_, skyNoise_, detail_, snowTex_, rockTex_, blackTex_;
+  bool snowScan_ = false;
+  gfx::Texture noise_, white_, flatN_, skyNoise_, detail_, snowTex_, rockTex_, blackTex_, tracksTex_;
+  void bakeTracks();
   gfx::RenderTarget snowRT_, rockRT_;
   // the valley mist: half-resolution target, the ground height map (R16F, mip-mapped)
   gfx::Program mist_, mistUp_, mistBlur_;

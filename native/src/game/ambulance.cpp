@@ -10,6 +10,7 @@
 #include "engine/asset_manager.h"
 #include "engine/renderer.h"
 #include "game/shapes.h"
+#include "game/traffic.h"
 #include "world/scenery.h"
 #include "world/transport.h"
 #include "world/world.h"
@@ -17,7 +18,7 @@
 namespace sl {
 
 namespace {
-constexpr double LEN = 5.9, HW = 1.1, VMAX = 24, ROAD_HALF = Transport::ROAD_HALF;
+constexpr double LEN = 5.9, HW = 1.27, STEP = 2, MARGIN = 0.35, VMAX = 24, ROAD_HALF = Transport::ROAD_HALF;
 constexpr double LAT_HARD = ROAD_HALF - HW - 0.25, LAT_SOFT = ROAD_HALF + 0.55 - HW, SCAN = 45;
 }
 
@@ -64,6 +65,26 @@ void Ambulance::plan() {
   }
   length_ = S_[n - 1];
   goal = pts_[n - 1]; hasGoal = true;
+  // how far it may swing out to either side at every STEP metres of its way: up to MARGIN m short of a guardrail, a wall,
+  // a tree, a parked car (Traffic::hardAt); a narrow spot counts for the van's whole length around it
+  room_.assign(size_t(length_ / STEP) + 2, dvec2(0));
+  for (size_t k = 0; k < room_.size(); k++) {
+    const At a = at(std::min(length_, double(k) * STEP));
+    iSeg_ = a.i;
+    for (int side = 0; side < 2; side++) {
+      const double sg = side ? 1 : -1;
+      double l = 0;
+      while (l < LAT_SOFT + 0.5) {
+        const double n = l + 0.2;
+        if (c_.traffic && c_.traffic->hardAt && c_.traffic->hardAt(a.x - a.tz * sg * n, a.z + a.tx * sg * n, HW + MARGIN)) break;
+        l = n;
+      }
+      room_[k][side] = l;
+    }
+  }
+  std::vector<dvec2> r0 = room_;
+  const int W = int(std::ceil((LEN / 2 + 2) / STEP));
+  for (int k = 0; k < int(room_.size()); k++) for (int j = std::max(0, k - W); j <= std::min(int(room_.size()) - 1, k + W); j++) room_[size_t(k)] = glm::min(room_[size_t(k)], r0[size_t(j)]);
   hasPath_ = true;
   s_ = 0; iSeg_ = 0; lat_ = latT_ = q_ = wait_ = scanT_ = 0; obs_.clear();
 }
@@ -124,8 +145,11 @@ void Ambulance::drive(double dt) {
   const double squeeze = wait_ > 3 ? 1 : 0, taper = clamp((left - 2) / 12, 0.0, 1.0);
   const double hard = LAT_HARD * taper, soft = (LAT_SOFT + squeeze * 0.5) * taper;
   const double look = std::min(left + 1, 10 + v0 * 1.8), gapM = squeeze > 0 ? 0.15 : 0.45;
+  // (the rails and walls beside the road: the least room on either side over the stretch it looks at)
+  double lo = -soft, hi = soft;
+  for (size_t k = size_t(std::max(0.0, s - LEN / 2) / STEP); k < room_.size() && double(k) * STEP < s + std::min(look, 24.0); k++) { lo = std::max(lo, -room_[k].x); hi = std::min(hi, room_[k].y); }
   // the free line nearest where it is (then nearer the middle), from the edges of what is in the way
-  std::vector<double> cand = {0, latT_, lat_, -hard, hard, -soft, soft};
+  std::vector<double> cand = {0, latT_, lat_, -hard, hard, lo, hi};
   for (const Obs& o : obs_) {
     if (o.s + o.along < s - LEN / 2 - 0.5 || o.s - o.along > s + look) continue;
     double pad = HW + o.across + gapM + (o.person ? 0.35 : 0);
@@ -134,7 +158,7 @@ void Ambulance::drive(double dt) {
   bool free = false;
   double best = 0, bc = 1e18;
   for (double c0 : cand) {
-    double c = clamp(c0, -soft, soft);
+    double c = clamp(c0, lo, hi);
     bool okc = true;
     for (const Obs& o : obs_) {
       if (o.s + o.along < s - LEN / 2 - 0.5 || o.s - o.along > s + look) continue;
@@ -144,7 +168,7 @@ void Ambulance::drive(double dt) {
     double cost = std::fabs(c - lat_) + std::fabs(c) * 0.5 + std::fabs(c - latT_) * 0.3 + (std::fabs(c) > hard + 0.01 ? 1.5 + std::fabs(c) : 0);
     if (cost < bc) { bc = cost; best = c; free = true; }
   }
-  latT_ = free ? best : clamp(latT_, -soft, soft);
+  latT_ = free ? best : clamp(latT_, lo, hi);
   // steering onto it: a heading off the road's (q, tan of the angle) that turns only as it drives, straightened out in
   // time to arrive on the line (a smooth S, never crabbing)
   const double err = latT_ - lat_, qMax = v0 < 6 ? 0.36 : 0.22;
@@ -174,7 +198,7 @@ void Ambulance::drive(double dt) {
   const double ds = v * dt;
   q_ += clamp(qDes - q_, -(0.07 * ds + 0.25 * dt), 0.07 * ds + 0.25 * dt);
   if (std::fabs(latT_ - lat_) < 0.02 && std::fabs(qDes) < 0.01) q_ *= std::max(0.0, 1 - dt * 3);
-  lat_ = clamp(lat_ + q_ * ds, -soft - 0.3, soft + 0.3);
+  lat_ = clamp(lat_ + q_ * ds, std::min(lat_, lo - 0.1), std::max(lat_, hi + 0.1));
   if (taper < 1) lat_ *= 1 - (1 - taper) * std::min(1.0, dt * 2);   // (into the middle at the door)
   s_ = std::min(length_, s + ds);
   if (length_ - s_ < 0.6) { arrived = true; v = 0; }

@@ -268,7 +268,7 @@ void PlayerSkier::submit(Renderer& r, bool hideBody) const {
   // (on foot, too: with the arms folded away the jacket's shoulders and collar stood in front of the eye as black jagged
   // pieces when you looked down. Dec 25 2026, the user's picture from the medical centre: "this is bad")
   const bool shadowOnly = fpBack_ > 0.14 || fpFoot_ || seatBodyHidden;
-  if (!hideBody && rig.bodyVisible && (!car.on || car.passenger || carFrames_ > 3)) r.submitModel(body, o, B, &pose_, true, 0, !shadowOnly);
+  if (!hideBody && !(bed.on && bed.hideBody) && rig.bodyVisible && (!car.on || car.passenger || carFrames_ > 3)) r.submitModel(body, o, B, &pose_, true, 0, !shadowOnly);
   if (fpHands_ && !hideBody) fpHands_->submit(r, rig.fpView, gear_.get());
   if (!rig.gearVisible || seated) return;
   if (rig.hasSkis())

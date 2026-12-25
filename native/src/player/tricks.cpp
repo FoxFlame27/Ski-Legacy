@@ -109,9 +109,9 @@ std::string Tricks::describe(int* halfTurnsOut, int* flipsOut) const {
   std::string name;
   auto add = [&](const std::string& s) { if (!name.empty()) name += ' '; name += s; };
   if (flips) add(std::string(FLIP_WORDS[std::min(flips, 4)]) + (flip > 0 ? "Frontflip" : "Backflip"));
-  if (halfTurns) add(std::to_string(halfTurns * 180));
+  if (halfTurns) add(std::to_string(halfTurns * 180) + "\xC2\xB0");
   if (grabType && grabTime >= 0.25) add(GRAB_NAMES[grabType]);
-  if (!name.empty() && switchTakeoff) name = "Switch " + name;
+  if (!name.empty() && switchTakeoff) name += " Switch";
   if (halfTurnsOut) *halfTurnsOut = halfTurns;
   if (flipsOut) *flipsOut = flips;
   return name;
@@ -142,7 +142,7 @@ TrickResult Tricks::land(double yawErr, double impact, double speed) {
     name = "Big Air";
     points = 60 * air;
   }
-  if (!name.empty() && sw && halfTurns % 2 == 1) name += " \xC2\xB7 Switch";
+  if (!name.empty() && sw && halfTurns % 2 == 1 && !switchTakeoff) name += " Switch";
   points = r.landed == TrickResult::Landed::Crash ? 0 : std::round(points * (r.landed == TrickResult::Landed::Sketchy ? 0.6 : 1) / 10) * 10;
   if (name.empty()) points = 0;
   total += int(points);

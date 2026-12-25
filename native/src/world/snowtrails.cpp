@@ -75,6 +75,42 @@ void SnowTrails::emitSpray(const dvec3& at, const dvec3& vel, int n, float size,
   }
 }
 
+void SnowTrails::curtain(const dvec3& from, const dvec3& to, const dvec3& vel, const dvec2& f, const dvec3& out, float k, bool far) {
+  const double sp = glm::length(vel);
+  const float dens = spray_ * (far ? 0.4f : 1.f);
+  const dvec3 fw(f.x, 0, f.y);
+  auto spot = [&]() { return glm::mix(from, to, double(rnd())) + fw * (0.35 - 1.2 * double(rnd())) + out * (0.10 + 0.12 * double(rnd())) + dvec3(0, 0.03, 0); };
+  const int np = int((2.f + 9.f * k) * dens + rnd());
+  for (int i = 0; i < np && sparks_.size() < 5000; i++) {
+    const float q = rnd(), hi = rnd();
+    // (fast and flat at the edge, slower and higher behind it: a fan that curls over)
+    const dvec3 v = out * double((2.2f + 4.2f * k) * (0.45f + 0.75f * q)) + vel * double(0.22f + 0.30f * rnd()) + dvec3((rnd() - 0.5f) * 0.9f, (0.5f + 2.3f * k) * (0.25f + hi), (rnd() - 0.5f) * 0.9f);
+    Spark s{spot(), v, 0.40f + 0.55f * rnd() + 0.35f * k * hi, 0, (0.07f + 0.09f * rnd()) * (0.8f + 0.5f * k), rnd() * 6.28f, 0.20f + 0.26f * rnd()};
+    s.seed = rnd(); s.grow = 3.2f + 1.6f * rnd();
+    sparks_.push_back(s);
+  }
+  if (sp > 7 && rnd() < 0.55f * k * dens) {   // the fine dust that is left hanging in the air
+    Spark s{spot() + out * 0.6 + dvec3(0, 0.15, 0), out * 0.9 + vel * 0.10 + dvec3(0, 0.5, 0), 1.3f + 0.9f * rnd(), 0, 0.22f + 0.14f * rnd(), rnd() * 6.28f, 0.07f + 0.05f * rnd()};
+    s.seed = rnd(); s.grow = 3.4f;
+    sparks_.push_back(s);
+  }
+  if (far) return;
+  const int nc = int((1.f + 7.f * k) * dens + rnd());
+  for (int i = 0; i < nc && sparks_.size() < 5000; i++) {   // grains and little clods
+    const dvec3 v = out * double((3.0f + 5.0f * k) * (0.5f + 0.8f * rnd())) + vel * double(0.35f + 0.35f * rnd()) + dvec3((rnd() - 0.5f) * 1.6f, (0.8f + 3.2f * k) * (0.3f + rnd()), (rnd() - 0.5f) * 1.6f);
+    Spark s{spot(), v, 0.40f + 0.5f * rnd(), 0, 0.006f + 0.020f * rnd() * rnd(), rnd() * 6.28f, 0.8f + 0.2f * rnd()};
+    s.kind = 1; s.seed = rnd(); s.grow = 0;
+    sparks_.push_back(s);
+  }
+  const int ng = int((0.6f + 5.f * k) * dens + rnd());
+  for (int i = 0; i < ng && sparks_.size() < 5000; i++) {   // ice crystals catching the sun
+    const dvec3 v = out * double((2.0f + 3.0f * k) * rnd()) + vel * double(0.25f * rnd()) + dvec3((rnd() - 0.5f) * 1.8f, (0.8f + 2.4f * k) * rnd(), (rnd() - 0.5f) * 1.8f);
+    Spark s{spot() + dvec3(0, 0.1, 0), v, 0.7f + 1.1f * rnd(), 0, 0.014f + 0.016f * rnd(), rnd() * 6.28f, 0.9f};
+    s.kind = 4; s.seed = rnd(); s.grow = 0;
+    sparks_.push_back(s);
+  }
+}
+
 // a skier's marks for one frame: the two grooves, the spray off the edges / a skid's fan
 void SnowTrails::skiMarks(Mover& m, const SkiIn& P) {
   dvec2 f(std::sin(P.heading), std::cos(P.heading)), rt(f.y, -f.x), c(P.pos.x, P.pos.z);
@@ -99,7 +135,8 @@ void SnowTrails::skiMarks(Mover& m, const SkiIn& P) {
   double side = P.lean >= 0 ? 1 : -1;
   dvec3 out = dvec3(rt.x, 0, rt.y) * side;
   // (off the tails, thrown out to the side and left behind: low and behind the skis)
-  if (carveK > 0.05) emitSpray(P.pos + out * 0.3 - dvec3(f.x, 0, f.y) * 0.85, v * 0.12 + out * (1.6 + carveK * 2.2), int(carveK * 4 + rnd()), 0.11f, 0.9f, 0.5f + carveK * 0.6f, 0.85f);
+  if (carveK > 0.05) curtain(m.prev, P.pos, v, f, out, carveK, false);
+  else if (sp > 9 && rnd() < float(std::clamp((sp - 9) / 18, 0.0, 0.6))) emitSpray(P.pos - dvec3(f.x, 0, f.y) * 0.95, v * 0.10, 1, 0.09f, 0.7f, 0.35f, 0.9f);   // (the wake of a straight run)
   if (skidK > 0.05) {
     dvec3 dir = glm::length(v) > 0.1 ? glm::normalize(v) : dvec3(f.x, 0, f.y);
     const double fastK = std::clamp((sp - 12) / 12, 0.0, 1.0);   // (a hockey stop's fan at walking pace; a skid at speed is left behind)
@@ -162,11 +199,19 @@ void SnowTrails::stepNpc(Mover& m, double dt) {
   double len = glm::length(d);
   if (len > 5) { for (auto& t : m.t) t.on = false; return; }
   double sp = dt > 1e-4 ? len / dt : 0;
+  const double was = m.yaw;
   if (len > 1e-4) m.yaw = std::atan2(d.x, d.y);
   dvec2 f(std::sin(m.yaw), std::cos(m.yaw)), r(f.y, -f.x), c(pos.x, pos.z);
   if (m.npcSkis || sp > 3.2) {
     groove(m.t[0], c + r * 0.1, 0.045f, 0.75f, 1.f, 0);
     groove(m.t[1], c - r * 0.1, 0.045f, 0.75f, 1.f, 0);
+    // (the bots' own spray, off the outer edge of their turns)
+    if (len > 1e-4 && dt > 1e-4) {
+      double w = std::remainder(m.yaw - was, 2 * PI) / dt;
+      m.turn += (std::clamp(w, -3.0, 3.0) - m.turn) * std::min(1.0, dt * 6);
+      const double far2 = glm::length(pos - focus_), k = std::clamp(std::fabs(m.turn) * sp / 9 - 0.12, 0.0, 0.9);
+      if (far2 < 90 && k > 0.03 && sp > 4 && (far2 < 40 || rnd() < 0.5f)) curtain(pos - dvec3(d.x, 0, d.y), pos, dvec3(d.x, 0, d.y) / dt, f, dvec3(r.x, 0, r.y) * (m.turn > 0 ? -1.0 : 1.0), float(k), far2 > 30);
+    }
   } else if (len > 0.002) {
     m.stepAcc += len;
     if (m.stepAcc > 0.68) {
@@ -179,6 +224,7 @@ void SnowTrails::stepNpc(Mover& m, double dt) {
 
 void SnowTrails::update(double dt, Renderer& r, const dvec3& focus, const World* world) {
   time_ += dt;
+  focus_ = focus;
   r.trailFocus(focus);
   if (havePlayer_) {
     havePlayer_ = false;
@@ -197,7 +243,9 @@ void SnowTrails::update(double dt, Renderer& r, const dvec3& focus, const World*
         TrailStamp s;
         s.pos = c; s.dir = vec2(f); s.halfAlong = 0.55f; s.halfAcross = 0.5f; s.kind = 0; s.extra = 0.22f; s.strength = 0.8f; s.seed = rnd() * 100;
         pending_.push_back(s);
-        emitSpray(P.pos, v * 0.3, 24, 0.22f, 3.0f, 1.8f);
+        emitSpray(P.pos, v * 0.3, 16, 0.20f, 2.4f, 1.5f);
+        // (and a ring pressed out from under the skis on both sides)
+        for (int k = 0; k < 6; k++) for (double sd : {-1.0, 1.0}) curtain(m.prev, P.pos, v, f, dvec3(rt.x, 0, rt.y) * sd, 0.75f, false);
       }
     } else if (P.mode == WALK && onSnow) {
       m.t[0].on = m.t[1].on = false;
@@ -223,6 +271,12 @@ void SnowTrails::update(double dt, Renderer& r, const dvec3& focus, const World*
         pending_.push_back(s);
         if (sp > 2) emitSpray(P.pos, v * 0.4, 6, 0.2f, 2.f, 1.2f);
       }
+      if (sp > 2.5) {   // (snow thrown up on both sides of the sliding, tumbling body)
+        const dvec2 tf = glm::normalize(dvec2(v.x, v.z) + dvec2(1e-6, 0)), tr(tf.y, -tf.x);
+        const float k = float(std::clamp((sp - 2) / 14, 0.1, 0.9));
+        for (double sd : {-1.0, 1.0}) curtain(m.prev, P.pos, v, tf, dvec3(tr.x, 0, tr.y) * sd, k * (0.6f + 0.6f * rnd()), false);
+        if (rnd() < k * 0.8f) emitSpray(P.pos + dvec3(0, 0.2, 0), v * 0.35, 3, 0.2f, 1.8f, 1.5f, 0.2f);
+      }
       m.t[0].on = m.t[1].on = false;
     } else {
       m.t[0].on = m.t[1].on = false;
@@ -242,9 +296,14 @@ void SnowTrails::update(double dt, Renderer& r, const dvec3& focus, const World*
     Spark& s = sparks_[i];
     s.age += float(dt);
     if (s.age >= s.life) { sparks_[i] = sparks_.back(); sparks_.pop_back(); continue; }
-    double drag = std::exp(-(s.kind > 0.5f ? 0.5 : 2.2) * dt);   // (powder stops in the air, clumps fly)
+    const bool ice = s.kind > 3.5f, clod = !ice && s.kind > 0.5f;
+    double drag = std::exp(-(ice ? 1.8 : clod ? 0.5 : 2.6) * dt);   // (powder stops in the air, clods fly, crystals float down)
     s.v = s.v * drag;
-    s.v.y -= g * (s.kind > 0.5f ? 1.0 : 0.5) * dt;
+    s.v.y -= g * (ice ? 0.16 : clod ? 1.0 : 0.34) * dt;
+    if (!clod) {   // (the air's own eddies carry the dust)
+      const double t = time_ * 1.3 + s.seed * 40, a = (ice ? 1.0 : 0.7) * dt;
+      s.v += dvec3(std::sin(t + s.p.z * 1.1), 0.35 * std::sin(t * 1.7 + s.p.x), std::cos(t * 0.8 + s.p.x * 1.2)) * a;
+    }
     s.p += s.v * dt;
     if (world) {
       double gy = world->height(s.p.x, s.p.z);
@@ -253,8 +312,8 @@ void SnowTrails::update(double dt, Renderer& r, const dvec3& focus, const World*
     float k = s.age / s.life;
     Particle p;
     p.pos = s.p;
-    p.size = s.size * (1.f + k * s.grow);
-    p.color = vec4(0.92f, 0.945f, 0.975f, s.alpha * (1.f - k) * (s.kind > 0.5f ? 1.f : 1.f - k) * std::min(1.f, s.age * 14.f));
+    p.size = s.size * (1.f + (1.f - std::exp(-3.2f * k)) * 1.04f * s.grow);   // (billows out at once, then hangs)
+    p.color = vec4(0.92f, 0.94f, 0.965f, s.alpha * (1.f - k) * (s.kind > 0.5f ? 1.f : 1.f - 0.6f * k) * std::min(1.f, s.age * 18.f));
     p.rot = s.rot + k;
     p.soft = s.kind > 0.5f ? 0.04f : 0.3f;
     p.kind = s.kind; p.seed = s.seed;

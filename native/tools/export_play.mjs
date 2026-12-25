@@ -12,6 +12,7 @@
 //              the chalet's ground floor plan (game/build/chaletlayout.js), the furniture catalogue (game/build/catalog.js)
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+globalThis.SL_FOREST_RUNS = true;   // (layout.js: this version's narrower runs, without fences where they lead through the woods)
 
 export async function exportPlay({ THREE, SRC, world, L, busRoads, skibus, models, freeMod, loadGLB, makePack, cols, log, r4, village }) {
   const imp = (p) => import(pathToFileURL(path.join(SRC, p)));

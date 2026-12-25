@@ -1,12 +1,8 @@
-// The police HUD (src/game/police.js: #police-hud, #police-slam / #police-flash, #busted):
-//   the WANTED box  bottom left over the money pill (the controls hint steps aside): the blinking red / blue light
-//                   bar, the five stars (blinking while they search) over WANTED, the CHASE clock, the state chips
-//                   (PULL OVER / PURSUIT / SEARCHING / HIDING..., ROADBLOCK, AIR UNIT, TYRES FLAT), the status line on
-//                   its brush (red while it is hot), the tip under it, the helicopter's line, the radio chatter, and
-//                   LOSE THEM: the escape clock, its bar, a little patrol car per car after you and how near they are
-//   the slam        a big tilted red word for a hit (PIT!) with a red flash round the screen's edge
-//   ARRESTED        the full-screen moment: the red word slams in (1.6 -> 1, an overshoot, a shake), the line under
-//                   it, red / blue lights pulsing at the screen's edges, fading after 2.9 s
+// The police HUD:
+//   the wanted card top right, dark glass with a line of blue and red light: the stars, the chase clock, what to do,
+//                   what is after you (helicopter, roadblock, flat tyres), the escape bar, the radio line under it
+//   the slam        a big white word for a hit (PIT!) with a red flash round the screen's edge
+//   ARRESTED        black bars, blue and red light over the edges, the word and why
 #pragma once
 #include "engine/ui.h"
 #include <string>

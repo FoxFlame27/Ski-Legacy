@@ -3,7 +3,7 @@
 // the infinite world always regenerates identically.
 import { world, MAIN_SUMMIT, MASSIFS, valleyCenter } from './world.js';
 import { mulberry32, hash2, clamp, smoothstep } from '../core/noise.js';
-import { buildTransport, buildLegacyPeak, buildHochalm } from './transport.js';
+import { buildTransport, buildLegacyPeak, buildHochalm, buildGipfelbahn } from './transport.js';
 import { buildSectors } from './sectors.js';
 import { gradePistes } from './pistegrade.js';
 import { expressNearest } from './expressroute.js';
@@ -17,7 +17,8 @@ export const DIFFICULTY = [
 ];
 // groomed half-width of a piste by difficulty (also used by the snow cannons and piste markers): 52 / 46 / 36 / 32 m
 // wide (Oct 30: wider runs, the blues and greens the widest)
-export const PISTE_WIDTH = [26, 23, 18, 16];
+// (the C++ version, Dec 25 2026: runs of a real mountain's width, 38 / 34 / 28 / 26 m at their widest)
+export const PISTE_WIDTH = globalThis.SL_FOREST_RUNS ? [19, 17, 14, 13] : [26, 23, 18, 16];
 
 // (Oct 31 2026, the user: "avalanche should go away": no 'Avalanche' run names, Enzian in its slot so the rest stay put)
 const ADJ = ['Glacier', 'Eagle', 'Black Pine', 'Thunder', 'Crystal', 'Wolf', 'Edelweiss', 'Enzian', 'Silver', 'Frost', 'Summit', 'Storm', 'Alpenglow', 'Ibex', 'Powder', 'Granite', 'North Face', 'Kandahar'];
@@ -1618,6 +1619,9 @@ export function planPisteFences() {
         if (i % 6 === 0 || !probe) probe = beyond(c.x + c.nx * FENCE_NET_OFF, c.z + c.nz * FENCE_NET_OFF, -c.nx, -c.nz);
         const open = probe.forest < 0.28 && probe.drop < 1.8;
         bowl[i] = probe.bowl ? 1 : 0;
+        // (the C++ version only, Dec 25: the runs lead through the woods as at Brauneck or Sudelfeld, the trees are their
+        // edge; a fence stays where the ground really falls away, and along the open stretches of a black run)
+        if (globalThis.SL_FOREST_RUNS && !(probe.drop > 7 || (p.diff >= 2 && c.bend))) on[i] = 0;
         hard[i] = c.hz >= 1 || c.bend || probe.drop > 3 || probe.forest >= 0.28 || (!open) || (p.diff >= 2 && !probe.bowl) ? 1 : 0;
       }
       // B-net stretches grow 16 m each way; rope stretches under 40 m become B-net
@@ -1966,6 +1970,7 @@ export function initLayout() {
   step('valley', buildValleyRaces);
   step('midStations', planMidStations);
   step('valleyMidRace', buildValleyMidRace);
+  step('gipfelbahn', () => buildGipfelbahn(kit)); // (the C++ version only: the lift between the two highest mountains, transport.js)
   step('towers', placeTowers);
   step('pisteClear', clearPistes);       // nothing stands on a run: it swings round lift towers, ends short of buildings
   step('pisteGrade', gradeRuns);         // every run graded like a real groomed piste (pistegrade.js), before any terrain is built

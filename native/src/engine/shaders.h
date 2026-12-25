@@ -320,6 +320,8 @@ vec3 applyFog(vec3 col, vec3 rel) {
   float xv = rel.y * (1.0 / 380.0);
   float kv = abs(xv) > 1e-4 ? (1.0 - exp(-xv)) / xv : 1.0;
   amount += uFogParams.x * 0.3 * dist * min(kv, 7.0);
+  // (the reference video) kilometres of cold air: each range behind stands paler than the one before it
+  amount += 0.34 * smoothstep(700.0, 9000.0, dist) + 0.000022 * max(dist - 500.0, 0.0);
   float f = clamp(1.0 - exp(-amount), 0.0, 1.0);
   float farK = smoothstep(6000.0, 14000.0, dist);
   if (farK > 0.0) {
@@ -535,8 +537,10 @@ float rkN(vec3 p) { return rkNoise(mat3(0.80, 0.36, -0.48, -0.60, 0.48, -0.64, 0
 // (native) spruce / fir green-black needles (vegetation.js's logo navy read as blue trees once lit) and near-white snow
 const vec3 PINE_SNOW = vec3(0.82, 0.845, 0.875);
 vec3 pineNeedle(vec3 tex) {
+  if (tex.r > tex.g * 1.08) return tex * 0.6;   // (the bark)
+  // (Dec 25 2026: the needles' own colours, from the modelled branches' photographs; the old two greens only as a tint)
   float k = clamp(dot(tex, vec3(0.2126, 0.7152, 0.0722)) * uFlags3.w, 0.15, 2.2);
-  return mix(vec3(0.012, 0.024, 0.019), vec3(0.030, 0.055, 0.044), smoothstep(0.5, 1.8, k)) * (0.6 + 0.4 * k);
+  return mix(tex * 1.15, mix(vec3(0.011, 0.021, 0.014), vec3(0.040, 0.060, 0.032), smoothstep(0.4, 1.8, k)) * (0.6 + 0.4 * k), 0.3);
 }
 float pineTexSnow(vec3 tex) {
   float hi = max(max(tex.r, tex.g), tex.b);
@@ -660,7 +664,7 @@ void main() {
   vec3 gn = normalize(vNormal);
   vec3 v = normalize(-vRel);
   float dist = length(vRel);
-  if (uFlags.w > 0.5) {
+  if (uFlags.w > 0.5 && (SHK < 0.5 || SHK > 1.5)) {   // (the spruces' boughs keep their own normals: the crown is lit as one body)
     // double sided: the side of the triangle you see (its own plane from the derivatives, as gl_FrontFacing in the
     // JS), not the interpolated normal against the view: that flipped on smooth-shaded silhouettes (dark rims)
     vec3 fn = cross(dFdx(vRel), dFdy(vRel));
@@ -718,7 +722,7 @@ void main() {
     // pine: dark green needles, snow on needles facing the sky
     vec3 pineTex = base.rgb;
     base.rgb = pineNeedle(pineTex);
-    snowA = clamp(pineSnowMask(pineTex, n, vObj) * (1.0 + uMisc.y) * (1.0 - 0.75 * smoothstep(40.0, 450.0, dist)), 0.0, 1.0);
+    snowA = clamp(pineSnowMask(pineTex, n, vObj) * (1.0 + uMisc.y) * (1.0 - 0.25 * smoothstep(60.0, 450.0, dist)), 0.0, 1.0);
     base.rgb = mix(base.rgb, PINE_SNOW, snowA);
     rough = mix(max(rough, 0.82), 0.7, snowA);
     metallic = 0.0;

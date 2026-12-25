@@ -93,6 +93,9 @@ public:
   /// surface). Off with the relief (--verify-heights). Thread safe once prepared.
   void prepareRoads(const std::function<double(double, double)>& ground);
   double roadCut(double x, double z, double h) const;
+  /// (Dec 25 2026, the user: "the floor is hovering", "i am sinking into the floor") what you stand on in the forecourts
+  /// of the three roadside sites: the paving, 4 cm over the ground `h` under it; the Werkstatt's slab and its ramp
+  double yardFloor(double x, double z, double h) const;
   /// a road's level along its points (prepareRoads; empty before)
   const std::vector<double>& roadLevel(size_t road) const { static const std::vector<double> none; return road < roadLines_.size() ? roadLines_[road].y : none; }
   /// (debug: game/villagecheck.h) every prop as applyToPack placed it: model, centre, turn, half extents (from the
@@ -119,6 +122,13 @@ private:
   std::vector<RoadLine> roadLines_;
   struct BuildingPad { double x = 0, z = 0, yaw = 0, hw = 0, hd = 0, fade = 4, level = 0; dvec2 lo{0}, hi{0}; };
   std::vector<BuildingPad> pads_;
+  /// a roadside site's forecourt and hall: the ground is put back exactly as it lay under them at the old site (`flat`:
+  /// level, the pack's meshes laid onto it: conform), over whatever the relief, the cuts and the Dorfstrasse make of it
+  struct Yard { const Move* m = nullptr; dvec2 dir{0}, side{0}; double hw = 0, z0 = 0, hall = 0, z1 = 0, floor = 0; bool flat = false, shop = false; };
+  std::vector<Yard> yards_;
+  double yardGround(const Yard& y, double lx, double lz) const;
+  /// how far a carried point in front of a flat yard's hall goes up or down with its new ground
+  double conform(const Move& m, const dvec3& from) const;
   double padLevel(double x, double z, double h) const;
   std::shared_ptr<nlohmann::json> j_;
   std::vector<VillageDoor> hotels_;

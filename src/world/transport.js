@@ -33,6 +33,20 @@ const P = WOLKENSPITZE.plateau, PC = Math.cos(P.rot), PS = Math.sin(P.rot);
 // a point on the glacier plateau in its own frame (u up the glacier toward the back wall, v across it)
 const plat = (u, v) => ({ x: P.x + u * PC - v * PS, z: P.z + u * PS + v * PC });
 
+// The C++ version (Dec 25 2026, "ski lifts closer to each other, like the ones on the highest mountains"): the high lifts
+// end beside each other, and the Gipfelbahn joins the two highest mountains.
+const CLOSER = !!globalThis.SL_ALPS;
+/** One free span from the glacier, beside the Gletscherjet's and the Firnfeld's top stations, up to the summit of Legacy Peak. */
+export function buildGipfelbahn({ layout, addLift }) {
+  if (!CLOSER) return null;
+  const jet = layout.lifts.find((l) => l.name === 'Gletscherjet'), peak = layout.lifts.find((l) => l.name === 'Legacy Peak Gondola');
+  const dx = peak.top.x - jet.top.x, dz = peak.top.z - jet.top.z, l = Math.hypot(dx, dz);
+  const lift = addLift({ type: 'gondola', name: 'Gipfelbahn', bottom: { x: jet.top.x + (dx / l) * 60 + 30, z: jet.top.z + (dz / l) * 60 - 76 }, top: { x: peak.top.x + 92, z: peak.top.z + 16 }, price: 60,
+    noBus: true, noMid: true, peakLift: true, glacier: true, procedural: true, noCorridor: true, topName: 'Legacy Peak 4000', bottomName: 'the back of the glacier' });
+  lift.towers = [];
+  return lift;
+}
+
 // ------------------------------------------------------------------ the Wolkenplatt (glacier plateau)
 // The train arrives under the glacier; its station building stands on the ice. From there the Firnfeld chair
 // (an easy first ride) climbs the sunny side, the Gletscherjet gondola runs the length of the glacier from its
@@ -46,7 +60,7 @@ function buildGlacier({ layout, addLift, addPiste, routePiste, faceUV, BAND }) {
   // the Wolkenspitzbahn comes up here)
   const jet = addLift({ type: 'gondola', name: 'Gletscherjet', bottom: plat(-470, -150), top: plat(660, -40), price: 30, glacier: true, procedural: true,
     topName: 'the back of the glacier', bottomName: 'the lower glacier' });
-  const firn = addLift({ type: 'chair', name: 'Firnfeld Chair', bottom: plat(40, 330), top: plat(470, 290), price: 20, glacier: true,
+  const firn = addLift({ type: 'chair', name: 'Firnfeld Chair', bottom: plat(40, 330), top: CLOSER ? plat(590, 74) : plat(470, 290), price: 20, glacier: true,
     topName: 'the Firnfeld', bottomName: 'Wolkenplatt station' });
   // back up from the lower glacier to the station (a beginner's loop: the green down, the chair up)
   addLift({ type: 'chair', name: 'Firnboden Chair', bottom: plat(-430, -30), top: plat(-70, 100), price: 20, glacier: true,
@@ -185,7 +199,7 @@ function buildRailwayGround({ layout, keepOut }) {
 // Village, where the main runs finish. (noBus: no ski-bus stop on a mountain top; noMid: no mid-station over the cirque.)
 export function buildLegacyPeak({ layout, addLift, addPiste, routePiste, BAND, VILLAGE_BUILDINGS, BUNNY_TOP }) {
   const S = LEGACY_PEAK.summit, legacy = layout.lifts.find((l) => l.main);
-  const bottom = { x: 150, z: -2330 };
+  const bottom = CLOSER ? { x: 104, z: -2190 } : { x: 150, z: -2330 };
   const lift = addLift({ type: 'gondola', name: 'Legacy Peak Gondola', bottom, top: { x: S.x, z: S.z }, price: 60, noBus: true, noMid: true, peakLift: true,
     topName: 'Legacy Peak 4000', bottomName: 'the Legacy summit' });
   // one long free span over the cirque, like a tramway's: no towers planned every 240 m (lifts.js raises them over the

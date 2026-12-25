@@ -130,13 +130,14 @@ double Village::delta(double x, double z) const {
 namespace {
 // the halls of the sites moved onto the Dorfstrasse, in the site's frame (carrental.js YARD.hall, prisonoutside.js HOUSE,
 // werkstatt.js SHOP): the site's exported floor level, the hall's middle along the way to the road, its half sizes
-struct SiteHall { const char* site; double y, back, hw, hd; };
-constexpr SiteHall HALLS[] = {{"Autohaus", 2.7516, -7.9, 16.46, 9.2}, {"Police / Prison", 3.5138, -5.8, 8.62, 5.12}, {"Werkstatt", 3.2992, 0, 7.05, 5.55}};
+struct SiteHall { const char* site; double y, back, hw, hd, yard, level; bool flat; };   // (yard: the forecourt's half width; level: the floor on the Dorfstrasse, 0 as it falls)
+constexpr SiteHall HALLS[] = {{"Autohaus", 2.7516, -7.9, 16.46, 9.2, 16.6, 0, true}, {"Police / Prison", 3.5138, -5.8, 8.62, 5.12, 12.2, 0.80, false}, {"Werkstatt", 3.2992, 0, 7.05, 5.55, 8.2, 1.80, false}};
 constexpr double ROAD_FLAT = 2.6, ROAD_EASE = 5.0, ROAD_UNDER = 0.06, ROAD_JOIN = 24.0;
 }
 
 void Village::prepareRoads(const std::function<double(double, double)>& ground) {
   roadLines_.clear();
+  yards_.clear();
   if (!j_ || !j_->contains("roads")) return;
   std::vector<RoadLine> lines;
   for (auto& R : (*j_)["roads"]) {
@@ -164,7 +165,44 @@ void Village::prepareRoads(const std::function<double(double, double)>& ground) 
     L.lo -= dvec2(m); L.hi += dvec2(m);
     lines.push_back(std::move(L));
   }
+  // the forecourts, and the road level in front of each as its paving meets it; between them the road climbs evenly
+  std::vector<Yard> yards;
+  for (const Move& m : moves_)
+    for (const SiteHall& H : HALLS) {
+      if (m.name != H.site || m.lift == 0) continue;
+      Yard y;
+      const double c = std::cos(m.rot), s = std::sin(m.rot);
+      y.m = &m; y.dir = dvec2(m.clipDir.x * c + m.clipDir.y * s, -m.clipDir.x * s + m.clipDir.y * c); y.side = dvec2(y.dir.y, -y.dir.x);
+      y.hw = H.yard; y.z0 = H.back - H.hd - 0.3; y.hall = H.back + H.hd; y.z1 = 13.6; y.floor = H.y + m.dy; y.flat = H.flat; y.shop = m.name == "Werkstatt";
+      yards.push_back(y);
+    }
+  for (RoadLine& L : lines) {
+    const int n = int(L.p.size());
+    if (int(L.y.size()) != n) continue;
+    std::vector<char> fix(size_t(n), 0);
+    std::vector<double> y = L.y;
+    int first = -1, last = -1;
+    for (int i = 0; i < n; i++)
+      for (const Yard& Y : yards) {
+        const dvec2 d = L.p[size_t(i)] - Y.m->to;
+        const double lx = glm::dot(d, Y.side), lz = glm::dot(d, Y.dir);
+        if (std::fabs(lx) > Y.hw - 1 || lz < 8 || lz > 26) continue;
+        y[size_t(i)] = yardGround(Y, lx, Y.z1) + 0.05;
+        fix[size_t(i)] = 1; if (first < 0) first = i; last = i;
+      }
+    if (first < 0) continue;
+    for (int i = 0, a = -1; i < n; i++) {
+      if (!fix[size_t(i)]) continue;
+      if (a >= 0) for (int k = a + 1; k < i; k++) y[size_t(k)] = y[size_t(a)] + (y[size_t(i)] - y[size_t(a)]) * (L.s[size_t(k)] - L.s[size_t(a)]) / (L.s[size_t(i)] - L.s[size_t(a)]);
+      a = i;
+    }
+    const double o0 = y[size_t(first)] - L.y[size_t(first)];
+    for (int i = 0; i < first; i++) { const double t = std::clamp((L.s[size_t(first)] - L.s[size_t(i)]) / 26.0, 0.0, 1.0); y[size_t(i)] += o0 * (1 - t * t * (3 - 2 * t)); }
+    for (int i = last + 1; i < n; i++) y[size_t(i)] = std::clamp(L.y[size_t(i)], y[size_t(last)] - 0.08 * (L.s[size_t(i)] - L.s[size_t(last)]), y[size_t(last)] + 0.08 * (L.s[size_t(i)] - L.s[size_t(last)]));
+    L.y = y;
+  }
   roadLines_ = std::move(lines);
+  yards_ = std::move(yards);
   // the buildings' pads (village.json "pads"): the ground levelled under each footprint at the level in front of its
   // door (the drawn ground there: relief, cuts, the road), so no wall or door of a house is buried on a slope
   pads_.clear();
@@ -227,6 +265,14 @@ void Village::prepareRoads(const std::function<double(double, double)>& ground) 
           line += b;
         }
         SL_INFO("village: %s (floor %.2f), the ground against it:%s", H.site, floor, line.c_str());
+        for (double lz : {2.0, 6.0, 9.0, 11.0, 12.0, 13.0, 14.0, 17.0}) {   // (the yard in front, across its width; 17 = the road's middle)
+          std::string row;
+          for (int q = -4; q <= 4; q++) { const dvec2 p = m.to + side * (q * 4.0) + dir * lz; char b[24]; std::snprintf(b, sizeof b, " %.2f", ground(p.x, p.y) - floor); row += b; }
+          SL_INFO("village:   %s yard z %.0f:%s", H.site, lz, row.c_str());
+          row.clear();
+          if (fullAt_) for (int q = -4; q <= 4; q++) { const dvec2 p = m.from + dvec2(m.clipDir.y, -m.clipDir.x) * (q * 4.0) + m.clipDir * lz; char b[24]; std::snprintf(b, sizeof b, " %.2f", fullAt_(p.x, p.y) - H.y); row += b; }
+          SL_INFO("village:      (old site)      :%s", row.c_str());
+        }
       }
 }
 
@@ -263,7 +309,50 @@ double Village::roadCut(double x, double z, double h) const {
     const double want = h + (y - ROAD_UNDER - h) * w;
     h = s < ROAD_JOIN ? std::min(h, want) : want;
   }
+  for (const Yard& Y : yards_) {
+    const dvec2 d = dvec2(x, z) - Y.m->to;
+    const double lx = glm::dot(d, Y.side), lz = glm::dot(d, Y.dir), ex = std::max(0.0, std::fabs(lx) - Y.hw), ez = std::max({0.0, Y.z0 - lz, lz - Y.z1});
+    if (ex >= 3.5 || ez >= 3.5 || lz > Y.z1 + 0.6) continue;
+    const double t = std::min(1.0, std::hypot(ex, lz > Y.z1 ? 0.0 : ez) / 3.5), w = 1 - t * t * (3 - 2 * t);
+    if (w > 0) h += (yardGround(Y, std::clamp(lx, -Y.hw, Y.hw), std::clamp(lz, Y.z0, Y.z1)) - h) * w;
+  }
   return h;
+}
+
+double Village::yardGround(const Yard& y, double lx, double lz) const {
+  if (y.flat || !fullAt_) return y.floor - 0.05;
+  const dvec2 o = y.m->from + dvec2(y.m->clipDir.y, -y.m->clipDir.x) * lx + y.m->clipDir * lz;
+  return std::min(fullAt_(o.x, o.y) + y.m->dy, lz < y.hall ? y.floor - 0.04 : 1e30);
+}
+
+double Village::yardFloor(double x, double z, double h) const {
+  if (!reliefOn) return h;
+  for (const Yard& Y : yards_) {
+    const dvec2 d = dvec2(x, z) - Y.m->to;
+    const double lx = glm::dot(d, Y.side), lz = glm::dot(d, Y.dir);
+    if (std::fabs(lx) > Y.hw || lz < Y.z0 || lz > Y.z1) continue;
+    if (lz > Y.hall) h += 0.045;
+    if (Y.shop) {   // (werkstatt.js: its concrete slab, the ramp down from the bay's sill)
+      if (std::fabs(lx) < 7 && std::fabs(lz) < 5.5) return std::max(h, Y.floor);
+      if (lz >= 5.5 && lx > -6.2 && lx < -0.8) return std::max(h, Y.floor - (lz - 5.5) / 7);
+    }
+    return h;
+  }
+  return h;
+}
+
+double Village::conform(const Move& m, const dvec3& from) const {
+  if (!fullAt_) return 0;
+  for (const Yard& Y : yards_) {
+    if (Y.m != &m || !Y.flat) continue;
+    const dvec2 q = dvec2(from.x, from.z) - m.from;
+    const double lz = glm::dot(q, m.clipDir), lx = glm::dot(q, dvec2(m.clipDir.y, -m.clipDir.x)), g = fullAt_(from.x, from.z);
+    if (lz < Y.hall + 0.2 || std::fabs(lx) > Y.hw + 3) return 0;
+    if (lz < Y.hall + 5 && from.y > g + 2.6) return 0;   // (the roof's overhang and the board over the glass)
+    const dvec2 p = movePoint(m, dvec2(from.x, from.z));
+    return fullAt_(p.x, p.y) - (g + m.dy);
+  }
+  return 0;
 }
 
 void Village::liftSites(const std::function<double(double, double)>& cut, const std::function<double(double, double)>& full) {
@@ -275,7 +364,8 @@ void Village::liftSites(const std::function<double(double, double)>& cut, const 
     const dvec2 dir(m.clipDir.x * c + m.clipDir.y * s, -m.clipDir.x * s + m.clipDir.y * c);   // (toward the road, turned)
     const dvec2 front = m.to + dir * (m.clipMax + 4.0);
     m.lift = std::max(0.0, cut(front.x, front.y));
-    if (m.lift < 0.02) { m.lift = 0; continue; }
+    for (const SiteHall& H : HALLS) if (m.name == H.site && H.level > 0) m.lift = H.level - H.y - m.dy;
+    if (std::fabs(m.lift) < 0.02) { m.lift = 0; continue; }
     m.dy += m.lift;
     SL_INFO("village: '%s' raised %.2f m to the road in front of it (the exported cuts there)", m.name.c_str(), m.lift);
   }
@@ -396,7 +486,7 @@ void Village::applyMoves(const std::string& pack, nlohmann::json& j, std::vector
       auto inst = instances(p, bin);
       bool any = false;
       for (auto& M : inst)
-        if (const Move* m = moveAt(M[3][0], M[3][2])) { M = moveMatrix(*m) * M; any = true; nInst++; }
+        if (const Move* m = moveAt(M[3][0], M[3][2])) { const double up = conform(*m, dvec3(M[3])); M = moveMatrix(*m) * M; M[3][1] += up; any = true; nInst++; }
       if (!any) continue;
       nlohmann::json rows = nlohmann::json::array();
       for (const auto& M : inst) rows.push_back(toRows34(M));
@@ -468,7 +558,7 @@ void Village::applyMoves(const std::string& pack, nlohmann::json& j, std::vector
               it = remap.emplace(v, uint32_t(remap.size())).first;
               uint8_t raw[28];
               std::memcpy(raw, bin.data() + vOff + size_t(v) * 28, 28);
-              const dvec3 w = dvec3(T * glm::dvec4(pos(v), 1)) - no;
+              const dvec3 w = dvec3(T * glm::dvec4(pos(v), 1)) - no + dvec3(0, conform(*m, pos(v)), 0);
               const float q[3] = {float(w.x), float(w.y), float(w.z)};
               std::memcpy(raw, q, 12);
               int8_t n[3];

@@ -642,7 +642,9 @@ void SkierRig::update(double dt, const RigState& st) {
   const RigModel& R = *M_;
   bool moving = st.speed > 0.35 || (mode_ == Mode::Move && st.speed > 0.15);
   bool onFoot = st.mode == RigMode::Walk || st.mode == RigMode::Idle;
-  Mode mode = onFoot ? (mixerOk_ && moving ? Mode::Move : Mode::Foot)
+  // (the walk and run of our own, posed from measured gait: poseFootClassic. SKI_LEGACY_CLIPWALK: the models' clips)
+  static const bool clipWalk = std::getenv("SKI_LEGACY_CLIPWALK") != nullptr;
+  Mode mode = onFoot ? (clipWalk && mixerOk_ && moving ? Mode::Move : Mode::Foot)
                      : st.mode == RigMode::Sit ? Mode::Sit : st.mode == RigMode::Ski ? Mode::Ski : Mode::Fall;
   if (mode != mode_) {
     prevMode_ = mode_;
@@ -799,11 +801,12 @@ void SkierRig::poseFootClassic(double dt, const RigState& st, const V3& fwd, con
   g.move += (smoothstep(v, 0.05, 0.7) - g.move) * std::min(1.0, dt * 8);
   g.run += (smoothstep(v, 2.3, 3.6) - g.run) * std::min(1.0, dt * 5);
   const double move = g.move, run = g.run;
-  const double stride = clamp(0.55 + 0.38 * v, 0.9, 2.6);
+  // (a person's stride for the speed: 1.4 m a cycle at a stroll of 1.35 m/s, longer legs longer, running 0.7 s a cycle)
+  const double tall = clamp(R.legLen / 0.86, 0.6, 1.2);
+  const double stride = std::max(0.5, lerp(1.2 * std::sqrt(std::max(0.12, v)), std::min(3.5, 0.7 * v), run)) * tall;
   if (move > 0.01) g.phase = std::fmod(g.phase + (v * dt) / stride, 1.0);
   const double phase = g.phase;
-  const double stanceFrac = lerp(0.62, 0.38, run);
-  const double lift = lerp(0.11, 0.26, run);
+  const double stanceFrac = lerp(0.62, 0.36, run);
   const V3 root = rootPos;
   const double stand = 1 - move;
   auto& I = idle_;
@@ -813,57 +816,83 @@ void SkierRig::poseFootClassic(double dt, const RigState& st, const V3& fwd, con
   const double w = I.w * stand;
   const bool lv = live();
   if (lv) gestureClock(dt, stand, st.wave);
-  struct FP { V3 fp; double pitch, ground; } footPos[2];
+  // The step as people take it: the heel comes down with the toes up, the foot rolls flat, the leg passes under the body,
+  // the heel lifts and the toes push off; the swinging foot is picked up behind, passes low and reaches out in front
+  // (running: it kicks up under the seat). pitch: + toes up
+  struct FP { V3 fp; double pitch, ground, along, up, load; } footPos[2];
+  const double amp = std::min(1.0, stride / (1.35 * tall)), half = (stanceFrac * stride) / 2, ball = 0.135 * tall;
   for (int i = 0; i < 2; i++) {
-    double side = i == 0 ? -1 : 1;
-    double p = std::fmod(phase + (i == 0 ? 0 : 0.5), 1.0);
-    double along, up = 0, pitch = 0;
-    double half = (stanceFrac * stride) / 2;
+    const double side = i == 0 ? -1 : 1, p = std::fmod(phase + (i == 0 ? 0 : 0.5), 1.0);
+    double along, up = 0, pitch = 0, load = 0;
+    const double strike = lerp(0.36, 0.10, run) * amp, off = lerp(0.95, 1.05, run) * amp;
     if (p < stanceFrac) {
-      along = half - (p / stanceFrac) * 2 * half;
-      pitch = -0.25 * smoothstep(p / stanceFrac, 0.7, 1.0);
+      const double q = p / stanceFrac;
+      along = half - q * 2 * half;
+      const double roll = 1 - smoothstep(q, 0.0, 0.17), push = std::pow(smoothstep(q, lerp(0.52, 0.42, run), 1.12), 1.35) / std::pow(smoothstep(1.0, 0.52, 1.12), 1.35);
+      pitch = strike * roll - off * push;
+      up = std::sin(strike * roll) * 0.055 + std::sin(off * push) * ball;       // (over the heel, over the ball of the foot)
+      along += (1 - std::cos(off * push)) * ball;
+      load = smoothstep(q, 0.0, 0.18) * (1 - smoothstep(q, 0.80, 1.0));
     } else {
-      double q = (p - stanceFrac) / (1 - stanceFrac);
-      double e = q * q * (3 - 2 * q);
-      along = -half + e * 2 * half;
-      up = std::sin(q * PI) * lift;
-      pitch = 0.3 * std::sin(q * PI) - 0.15 * (1 - q);
+      const double q = (p - stanceFrac) / (1 - stanceFrac), e = lerp(q - std::sin(2 * PI * q) * 0.085, q * q * (3 - 2 * q), 0.55);
+      along = -half + (1 - std::cos(off)) * ball * (1 - q) * (1 - q) + e * 2 * half;
+      const double a = std::sin(off) * ball, z = std::sin(strike) * 0.055;
+      const double kick = std::pow(std::sin(PI * std::pow(q, 0.72)), 1.2);
+      up = lerp(a, z, q * q * (3 - 2 * q)) + kick * lerp(0.055, 0.30, run) * amp;
+      pitch = q < 0.6 ? lerp(-off, 0.02, smoothstep(q, 0.0, 0.6)) : lerp(0.02, strike, smoothstep(q, 0.6, 0.98));
     }
     along *= move; up *= move; pitch *= move;
-    double fr = std::max(0.0, -side * w);
+    const double fr = std::max(0.0, -side * w);
     along += 0.07 * fr; pitch -= 0.06 * fr;
     if (lv && ges_.type == Stamp) up += 0.055 * ges_.w * std::max(0.0, std::sin(ges_.t * 9 + i * PI));   // (stamping the cold out)
-    double lateral = side * lerp(0.1, 0.085, run) + side * (0.015 + 0.02 * fr) * (1 - move);
+    const double lateral = side * lerp(0.085, 0.045, run) * lerp(1.18, 1.0, move) + side * (0.015 + 0.02 * fr) * (1 - move);
     V3 fp = root + fwd * along + right * lateral;
-    double gr = ground(fp.x, fp.z, root.y - st.airY + 0.4) + st.airY;
+    const double gr = ground(fp.x, fp.z, root.y - st.airY + 0.4) + st.airY;
     fp.y = gr + up;
-    footPos[i] = {fp, pitch, gr};
+    footPos[i] = {fp, pitch, gr, along, up, load};
   }
-  double mid = std::cos((phase - stanceFrac / 2) * PI * 4);
-  double bob = move * lerp(mid * R.legLen * 0.04, -mid * 0.03, run);
-  double breathe = std::sin(g.t * 1.6) * 0.004 * (1 - move);
-  double sway = std::sin(phase * PI * 2) * 0.022 * move * (1 - run) + std::sin(g.t * 0.35) * 0.012 * (1 - move);
+  // the weight over the foot that carries it: the hips glide from side to side, turn with the forward leg and dip a
+  // little on the swinging leg's side; highest with the leg upright, lowest with both feet down (running: the reverse)
+  const double cyc = phase * PI * 2, over = std::sin(cyc + 0.10);          // (+: the left foot carries)
+  const double breathe = std::sin(g.t * 1.6) * 0.004 * (1 - move);
+  const double sway = -over * lerp(0.024, 0.010, run) * amp * move + std::sin(g.t * 0.35) * 0.012 * (1 - move);
   double groundY = std::min(footPos[0].ground, footPos[1].ground);
+  double hipUp;   // (the hip joint over the sole)
+  {
+    const double Lw = R.legLen;
+    double low = 1e9;
+    for (int i = 0; i < 2; i++) {
+      // (the knee gives as the weight comes onto it, straight at mid-stance: the longest the leg may be)
+      const double len = Lw * lerp(0.992, 0.93, run * footPos[i].load), z = footPos[i].along - 0.02 * move;
+      const double reach = footPos[i].up + std::sqrt(std::max(0.2 * Lw * Lw, len * len - z * z)) + (1 - footPos[i].load) * lerp(0.05, 0.4, run) * move;
+      low = low > 1e8 ? reach : -std::log(std::exp(-60 * low) + std::exp(-60 * reach)) / 60 + 0.0115 * (1 - std::fabs(low - reach) * 8 > 0 ? 1 - std::fabs(low - reach) * 8 : 0);
+    }
+    const double runH = Lw * 0.915 + 0.034 * tall * -std::cos(2 * (cyc - PI * stanceFrac));
+    hipUp = lerp(std::min(low, Lw * 0.994), runH, run);
+    hipUp = lerp(Lw * (0.996 - 0.006 * std::fabs(w)), hipUp, move);
+  }
   V3 hip = root;
-  double ext = lerp(0.996 - 0.006 * std::fabs(w), lerp(0.93, 0.87, run), move);
-  hip.y = groundY + R.ankleH + R.legLen * ext + R.upLegDrop + bob + breathe;
-  hip = hip + right * (sway + 0.03 * w) + fwd * (run * 0.04 + (lv ? 0.045 * stand : 0));   // (the weight over the middle of the feet, not behind the heels)
+  hip.y = groundY + R.ankleH + hipUp + R.upLegDrop + breathe;
+  hip = hip + right * (sway + 0.03 * w) + fwd * (move * lerp(0.0, 0.05, run) + (lv ? 0.045 * stand : 0));   // (the weight over the middle of the feet, not behind the heels)
   setWorldPos(b[RigModel::hips], hip);
-  double pelvisYaw = std::sin(phase * PI * 2) * lerp(0.1, 0.16, run) * move;
+  const double lead = std::cos(cyc);                                         // (+: the left leg in front)
+  const double pelvisYaw = -lead * lerp(0.085, 0.13, run) * amp * move;
+  const double list = over * lerp(0.045, 0.055, run) * amp * move;           // (down on the side in the air)
   rotateWorld(b[RigModel::hips], UP, pelvisYaw);
-  rotateWorld(b[RigModel::hips], fwd, -sway * 1.5 - 0.05 * w);
+  rotateWorld(b[RigModel::hips], fwd, list - 0.05 * w);
   rotateWorld(b[RigModel::hips], UP, 0.04 * w);
-  rotateWorld(b[RigModel::hips], right, -lerp(0.03, 0.2, run) * move);
+  rotateWorld(b[RigModel::hips], right, -lerp(0.035, 0.13, run) * move);
   fixPosture(right);
-  rotateWorld(b[RigModel::spine1], UP, -pelvisYaw * 1.6 - 0.03 * w);
+  rotateWorld(b[RigModel::spine1], UP, -pelvisYaw * 1.0 - 0.03 * w);
+  rotateWorld(b[RigModel::spine2], UP, -pelvisYaw * lerp(0.9, 1.1, run));
   rotateWorld(b[RigModel::spine2], right, std::sin(g.t * 1.6) * 0.012 * stand);
-  rotateWorld(b[RigModel::spine1], fwd, sway * 1.2 + 0.035 * w);
+  rotateWorld(b[RigModel::spine1], fwd, -list * 1.25 + 0.035 * w);
   for (int i = 0; i < 2; i++) {
     int up = b[i == 0 ? RigModel::lUp : RigModel::rUp], leg = b[i == 0 ? RigModel::lLeg : RigModel::rLeg], foot = b[i == 0 ? RigModel::lFoot : RigModel::rFoot];
     double side = i == 0 ? -1 : 1;
     V3 ankle = footPos[i].fp + UP * R.ankleH + fwd * R.footFwd;
     solveTwoBone(up, leg, foot, ankle, normalize(fwd + right * (side * 0.08)));
-    Q fq = mul(axisAngle(UP, st.heading + side * 0.08), axisAngle(X_AXIS, -footPos[i].pitch));
+    Q fq = mul(axisAngle(UP, st.heading - side * lerp(0.10, 0.05, move)), axisAngle(X_AXIS, -footPos[i].pitch));
     setWorldQuat(foot, mul(fq, R.footRest[i]));
   }
   relaxShoulders(1 + 0.25 * stand);
@@ -871,7 +900,7 @@ void SkierRig::poseFootClassic(double dt, const RigState& st, const V3& fwd, con
   for (int i = 0; i < 2; i++) {
     int arm = b[i == 0 ? RigModel::lArm : RigModel::rArm], fore = b[i == 0 ? RigModel::lFore : RigModel::rFore], hand = b[i == 0 ? RigModel::lHand : RigModel::rHand];
     double side = i == 0 ? -1 : 1;
-    double swing = std::sin((phase + (i == 0 ? 0.5 : 0)) * PI * 2) * move;
+    const double swing = (i == 0 ? -1 : 1) * std::cos(cyc - 0.15) * move * amp;   // (against the leg of its own side)
     V3 sh = wpos(arm);
     double L = R.armLen;
     double out = R.hipHalfW + 0.045 - side * 0.012 * w;
@@ -879,8 +908,12 @@ void SkierRig::poseFootClassic(double dt, const RigState& st, const V3& fwd, con
     double dxz = std::hypot(hx - sh.x, hz - sh.z), reach = L * 0.965;
     V3 standT(hx, sh.y - std::sqrt(std::max(0.01, reach * reach - dxz * dxz)), hz);
     standT = standT + fwd * (std::sin(g.t * 0.8 + i * 1.3) * 0.006);
-    V3 walkT = sh + UP * (-L * 0.93) + right * (side * 0.035) + fwd * (0.04 + swing * 0.22 * (st.carry ? 0.4 : 1));
-    V3 runT = sh + UP * (-L * (0.62 - 0.08 * std::max(0.0, swing))) + right * (side * 0.07) + fwd * (0.05 + swing * 0.15);
+    // (walking: a pendulum from the shoulder, near straight behind, the elbow giving in front; running: the elbow at a
+    // right angle, the hand from the hip to the chest)
+    const double wa = 0.06 + swing * (swing > 0 ? 0.42 : 0.34) * (st.carry ? 0.35 : 1), wr = L * (0.965 - 0.10 * std::max(0.0, swing));
+    const V3 walkT = sh + UP * (-wr * std::cos(wa)) + fwd * (wr * std::sin(wa)) + right * (side * (0.05 - 0.05 * std::max(0.0, swing)));
+    const double ua = -0.18 + swing * 0.62, fa = ua + 1.45 + 0.25 * swing, hL = L * 0.5;
+    const V3 runT = sh + UP * (-hL * (std::cos(ua) + std::cos(fa))) + fwd * (hL * (std::sin(ua) + std::sin(fa))) + right * (side * (0.075 - 0.09 * std::max(0.0, swing)));
     V3 tgt = vlerp(vlerp(walkT, runT, run), standT, stand);
     tgt = tgt + UP * (std::sin(g.t * 1.6) * 0.004);
     V3 elbow = normalize(-fwd + right * (side * lerp(0.12, 0.3, stand)) + UP * (-0.2 * (1 - stand)));
@@ -889,7 +922,7 @@ void SkierRig::poseFootClassic(double dt, const RigState& st, const V3& fwd, con
   }
   if (lv) gestureLayer(fwd, right);
   double look = (1 - move) * (std::sin(g.t * 0.23) * 0.35 + std::sin(g.t * 0.61) * 0.12);
-  rotateWorld(b[RigModel::head], UP, look - pelvisYaw * 0.5 + st.lookYaw * 0.7);
+  rotateWorld(b[RigModel::head], UP, look + pelvisYaw * 0.8 + st.lookYaw * 0.7);
   rotateWorld(b[RigModel::neck], fwd, -0.025 * w);
   if (run > 0) rotateWorld(b[RigModel::neck], right, run * 0.12 * move);
   skiPosOk_ = false;
@@ -1362,6 +1395,10 @@ void SkierRig::poseFall(double, const RigState& st, const V3& fwd, const V3& rig
     stand.hipH = R.hipRest.y * 0.81;
     P = mixPose(p2, stand, smoothT(g, 0.55, 1));
   }
+  // head first on the belly (Player::fallTick's slide): stretched out, the arms flung forward, the head up, the knees
+  // bent so that the skis trail over the snow behind
+  const double sl = st.hasFall ? (1 - smoothT(std::fabs(std::remainder(st.fall.pitch - PI / 2, TAU)), 0.25, 0.9)) * (1 - smoothT(std::fabs(st.fall.roll), 0.4, 1.1)) * (1 - 0.7 * ball) * (1 - smoothT(g, 0, 0.2)) : 0;
+  P.flex *= 1 - sl; P.curl = P.curl * (1 - sl) - 0.22 * sl; P.neck = P.neck * (1 - sl) - 0.45 * sl;
   V3 hip = root + UP * P.hipH + fwd * P.hipF;
   setWorldPos(b[RigModel::hips], hip);
   rotateWorld(b[RigModel::hips], right, -P.flex);
@@ -1384,9 +1421,14 @@ void SkierRig::poseFall(double, const RigState& st, const V3& fwd, const V3& rig
       else ankle = ankle + (fwd * 0.2 + UP * 0.2 + right * (side * 0.1)) * limp;
     }
     if (fl > 0.01) ankle = ankle + fwd * (std::sin(ft * 9.5 + i * 2.6) * 0.2 * fl) + UP * ((0.12 + std::sin(ft * 7.3 + i * 1.9) * 0.12) * fl) + right * (s * 0.1 * fl);
+    if (sl > 0.001) {
+      const double a = 1.15 + 0.16 * std::sin(ft * 6.3 + i * 2.2);
+      const V3 kick = wpos(up) + right * (s * 0.05) - UP * (R.thighLen * 0.98 + R.shinLen * std::cos(a)) - fwd * (R.shinLen * std::sin(a));
+      ankle = vlerp(ankle, kick, sl);
+    }
     V3 pole = normalize(fwd + right * (s * P.knee) + UP * (ball * 0.3));
     solveTwoBone(up, leg, foot, ankle, pole);
-    setWorldQuat(foot, mul(footQ, R.footRest[i]));
+    setWorldQuat(foot, mul(mul(footQ, axisAngle(X_AXIS, 1.15 * sl)), R.footRest[i]));
   }
   relaxShoulders();
   for (int i = 0; i < 2; i++) {
@@ -1395,11 +1437,12 @@ void SkierRig::poseFall(double, const RigState& st, const V3& fwd, const V3& rig
     const double* a = s == side ? P.g : P.t;
     V3 sh = wpos(arm);
     V3 tgt = sh + fwd * a[0] + UP * a[1] + right * (s * a[2]);
+    if (sl > 0.001) tgt = vlerp(tgt, sh + UP * (R.armLen * (0.80 + 0.07 * std::sin(ft * 5.1 + i * 2))) + fwd * (R.armLen * 0.22) + right * (s * R.armLen * (0.34 + 0.08 * std::sin(ft * 4.3 + i))), sl);
     if (fl > 0.01) {
       double ph = ft * (10.5 + i * 2.3) + i * 2.1;
       tgt = vlerp(tgt, sh, 0.35 * fl) + UP * ((0.35 + std::sin(ph) * 0.3) * fl) + fwd * (std::cos(ph * 0.8) * 0.3 * fl) + right * (s * (0.3 + 0.15 * std::sin(ph * 1.3)) * fl);
     }
-    V3 elbow = normalize(right * s + UP * (-0.6) + fwd * (-0.4));
+    V3 elbow = normalize(right * s + UP * (-0.6 * (1 - sl)) + fwd * (-0.4));
     solveTwoBone(arm, fore, hand, tgt, elbow);
     relaxHand(i, normalize(-UP + right * (-s * 0.5)), 0.1);
   }

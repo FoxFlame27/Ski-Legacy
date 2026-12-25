@@ -127,6 +127,10 @@ private:
     int path = -1, gear = 0;
     double u = 0, v = 3, amp = 4, wave = 26, phase = 0, maxV = 7, heading = 0, lean = 0, lastTurn = 0;
     dvec3 pos{0}, vel{0};
+    bool rest = false; double side = 0, face = 0;   // standing at the edge of the run
+    double rate = 0, brake = 0, edge = 0;           // turning (rad/s), how hard it brakes 0..1, the edge set
+    int fall = 0; double ft = 0, fspin = 0, fside = 1, cool = 0, nervous = 0;   // 0 skiing, 1 tumbling / sliding, 2 lying, 3 getting up
+    void knock(const dvec3& dv, double spin);
   };
   struct Walker {
     std::unique_ptr<RigInst> R;
@@ -137,7 +141,16 @@ private:
     double wait = 0, heading = 0, speed = 0, pace = 1.35;
     bool carry = false;
   };
+  void moveSkier(Skier& s, double dt, const dvec3& player);
 public:
+  /// (Dec 25 2026, the user: "make sure npcs have the same properties": the bots ski by the player's own rules: gravity
+  /// along the slope, the edge's sideways pull setting how tight a turn may be at that speed, braking for the turn;
+  /// they keep clear of each other, of you and of the trees, fall when they are hit, and get up again)
+  const Scenery* scenery = nullptr;
+  dvec3 playerVel{0};
+  bool playerSkis = false;
+  struct Bump { bool on = false; dvec3 push{0}; double speed = 0; } bump;   // this frame: somebody and you ran into each other
+  int fallen = 0, bumps = 0; double worstLat = 0;   // (autotest)
   /// (debug shots) the walker ("gear": the skis on the back, "plain": none) or skier ("ski") nearest `ref`
   bool debugFind(const std::string& what, const dvec3& ref, double within, dvec3& pos, double& yaw) const {
     double bd = within; bool ok = false;

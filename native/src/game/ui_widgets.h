@@ -30,4 +30,9 @@ void medal(Ui& ui, float x, float y, float m, int kind, bool number = true);
 struct Hint { std::vector<std::string> caps; std::string label; };
 float hints(Ui& ui, float x, float y, float u, const std::vector<Hint>& hs, const vec4& col = vec4(1, 1, 1, 0.88f), const vec4& border = vec4(1, 1, 1, 0.7f), float maxX = 1e9f);
 
+/// the in-game display's dark glass (HUD, police, navigation): a soft-shadowed slate panel with a hairline rim
+void glass(Ui& ui, float x, float y, float w, float h, float r, float d, float alpha = 1);
+/// white lettering that stays readable on snow (a soft dark shadow under it), in a CSS line box
+float inkLH(Ui& ui, float x, float y, float lh, float size, UiFont f, const vec4& c, const std::string& s, UiAlign a = UiAlign::Left, float tracking = 0);
+
 } // namespace sl::uiw

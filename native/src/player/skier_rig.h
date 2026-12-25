@@ -382,7 +382,7 @@ public:
   three::V3 eyeRig{0};
   bool loaded() const { return rig.ready(); }
   /// (hospitalroom.js poseBody) lying in a hospital bed: set by the game every frame while you rest
-  struct Bed { bool on = false, hideHead = true; double floor = 0; } bed;
+  struct Bed { bool on = false, hideHead = true, hideBody = false; double floor = 0; } bed;   // (hideBody: through your own eyes you lie under the blanket)
   /// (presentation/cinecam.js lockRig / poseRig) a race cinematic (the podium, a replay) owns the rig: posed where and
   /// how it says instead of from the Player (dtScale: the replay's playback rate; ground: the podium's blocks under the
   /// feet, unset = the world's)

@@ -9,13 +9,13 @@
 
 namespace sl {
 
-struct HeliCtl { double fwd = 0, turn = 0, lift = 0; };
+struct HeliCtl { double fwd = 0, turn = 0, lift = 0; bool you = false; };   // you: you are flying (a strong climb, no ceiling to speak of), not one of the pilots
 using GroundFn = std::function<double(double, double)>;
 
 namespace heli {
 constexpr double MAX_FWD = 95, MAX_BACK = 10, ACC = 13, BRAKE = 16, BACK_ACC = 3.4, COAST = 2.4, DRAG = 0.0008, DRIFT = 1.7;
 constexpr double TURN = 1.15, TURN_FAST = 0.5, TURN_TAU = 0.28, CLIMB = 16, SINK = 10, V_ACC = 9, V_STOP = 16;
-constexpr double AGL_MAX = 420, LAND_SLOPE = 0.30, POWER = 0.92;
+constexpr double AGL_MAX = 420, YOU_CLIMB = 48, YOU_SINK = 24, YOU_ACC = 26, YOU_AGL = 3200, LAND_SLOPE = 0.30, POWER = 0.92;
 inline double wrapPi(double a) { return std::atan2(std::sin(a), std::cos(a)); }
 inline double smooth(double a, double b, double x) { double t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3 - 2 * t); }
 } // namespace heli

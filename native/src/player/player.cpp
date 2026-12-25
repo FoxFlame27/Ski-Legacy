@@ -122,6 +122,15 @@ void Player::standUp(double x, double z, double h) {
   teleport(x, z, h);
 }
 
+void Player::scriptTo(const dvec3& p, double h, double speed, bool ski) {
+  prevPos = pos; pos = p; heading = h;
+  mode = ski && skisOn ? PlayerMode::Ski : PlayerMode::Walk;
+  vel = dvec3(std::sin(h), 0, std::cos(h)) * speed;
+  prevVelYaw_ = h; parked = speed < 0.05;
+  air = ballistic = false; airTime = 0; charging = false; charge = 0; steer = edge = lean = 0; sideslip = 0; tuck = false;
+  normal = dvec3(world_.groundNormal(p.x, p.z));
+}
+
 void Player::setSkisOn(bool on) {
   if (on && !hasSkis) return;
   if (on && !skisOn) { parked = true; vel = dvec3(0); }
@@ -584,14 +593,21 @@ void Player::fallTick(double dt) {
       if (!F.hasPitchTarget && (std::fabs(F.pitchVel) < 3.2 || (sp < 3 && F.t > 0.5))) {
         double rest = F.pitch + (F.pitchVel * std::fabs(F.pitchVel)) / (2 * 7);
         F.pitchTarget = std::round(rest / TAU) * TAU; F.hasPitchTarget = true;
+        if (sp > 5.5) { F.belly = true; F.pitchTarget = std::round((rest - PI / 2) / TAU) * TAU + PI / 2; }   // (still fast: it ends in a slide on the belly, head first)
       }
       if (!F.hasPitchTarget) {
         F.pitchVel *= std::exp(-dt * (fallAir_ ? 0.2 : 0.9));
         F.pitch += F.pitchVel * dt;
         settled = false;
       } else {
-        springStep(F.pitch, F.pitchVel, F.pitchTarget, 6, dt);
-        if (!F.hasRollTarget) { F.rollTarget = side * PI / 2; F.hasRollTarget = true; }
+        springStep(F.pitch, F.pitchVel, F.pitchTarget, F.belly ? 7 : 5, dt);
+        if (F.belly) {   // (the body rocks over the bumps; slow enough, it rolls over onto its side)
+          F.axisHeading += clamp(wrapPi(std::atan2(v.x, v.z) - F.axisHeading), -1.2 * dt, 1.2 * dt);
+          F.rollTarget = 0.10 * std::sin(F.t * 7.3) + 0.06 * std::sin(F.t * 12.1);
+          springStep(F.roll, F.rollVel, F.rollTarget, 6, dt);
+          if (sp < 2.6) { F.belly = false; F.pitchTarget -= PI / 2; }
+          settled = false;
+        } else if (!F.hasRollTarget) { F.rollTarget = side * PI / 2; F.hasRollTarget = true; }
         settled = std::fabs(F.pitch - F.pitchTarget) < 0.05 && std::fabs(F.pitchVel) < 0.4;
       }
     } else if (F.kind == FallState::Kind::Roll) {
@@ -605,7 +621,7 @@ void Player::fallTick(double dt) {
         settled = false;
       }
     } else if (!F.hasRollTarget) { F.rollTarget = side * PI / 2; F.hasRollTarget = true; }
-    if (F.hasRollTarget) {
+    if (F.hasRollTarget && !F.belly) {
       springStep(F.roll, F.rollVel, F.rollTarget, F.kind == FallState::Kind::Slam ? 5.5 : 5, dt);
       settled = settled && std::fabs(F.roll - F.rollTarget) < 0.06 && std::fabs(F.rollVel) < 0.5;
     }
@@ -753,13 +769,25 @@ void Player::collide(double speed, double feetY, double above) {
     if (const Tree* t = scenery_->treeAt(p.x, p.z, R, false)) {
       double dx = p.x - t->x, dz = p.z - t->z, d = std::hypot(dx, dz);
       if (d == 0) d = 1;
-      p.x = t->x + dx / d * (t->trunk + R + 0.01); p.z = t->z + dz / d * (t->trunk + R + 0.01);
-      bounce(dx / d, dz / d, speed, false);
+      const double into = -(vel.x * dx + vel.z * dz) / d;
+      if (mode != PlayerMode::Walk && into > 1) treeHits.push_back({*t, p, vel, true});
+      if (t->type == 4 && mode == PlayerMode::Ski && speed > 5) vel *= 0.93;   // (a young tree: over it, not into it)
+      else {
+        p.x = t->x + dx / d * (t->trunk + R + 0.01); p.z = t->z + dz / d * (t->trunk + R + 0.01);
+        bounce(dx / d, dz / d, speed, false);
+      }
     } else if (const Tree* t2 = scenery_->treeAt(p.x, p.z, R, true)) {
       double dx = p.x - t2->x, dz = p.z - t2->z, d = std::hypot(dx, dz);
       if (d == 0) d = 1;
-      p.x = t2->x + dx / d * (t2->crown + R + 0.01); p.z = t2->z + dz / d * (t2->crown + R + 0.01);
-      bounce(dx / d, dz / d, speed, true);
+      // (fast, or falling: the branches break and let you through, each step costs some speed; slow they hold you off)
+      if (mode != PlayerMode::Walk && speed > 3.5) {
+        treeHits.push_back({*t2, p, vel, false});
+        vel.x *= 0.987; vel.z *= 0.987;
+        shake_ = std::max(shake_, std::min(0.35, speed / 40));
+      } else {
+        p.x = t2->x + dx / d * (t2->crown + R + 0.01); p.z = t2->z + dz / d * (t2->crown + R + 0.01);
+        bounce(dx / d, dz / d, speed, true);
+      }
     }
   }
 }

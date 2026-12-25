@@ -1,4 +1,6 @@
 #include "game/hospital_ward.h"
+#include "engine/mesh_kit.h"
+#include "game/ui_widgets.h"
 #include "core/log.h"
 #include "engine/asset_manager.h"
 #include "engine/mesh_kit.h"
@@ -47,6 +49,57 @@ double lidShift(double t) {
   }
   return 1.12;
 }
+// The blanket over somebody lying in the bed (its middle at x = 0, the mattress at y = 0, z from the back wall): the
+// chest, the hips, the two legs and the feet standing up under it, soft folds between them, its sides hanging over the
+// mattress; the sheet turned back over its top edge.
+std::shared_ptr<Model> buildBlanket(gfx::Device& dev) {
+  auto bump = [](double x, double c, double w) { const double t = (x - c) / w; return std::exp(-t * t); };
+  // z measured from the hips toward the feet
+  auto body = [&](double x, double z) {
+    const double chest = 0.285 * std::pow(std::max(0.0, 1 - std::pow(std::fabs(x) / 0.30, 2.6)), 0.6) * (1 - smoothstep(-0.05, 0.42, z));
+    const double hips = 0.225 * std::pow(std::max(0.0, 1 - std::pow(std::fabs(x) / 0.27, 2.4)), 0.6) * bump(z, 0.0, 0.42);
+    const double k = smoothstep(0.02, 0.35, z) * (1 - smoothstep(0.86, 1.02, z)), w = 0.115 - 0.02 * z;
+    const double legs = (0.185 - 0.05 * z) * std::max(bump(x, 0.115, w), bump(x, -0.115, w)) * k;
+    const double feet = 0.27 * std::max(bump(x, 0.13, 0.085), bump(x, -0.13, 0.085)) * bump(z, 0.90, 0.10);
+    return std::max(std::max(chest, hips), std::max(legs, feet));
+  };
+  const double W = 0.46, Z0 = -0.44, Z1 = 1.16, DROP = 0.20;
+  auto surf = [&](double u, double v, double lift) {   // u -1..1 across, v 0..1 from the chest to the feet
+    const double z = Z0 + (Z1 - Z0) * v, a = u * (W + DROP), over = std::max(0.0, std::fabs(a) - W), s = a < 0 ? -1 : 1;
+    // (the cloth bridges the hollows: the mean of the body around each point, never below the body itself)
+    double x = s * std::min(std::fabs(a), W), h = 0, n = 0;
+    for (int i = -3; i <= 3; i++) for (int j = -3; j <= 3; j++) { const double w = 1.0 / (1 + i * i + j * j); h += w * body(x + i * 0.035, z + j * 0.035); n += w; }
+    h = std::max(body(x, z) + 0.012, h / n + 0.02);
+    const double edge = smoothstep(0.30, W, std::fabs(x));
+    h += (0.006 * std::sin(z * 23 + x * 9) + 0.005 * std::sin(x * 31 - z * 7 + 1.3) + 0.004 * std::sin(z * 41 + x * 17)) * (1 - 0.6 * edge);
+    double y = h * (1 - edge * 0.7) + 0.02, px = x;
+    if (over > 0) { const double t = over / DROP; px = s * (W + 0.035 * std::sin(std::min(1.0, t * 1.6) * PI / 2) + 0.010 * std::sin(z * 19) * t); y -= over * (0.75 + 0.25 * t) + 0.006 * std::sin(z * 27 + s) * t; }
+    double pz = z;
+    if (v > 0.93) { const double t = (v - 0.93) / 0.07; y -= 0.16 * t * t; }   // (tucked in at the foot end)
+    return vec3(float(px), float(y + lift), float(pz));
+  };
+  auto cloth = [&](double v0, double v1, int nx, int nv, double lift) {
+    Geo g;
+    for (int j = 0; j <= nv; j++) for (int i = 0; i <= nx; i++) {
+      const double u = -1 + 2.0 * i / nx, v = v0 + (v1 - v0) * j / nv;
+      // (the turned-back sheet: thick and round along both its edges)
+      const double r = lift > 0 ? std::sin(PI * std::clamp(double(j) / nv, 0.0, 1.0)) : 1;
+      g.pos.push_back(surf(u, v, lift * std::pow(std::max(0.0, r), 0.35)));
+      g.uv.push_back(vec2(float(u), float(v)));
+    }
+    for (int j = 0; j < nv; j++) for (int i = 0; i < nx; i++) {
+      const uint32_t a = uint32_t(j * (nx + 1) + i), b = a + 1, c = a + uint32_t(nx + 1), e = c + 1;
+      g.idx.insert(g.idx.end(), {a, c, b, b, c, e});
+    }
+    g.smoothNormals();
+    return g;
+  };
+  auto tint = [](Geo g, const vec3& c) { g.col.assign(g.pos.size(), c); return g; };
+  Material wool, linen;
+  wool.roughness = 0.96f; wool.metallic = 0; wool.doubleSided = true;
+  linen.roughness = 0.88f; linen.metallic = 0; linen.doubleSided = true;
+  return buildModel(dev, {{tint(cloth(0, 1, 64, 90, 0), hexColor("#7f9fa8")), wool}, {tint(cloth(0, 0.135, 64, 14, 0.018), hexColor("#f1efe9")), linen}}, "hospital-blanket");
+}
 } // namespace
 
 HospitalWard::HospitalWard(PlayCtx& c, Interiors& rooms, WindowView& win) : c_(c), rooms_(rooms), win_(win) {}
@@ -75,6 +128,7 @@ void HospitalWard::load(AssetManager& assets, std::shared_ptr<Model> mesh) {
   if (beds_.size() != 4) beds_ = {-6.0, -2.0, 2.0, 6.0};
   bedTops_.resize(beds_.size(), BED_TOP);
   stay_ = j.value("stay", 20.0);
+  blanket_ = buildBlanket(assets.device());
   if (j.contains("door")) { door_ = dvec3(j["door"].value("x", 0.0), 0, j["door"].value("z", 0.0)); doorYaw_ = j["door"].value("yaw", 0.0); hasDoor_ = true; }
   ok_ = true;
   SL_INFO("hospital ward: %zu models, %zu panes, %zu obstacles, %zu chairs, the door outside at (%.1f, %.1f)", furn_.size(), panes_.size(), obstacles_.size(), chairs_.size(), door_.x, door_.z);
@@ -82,7 +136,7 @@ void HospitalWard::load(AssetManager& assets, std::shared_ptr<Model> mesh) {
 
 // the Interiors' room replaced by the game's own (the exported mesh and furniture, the walker's walls and obstacles)
 void HospitalWard::build() {
-  rooms_.boxes.clear(); rooms_.props.clear();
+  rooms_.boxes.clear(); rooms_.props.clear(); blanketProp_ = -1;
   rooms_.halfX = vec2(float(IN.x1)); rooms_.halfZ = vec2(float(IN.z1));
   rooms_.ceiling = IN.H;
   rooms_.exitLocal = dvec3(EXIT_X, 0, EXIT_Z);
@@ -143,7 +197,12 @@ void HospitalWard::enterNow() {
     // (hospitalroom.js bedIndex: multiplayer: bed pid % 4, so two patients never share one; alone: bed 2)
     role_ = Role::Patient; bed_ = c_.online && !beds_.empty() ? int(unsigned(c_.mpPid) % unsigned(beds_.size())) : 1;
     left_ = std::max(5.0, pendingSeconds_ < 0 ? stay_ : pendingSeconds_);
+    stayFull_ = left_;
     notified_ = false; third_ = false;
+    if (blanket_) {
+      blanketProp_ = int(rooms_.props.size());
+      rooms_.props.push_back({blanket_, glm::translate(mat4(1), vec3(float(beds_[size_t(bed_)]), float(bedTops_[size_t(bed_)]), float(HIPS_Z))), dvec3(0), 0, false, vec2(0), false});
+    }
     yaw_ = 0; pitch_ = -0.3; tpYaw_ = PI; tpPitch_ = -0.45;   // (looking down along yourself to your feet)
     wakeT_ = 0; flashT_ = 1.6; hasEye_ = false;
     update(0, false);
@@ -172,6 +231,7 @@ void HospitalWard::getUp() {
   Player& p = *c_.player;
   int cs = CAB_SIDE[bed_ & 3];
   role_ = Role::Visitor; discharged_ = true; seat_ = -1;
+  if (blanketProp_ >= 0 && size_t(blanketProp_) < rooms_.props.size()) { rooms_.props.erase(rooms_.props.begin() + blanketProp_); blanketProp_ = -1; }   // (thrown off)
   dvec3 w = rooms_.toWorld(beds_[size_t(bed_)] + cs * 0.95, 0, IN.z0 + 2.35);
   p.mode = PlayerMode::Walk;
   p.fall = FallState{};
@@ -367,17 +427,20 @@ void HospitalWard::hud(Ui& ui, float u) {
     bool fit = left_ <= 0;
     std::string head = fit ? "FIT AGAIN" : "RECOVERING", big = fit ? "" : fmtClock(left_);
     std::string sub = fit ? "Press " + c_.K(Action::Interact) + " to get up and walk out" : "Medical centre \xC2\xB7 bed " + std::to_string(bed_ + 1) + " \xC2\xB7 rest until you are fit";
-    float hs = 20 * u, ts = 52 * u, ss = 15 * u;
-    float tw = std::max(std::max(ui.textWidth(sub, ss, UiFont::BodyBold), ui.textWidth(big, ts, UiFont::CondSemiItalic)), ui.textWidth(head, hs, UiFont::CondSemiItalic, 0.08f));
-    float w = std::max(300 * u, tw + 54 * u), h = (12 + 24 + 52 + 4 + 20 + 14) * u, x = 22 * u, y = H - 92 * u - h;
-    Ui::Shadow sh{0, 6 * u, 14 * u, hex(0x00143c, 0.28f)};
-    ui.brushPanel(x, y, w, h, white, 0, &sh);
-    ui.text(x + 24 * u, y + 12 * u, hs, UiFont::CondSemiItalic, fit ? hex(0x1f9d55) : hex(0xd8283a), head, UiAlign::Left, 0.08f);
-    if (fit) {   // the tick
-      float cx = x + 26 * u, cy = y + 64 * u;
-      ui.polyline({vec2(cx, cy), vec2(cx + 11 * u, cy + 12 * u), vec2(cx + 31 * u, cy - 14 * u)}, 6 * u, blue);
-    } else ui.text(x + 24 * u, y + 36 * u, ts, UiFont::CondSemiItalic, blue, big);
-    ui.text(x + 24 * u, y + 94 * u, ss, UiFont::BodyBold, blueDim, sub);
+    const float d = ui.dpr(), x = 22 * u, w = std::max(250 * u, ui.textWidth(sub, 13 * u, UiFont::BodySemi) + 36 * u), h = (fit ? 62 : 104) * u, y = H - 74 * u - h;
+    const vec4 col = fit ? hex(0x5fd39a) : hex(0xff5a47);
+    uiw::glass(ui, x, y, w, h, 12 * u, d);
+    ui.textLH(x + 18 * u, y + 13 * u, 14 * u, 10.5f * u, UiFont::BodyHeavy, col, head, UiAlign::Left, 0.16f);
+    float ty = y + 31 * u;
+    if (!fit) {
+      ui.textLH(x + 18 * u, ty, 38 * u, 38 * u, UiFont::Cond, white, big);
+      const float bx = x + 18 * u + ui.textWidth("0:00", 38 * u, UiFont::Cond) + 16 * u, bw = x + w - 18 * u - bx;
+      ui.roundRect(bx, ty + 17 * u, bw, 5 * u, 2.5f * u, hex(0xffffff, 0.16f));
+      const float k = float(std::clamp(1 - left_ / std::max(1.0, stayFull_), 0.0, 1.0));
+      if (k > 0.01f) ui.roundRect(bx, ty + 17 * u, std::max(bw * k, 5 * u), 5 * u, 2.5f * u, hex(0x5fd39a));
+      ty += 41 * u;
+    }
+    ui.textLH(x + 18 * u, ty, 18 * u, 13 * u, UiFont::BodySemi, hex(0xffffff, 0.8f), sub);
   }
   // ---- the eyes opening: dark lids part, blink, open; the room swims into focus
   if (wakeT_ >= 0 && wakeT_ < WAKE_S) {

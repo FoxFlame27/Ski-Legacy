@@ -30,6 +30,8 @@ public:
   void npc(int id, const dvec3& pos, bool skis);
   /// stamps and spray into the renderer (focus: where the trail map is centred, usually you)
   void update(double dt, Renderer& r, const dvec3& focus, const World* world);
+  /// a cloud of snow thrown up somewhere (a tree hit, a machine's plough)
+  void burst(const dvec3& at, const dvec3& vel, int n, float size, float speed, float up) { emitSpray(at, vel, n, size, speed, up); }
 
 private:
   struct Track {   // one ski / foot / tyre line
@@ -43,6 +45,7 @@ private:
     int foot = 0;
     Track t[4];
     bool init = false, fresh = false, npcSkis = false;
+    double turn = 0;                // (a skiing bot: how fast it turns, smoothed)
   };
   void stepNpc(Mover& m, double dt);
   struct SkiIn { dvec3 pos, vel; double heading, edge, plow, sideslip, lean, speed; };
@@ -50,6 +53,9 @@ private:
   struct Spark { dvec3 p, v; float life, age, size, rot, alpha; float kind = 0, seed = 0, grow = 2.2f; };   // kind 0: powder, 1: a thrown clump
   void groove(Track& t, const dvec2& p, float halfWidth, float strength, float widen, uint8_t kind, float segLen = 0.22f);
   void footprint(const dvec2& p, double yaw, float strength, float scale = 1);
+  /// the sheet of snow an edge throws: along the whole ski and the way covered since the last frame, out and up, with
+  /// ice glittering in it. out: the side it flies to, k 0..1 how hard
+  void curtain(const dvec3& from, const dvec3& to, const dvec3& vel, const dvec2& f, const dvec3& out, float k, bool far);
   void emitSpray(const dvec3& at, const dvec3& vel, int n, float size, float speed, float up, float low = 0);
 
   std::vector<TrailStamp> pending_;
@@ -60,6 +66,7 @@ private:
   double time_ = 0;
   bool wasAir_ = false;
   double fallT_ = -1;
+  dvec3 focus_{0};
   uint32_t seed_ = 12345;
   float rnd() { seed_ = seed_ * 1664525u + 1013904223u; return float(seed_ >> 8) / float(1u << 24); }
   // this frame's inputs (decoupled from the engine headers)

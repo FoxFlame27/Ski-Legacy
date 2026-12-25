@@ -40,7 +40,7 @@ struct Quality {
   int textureScale = 1;            // the models' colour-map size budgets x this (sharper base colour; needs the compression)
   int triangleBudget = 0;          // mesh LOD bias: a model over this many triangles is simplified to it (0: none)
   // quality.js npcs: the resort's skiers and walkers (npcs.js), the distance within which their rigs pose every frame
-  int npcSkiers = 10, npcWalkers = 4;
+  int npcSkiers = 22, npcWalkers = 9;
   float animNear = 90;
   // the look (renderer)
   int fx = 1;                 // quality.fx realism tier 0..4
@@ -121,11 +121,11 @@ struct Quality {
     q.treeLod3 = n == "high" || n == "ultra" || n == "superultra" ? q.treeMid * 1.4f : 0.f;
     q.clouds = n == "super" ? 60 : n == "performance" || n == "switch" ? 150 : n == "balanced" ? 300 : 420;
     // (the six web presets' own npcs rows; switch: performance's)
-    if (n == "super") { q.npcSkiers = 3; q.npcWalkers = 1; q.animNear = 25; }
-    else if (n == "performance" || n == "switch") { q.npcSkiers = 7; q.npcWalkers = 3; q.animNear = 45; }
-    else if (n == "high") { q.npcSkiers = 14; q.npcWalkers = 7; q.animNear = 140; }
-    else if (n == "ultra") { q.npcSkiers = 17; q.npcWalkers = 8; q.animNear = 180; }
-    else if (n == "superultra") { q.npcSkiers = 20; q.npcWalkers = 9; q.animNear = 220; }
+    if (n == "super") { q.npcSkiers = 6; q.npcWalkers = 3; q.animNear = 25; }
+    else if (n == "performance" || n == "switch") { q.npcSkiers = 14; q.npcWalkers = 6; q.animNear = 45; }
+    else if (n == "high") { q.npcSkiers = 30; q.npcWalkers = 12; q.animNear = 140; }
+    else if (n == "ultra") { q.npcSkiers = 36; q.npcWalkers = 14; q.animNear = 180; }
+    else if (n == "superultra") { q.npcSkiers = 42; q.npcWalkers = 16; q.animNear = 220; }
     // (dev: SKI_LEGACY_TEXCAP=512 caps the models' textures and block-compresses them: look tests on a busy machine)
     if (const char* tc = std::getenv("SKI_LEGACY_TEXCAP")) { int c = std::atoi(tc); if (c >= 64) { q.maxTexture = c; q.compressTextures = true; } }
     return q;

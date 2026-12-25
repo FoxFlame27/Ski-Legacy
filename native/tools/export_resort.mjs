@@ -24,6 +24,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeData } from './datafile.mjs';
+globalThis.SL_FOREST_RUNS = true;   // (layout.js: this version's narrower runs, without fences where they lead through the woods)
 
 register('./resort_hooks.mjs', import.meta.url);
 
@@ -370,6 +371,8 @@ log('rail station buildings / canopies kept:', railKeep.length);
 }
 // lift cars are animated by the C++ lifts: their (empty) instanced meshes are skipped
 for (const l of lifts.lines) for (const k of ['carNear', 'carMid', 'carFar']) if (l[k]) l[k].userData.slSkip = true;
+// (and so are the towers with the padding round their feet: chair_station.cpp, public/models/lift/)
+for (const l of lifts.lines) l.group.traverse((o) => { if (o.name === 'tower-padding') o.userData.slSkip = true; });
 
 // ---------------------------------------------------------------- capture: a scene -> one data pack (json + bin)
 const r4 = (v) => Math.round(v * 1e4) / 1e4;
@@ -763,7 +766,7 @@ resort.capture(scene);
       B: [l.B.x, l.B.y, l.B.z], T: [l.T.x, l.T.y, l.T.z], L: l.L, dir: [l.dir.x, l.dir.z], yaw: l.yaw,
       cfg: l.cfg, mid: l.mid ? { u: l.mid.u, x: l.mid.x, y: l.mid.y, z: l.mid.z, name: l.mid.name, side: l.mid.side || 1 } : null,
       supports: l.supports.map((s) => [r4(s.u), r4(s.y)]),
-      towers: l.towers.map((t) => [r4(t.x), r4(t.z), r4(t.g), r4(t.top)]),
+      towers: l.towers.map((t) => [r4(t.x), r4(t.z), r4(t.g), r4(t.top), t.pad ? 1 : 0]),
       cars: l.cars.map((c) => r4(c.s)),
       carSize: l.carSize ? [r4(l.carSize.x), r4(l.carSize.z)] : null,
       exitUp: ride(true), exitDown: ride(false), midExit: l.mid ? (({ x, z, heading }) => ({ x: r4(x), z: r4(z), heading: r4(heading) }))(l.midExit()) : null,

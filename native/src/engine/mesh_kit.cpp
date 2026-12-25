@@ -318,7 +318,8 @@ std::shared_ptr<Model> buildModel(gfx::Device& dev, const std::vector<std::pair<
     p.stride = st; p.hasColor = true; p.packed = true;
     p.vbo = dev.createBuffer(gfx::BufferUsage::Vertex, vb.data(), vb.size());
     p.ibo = dev.createBuffer(gfx::BufferUsage::Index, g.idx.data(), g.idx.size() * sizeof(uint32_t));
-    p.lods.push_back({0, uint32_t(g.idx.size())});
+    if (g.lods.empty()) p.lods.push_back({0, uint32_t(g.idx.size())});
+    else { uint32_t at = 0; for (uint32_t c : g.lods) { p.lods.push_back({at, c}); at += c; } }
     p.input = dev.createVertexInput({{0, 0, 3, gfx::AttribType::Float, false, 0, st}, {1, 0, 3, gfx::AttribType::Byte, true, 12, st},
                                      {2, 0, 2, gfx::AttribType::Float, false, 16, st}, {7, 0, 3, gfx::AttribType::UByte, true, 24, st}},
                                     {p.vbo}, p.ibo);

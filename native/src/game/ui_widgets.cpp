@@ -172,4 +172,16 @@ float hints(Ui& ui, float x, float y, float u, const std::vector<Hint>& hs, cons
   return x;
 }
 
+void glass(Ui& ui, float x, float y, float w, float h, float r, float d, float alpha) {
+  ui.boxShadow(x, y, w, h, r, 0, 4 * d, 18 * d, hex(0x020814, 0.30f * alpha));
+  ui.roundRect(x, y, w, h, r, hex(0x0d1828, 0.62f * alpha));
+  ui.roundRectStroke(x, y, w, h, r, std::max(1.f, d * 0.8f), hex(0xffffff, 0.13f * alpha));
+}
+
+float inkLH(Ui& ui, float x, float y, float lh, float size, UiFont f, const vec4& c, const std::string& s, UiAlign al, float tracking) {
+  const float ty = y + (lh - ui.lineHeight(size, f)) / 2, d = ui.dpr();
+  ui.textShadow(x, ty, size, f, s, al, tracking, 0, d, 7 * d, hex(0x04101f, 0.62f * c.w));
+  return ui.textLH(x, y, lh, size, f, c, s, al, tracking);
+}
+
 } // namespace sl::uiw

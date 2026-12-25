@@ -372,6 +372,7 @@ bool World::load(platform::Platform& p, const AssetPaths& paths) {
   shoulderH_ = baseHeight(CROWN_X, CROWN_Z);
   shoulderLock_ = false;
   village_.load(p, paths);   // (the village's own relief: world/village.h)
+  planIslands();
   village_.liftSites([this](double x, double z) { return cutDelta(x, z); }, [this](double x, double z) { return height(x, z); });   // (the roadside sites up to the road)
   village_.prepareRoads([this](double x, double z) { return height(x, z); });   // (its roads' levels: the ground cut to them)
   loaded_ = true;
@@ -555,6 +556,34 @@ bool World::inRegion(double x, double z) const {
   return it->second.f[size_t(j * S1 + i)] != 255;
 }
 
+// The snow's levels: the groomed run is a bed of packed snow lying 0.3 to 0.9 m above its sides, with the snowcat's
+// windrow along the edge and a soft bank down from it; beyond, the deep snow lies in drifts. (0 on roads, pads, courses)
+static double islandDist(const RunIsland& i, double x, double z, double d, bool* in);
+double World::groomedRise(double x, double z) const {
+  auto it = corridorGrid_.find(cellKey(fl(x / 64), fl(z / 64)));
+  if (it == corridorGrid_.end()) return 0;
+  double d = 1e9;
+  const double k = runWidth(x, z);
+  for (int id : it->second) {
+    const CorridorSeg& s = corridors_[id];
+    if (s.kind == CorridorKind::Lift) continue;
+    const double ex = s.bx - s.ax, ez = s.bz - s.az, l2 = std::max(1e-9, ex * ex + ez * ez);
+    const double t = clamp(((x - s.ax) * ex + (z - s.az) * ez) / l2, 0, 1);
+    d = std::min(d, std::hypot(s.ax + ex * t - x, s.az + ez * t - z) - (s.kind == CorridorKind::Piste && s.w > 10.5 ? s.w * k : s.w));
+  }
+  if (auto is = islandGrid_.find(cellKey(fl(x / 64), fl(z / 64))); is != islandGrid_.end())
+    for (int id : is->second) d = islandDist(islands_[size_t(id)], x, z, d, nullptr);
+  if (d > 36) return 0;
+  const double top = 0.6 + 0.3 * N_.noise(x * 0.012 + 4.1, z * 0.012 - 8.7);
+  double r = top * (1 - smoothstep(-1.4, 2.6, d));
+  if (d > -5 && d < 3) { const double w = (d + 1.6) / 1.5; r += 0.20 * std::exp(-w * w) * (0.6 + 0.4 * N2_.noise(x * 0.05, z * 0.05)); }
+  if (d > 3) r += (N2_.noise(x * 0.045 + 3.3, z * 0.045) * 0.30 + N_.noise(x * 0.13, z * 0.13 + 6.1) * 0.10) * smoothstep(3, 8, d) * (1 - smoothstep(24, 36, d));
+  const double pad = padInfluence(x, z);
+  if (pad > 0) r *= 1 - pad;
+  const double v = std::sqrt(x * x + z * z);
+  return r * smoothstep(VILLAGE_R * 1.2, VILLAGE_R * 2.0, v);
+}
+
 double World::height(double x, double z, double spacing) const {
   double h = baseHeight(x, z, spacing);
   auto it = padGrid_.find(cellKey(fl(x / 256), fl(z / 256)));
@@ -565,6 +594,7 @@ double World::height(double x, double z, double spacing) const {
       if (d < p.r + p.blend) h = lerp(p.h, h, smoothstep(p.r, p.r + p.blend, d));
     }
   }
+  if (spacing < 10) h += groomedRise(x, z);
   return village_.roadCut(x, z, h + regionDelta(x, z) + village_.siteGround(x, z, cutDelta(x, z)) + village_.delta(x, z));
 }
 
@@ -647,7 +677,7 @@ void World::addSurface(SampledSurface s) {
 }
 
 double World::groundHeight(double x, double z, double yHint) {
-  double h = meshHeight(x, z);
+  double h = village_.yardFloor(x, z, meshHeight(x, z));
   if (roadSurface) { double r = roadSurface(x, z, h, yHint); if (!std::isnan(r)) h = r; }
   for (auto& f : decks_) { double d = f(x, z); if (!std::isnan(d) && d > h && d <= yHint + 0.6) h = d; }
   if (!ramps_.empty()) {
@@ -682,6 +712,7 @@ CorridorHit World::corridorAt(double x, double z) const {
   CorridorHit out;
   auto it = corridorGrid_.find(cellKey(fl(x / 64), fl(z / 64)));
   if (it == corridorGrid_.end()) return out;
+  const double k = runWidth(x, z);
   for (int id : it->second) {
     const CorridorSeg& s = corridors_[id];
     double ex = s.bx - s.ax, ez = s.bz - s.az;
@@ -689,7 +720,7 @@ CorridorHit World::corridorAt(double x, double z) const {
     if (l2 == 0) l2 = 1;
     double t = clamp(((x - s.ax) * ex + (z - s.az) * ez) / l2, 0, 1);
     double px = s.ax + ex * t - x, pz = s.az + ez * t - z;
-    double d = std::sqrt(px * px + pz * pz) - s.w;
+    double d = std::sqrt(px * px + pz * pz) - (s.kind == CorridorKind::Piste && s.w > 10.5 ? s.w * k : s.w);
     if (d < out.d) {
       out.d = d; out.kind = s.kind; out.any = true;
       double il = 1 / std::sqrt(l2);
@@ -698,7 +729,74 @@ CorridorHit World::corridorAt(double x, double z) const {
       out.groomed = s.kind != CorridorKind::Lift;
     }
   }
+  if (auto is = islandGrid_.find(cellKey(fl(x / 64), fl(z / 64))); is != islandGrid_.end() && out.any && out.kind == CorridorKind::Piste)
+    for (int id : is->second) out.d = islandDist(islands_[size_t(id)], x, z, out.d, &out.island);
   return out;
+}
+
+double World::runWidth(double x, double z) const {
+  return 1 - 0.48 * smoothstep(-0.22, 0.34, N_.noise(x * 0.0043 + 17.3, z * 0.0043 - 5.9));
+}
+
+// the run's edge with an island in it: the run opens a little to pass it on both sides, the lens itself is wood
+static double islandDist(const RunIsland& i, double x, double z, double d, bool* in) {
+  const double ox = x - i.x, oz = z - i.z, a = std::fabs(ox * i.dx + oz * i.dz), b = std::fabs(ox * i.dz - oz * i.dx);
+  if (a > i.L + 34 || b > i.H + 40) return d;
+  const double open = 1 - smoothstep(i.L * 0.7, i.L + 34, a);
+  if (open > 0) d = std::min(d, std::max(b - i.H * open, a - i.L - 34));
+  const double sd = a < i.L ? b - i.B * (1 - (a / i.L) * (a / i.L)) : std::hypot(a - i.L, b);
+  if (sd < 0 && in) *in = true;
+  return std::max(d, sd < 0 ? -sd * 1.6 : -sd);
+}
+
+// Where a run splits: every 350 to 650 m along it, where it is straight enough, wide enough, and clear of other runs,
+// lifts, courses, stations, roads and the village.
+void World::planIslands() {
+  islands_.clear(); islandGrid_.clear();
+  const size_t n = corridors_.size();
+  for (size_t i0 = 0; i0 < n;) {
+    const CorridorSeg& f = corridors_[i0];
+    size_t i1 = i0 + 1;
+    while (i1 < n && corridors_[i1].kind == f.kind && corridors_[i1].w == f.w && std::fabs(corridors_[i1].ax - corridors_[i1 - 1].bx) < 0.01 && std::fabs(corridors_[i1].az - corridors_[i1 - 1].bz) < 0.01) i1++;
+    if (f.kind == CorridorKind::Piste && f.w > 12 && i1 - i0 > 10) {
+      std::vector<double> S(1, 0);
+      for (size_t i = i0; i < i1; i++) S.push_back(S.back() + std::hypot(corridors_[i].bx - corridors_[i].ax, corridors_[i].bz - corridors_[i].az));
+      auto at = [&](double s) {
+        size_t k = size_t(std::upper_bound(S.begin(), S.end(), s) - S.begin()); k = std::clamp<size_t>(k, 1, S.size() - 1);
+        const CorridorSeg& c = corridors_[i0 + k - 1]; const double t = (s - S[k - 1]) / std::max(1e-6, S[k] - S[k - 1]);
+        return std::pair<double, double>(c.ax + (c.bx - c.ax) * t, c.az + (c.bz - c.az) * t);
+      };
+      for (double s = 160 + 200 * hash2(int(f.ax), int(f.az), 31); s < S.back() - 160;) {
+        const auto [cx, cz] = at(s);
+        const double L = 32 + 24 * hash2(int(cx), int(cz), 32), B = std::min(3.2 + 2.6 * hash2(int(cx), int(cz), 33), f.w - 8.2), H = std::min(f.w - 0.4, B + 9.5);
+        const auto [ax, az] = at(s - L); const auto [bx, bz] = at(s + L);
+        const double l = std::hypot(bx - ax, bz - az), dx = (bx - ax) / l, dz = (bz - az) / l;
+        bool ok = l > 1.94 * L && std::fabs((cx - ax) * dz - (cz - az) * dx) < 2.6 && std::hypot(cx, cz) > 420;
+        for (int e = -2; ok && e <= 2; e++) {
+          const double qx = cx + dx * L * e * 0.6, qz = cz + dz * L * e * 0.6;
+          if (padInfluence(qx, qz) > 0 || nearPad(qx, qz) || cutDelta(qx, qz) != 0 || inRegion(qx, qz)) ok = false;
+          auto it = corridorGrid_.find(cellKey(fl(qx / 64), fl(qz / 64)));
+          if (ok && it != corridorGrid_.end())
+            for (int id : it->second) {
+              if (size_t(id) >= i0 && size_t(id) < i1) continue;
+              const CorridorSeg& c = corridors_[size_t(id)];
+              if (c.kind == CorridorKind::Lift && c.w <= 1.7) continue;   // (the nets' own strips)
+              const double ex = c.bx - c.ax, ez = c.bz - c.az, t = clamp(((qx - c.ax) * ex + (qz - c.az) * ez) / std::max(1e-9, ex * ex + ez * ez), 0, 1);
+              if (std::hypot(c.ax + ex * t - qx, c.az + ez * t - qz) < c.w + f.w + 4) { ok = false; break; }
+            }
+        }
+        if (!ok) { s += 45; continue; }
+        const int id = int(islands_.size());
+        islands_.push_back({cx, cz, dx, dz, L, B, H});
+        for (int gx = fl((cx - L - 75) / 64); gx <= fl((cx + L + 75) / 64); gx++)
+          for (int gz = fl((cz - L - 75) / 64); gz <= fl((cz + L + 75) / 64); gz++) islandGrid_[cellKey(gx, gz)].push_back(id);
+        s += 350 + 300 * hash2(int(cx), int(cz), 34);
+      }
+    }
+    i0 = i1;
+  }
+  SL_INFO("world: %zu runs split round trees", islands_.size());
+  if (std::getenv("SKI_LEGACY_ISLANDS")) for (const RunIsland& i : islands_) SL_INFO("  island %.0f %.0f dir %.2f %.2f L %.0f B %.1f", i.x, i.z, i.dx, i.dz, i.L, i.B);
 }
 
 double World::padInfluence(double x, double z) const {
@@ -746,6 +844,28 @@ double World::forest(double x, double z, double h, double slope) const {
   double steep = 1 - smoothstep(0.7, 1.1, slope);
   double nearVillage = smoothstep(VILLAGE_R * 0.9, VILLAGE_R * 1.6, std::hypot(x, z));
   return thinned(x, z, clamp((n - 0.38) * 2.6, 0, 1) * alt * steep * nearVillage);
+}
+
+// the woods the pistes are cut through: a belt of spruces along both sides of a run, thick in places and open in others,
+// up to well above the free forest's tree line, so a run is a lane between trees and not a bare white field
+double World::groves(double x, double z, double h, double slope, const CorridorHit& c) const {
+  if (c.island) return 0.98;
+  const double tl = 1280 + N_.noise(x * 0.002, z * 0.002) * 140, alt = 1 - 0.30 * smoothstep(tl - 480, tl - 220, h) - 0.70 * smoothstep(tl - 220, tl, h);
+  const double steep = 1 - smoothstep(0.85, 1.35, slope), village = smoothstep(VILLAGE_R * 0.9, VILLAGE_R * 1.35, std::hypot(x, z));
+  if (alt * steep * village <= 0) return 0;
+  // the hillsides' own woods: whole flanks dark with spruce, broken by clearings and avalanche lanes, thinning towards
+  // the tree line
+  double g = 0;
+  {
+    const double m = N2_.fbm(x * 0.0019 + 71, z * 0.0019 - 23, 3) * 0.5 + 0.5, lane = N_.noise(x * 0.011 + 9, z * 0.011) * 0.5 + 0.5;
+    g = smoothstep(0.27, 0.40, m) * (0.6 + 0.4 * smoothstep(0.20, 0.38, lane)) * (0.55 + 0.45 * smoothstep(0.04, 0.16, slope)) * 0.96;   // (as on the Bavarian and Tyrolean mountains: closed spruce forest, the runs are lanes cut into it)
+  }
+  if (c.any && c.kind == CorridorKind::Lift) g *= smoothstep(6, 14, c.d);   // (the lift line's own lane)
+  if (c.any && c.kind != CorridorKind::Lift && c.d <= 95) {
+    const double n = N2_.fbm(x * 0.009 + 11, z * 0.009 + 5, 2) * 0.5 + 0.5, w = 45 + 60 * n;
+    g = std::max(g, (1 - smoothstep(w * 0.55, w, c.d)) * smoothstep(0.20, 0.38, n) * 0.96);
+  }
+  return thinned(x, z, g * alt * steep * village);
 }
 
 double World::thinned(double x, double z, double f) const {

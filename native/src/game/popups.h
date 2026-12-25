@@ -15,7 +15,7 @@ class Save;
 
 class Popups {
 public:
-  /// landed: 0 clean, 1 sketchy, 2 crash (bailed: the name and BAILED, no points)
+  /// landed: 0 clean, 1 sketchy, 2 crash (nothing is shown); the points only go into the career
   void trick(const std::string& name, int points, int total, int landed, double now);
   void best(const std::string& kicker, const std::string& title, const std::string& value, const std::string& unit, double now);
   /// bests.js update(): every frame while playing; busy: a race runs. True when a card came up (the chime).
@@ -26,6 +26,7 @@ public:
 private:
   struct Card { std::string kicker, name, value, tag; int q = 0; int total = -1; double at = -100, life = 2.3; int seed = 0; bool best = false; };
   void drawCard(Ui& ui, const Card& c, float top, double now) const;
+  void drawTrick(Ui& ui, float top, double now) const;
   Card trick_, best_;
   int trickN_ = 0;
   // bests.js

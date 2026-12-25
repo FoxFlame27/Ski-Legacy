@@ -8,6 +8,7 @@ import { buildSectors } from './sectors.js';
 import { gradePistes } from './pistegrade.js';
 import { expressNearest } from './expressroute.js';
 import { railNearest } from './railroute.js';
+import { buildDragLifts } from './draglifts.js';
 import { designRun } from './rundesign.js';
 
 export const DIFFICULTY = [
@@ -36,6 +37,7 @@ export const layout = {
   peaks: [],     // ski mountains: { id, name, lift, hut, patrol: {x, z}, pistes, summit }
   bowls: [],     // open freeride bowls { name, pts, w } (sectors.js): shaped and crag-free, not groomed
   park: null,    // Legacy Park: frame, features, corridor line, Park Lift (park.js builds the meshes)
+  drags: [],     // button lifts { name, run (index in pistes), b, t, side } (draglifts.js)
   nets: [],      // safety-net runs (resortdressing.js builds them), see planNets
   busStops: [],  // ski-bus stops { x, z, heading, name }: the village plaza + every gondola base
   cells: new Map(),
@@ -2004,6 +2006,7 @@ export function initLayout() {
   step('midStations', planMidStations);
   step('valleyMidRace', buildValleyMidRace);
   step('gipfelbahn', () => buildGipfelbahn(kit)); // (the C++ version only: the lift between the two highest mountains, transport.js)
+  if (globalThis.SL_ALPS) step('dragLifts', () => buildDragLifts(kit)); // (the C++ version only: the button lifts and their beginners' hills)
   step('towers', placeTowers);
   step('pisteClear', clearPistes);       // nothing stands on a run: it swings round lift towers, ends short of buildings
   step('pisteGrade', gradeRuns);         // every run graded like a real groomed piste (pistegrade.js), before any terrain is built

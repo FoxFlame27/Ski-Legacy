@@ -7,6 +7,7 @@
 #include "engine/quality.h"
 #include "engine/renderer.h"
 #include "world/scenery.h"
+#include "world/drag_lifts.h"
 #include "world/world.h"
 #include <algorithm>
 #include <chrono>
@@ -409,6 +410,41 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
   }
 }
 
+int Npcs::dragOf(int path) const {
+  if (drags) for (size_t k = 0; k < drags->lines().size(); k++) if (drags->lines()[k].run == path) return int(k);
+  return -1;
+}
+// At a button lift: up the queue one behind the other, onto the next free plate, pulled up on their skis, and at the top
+// off down the short run again
+void Npcs::moveDrag(size_t i, double dt, const dvec3& player) {
+  Skier& s = skiers_[i];
+  const size_t li = size_t(s.drag);
+  auto& l = drags->lines()[li];
+  dt = std::min(dt, 0.1);
+  s.lean *= std::exp(-dt * 6); s.brake = 0; s.rate = 0;
+  if (s.plate >= 0) {
+    const DragLifts::Tow t = drags->tow(li, s.plate);
+    const dvec3 d = t.pos - s.pos;
+    const double k = 1 - std::exp(-dt * 3.2);
+    s.v += (DragLifts::SPEED - s.v) * (1 - std::exp(-dt * 2.5));
+    s.pos.x += d.x * k + std::sin(t.heading) * s.v * dt * (1 - k); s.pos.z += d.z * k + std::cos(t.heading) * s.v * dt * (1 - k);
+    s.heading += wrapA(t.heading - s.heading) * (1 - std::exp(-dt * 5));
+    if (t.top) { drags->release(li, s.plate); s.drag = s.plate = -1; s.u = 1; s.v = DragLifts::SPEED; s.path = l.run; }
+  } else {
+    int place = drags->active() && drags->myWait() > 0 && std::hypot(player.x - l.load().x, player.z - l.load().y) < 12 ? 1 : 0;
+    for (size_t k = 0; k < i; k++) if (skiers_[k].drag == s.drag && skiers_[k].plate < 0) place++;
+    const dvec2 q = l.track(DragLifts::Line::LOAD - 1.7 * place, place ? 0.12 * std::sin(double(i) * 2.3) : 0.0), d(q.x - s.pos.x, q.y - s.pos.z);
+    const double dist = glm::length(d), want = std::min(2.6, dist * 1.2);
+    s.v += clampd(want - s.v, -4 * dt, 2 * dt);
+    if (dist > 0.05) { s.pos.x += d.x / dist * std::min(dist, s.v * dt); s.pos.z += d.y / dist * std::min(dist, s.v * dt); }
+    const double to = dist > 1.4 ? std::atan2(d.x, d.y) : l.yaw;
+    s.heading += clampd(wrapA(to - s.heading), -2.2 * dt, 2.2 * dt);
+    if (place == 0 && dist < 0.35 && std::fabs(wrapA(l.yaw - s.heading)) < 0.25) if (const int h = drags->nextFree(li); h >= 0) { s.plate = h; drags->take(li, h, DragLifts::Skier); }
+  }
+  s.pos.y = world_->height(s.pos.x, s.pos.z);
+  s.vel = dvec3(std::sin(s.heading) * s.v, 0, std::cos(s.heading) * s.v);
+}
+
 // Somebody new on the pistes near p: most alone, many in twos and threes down the same run, now and then a ski class in
 // a snake behind its teacher, and some standing at the edge of the run, having a rest or waiting for the others
 // (filling: you have only just come here, by lift, car or travel, so the run is already busy)
@@ -456,6 +492,13 @@ void Npcs::spawnSkier(const dvec3& p, bool filling) {
       s.phase = lesson ? phase : phase + (rnd() - 0.5) * 2.2;   // (a class follows its teacher's own line)
       s.rest = rest; s.side = side * (edge + (rnd() - 0.5) * 1.6); s.face = rnd();
       s.pos = dvec3(q.x, world_->height(q.x, q.y), q.y);
+      if (const int dl = dragOf(pi); dl >= 0) {   // (a beginners' hill: gentle and slow, and half of them are on their way up)
+        s.maxV = std::min(s.maxV, 5.2); s.amp = std::min(s.amp, 6.5); s.v = std::min(s.v, 3.5);
+        if (!rest && rnd() < 0.55) if (const int h = drags->freeOnTheWay(size_t(dl), p, least); h >= 0) {
+          drags->take(size_t(dl), h, DragLifts::Skier);
+          s.drag = dl; s.plate = h; s.pos = drags->tow(size_t(dl), h).pos; s.heading = drags->lines()[size_t(dl)].yaw; s.v = DragLifts::SPEED;
+        }
+      }
       skiers_.push_back(std::move(s));
     }
     return;
@@ -507,7 +550,7 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
   dayFactor_ = dayFactor;
   cam_ = camPos;
   if (off) {
-    for (auto& s : skiers_) releaseRig(std::move(s.R));
+    for (auto& s : skiers_) { if (drags && s.drag >= 0 && s.plate >= 0) drags->release(size_t(s.drag), s.plate); releaseRig(std::move(s.R)); }
     for (auto& w : walkers_) releaseRig(std::move(w.R));
     skiers_.clear(); walkers_.clear();
     return;
@@ -540,7 +583,13 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
     const auto& P = paths_[size_t(s.path)];
     size_t iu = size_t(std::floor(s.u));
     double dP = glm::length(s.pos - playerPos);
-    if (iu + 3 >= P.size() || dP > 520 || (int(skiers_.size()) > want + 4 && dP > 200)) {
+    if (s.drag < 0 && !s.rest && iu + 3 >= P.size() && dP <= 520) if (const int dl = dragOf(s.path); dl >= 0) {   // (down: round to the lift again)
+      int q = 0;
+      for (const Skier& o : skiers_) q += o.drag == dl && o.plate < 0;
+      if (q < 6) { s.drag = dl; s.plate = -1; s.fall = 0; }
+    }
+    if ((s.drag < 0 && iu + 3 >= P.size()) || dP > 520 || (int(skiers_.size()) > want + 4 && dP > 200)) {
+      if (s.drag >= 0 && s.plate >= 0) drags->release(size_t(s.drag), s.plate);
       releaseRig(std::move(s.R));
       skiers_.erase(skiers_.begin() + i);
       continue;
@@ -566,7 +615,7 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
       }
       continue;
     }
-    if (dt > 0) moveSkier(s, dt, playerPos);
+    if (dt > 0) { if (s.drag >= 0) moveDrag(size_t(i), dt, playerPos); else moveSkier(s, dt, playerPos); }
     const dvec3 np = s.pos;
     const double x = np.x, z = np.z;
     double turn = sign(std::round(s.lean * 2));

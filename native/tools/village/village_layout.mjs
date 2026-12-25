@@ -524,7 +524,7 @@ log(`buildings settled: ${nSettled} moved clear`);
 // walked and each plot that is clear of everything gets a house, facing the street, set back a little unevenly.
 {
   let sd = 20261225; const rnd = () => ((sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296);
-  const SHOPS = [['shop_timber', 15], ['chalet_stone', 11], ['shop_timber', 15], ['chalet_stone', 11]];
+  const SHOPS = [['shop_timber', 15], ['chalet_stone', 11], ['chalet_small', 9], ['chalet_classic', 14]];
   const HOMES = [['chalet_classic', 14], ['chalet_small', 9], ['chalet_stone', 11], ['chalet_small', 9], ['chalet_classic', 14]];
   const small = keptPts.filter((q) => q[2] < 9), VIEW = (x, z) => Math.hypot(x, z + 4) < 25 || (Math.abs(x) < 9 && z < 6 && z > -75) || (Math.abs(x - 3) < 19 && z > 6 && z < 82);   // (the square and the sight of the gondola stay open)
   const keptHit = (p, x, z) => { const b = { x, z, yaw: p.yaw, w: p.w, d: p.d }; return small.some(([a, c, r]) => Math.abs(a - x) < 24 && Math.abs(c - z) < 24 && inRect(b, a, c, Math.max(0, r - 3.5))); };
@@ -541,7 +541,7 @@ log(`buildings settled: ${nSettled} moved clear`);
     for (let q = 1; q < L.pts.length; q++) {
       const [ax, az] = L.pts[q - 1], [bx, bz] = L.pts[q], len = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / len, dz = (bz - az) / len, nx = -dz * side, nz = dx * side;
       for (let t = 0; t < len; t += 1.5) {
-        if (acc + t < next || n >= 22) continue;   // (the user: "don't make the village too big")
+        if (acc + t < next || n >= 18) continue;   // (the user: "don't make the village too big")
         // (close together round the square, thinning out into single farms and open meadows at the edge)
         const far = Math.hypot(ax + dx * t, az + dz * t + 4);
         if (far > reach) continue;

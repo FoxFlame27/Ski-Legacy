@@ -45,6 +45,7 @@ public:
 
   /// a car's number plates only (the showroom's cars: no lamps, no distance cut)
   void plates(VehicleDraw& vd, const CarPose& c);
+  void addGun(const dvec3& pos, const dvec3& dir) { guns_.push_back({pos, dir}); }   // (the floodlit runs')
   int sprays() const { return nSprays_; }
   int snowcats() const { return int(cats_.size()); }
   int flags() const { return int(masts_.size()); }

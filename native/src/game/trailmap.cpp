@@ -116,7 +116,7 @@ struct Icon {
 struct TrailMap::Impl {
   // ---------------------------------------------------------------- data
   struct Piste { std::string name; int diff = 1, number = 0; bool lane = false; std::vector<dvec2> pts; dvec2 lo{0}, hi{0}; };
-  struct Lift { std::string name; bool gondola = true; dvec2 bottom{0}, top{0}; bool hasMid = false; dvec2 mid{0}; std::string midName, topName, bottomName; int price = 0; double L = 1, midU = 0, speed = 6; };
+  struct Lift { std::string name; bool gondola = true; dvec2 bottom{0}, top{0}; bool hasMid = false; dvec2 mid{0}; std::string midName, topName, bottomName; int price = 0; double L = 1, midU = 0, speed = 6; bool drag = false; };
   struct RoadM { std::string name, what; int kind = 0; double length = 0; std::vector<dvec2> pts; dvec2 lo{0}, hi{0}; };
   struct RoadLabel { std::string name; double length = 0; bool scenic = false, minor = false; std::vector<dvec3> pts; };
   struct TunnelM { std::string name, road; double length = 0; std::vector<dvec2> pts; glm::dvec4 ends[2]; };
@@ -587,7 +587,7 @@ struct TrailMap::Impl {
   Tip liftTip(const Lift& l) const {
     double len = glm::length(l.top - l.bottom);
     int rise = world ? int(std::lround(world->height(l.top.x, l.top.y) - world->height(l.bottom.x, l.bottom.y))) : 0;
-    return {l.name, {l.gondola ? "Gondola" : "Chairlift", fmtLen(len) + DOT + std::to_string(rise) + " m up"}};
+    return {l.name, {l.drag ? "Button lift" : l.gondola ? "Gondola" : "Chairlift", fmtLen(len) + DOT + std::to_string(rise) + " m up"}};
   }
   Tip raceTip(const RaceM& e) const {
     char b[64];
@@ -1854,6 +1854,13 @@ void TrailMap::load(platform::Platform& p, const AssetPaths& paths, const World&
         // (from the top down)
         if (world.height(pl.pts.front().x, pl.pts.front().y) < world.height(pl.pts.back().x, pl.pts.back().y)) std::reverse(pl.pts.begin(), pl.pts.end());
         M.pistes.push_back(std::move(pl));
+      }
+      if (j["layout"].contains("drags")) for (auto& q : j["layout"]["drags"]) {   // (the button lifts of the beginners' hills)
+        Impl::Lift L;
+        L.name = q.value("name", std::string("Button lift")); L.gondola = false; L.drag = true;
+        L.bottom = dvec2(q["b"][0].get<double>(), q["b"][1].get<double>()); L.top = dvec2(q["t"][0].get<double>(), q["t"][1].get<double>());
+        L.L = glm::length(L.top - L.bottom); L.speed = 2.6;
+        M.lifts.push_back(std::move(L));
       }
       for (auto& h : j["layout"]["huts"]) M.huts.push_back({h.value("name", std::string("Hut")), "", h.value("x", 0.0), h.value("z", 0.0)});
     }

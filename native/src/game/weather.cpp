@@ -92,6 +92,7 @@ void Weather::update(double dt) {
 }
 
 void Weather::apply(Lighting& L, double sunH) const {
+  const double mist = std::min(1.0, std::max(this->mist, localMist)), snow = std::min(1.0, std::max(this->snow, localSnow));
   double overcast = std::max({snow, cloud * 0.85, under * 0.8});
   double clearSky = 1 - overcast;
   double lightLevel = lerp(0.035, 1, smoothstep(-0.2, 0.3, sunH));
@@ -122,6 +123,7 @@ void Weather::apply(Lighting& L, double sunH) const {
 
 void Weather::drawSnow(Renderer& r, VehicleDraw& vd, gfx::Device& dev, Shapes& shapes, const Camera& cam, double dt, bool indoors) {
   (void)vd; (void)dev; (void)shapes;
+  const double snow = std::min(1.0, std::max(this->snow, localSnow));
   // atmosphere.js update: the air the flakes ride (the wind swings round slowly, more in heavy snow; a blizzard
   // drives it sideways at ~9 m/s; sleet below the rain line falls four times as fast), accumulated as a drift the
   // renderer's GPU flakes are offset by

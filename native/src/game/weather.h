@@ -38,6 +38,7 @@ public:
   double snow = 0, cloud = 0, mist = 0, wind = 0, clearAir = 0, wet = 0, frost = 0, sea = 0, icy = 0;
   double gustX = 0, gustZ = 0;     // m/s^2 sideways push on the skis
   double airX = 1.5, airZ = 0.6;   // (atmosphere.js windUniform) the air's horizontal velocity, m/s (the snow, a wreck's steam)
+  double localMist = 0, localSnow = 0;   // (Dec 25 2026) a bank of mist, a passing shower just where you are (game.cpp: the runs through the forest)
   double under = 0;                // (sky.js underDeck) below the sea of clouds: a grey, misty day (game.cpp sets it)
   double timer = 75;               // s until the weather moves on
   bool frozen = false;             // (autotest / a race: held)

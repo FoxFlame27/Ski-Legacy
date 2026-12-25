@@ -23,6 +23,7 @@
 #include <vector>
 
 namespace sl {
+class DragLifts;
 class AssetManager;
 class Renderer;
 class World;
@@ -130,6 +131,7 @@ private:
     bool rest = false; double side = 0, face = 0;   // standing at the edge of the run
     double rate = 0, brake = 0, edge = 0;           // turning (rad/s), how hard it brakes 0..1, the edge set
     int fall = 0; double ft = 0, fspin = 0, fside = 1, cool = 0, nervous = 0;   // 0 skiing, 1 tumbling / sliding, 2 lying, 3 getting up
+    int drag = -1, plate = -1;                      // at a button lift: which one; its plate (-1: still queueing)
     void knock(const dvec3& dv, double spin);
   };
   struct Walker {
@@ -142,7 +144,10 @@ private:
     bool carry = false;
   };
   void moveSkier(Skier& s, double dt, const dvec3& player);
+  void moveDrag(size_t i, double dt, const dvec3& player);   // queueing at a button lift, being pulled up
+  int dragOf(int path) const;                                 // the button lift beside this run, or -1
 public:
+  DragLifts* drags = nullptr;
   /// (Dec 25 2026, the user: "make sure npcs have the same properties": the bots ski by the player's own rules: gravity
   /// along the slope, the edge's sideways pull setting how tight a turn may be at that speed, braking for the turn;
   /// they keep clear of each other, of you and of the trees, fall when they are hit, and get up again)

@@ -75,6 +75,8 @@
 #include "world/snow_drifts.h"
 #include "world/snowtrails.h"
 #include "world/terrain.h"
+#include "world/drag_lifts.h"
+#include "world/night_run.h"
 #include "world/world.h"
 
 #include <nlohmann/json.hpp>
@@ -265,6 +267,9 @@ int verifyHeights(platform::Platform& p, const AssetPaths& paths, World& world) 
   return ok ? 0 : 1;
 }
 // sky.js time-of-day palette: keyframes by the sun's height (night, blue hour, dusk, sunset, low sun, golden, day)
+// a winter sun, as in the Alps in December: 23 degrees up at noon, so the trees' shadows lie long over the runs all day
+// (sunrise, sunset and the night as sky.js has them)
+double sunElev(double hour) { const double c = std::cos((hour - 12) / 12 * PI); return (c > -1.0 / 7 ? 20.2 * c + 2.886 : 28 * c + 4) * DEG; }
 Lighting timeOfDay(double hour, const Lighting& day) {
   static const double KEYS[7] = {-0.35, -0.16, -0.05, 0.02, 0.10, 0.24, 0.45};
   static const vec3 ZEN[7] = {{0.0140f, 0.0260f, 0.0750f}, {0.0125f, 0.0226f, 0.0634f}, {0.0175f, 0.0309f, 0.1006f}, {0.0225f, 0.0430f, 0.1477f}, {0.0273f, 0.0529f, 0.1691f}, {0.0313f, 0.0587f, 0.1947f}, {0.0313f, 0.0583f, 0.2011f}};
@@ -276,7 +281,7 @@ Lighting timeOfDay(double hour, const Lighting& day) {
   static const float SUNI[7] = {0, 0, 0, 1.4f, 4.0f, 5.4f, 6.0f};
   static const vec3 AMB[7] = {{0.10f, 0.14f, 0.28f}, {0.18f, 0.22f, 0.45f}, {0.42f, 0.36f, 0.62f}, {0.52f, 0.48f, 0.78f}, {0.46f, 0.56f, 0.92f}, {0.40f, 0.58f, 1.0f}, {0.38f, 0.58f, 1.0f}};
   Lighting L = day;
-  double t = (hour - 12) / 12 * PI, elev = (28 * std::cos(t) + 4) * DEG;
+  double t = (hour - 12) / 12 * PI, elev = sunElev(hour);
   vec3 sun = glm::normalize(vec3(float(std::sin(t) * std::cos(elev)), float(std::sin(elev)), float(std::cos(t) * std::cos(elev))));
   double h = sun.y;
   int i = 0;
@@ -518,6 +523,18 @@ int runGame(const GameOptions& opt) {
   memAt("resort");
    // (Phase 1 placements without the resort data)
   Lifts& lifts = resort.lifts();
+  DragLifts drags;   // (the button lifts on the beginners' hills)
+  {
+    std::vector<uint8_t> wj;
+    if (paths.readData(*plat, "world.json", wj)) {
+      auto j = nlohmann::json::parse(wj.begin(), wj.end(), nullptr, false);
+      if (!j.is_discarded() && j.contains("layout") && j["layout"].contains("drags") && drags.load(*dev, j["layout"]["drags"], world, assets)) {
+        std::vector<Collider> all = scenery.colliders();
+        for (const glm::dvec4& p : drags.poles()) { Collider c; c.x = p.x; c.z = p.y; c.r = p.z; c.top = p.w; all.push_back(c); }
+        scenery.setColliders(std::move(all));
+      }
+    }
+  }
   // (Phase 3) the transport: roads, car parks, railways (data), the swept track, the vehicles
   Transport transport;
   if (const nlohmann::json* net = resort.transportNet()) transport.load(*net, resort.transportBin());
@@ -714,6 +731,21 @@ int runGame(const GameOptions& opt) {
 
   // spawn: the village plaza (main.js), or the top of a run on the Legacy face
   std::vector<Piste> pistes = loadPistes(*plat, paths);
+  Simplex airNoise(4711);
+  NightRuns nightRuns;   // (lit at dusk: the nursery hill under the Bunny Chair, and the last stretch of the runs into the village)
+  {
+    std::vector<NightRuns::Run> nr;
+    for (const Piste& p : pistes) {
+      if (p.name == "Bunny Hill") nr.push_back({p.name, p.pts, 0, true});
+      else if (p.name == "Panorama") nr.push_back({p.name, p.pts, 460, false});
+    }
+    double gs = 1, gy = 0;
+    if (!resort.cannons().empty()) { const glm::dmat4& M = resort.cannons()[0]; gs = std::cbrt(std::fabs(glm::determinant(glm::dmat3(M)))); gy = std::clamp(M[3].y - world.height(M[3].x, M[3].z), -0.3, 1.5); }
+    nightRuns.build(*dev, assets, world, scenery, resort.fonts(), nr, gs, gy);
+    std::vector<Collider> all = scenery.colliders();
+    all.insert(all.end(), nightRuns.colliders().begin(), nightRuns.colliders().end());
+    scenery.setColliders(std::move(all));
+  }
   struct Hut { std::string name; double x, z; };
   std::vector<Hut> huts;
   {
@@ -745,6 +777,7 @@ int runGame(const GameOptions& opt) {
     std::vector<std::vector<dvec2>> pl;
     for (auto& ps : pistes) pl.push_back(ps.pts);
     folk.init(world, pl, int((opt.autotest ? 28 : 78) * q.npcScale), std::max(2, int((opt.autotest ? 6 : 20) * q.npcScale)));
+    npcs.drags = &drags;
     npcs.init(people, *dev, world, pl, q);   // (npcs.js: the resort's skiers and walkers, the far skiers)
   }
   memAt("npcs");
@@ -788,6 +821,7 @@ int runGame(const GameOptions& opt) {
     std::vector<std::vector<dvec2>> pl;
     for (auto& ps : pistes) pl.push_back(ps.pts);
     sfx.init(*dev, assets, resort, world, resort.fonts(), pl, &playData, q.npcScale, q.lodScale);
+    for (const NightRuns::Gun& g : nightRuns.guns()) sfx.addGun(g.pos, g.dir);
   }
   std::shared_ptr<Model> jobBoard = assets.model("job_board", ModelLoadOptions{});
   memAt("scene fx");
@@ -3862,6 +3896,9 @@ int runGame(const GameOptions& opt) {
       if (boarding.active()) {
         if (boarding.boarding() && ((boarding.shared() && !mpLift.wait) || player.mode == PlayerMode::Fall || rideKind != Ride::None || rooms.inside() || heli.riding() || police.arrestedNow())) boarding.stop();
         else boarding.step(STEP);
+      } else if (drags.active()) {
+        if (player.mode == PlayerMode::Fall || rideKind != Ride::None || rooms.inside() || heli.riding() || police.arrestedNow() || !player.skisOn) drags.stop();
+        else drags.step(STEP, player);
       } else player.fixedUpdate(STEP, ctl);
       if (rideKind == Ride::Car) {
         DriveInput di = din;
@@ -3997,6 +4034,19 @@ int runGame(const GameOptions& opt) {
     pt0 = perfMs();
     if (started && !paused) {
       weather.update(frameDt);
+      {   // (user, Dec 25 2026: "in the forest sometimes misty, sometimes sunny, sometimes snowing") banks of mist and
+          // showers drift over the mountain; among the trees and in the lanes you ski into them and out again
+        static double airT = 0;
+        airT += frameDt;
+        const CorridorHit ch = world.corridorAt(player.pos.x, player.pos.z);
+        const bool out = player.pos.y > -80 && !rooms.inside() && !races.active() && rideKind != Ride::Car;
+        const double lane = ch.any && ch.d < 60 ? 1 - smoothstep(17.0, 26.0, ch.w) : 0.35, high = smoothstep(20.0, 90.0, player.pos.y), calm = 1 - std::max(weather.snow, weather.mist > 0.4 ? weather.mist : 0.0);
+        const double px = player.pos.x + airT * 1.6, pz = player.pos.z + airT * 0.7;
+        const double a = airNoise.noise(px * 0.0021, pz * 0.0021), b = airNoise.noise(px * 0.0017 + 40.3, pz * 0.0017 - 17.9);
+        const double wm = out ? 0.92 * lane * high * calm * smoothstep(0.18, 0.5, a) : 0, ws = out ? 0.42 * lane * high * calm * smoothstep(0.25, 0.55, b) : 0;
+        const double k = 1 - std::exp(-frameDt * 0.22);
+        weather.localMist += (wm - weather.localMist) * k; weather.localSnow += (ws - weather.localSnow) * k;
+      }
       { HitchScope hs(hitch, "races"); races.update(frameDt); }
       { HitchScope hs(hitch, "jobs"); oddJobs.update(frameDt); }
       if (mp.active()) {   // (the user's rule: the passengers of a wanted driver are wanted too)
@@ -4061,6 +4111,7 @@ int runGame(const GameOptions& opt) {
     // lifts: move the cars first, then seat the rider on the updated car (no lag); the boarding prompt
     lifts.timeScale = player.mode == PlayerMode::Sit && !paused && input.down(Action::Jump) && !heli.riding() && !ward.seated() ? 16 : 1;   // hold Space: x16 (Space climbs in the helicopter)
     lifts.update(paused ? 0 : frameDt, worldPos);
+    drags.update(paused ? 0 : frameDt, worldPos);
     prompt.clear(); rideLine.clear();
     bool interact = input.takePressed(Action::Interact);
     bool nextItem = input.takePressed(Action::NextItem), prevItem = input.takePressed(Action::PrevItem);
@@ -4847,6 +4898,16 @@ int runGame(const GameOptions& opt) {
       if (boarding.waiting() && boarding.eta() > 1) { toast = std::string("Next ") + (bl.gondola ? "cabin" : "chair") + " in " + std::to_string(int(std::ceil(boarding.eta()))) + " s"; toastUntil = simTime + 0.3; }
       if (interact) { interact = false; Lifts::Station bs; bs.line = &bl; bs.up = boarding.up(); bs.dist = 1; pc.fade(); boardLift(bs, bs.up); }
       else if (!bl.gondola && input.takePressed(Action::Back)) boarding.stop();
+    } else if (drags.active()) {
+      // (between your legs and up you go; E lets go on the way, turning away leaves the queue)
+      prompt = drags.pulled() ? "Let go" : "Leave the queue";
+      if (!drags.pulled() && drags.myWait() > 1.5) { toast = "Next plate in " + std::to_string(int(std::ceil(drags.myWait()))) + " s"; toastUntil = simTime + 0.3; }
+      if (interact) { interact = false; if (drags.pulled()) drags.letGo(player); else drags.stop(); }
+      else if (!drags.pulled() && input.takePressed(Action::Back)) drags.stop();
+    } else if (int dl = -1; rideKind == Ride::None && prompt.empty() && !boarding.active() && (player.mode == PlayerMode::Ski || player.mode == PlayerMode::Walk) && !player.air && (dl = drags.nearest(player.pos, 8)) >= 0) {
+      const std::string& nm = drags.lines()[size_t(dl)].name;
+      if (player.skisOn) { prompt = nm + " \xC2\xB7 Free"; if (interact) { interact = false; drags.start(size_t(dl), player); } }
+      else prompt = nm + " \xC2\xB7 put your skis on first";
     } else if (rideKind == Ride::None && prompt.empty() && !boarding.active() && player.mode != PlayerMode::Sit && player.mode != PlayerMode::Fall && !lifts.lines().empty()) {
       Lifts::Station st = lifts.nearestStation(player.pos);
       if (st.line && st.dist < (st.line->gondola ? 20 : 13)) {
@@ -4880,7 +4941,7 @@ int runGame(const GameOptions& opt) {
     }
     light = timeOfDay(hour, dayLight);
     weather.under = clouds.hasInversion ? weather.sea * (1 - smoothstep(clouds.inversionY - 10, clouds.inversionY + 60, cam.pos.y)) : 0;   // (sky.js: under the sea of clouds)
-    { double t = (hour - 12) / 12 * PI; weather.apply(light, std::sin((28 * std::cos(t) + 4) * DEG)); }
+    weather.apply(light, std::sin(sunElev(hour)));
     pc.night = light.night;   // (the night outdoors: the helicopter's lamps, the ward's windows)
     pc.hour = hour;
     pc.snowing = float(weather.snow);
@@ -6100,6 +6161,7 @@ int runGame(const GameOptions& opt) {
     if (drawVillage && !indoor) werk.draw(renderer, cam.pos);
     people.begin(paused ? 0 : frameDt);
     if (!rooms.inside()) liftCrowd.add(people, lifts, world, viewCam.pos);
+    if (!indoor) { drags.submit(renderer, cam.pos); nightRuns.submit(renderer, cam.pos, light.night); }
     if (!indoor) {
       if (aiOn) { folk.submit(renderer, cam.pos); traffic.addPeople(people, cam.pos, people.skierKinds.empty() ? people.fanKinds : people.skierKinds); }
       if (!mp.active()) { railway.addPeople(people); express.addPeople(people); }

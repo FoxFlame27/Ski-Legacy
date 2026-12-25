@@ -240,6 +240,7 @@ for (const hut of layout.huts) placements.push({ model: 'mountain_hut', x: hut.x
 const lifts = layout.lifts.map((l) => ({ id: l.id, type: l.type, name: l.name, bottom: [l.bottom.x, l.bottom.y, l.bottom.z], top: [l.top.x, l.top.y, l.top.z],
   towers: (l.towers || []).map((t) => [r3(t.x), r3(t.z)]), mid: l.mid ? [l.mid.x, l.mid.y ?? 0, l.mid.z] : null }));
 const pistes = layout.pistes.map((p) => ({ name: p.name, diff: p.diff, peak: p.peak || null, number: p.number ?? null, lane: !!p.lane, pts: p.pts.map(([x, z]) => [r3(x), r3(z)]) }));
+const drags = layout.drags.map((d) => ({ name: d.name, run: d.run, b: d.b.map(r3), t: d.t.map(r3), side: d.side }));
 const huts = layout.huts.map((h) => ({ name: h.name, x: h.x, z: h.z, yaw: h.yaw ?? 0 }));
 const peaks = layout.peaks.map((p) => ({ id: p.id, name: p.name, lift: p.lift?.id ?? null }));
 const busStops = layout.busStops.map((b) => ({ name: b.name, x: b.x, z: b.z, heading: b.heading }));
@@ -268,7 +269,7 @@ const out = {
   cuts: { file: 'cuts.bin', cell: CELL, tile: TILE, tiles: kept },
   trough: WOLKENSPITZE.trough,
   pads, corridors,
-  layout: { lifts, pistes, huts, peaks, busStops },
+  layout: { lifts, drags, pistes, huts, peaks, busStops },
   placements,
   spawn: { village: { x: 4, z: 34, heading: Math.PI } },
   refs,

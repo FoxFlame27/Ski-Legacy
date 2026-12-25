@@ -116,7 +116,7 @@ void HospitalWard::load(AssetManager& assets, std::shared_ptr<Model> mesh) {
   };
   ModelLoadOptions o;
   o.maxTextureSize = 1024;
-  for (auto& p : j["props"]) {
+  if (!c_.dev) for (auto& p : j["props"]) {   // (else the room is built here: decorWard)
     auto m = assets.model(p.value("model", std::string()), o);
     if (m) furn_.push_back({m, m34(p["m"])});
   }
@@ -136,12 +136,14 @@ void HospitalWard::load(AssetManager& assets, std::shared_ptr<Model> mesh) {
 
 // the Interiors' room replaced by the game's own (the exported mesh and furniture, the walker's walls and obstacles)
 void HospitalWard::build() {
-  rooms_.boxes.clear(); rooms_.props.clear(); blanketProp_ = -1;
+  rooms_.boxes.clear(); rooms_.props.clear(); blanketProp_ = -1; bedProp_.clear();
   rooms_.halfX = vec2(float(IN.x1)); rooms_.halfZ = vec2(float(IN.z1));
   rooms_.ceiling = IN.H;
   rooms_.exitLocal = dvec3(EXIT_X, 0, EXIT_Z);
   rooms_.lightTint = vec3(1.0f, 0.94f, 0.86f);
-  rooms_.props.push_back({mesh_, mat4(1), dvec3(0), 0, false, vec2(0), false});
+  rooms_.decor = decor_;
+  if (decor_) decor_->yaw = doorYaw_;
+  else rooms_.props.push_back({mesh_, mat4(1), dvec3(0), 0, false, vec2(0), false});
   for (const Furn& f : furn_) rooms_.props.push_back({f.model, f.m, dvec3(0), 0, false, vec2(0), false});
   auto solid = [&](double x0, double x1, double z0, double z1) {
     Interiors::Box b;
@@ -152,8 +154,33 @@ void HospitalWard::build() {
   const double T = 0.4;
   solid(IN.x0 - T, IN.x1 + T, IN.z0 - T, IN.z0); solid(IN.x0 - T, IN.x1 + T, IN.z1, IN.z1 + T);
   solid(IN.x0 - T, IN.x0, IN.z0, IN.z1); solid(IN.x1, IN.x1 + T, IN.z0, IN.z1);
-  for (auto& q : obstacles_) solid(q[0], q[1], q[2], q[3]);
+  // (the beds: 2.35 m long here, 45 cm shorter than the web game's)
+  for (auto& q : obstacles_) solid(q[0], q[1], q[2], decor_ && q[2] < IN.z0 + 0.1 && q[3] > IN.z0 + 2.7 ? IN.z0 + 2.40 : q[3]);
+  if (decor_) for (auto& q : decor_->solids) solid(q[0], q[1], q[2], q[3]);
   rooms_.rebuild();
+}
+
+// a quilt on every bed but yours
+void HospitalWard::makeBeds(int but) {
+  bedProp_.assign(beds_.size(), -1); lain_.assign(beds_.size(), -10);
+  if (!decor_ || !decor_->bedding) return;
+  for (size_t i = 0; i < beds_.size(); i++) {
+    if (int(i) == but) continue;
+    bedProp_[i] = int(rooms_.props.size());
+    rooms_.props.push_back({decor_->bedding, mat4(1), dvec3(0), 0, false, vec2(0), false});
+  }
+  coverBeds();
+}
+
+// (another player lying in one of them: the blanket over them instead of the made quilt)
+void HospitalWard::coverBeds() {
+  for (size_t i = 0; i < bedProp_.size(); i++) {
+    if (bedProp_[i] < 0 || size_t(bedProp_[i]) >= rooms_.props.size()) continue;
+    const bool lain = blanket_ && t_ - lain_[i] < 1;
+    Interiors::Prop& q = rooms_.props[size_t(bedProp_[i])];
+    q.model = lain ? blanket_ : decor_->bedding;
+    q.fit = glm::translate(mat4(1), vec3(float(beds_[i]), float(bedTops_[i]), float(lain ? HIPS_Z : IN.z0)));
+  }
 }
 
 bool HospitalWard::admit(double seconds) {
@@ -182,8 +209,15 @@ void HospitalWard::enterNow() {
   {
     // hospitalroom.js linkWorld: the room's frame is the house's in the medical centre outdoors (its door 2.2 m out
     // from the front on x = 0), the house itself left out of the view (HOUSE: 15 x 12 m, eaves 1.3 m)
+    if (!decor_ && c_.dev) {
+      WardPlan plan;
+      plan.beds = beds_; plan.tops = bedTops_;
+      for (const Chair& ch : chairs_) plan.chairs.push_back(dvec3(ch.x, ch.z, ch.yaw));
+      decor_ = decorWard(*c_.dev, c_.fonts, plan);
+    }
     std::vector<WindowView::Pane> panes;
-    for (const Pane& q : panes_) panes.push_back({q.m, q.w, q.h});
+    // (the glass stands in the openings, 14 cm behind the wall's face; the web room's was a picture on the wall)
+    for (const Pane& q : panes_) panes.push_back({decor_ ? q.m * glm::translate(mat4(1), vec3(0, 0, -0.148f)) : q.m, q.w, q.h});
     const double sy = std::sin(doorYaw_), cy = std::cos(doorYaw_), back = IN.z1 + 0.2 + 2.2;
     WindowView::Place P;
     P.frame = glm::translate(glm::dmat4(1), dvec3(door_.x - sy * back, c_.world->groundHeight(door_.x, door_.z), door_.z - cy * back)) * glm::rotate(glm::dmat4(1), doorYaw_, dvec3(0, 1, 0));
@@ -197,6 +231,7 @@ void HospitalWard::enterNow() {
     // (hospitalroom.js bedIndex: multiplayer: bed pid % 4, so two patients never share one; alone: bed 2)
     role_ = Role::Patient; bed_ = c_.online && !beds_.empty() ? int(unsigned(c_.mpPid) % unsigned(beds_.size())) : 1;
     left_ = std::max(5.0, pendingSeconds_ < 0 ? stay_ : pendingSeconds_);
+    makeBeds(bed_);
     stayFull_ = left_;
     notified_ = false; third_ = false;
     if (blanket_) {
@@ -209,6 +244,7 @@ void HospitalWard::enterNow() {
     SL_INFO("hospital ward: admitted to bed %d for %.0f s", bed_ + 1, left_);
   } else {
     role_ = Role::Visitor; wakeT_ = -1;
+    makeBeds(-1);
     // in at the front doors, facing the room
     dvec3 w = rooms_.toWorld(EXIT_X, 0, EXIT_Z - 0.9);
     p.teleport(w.x, w.z, PI);
@@ -258,6 +294,7 @@ void HospitalWard::update(double dt, bool input) {
   if (rooms_.room() != Interiors::Room::Hospital) { role_ = Role::None; seat_ = -1; wakeT_ = -1; return; }
   Player& p = *c_.player;
   t_ += dt;
+  coverBeds();
   if (wakeT_ >= 0) wakeT_ += dt;
   if (flashT_ >= 0 && (flashT_ -= dt) < 0) c_.flash("You wake up in the medical centre \xC2\xB7 rest a moment", 0);
   const double sens = 0.0022 * std::max(0.2, c_.save ? c_.save->setting("sensitivity", 1) : 1.0);
@@ -306,6 +343,7 @@ dvec3 HospitalWard::patientSpot(double worldX) const {
   double bd = 1e300;
   for (size_t i = 0; i < beds_.size(); i++) if (std::fabs(lx - beds_[i]) < bd) { bd = std::fabs(lx - beds_[i]); bed = i; }
   if (beds_.empty()) return rooms_.toWorld(lx, BED_TOP + 0.04, HIPS_Z);
+  if (bed < lain_.size()) lain_[bed] = t_;
   return rooms_.toWorld(beds_[bed], bedTops_[bed] + 0.04, HIPS_Z);
 }
 

@@ -193,7 +193,7 @@ void reception(K& k, const Colours& C, RoomDecor& D) {
   k.put(Surf::Satin, K::moulding({{-0.045f, 0}, {-0.045f, 0.095f}}, P, up, out), C.iron);
   k.put(Surf::Oak, K::moulding({{-0.045f, 0.095f}, {0.0f, 0.095f}, {0.0f, 1.055f}}, P, up, out), C.oak * 0.62f);
   k.put(Surf::Satin, K::moulding({{0.052f, 1.062f}, {0.058f, 1.068f}, {0.058f, 1.092f}, {0.050f, 1.100f}, {-0.270f, 1.100f}, {-0.278f, 1.092f}, {-0.278f, 1.062f}, {0.052f, 1.062f}}, P, up, out), hexColor("#dcdad2"));
-  k.put(Surf::Lamp, K::moulding({{0.012f, 1.0615f}, {0.034f, 1.0615f}}, P, up, out), vec3(0.55f, 0.48f, 0.38f));   // (the light under the slab's edge, down the ribs)
+  k.put(Surf::Shade, K::moulding({{0.012f, 1.0605f}, {0.036f, 1.0605f}}, P, up, out), vec3(0.9f));   // (the light under the slab's edge, down the ribs)
   k.put(Surf::Plaster, K::moulding({{-0.028f, 0}, {-0.028f, 1.06f}}, P, up, out), C.wall * 0.8f);
   float total = 0;
   for (size_t i = 0; i + 1 < P.size(); i++) total += glm::length(P[i + 1] - P[i]);

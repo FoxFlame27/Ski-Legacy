@@ -25,7 +25,7 @@ vec2 tileOf(Surf s) {
     case Surf::Oak: return vec2(0.62f, 1.24f);
     case Surf::Planks: return vec2(1.6f, 3.2f);
     case Surf::Lino: return vec2(1.9f);
-    case Surf::Cloth: return vec2(0.09f);
+    case Surf::Cloth: case Surf::Shade: return vec2(0.09f);
     case Surf::Hide: return vec2(0.28f);
     case Surf::Board: return vec2(0.6f);
     default: return vec2(1);
@@ -221,6 +221,7 @@ const Uploaded& uploaded(gfx::Device& dev) {
     d.format = gfx::TexFormat::RGBA8;
     U.nrm[size_t(i)] = dev.createTexture(d, n.px.data());
   }
+  U.base[size_t(Surf::Shade)] = U.base[size_t(Surf::Cloth)];
   dev.memTag(tag);
   return U;
 }
@@ -327,6 +328,7 @@ std::shared_ptr<Model> RoomKit::build(const std::string& name) {
       case Surf::Print: m.roughness = 0.62f; m.baseTex = art; break;
       case Surf::Screen: m.baseColor = vec4(0.02f, 0.02f, 0.02f, 1); m.roughness = 0.22f; m.emissiveTex = art; m.emissive = vec3(screenGlow); break;
       case Surf::Lamp: m.roughness = 0.6f; m.emissive = vec3(1.0f, 0.90f, 0.76f) * lampGlow; break;
+      case Surf::Shade: m.roughness = 0.9f; m.emissive = vec3(1.0f, 0.70f, 0.40f) * (lampGlow * 0.17f); break;
       case Surf::Leaf: m.roughness = 0.46f; break;
       case Surf::Rug: m.roughness = 0.97f; break;
       case Surf::Glass: m.baseColor = vec4(0.80f, 0.90f, 0.92f, 0.13f); m.roughness = 0.05f; m.alpha = Material::Alpha::Blend; m.shading = 0; break;
@@ -633,8 +635,7 @@ void RoomKit::wall(const vec3& o, const vec3& u, const vec3& n, float len, float
 }
 
 // ---------------------------------------------------------------- things
-void RoomKit::skirting(const std::vector<vec3>& path, const vec3& room, float h, Surf s, const vec3& colour, bool closed) {
-  const float t = 0.016f;
+void RoomKit::skirting(const std::vector<vec3>& path, const vec3& room, float h, Surf s, const vec3& colour, bool closed, float t) {
   put(s, moulding({{t, 0}, {t, h - 0.022f}, {t * 0.86f, h - 0.012f}, {t * 0.55f, h - 0.004f}, {t * 0.3f, h}, {0, h}}, path, vec3(0, 1, 0), room, closed), colour);
 }
 

@@ -40,6 +40,7 @@ struct PlayCtx {
   Weather* weather = nullptr;
   AssetManager* assets = nullptr;
   gfx::Device* dev = nullptr;
+  const struct FontSet* fonts = nullptr;   // the signs' faces (Resort::fonts)
   const PlayData* data = nullptr;
   std::vector<std::pair<std::string, std::vector<dvec2>>> pistes;   // layout.pistes: name, polyline
   double now = 0;               // simulation time (s)

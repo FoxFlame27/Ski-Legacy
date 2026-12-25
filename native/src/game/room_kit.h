@@ -27,7 +27,8 @@ enum class Surf : int {
   Board,     // the mineral fibre tiles of a suspended ceiling, one a repeat
   Print,     // the room's own drawn pictures and signs (art())
   Screen,    // the same, lit from behind
-  Lamp,      // what shines
+  Lamp,      // what shines (as bright whatever its colour)
+  Shade,     // a cloth lampshade, or a frosted strip, with the light behind it
   Leaf,
   Rug,
   Glass,
@@ -73,7 +74,7 @@ public:
   void wall(const vec3& o, const vec3& u, const vec3& n, float len, float h, float t, const std::vector<Hole>& holes, const vec3& upper, const vec3& lower, float split);
 
   // ---- things
-  void skirting(const std::vector<vec3>& path, const vec3& room, float h, Surf s, const vec3& colour, bool closed = false);
+  void skirting(const std::vector<vec3>& path, const vec3& room, float h, Surf s, const vec3& colour, bool closed = false, float t = 0.016f);
   /// architrave round an opening w x h standing on the floor (foot false: all round a window)
   void casing(const mat4& M, float w, float h, float width, Surf s, const vec3& colour, bool window = false);
   void frame(const vec4& print, float w, float h, const mat4& M, const vec3& wood, float mat = 0.05f);

@@ -748,7 +748,7 @@ int runGame(const GameOptions& opt) {
   PlayCtx pc;
   pc.plat = plat.get(); pc.world = &world; pc.scenery = &scenery; pc.transport = &transport; pc.player = &player; pc.drive = &drive; pc.traffic = &traffic;
   pc.save = &save; pc.input = &input; pc.people = &people; pc.folk = &folk; pc.shapes = &shapes; pc.lifts = &lifts; pc.weather = &weather; pc.assets = &assets;
-  pc.dev = dev.get(); pc.data = &playData; pc.autotest = opt.autotest; pc.skier = &rig;
+  pc.dev = dev.get(); pc.fonts = &resort.fonts(); pc.data = &playData; pc.autotest = opt.autotest; pc.skier = &rig;
   for (auto& ps : pistes) pc.pistes.push_back({ps.name, ps.pts});
   Interiors rooms(pc);
   WindowView windows(pc);                      // (the rooms' windows: the world outside, live on High and up)

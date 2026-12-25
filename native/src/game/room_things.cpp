@@ -81,8 +81,10 @@ void pendant(K& k, const mat4& M, float r, float drop, const vec3& shade) {
   k.put(Surf::Plastic, K::tube({{0, -0.02f, 0}, {0, y + H * 0.5f + 0.03f, 0}}, 0.0035f, 8), IRON, M);
   k.put(Surf::Satin, K::lathe({{0, 0.05f}, {0.014f, 0.048f}, {0.022f, 0.03f}, {0.022f, -0.03f}, {0, -0.03f}}, 18), IRON, M * at(0, y + H * 0.5f - 0.01f, 0));
   // the shade: a cone frustum of cloth between two rings, lit from inside
-  k.put(Surf::Cloth, K::lathe({{r, -H / 2}, {r * 0.99f, -H * 0.45f}, {r * 0.80f, H * 0.46f}, {r * 0.79f, H / 2}}, 40), shade, M * at(0, y, 0));
-  k.put(Surf::Lamp, K::lathe({{r * 0.965f, -H * 0.44f}, {r * 0.775f, H * 0.44f}}, 40), vec3(0.42f, 0.36f, 0.28f), M * at(0, y, 0));
+  // (or a dark one of steel, light inside)
+  k.put(shade.x > 0.2f ? Surf::Shade : Surf::Satin, K::lathe({{r, -H / 2}, {r * 0.99f, -H * 0.45f}, {r * 0.80f, H * 0.46f}, {r * 0.79f, H / 2}}, 40), shade, M * at(0, y, 0));
+  k.put(Surf::Shade, K::lathe({{r * 0.965f, -H * 0.44f}, {r * 0.775f, H * 0.44f}}, 40), vec3(0.80f, 0.70f, 0.55f), M * at(0, y, 0));
+  if (shade.x <= 0.2f) k.put(Surf::Satin, K::lathe({{0, H / 2}, {r * 0.79f, H / 2}}, 40), shade, M * at(0, y, 0));
   k.put(Surf::Lamp, K::lathe({{0, -0.055f}, {0.022f, -0.050f}, {0.036f, -0.028f}, {0.036f, -0.006f}, {0.020f, 0.022f}, {0.014f, 0.034f}}, 20), vec3(1.4f), M * at(0, y, 0));
 }
 void smokeDetector(K& k, const mat4& M) {

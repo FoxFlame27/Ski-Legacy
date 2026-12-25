@@ -22,6 +22,7 @@ class People;
 struct RoomDef;
 struct ChaletRoomDef;
 struct PrisonDef;
+struct RoomDecor;
 
 class Interiors {
 public:
@@ -90,6 +91,7 @@ public:
   struct Prop { std::shared_ptr<Model> model; mat4 fit{1}; dvec3 local{0}; double yaw = 0; bool solid = true; vec2 half{0.4f}; bool lamp = false; };
   std::vector<Box> boxes;
   std::vector<Prop> props;
+  std::shared_ptr<RoomDecor> decor;    // (game/room_decor) what stands in the room beside its model, its lamps
   void rebuild();                      // the merged mesh after boxes changed
   std::shared_ptr<Model> model(const std::string& file, float size, int axis);   // a GLB, cached
   vec2 halfX{5}, halfZ{5};             // the room's bounds (local, the floor's extent)
@@ -98,6 +100,9 @@ public:
   vec3 lightTint{1.0f, 0.86f, 0.68f};
   float lightLevel = 1;
 private:
+  std::shared_ptr<RoomDecor> decors_[3];   // (kept from one visit to the next: the shop, the Autohaus, a chalet)
+  void drawDecor(Renderer& r, const dvec3& o);
+  float lampK_ = 1;   // how many of the decor's lamps this quality draws (Low: 4, Medium: 8 at once)
   void buildPrison();
   void buildHospital();
   void buildChalet();

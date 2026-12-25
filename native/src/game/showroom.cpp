@@ -2,6 +2,7 @@
 #include "core/log.h"
 #include "engine/asset_manager.h"
 #include "game/interiors.h"
+#include "game/room_decor.h"
 #include "game/scenefx.h"
 #include "engine/mesh_kit.h"
 #include "player/player.h"
@@ -221,6 +222,7 @@ void Showroom::draw(Renderer& r, SceneFx& sfx, gfx::Device& dev, const Camera& c
     vdMirror_.submit(r, dev, cam.pos);
     win_.draw(r, o, true);
     if (auto room = twoSided(rooms_.roomMesh())) r.submitModel(*room, o, glm::scale(mat4(1), vec3(1, -1, 1)), nullptr, false);
+    if (rooms_.decor && rooms_.decor->model) r.submitModel(*rooms_.decor->model, o, glm::scale(mat4(1), vec3(1, -1, 1)), nullptr, false);
     r.blendLayer = -1;
     r.submitModel(*floor_, o, mat4(1), nullptr, false);
     r.blendLayer = 0;

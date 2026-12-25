@@ -29,6 +29,7 @@ struct RaceHudState {
   double nextDist = 0, nextAngle = 0;    // m, degrees relative to the view (0 = ahead, + = right)
   double toFinish = -1, progress = 0;    // m, 0..1
   double speed = 0;                      // m/s
+  bool mph = false;                      // (SETTINGS - Speed unit)
   double penalty = 0;
   struct Row { std::string name; double gap = 0; bool me = false; };
   std::vector<Row> standings;            // in order

@@ -59,7 +59,7 @@ struct CarCfgView {
   bool typing = false, selAll = false;   // the plate field has the keys (game.cpp: text input on meanwhile)
   std::string sellArm;
   float scroll = 0, scrollTarget = 0;
-  double openedAt = -1, nopeAt = -10, swapAt = -10, lastClickAt = -10;
+  double openedAt = -1, nopeAt = -10, swapAt = -10, stepAt = -10, lastClickAt = -10;
   int lastClickRow = -1, frames = 0, shownStep = -1;
   bool reveal = true, dragging = false;
   vec2 lastMouse{0};

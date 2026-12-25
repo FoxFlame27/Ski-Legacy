@@ -113,9 +113,11 @@ bool frameShop(Ui& ui, const UiNav& nav, const Input& in, ShopView& v, double dt
 
   // ---- input (outfitshop.js onKey; the key that opened the shop is not its first choice)
   auto act = [&]() {
-    if (!cur) return;
-    if (cur->worn) return;
-    if (broke) { v.nopeAt = now; if (v.act) v.act(v, v.focus); return; }   // (the purchase is refused where money is spent: its flash)
+    // (looked up afresh: a tab changed in the same frame has new rows)
+    if (v.focus < 0 || size_t(v.focus) >= v.rows.size()) return;
+    const ShopRow& r = v.rows[size_t(v.focus)];
+    if (r.worn) return;
+    if (!r.owned && v.money < r.price) { v.nopeAt = now; if (v.act) v.act(v, v.focus); return; }   // (the purchase is refused where money is spent: its flash)
     int f = v.focus;
     if (v.act) v.act(v, f);
     if (v.rebuild) v.rebuild(v);
@@ -216,7 +218,7 @@ bool frameShop(Ui& ui, const UiNav& nav, const Input& in, ShopView& v, double dt
     const float rin = ease((now - v.openedAt - 0.06 - 0.03 * double(std::min(i, 12))) / 0.4), rx = rowX - 24 * u * (1 - rin);
     ui.pushAlpha(rin);
     rowBack(ui, rx, ry, rowW, rowH, u, sel ? 1.f : 0.f, hoverRow == i);
-    if (ry >= listY - 1 && ry + rowH <= listY + listH + 1) swatch(ui, r, rx + 14 * u, ry + rowH / 2, u);   // (its nested clips: only where the row is whole)
+    swatch(ui, r, rx + 14 * u, ry + rowH / 2, u);
     const float tx = rx + 66 * u, right = rx + rowW - 16 * u;
     const bool price = !r.worn && !r.owned;
     const std::string tag = r.worn ? sentence(r.wornLabel) : r.owned ? sentence(r.ownedLabel) : "$" + thousands(r.price);

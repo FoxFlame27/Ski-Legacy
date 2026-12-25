@@ -196,7 +196,8 @@ void NavGuide::follow(const dvec2& pos, const dvec2& fwd, const dvec2& to) {
       route_.push_back(pos);
       for (int k = at, guard = 0; k >= 0 && guard < 20000; k = next_[size_t(k)], guard++) route_.push_back(nodes_[size_t(k)].p);
       route_.push_back(to);
-      st_.step = Step::Lift; st_.onto = ways_[size_t(lift_)].name; st_.dist = glm::length(nodes_[size_t(at)].p - pos); st_.left = cost_[size_t(at)] + st_.dist;
+      st_.step = Step::Lift; st_.onto = ways_[size_t(lift_)].name; st_.dist = glm::length(nodes_[size_t(at)].p - pos);
+      for (size_t i = 1; i < route_.size(); i++) st_.left += glm::length(route_[i] - route_[i - 1]);   // (in metres: the search weighs lifts and changes)
       return;
     }
   }
@@ -251,6 +252,7 @@ void NavGuide::follow(const dvec2& pos, const dvec2& fwd, const dvec2& to) {
     if (!ski && B->name == A.name && A.kind != Kind::Ring && B == &ways_[size_t(way[i])]) continue;   // (the same road goes on)
     // (close to it the way you face is the way in: the arrow straightens as you turn)
     const dvec2 va = in < 14 ? fwd : dirAt(in - (ski ? 40 : 24), in - 3), vb = dirAt(out + 3, out + (ski ? 60 : 24));
+    i = j;   // (no turn after all: a roundabout driven straight over is passed as a whole)
     if (glm::length(va) < 0.1) continue;
     double t = turnOf(va, vb);
     if (std::fabs(t) < 0.4) {

@@ -1494,6 +1494,7 @@ void Races::hud(Ui& ui, float) {
   h.toFinish = std::max(0.0, c.finish.s - s.prevS);
   h.progress = c.finish.s > c.start.s ? std::clamp((s.prevS - c.start.s) / (c.finish.s - c.start.s), 0.0, 1.0) : 0;
   h.speed = glm::length(c_.player->vel);
+  h.mph = c_.save->settingStr("speedUnit", "kmh") == "mph";
   // what to ski for next: the gate ahead (red arrow), else the next checkpoint
   if (s.st == Session::St::Race) {
     double tx = 0, tz = 0, ts = -1;

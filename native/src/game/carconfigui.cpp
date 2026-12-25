@@ -116,7 +116,7 @@ bool frameCarConfig(Ui& ui, const UiNav& nav, const Input& in, CarCfgView& v, do
   if (v.refresh) v.refresh(v);
   v.step = std::clamp(v.step, 0, 3);
   if (v.shownStep != v.step) {   // (a new step: its list from the top, the plate takes the keys)
-    v.shownStep = v.step; v.scroll = v.scrollTarget = 0; v.reveal = true; v.swapAt = now;
+    v.shownStep = v.step; v.scroll = v.scrollTarget = 0; v.reveal = true; v.swapAt = v.stepAt = now;
     v.typing = v.step == 2 && !nav.usingPad; v.selAll = v.typing;
     v.sellArm.clear();
   }
@@ -346,20 +346,17 @@ bool frameCarConfig(Ui& ui, const UiNav& nav, const Input& in, CarCfgView& v, do
   }
   // the list
   ui.pushClip(px, listY, pw, listH);
-  auto whole = [&](float y, float h) { return y >= listY - 1 && y + h <= listY + listH + 1; };   // (what is drawn turned is not clipped)
   if (n) {
     for (int i = 0; i < n; i++) {
       const Row& r = rows[size_t(i)];
       const float ry = listY + r.y - v.scroll;
       if (!r.group.empty() && ry > listY && ry - groupH < listY + listH) heading(ui, colX, ry - 18 * u, u, tone::faint, r.group);
       if (ry + rowH < listY || ry > listY + listH) continue;
-      const float rin = ease((now - std::max(v.openedAt, v.swapAt - 0.3) - 0.03 - 0.018 * double(std::min(i, 12))) / 0.4), rx = rowX - 24 * u * (1 - rin);
+      const float rin = ease((now - std::max(v.openedAt, v.stepAt - 0.3) - 0.03 - 0.018 * double(std::min(i, 12))) / 0.4), rx = rowX - 24 * u * (1 - rin);
       ui.pushAlpha(rin);
       rowBack(ui, rx, ry, rowW, rowH, u, i == on ? 1.f : 0.f, hoverRow == i);
-      if (whole(ry, rowH)) {
-        if (v.step == 0) paintSwatch(ui, rx + 32 * u, ry + rowH / 2, 32 * u, PAINTS[size_t(i)], u);
-        else rimSwatch(ui, rx + 32 * u, ry + rowH / 2, 36 * u, i == 0 ? 0xc9ced4 : RIMS[size_t(i)].hex, u);
-      }
+      if (v.step == 0) paintSwatch(ui, rx + 32 * u, ry + rowH / 2, 32 * u, PAINTS[size_t(i)], u);
+      else rimSwatch(ui, rx + 32 * u, ry + rowH / 2, 36 * u, i == 0 ? 0xc9ced4 : RIMS[size_t(i)].hex, u);
       const float tx = rx + 62 * u, right = rx + rowW - 16 * u;
       const bool incl = r.price == "Included";
       const float tw = ui.textLH(right, ry, rowH, incl ? 13 * u : 15 * u, UiFont::BodyBold, incl ? tone::faint : tone::amber, r.price, UiAlign::Right), avail = right - tw - 14 * u - tx;
@@ -407,7 +404,7 @@ bool frameCarConfig(Ui& ui, const UiNav& nav, const Input& in, CarCfgView& v, do
       if (k) ui.rect(colX, y, colW, l1, a(white, 0.08f));
       float tx = colX + 88 * u;
       ui.textLH(colX, y, sumRowH, 13 * u, UiFont::BodySemi, tone::faint, small);
-      if (k == 1) { if (whole(y, sumRowH)) paintSwatch(ui, tx + 11 * u, y + sumRowH / 2, 22 * u, p, u); tx += 32 * u; }
+      if (k == 1) { paintSwatch(ui, tx + 11 * u, y + sumRowH / 2, 22 * u, p, u); tx += 32 * u; }
       const bool incl = price == "Included";
       const float w = ui.textLH(x1, y, sumRowH, incl ? 13 * u : 15 * u, UiFont::BodyBold, incl ? tone::faint : tone::amber, price, UiAlign::Right);
       ui.textLH(tx, y, sumRowH, 15 * u, UiFont::BodyBold, white, ellipsis(ui, name, 15 * u, UiFont::BodyBold, x1 - w - 12 * u - tx));
@@ -426,7 +423,7 @@ bool frameCarConfig(Ui& ui, const UiNav& nav, const Input& in, CarCfgView& v, do
         float sx, sy, sw, sh; std::string lb;
         sellRect(i, sx, sy, sw, sh, lb);
         if (hoverCar == i || g.id == v.cfg.id) ui.roundRect(rowX, ry + 1 * u, rowW, carRowH - 2 * u, 9 * u, a(white, hoverCar == i ? 0.1f : 0.05f));
-        if (whole(ry, carRowH)) paintSwatch(ui, colX + 14 * u, ry + carRowH / 2, 24 * u, carPaintOf(g.paint), u);
+        paintSwatch(ui, colX + 14 * u, ry + carRowH / 2, 24 * u, carPaintOf(g.paint), u);
         const std::string what = g.out ? "In your bay" : "Take out";
         const float wr = sx - 14 * u, ww = ui.textLH(wr, ry, carRowH, 13 * u, UiFont::BodySemi, g.out ? tone::green : hoverCar == i ? white : tone::dim, what, UiAlign::Right), tx = colX + 38 * u, avail = wr - ww - 12 * u - tx;
         ui.textLH(tx, ry + 9 * u, 19 * u, 14.5f * u, UiFont::BodyBold, white, ellipsis(ui, g.label, 14.5f * u, UiFont::BodyBold, avail));

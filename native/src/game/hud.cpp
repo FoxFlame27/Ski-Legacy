@@ -70,7 +70,7 @@ void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double no
     else std::snprintf(clk, sizeof clk, "%02d:%02d", hh, mm);
     const float x = 28 * s, name = std::max(rest, within(placeAt_, 4.5));
     float y = 22 * s;
-    if (name > 0.01f) inkLH(ui, x, y, 27 * s, 25 * s, UiFont::CondSemiItalic, a(white, name), ellipsis(ui, f.location, 25 * s, UiFont::CondSemiItalic, W * 0.26f, 0.015f), UiAlign::Left, 0.015f);
+    if (name > 0.01f) inkLH(ui, x, y, 27 * s, 25 * s, UiFont::CondSemiItalic, a(white, name), ellipsis(ui, f.location, 25 * s, UiFont::CondSemiItalic, W * 0.24f, 0.015f), UiAlign::Left, 0.015f);
     y += 28 * s;
     if (rest > 0.01f) {
       const float cx = x + inkLH(ui, x, y, 17 * s, 13 * s, UiFont::BodyBold, a(white, rest), clk);
@@ -104,8 +104,8 @@ void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double no
     const NavGuide::State& n = f.nav;
     const bool arrive = n.step == Step::Arrive, near = n.step == Step::Turn && n.dist < 14;
     const std::string big = n.step == Step::Round ? "Turn round" : near ? "Now" : wayDist(n.dist);
-    const std::string onto = ellipsis(ui, arrive ? f.wpLabel : n.step == Step::Round ? n.here : n.onto, 13 * s, UiFont::BodySemi, 250 * s);
-    const std::string left = arrive ? "" : wayDist(n.left), goal = arrive ? "" : ellipsis(ui, f.wpLabel, 11.5f * s, UiFont::BodySemi, 150 * s);
+    const std::string onto = ellipsis(ui, arrive ? f.wpLabel : n.step == Step::Round ? n.here : n.onto, 13 * s, UiFont::BodySemi, std::min(250 * s, W * 0.2f));
+    const std::string left = arrive ? "" : wayDist(n.left), goal = arrive ? "" : ellipsis(ui, f.wpLabel, 11.5f * s, UiFont::BodySemi, std::min(150 * s, W * 0.1f));
     Ui::Tabular tab(ui);
     const float bw = ui.textWidth(big, 20 * s, UiFont::BodyBold), ow = ui.textWidth(onto, 13 * s, UiFont::BodySemi);
     const float lw = ui.textWidth(left, 13 * s, UiFont::BodyBold), gw = ui.textWidth(goal, 11.5f * s, UiFont::BodySemi), rw = std::max(lw, gw);
@@ -134,6 +134,7 @@ void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double no
   }
   // ---- or the compass strip, the mark's diamond on it (at the edge when it is behind you), name and distance
   if (f.waypoint && !aside && !guided) {
+    ui.pushAlpha(1 - navK_);   // (in as the card's space clears)
     const float cw = std::min(400 * s, W * 0.42f), x0 = W / 2 - cw / 2, y0 = 18 * s, span = 2.2f;   // (span: rad across the strip)
     ui.gradientGrid(x0 - 30 * s, y0 - 4 * s, cw + 60 * s, 36 * s, 16, 1, [&](float fx, float) { float k = std::min(1.f, std::min(fx, 1 - fx) * 4.5f); return hex(0x0d1828, 0.42f * k); });
     auto at = [&](double rel) { return W / 2 + float(rel) / span * cw; };
@@ -157,6 +158,7 @@ void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double no
     float tx = W / 2 - (dw + gap + lw) / 2;
     tx += inkLH(ui, tx, y0 + 37 * s, 19 * s, 15 * s, UiFont::BodyBold, white, dd) + gap;
     inkLH(ui, tx, y0 + 37 * s, 19 * s, 13 * s, UiFont::BodySemi, dim, lab);
+    ui.popAlpha();
   }
 
   // ---- the flash messages (under the compass): a glass pill, a dot in the message's colour; long ones wrap

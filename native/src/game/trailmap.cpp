@@ -200,6 +200,8 @@ struct TrailMap::Impl {
   float ox = 0, oy = 0;          // the canvas's top-left (drawable px)
   float W = 10, H = 10;          // the canvas (CSS px)
   std::vector<Box> boxes, panels;   // (what labels keep clear of; panels: the glass over the map)
+  std::vector<Box> cover;           // the glass your own marker may lie under
+  Box rim{30, 30, 40, 40};          // the part of the canvas free of it, for the arrow to a place out of sight
   std::vector<Label> queue;
   struct Seen { size_t cand = 0; float k = 0; int frame = 0; };
   std::unordered_map<std::string, Seen> seen;   // the labels fade in where they turn up
@@ -378,19 +380,29 @@ struct TrailMap::Impl {
     polyS({p0, p1, p2, p3}, 1 / d, hex(C_RED));
   }
 
+  /// your place is off the map or under a panel: the arrow at the rim stands in
+  bool youHidden(float x, float y) const {
+    if (x < 12 || y < 12 || x > W - 12 || y > H - 12) return true;
+    for (const Box& b : cover) if (x > b.x0 - 8 && x < b.x1 + 8 && y > b.y0 - 8 && y < b.y1 + 8) return rimX(x) != x || rimY(y) != y;
+    return false;
+  }
+  float rimX(float x) const { return std::clamp(x, rim.x0, std::max(rim.x0, rim.x1)); }
+  float rimY(float y) const { return std::clamp(y, rim.y0, std::max(rim.y0, rim.y1)); }
+  float youUp(float y) const { return y > rim.y0 + 28 ? -1.f : 1.f; }   // (its plate above, below near the top bar)
   /// your place kept free of icons' names: the arrow and its plate
   void reserveYou(const dvec3& you) {
     const float x = X(you.x), y = Z(you.z);
-    if (x < 20 || y < 20 || x > W - 20 || y > H - 20) return;
+    if (youHidden(x, y)) { reserve(rimX(x), rimY(y), 20); return; }
     reserve(x, y, 18);
-    const float w = youPlateW(), up = y > 62 ? -1.f : 1.f;
+    const float w = youPlateW(), up = youUp(y);
     boxes.push_back({x - w / 2 - 3, std::min(y + up * 22, y + up * 50), x + w / 2 + 3, std::max(y + up * 22, y + up * 50)});
   }
   float youPlateW() const { return measure("You are here", 12.5f, UiFont::BodyBold) + 20; }
   /// you: the arrow in its halo under a soft pulse, named; off the map an arrow at the edge and how far it is
   void drawYou(const dvec3& you, double heading) {
-    const float x = X(you.x), y = Z(you.z), mg = 30, ex = std::clamp(x, mg, W - mg), ey = std::clamp(y, mg, H - mg);
-    if (ex != x || ey != y) {
+    const float x = X(you.x), y = Z(you.z);
+    if (youHidden(x, y)) {
+      const float ex = rimX(x), ey = rimY(y);
       const float ang = std::atan2(y - ey, x - ex), c = std::cos(ang), s = std::sin(ang);
       auto R = [&](float px, float py) { return vec2(ex + px * c - py * s, ey + px * s + py * c); };
       disc(ex, ey, 19, a(white, 0.9f));
@@ -402,7 +414,7 @@ struct TrailMap::Impl {
     const float ph = float(std::fmod(now / 1.8, 1.0));
     ringS(x, y, 17 + ph * 22, 2, hex(C_RED, 0.5f * (1 - ph) * (1 - ph)));
     arrow(x, y, std::atan2(float(std::cos(heading)), float(std::sin(heading))));
-    const float w = youPlateW(), h = 23, up = y > 62 ? -1.f : 1.f, py = y + up * 37;
+    const float w = youPlateW(), h = 23, up = youUp(y), py = y + up * 37;
     const vec2 p = P(x, py);
     ui->boxShadow(p.x - w / 2 * d, p.y - h / 2 * d, w * d, h * d, h / 2 * d, 0, 2 * d, 7 * d, hex(0x08143c, 0.35f));
     ui->tri(P(x - 5, py - up * (h / 2 - 1)), P(x + 5, py - up * (h / 2 - 1)), P(x, py - up * (h / 2 + 5)), hex(C_RED));
@@ -2275,10 +2287,12 @@ bool TrailMap::frame(Ui& ui, const UiNav& nav, const Input& in, double dt, const
   M.boxes.clear(); M.queue.clear(); M.spots.clear(); M.icons.clear(); M.pins.clear(); M.dynSpots.clear();
   auto keep = [&](const R4& r) { M.boxes.push_back({r.x / d - 4, r.y / d - 4, (r.x + r.w) / d + 4, (r.y + r.h) / d + 4}); };
   keep(head); keep(legBtn); keep(hintBox); keep(zoomBox);
-  keep({mg, zoomBox.y + zoomBox.h, 200 * d, hintBox.y - zoomBox.y - zoomBox.h});   // (the scale)
   for (const R4& c : chips) keep(c);
   if (showKey) keep(keyBox);
   if (M.legendOpen) keep(legBox);
+  M.cover = M.boxes;
+  M.rim = {(zoomBox.x + zoomBox.w) / d + 28, barBottom / d + 28, (M.legendOpen ? legBox.x : SW) / d - 28, hintBox.y / d - 28};
+  keep({mg, zoomBox.y + zoomBox.h, 200 * d, hintBox.y - zoomBox.y - zoomBox.h});   // (the scale)
   if (M.layers[L_ROADS]) M.drawRoads();
   M.drawVillage();
   M.drawChalets();
@@ -2820,7 +2834,10 @@ bool TrailMap::frameTravel(Ui& ui, const UiNav& nav, const Input& in, double dt,
   ui.rect(0, 0, SW, SH, hex(0xe9eff8));
   M.panels.clear();
   auto keep = [&](float x, float y, float w, float h) { M.panels.push_back({x / d - 4, y / d - 4, (x + w) / d + 4, (y + h) / d + 4}); };
-  keep(mg, mg, headW, headH); keep(sx, sy, sideW, sideH); keep(hx, hy, hw, fh); keep(mg, hy - 40 * d, 200 * d, 40 * d);
+  keep(mg, mg, headW, headH); keep(sx, sy, sideW, sideH); keep(hx, hy, hw, fh);
+  M.cover = M.panels;
+  M.rim = {M.fitTo.x0 + 20, M.fitTo.y0 + 24, M.fitTo.x1 - 20, M.fitTo.y1};
+  keep(mg, hy - 40 * d, 200 * d, 40 * d);
   M.tvDrawMap(you, heading);
   M.placeLabels();
   M.panels.clear();

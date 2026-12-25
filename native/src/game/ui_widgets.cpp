@@ -31,6 +31,21 @@ std::vector<std::string> wrap(const Ui& ui, const std::string& s, float size, Ui
   std::string line, word;
   auto flushWord = [&]() {
     if (word.empty()) return;
+    if (word.size() > 12 && ui.textWidth(word, size, f, tracking) > maxW) {   // (a word longer than a line, a chat's "aaaa...": broken where the line ends)
+      if (!line.empty()) { out.push_back(line); line.clear(); }
+      std::string part;
+      for (size_t i = 0; i < word.size();) {
+        size_t e = i + 1;
+        while (e < word.size() && (static_cast<unsigned char>(word[e]) & 0xC0) == 0x80) e++;
+        const std::string ch = word.substr(i, e - i);
+        if (!part.empty() && ui.textWidth(part + ch, size, f, tracking) > maxW) { out.push_back(part); part.clear(); }
+        part += ch;
+        i = e;
+      }
+      line = part;
+      word.clear();
+      return;
+    }
     std::string cand = line.empty() ? word : line + " " + word;
     if (!line.empty() && ui.textWidth(cand, size, f, tracking) > maxW) { out.push_back(line); line = word; } else line = cand;
     word.clear();

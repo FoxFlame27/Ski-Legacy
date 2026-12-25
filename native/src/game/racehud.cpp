@@ -176,9 +176,10 @@ void drawRaceHud(Ui& ui, const RaceHudState& s, float) {
     row("Checkpoints", std::to_string(s.checkpoint) + " / " + std::to_string(s.checkpoints));
     row("To the finish", fu.empty() ? fd : fd + " " + fu);
     // ---- bottom right: the speed where the HUD has it, the course's progress under it
-    const std::string kmh = std::to_string(int(std::lround(std::fabs(s.speed) * 3.6)));
-    const float right = W - 30 * u, base = H - 44 * u, uw = ui.textWidth("km/h", 15 * u, UiFont::BodySemi), pw = 150 * u;
-    inkLH(ui, right, base - 23 * u, 18 * u, 15 * u, UiFont::BodySemi, dim, "km/h", UiAlign::Right);
+    const char* unit = s.mph ? "mph" : "km/h";
+    const std::string kmh = std::to_string(int(std::lround(std::fabs(s.speed) * (s.mph ? 2.23694 : 3.6))));
+    const float right = W - 30 * u, base = H - 44 * u, uw = ui.textWidth(unit, 15 * u, UiFont::BodySemi), pw = 150 * u;
+    inkLH(ui, right, base - 23 * u, 18 * u, 15 * u, UiFont::BodySemi, dim, unit, UiAlign::Right);
     inkLH(ui, right - uw - 8 * u, base - 60 * u, 62 * u, 66 * u, UiFont::Cond, white, kmh, UiAlign::Right);
     ui.roundRect(right - pw, base + 9 * u, pw, 5 * u, 2.5f * u, hex(0x0d1828, 0.45f));
     bar(ui, right - pw, base + 9 * u, pw, 5 * u, float(std::clamp(s.progress, 0.0, 1.0)), white);

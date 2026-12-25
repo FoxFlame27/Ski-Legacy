@@ -193,6 +193,7 @@ std::shared_ptr<RoomDecor> decorShop(gfx::Device& dev, const FontSet* fonts, con
   T::ficus(k, at(1.72f, 0, 3.55f), 1.60f, 31);
   D.solids.push_back({1.52, 1.92, 3.35, 3.75});
   D.model = k.build("shop-decor");
+  D.small = k.buildSmall("shop-decor-small");
   return out;
 }
 
@@ -245,6 +246,7 @@ std::shared_ptr<RoomDecor> decorShowroom(gfx::Device& dev, const FontSet* fonts,
   for (float z : {-6.2f, -3.0f, 3.10f}) k.socket(at(X, 0.30f, z, -PIf / 2));
   T::extinguisher(k, at(X, 0.45f, -2.2f, -PIf / 2));
   D.model = k.build("autohaus-decor");
+  D.small = k.buildSmall("autohaus-decor-small");
   return out;
 }
 
@@ -349,6 +351,7 @@ std::shared_ptr<RoomDecor> decorChalet(gfx::Device& dev, const FontSet* fonts, c
     }
   }
   D.model = k.build("chalet-decor");
+  D.small = k.buildSmall("chalet-decor-small");
   return out;
 }
 

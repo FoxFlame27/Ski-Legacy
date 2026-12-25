@@ -1,7 +1,7 @@
 // What stands in the walk-in rooms beside their exported models (built with game/room_kit): the medical centre whole
 // (its walls with real window openings, beds, desk, benches, plants), and for the ski shop, the Autohaus and the
-// chalets what the web rooms lacked: skirting boards, curtains, radiators, goods on shelves, a coffee corner, price
-// stands at the cars, plants. Each room is one model, merged by surface, with its lamps and what you bump into.
+// chalets what the web rooms lacked: skirting boards, curtains, radiators, goods on shelves, a coffee corner,
+// plants. Each room is one model (its small parts a second), merged by surface, with its lamps and what you bump into.
 #pragma once
 #include "core/math.h"
 #include "engine/model.h"
@@ -17,6 +17,7 @@ struct ChaletRoomDef;
 
 struct RoomDecor {
   std::shared_ptr<Model> model;
+  std::shared_ptr<Model> small;                    // its smallest parts: no shadows, not in the Autohaus's floor
   std::shared_ptr<Model> bedding;                  // (the ward) a made bed's quilt: x its middle, y the mattress, z from the back wall
   /// a lamp in the room's frame; cos -2: it shines all round
   struct Lamp { vec3 pos{0}, color{1}; float range = 9; vec3 dir{0, -1, 0}; float cosOuter = -2, cosInner = -2; };

@@ -282,18 +282,6 @@ vec4 pinboard(RoomKit& k, int w, int h, const std::string& title, const std::vec
   return S.r;
 }
 
-vec4 price(RoomKit& k, int w, int h, const std::string& car, const std::string& p, const std::string& paint) {
-  Sheet S(k, w, h);
-  Canvas2D& g = S.g;
-  const float W = float(w), H = float(h);
-  g.fillGradient(false, 0, 0, 0, 0, H, 0, {{0.f, rgb("#1c2024")}, {1.f, rgb("#101316")}}); g.fillRect(0, 0, W, H);
-  g.fillStyle("#c79a4a"); g.fillRect(W * 0.07f, H * 0.40f, W * 0.16f, H * 0.018f);
-  text(g, car, W * 0.07f, H * 0.29f, H * 0.17f, "700", rgb("#f5f3ee"), "left", W * 0.86f);
-  text(g, "Finish: " + paint, W * 0.07f, H * 0.56f, H * 0.095f, "500", rgb("#a9adb0"), "left", W * 0.86f);
-  text(g, p, W * 0.07f, H * 0.84f, H * 0.21f, "700", rgb("#e6bf74"));
-  return S.r;
-}
-
 vec4 magazine(RoomKit& k, int w, int h, unsigned seed) {
   static const char* NAME[4] = {"ALPIN", "BERGE", "PISTE", "GIPFEL"};
   static const char* INK[4] = {"#ffffff", "#ffe08a", "#ffffff", "#ffd2c2"};

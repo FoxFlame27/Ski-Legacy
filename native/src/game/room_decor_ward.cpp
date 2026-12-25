@@ -523,6 +523,7 @@ std::shared_ptr<RoomDecor> decorWard(gfx::Device& dev, const FontSet* fonts, con
   }
   k.lampGlow = 2.6f;
   D.model = k.build("ward");
+  D.small = k.buildSmall("ward-small");
   D.sun = true;
 
   K q(dev, fonts, 16, 16);

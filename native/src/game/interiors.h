@@ -102,7 +102,7 @@ public:
 private:
   std::shared_ptr<RoomDecor> decors_[3];   // (kept from one visit to the next: the shop, the Autohaus, a chalet)
   void drawDecor(Renderer& r, const dvec3& o);
-  float lampK_ = 1;   // how many of the decor's lamps this quality draws (Low: 4, Medium: 8 at once)
+  float lampK_ = 1;   // the part of the room's lamps this quality draws at once (Low: 4, Medium: 8)
   void buildPrison();
   void buildHospital();
   void buildChalet();

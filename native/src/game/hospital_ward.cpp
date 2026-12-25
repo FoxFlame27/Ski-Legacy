@@ -156,7 +156,6 @@ void HospitalWard::build() {
   solid(IN.x0 - T, IN.x0, IN.z0, IN.z1); solid(IN.x1, IN.x1 + T, IN.z0, IN.z1);
   // (the beds: 2.35 m long here, 45 cm shorter than the web game's)
   for (auto& q : obstacles_) solid(q[0], q[1], q[2], decor_ && q[2] < IN.z0 + 0.1 && q[3] > IN.z0 + 2.7 ? IN.z0 + 2.40 : q[3]);
-  if (decor_) for (auto& q : decor_->solids) solid(q[0], q[1], q[2], q[3]);
   rooms_.rebuild();
 }
 

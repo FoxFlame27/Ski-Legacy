@@ -386,7 +386,10 @@ void Interiors::fillColliders(std::vector<Collider>& out) const {
 void Interiors::drawDecor(Renderer& r, const dvec3& o) {
   if (!decor) return;
   if (decor->model) r.submitModel(*decor->model, o, mat4(1), nullptr, true);
-  lampK_ = decor->lamps.empty() ? 1.f : std::min(1.f, float(r.settings().maxLights) / float(decor->lamps.size()));
+  if (decor->small) r.submitModel(*decor->small, o, mat4(1), nullptr, false);
+  size_t lamps = decor->lamps.size();
+  if (def_) for (const RoomDef::Light& l : def_->lights) lamps += l.type == 0 || l.type == 1;
+  lampK_ = lamps ? std::min(1.f, float(r.settings().maxLights) / float(lamps)) : 1.f;
   for (const RoomDecor::Lamp& l : decor->lamps) {
     PointLight q;
     q.pos = o + dvec3(l.pos); q.color = l.color; q.range = l.range; q.dir = l.dir; q.cosOuter = l.cosOuter; q.cosInner = l.cosInner;
@@ -451,10 +454,7 @@ void Interiors::draw(Renderer& r) {
     quad(vec3(W / 2, H / 2 - 0.5f, 0), float(-PI / 2), D, H);
     quad(vec3(-W / 2, H / 2 - 0.5f, 0), float(PI / 2), D, H);
   }
-  std::vector<mat4> clocks;
-  if (def_ && def_->hasClock) clocks.push_back(def_->clock);
-  if (decor) clocks.insert(clocks.end(), decor->clocks.begin(), decor->clocks.end());
-  if (c_.shapes) for (const mat4& clock : clocks) {
+  auto hands = [&](const mat4& clock) {
     // (interior.js wallClock / updateLight: the hour hand 0.008 x 0.12 x 0.016, the minute hand 0.006 x 0.18 x 0.01,
     // both from just below the middle, dark iron; the game's time)
     const double h = c_.hour;
@@ -462,6 +462,10 @@ void Interiors::draw(Renderer& r) {
     const vec4 ink(hexColor("#1a120b"), 1);
     c_.shapes->oriented(r, Shapes::Kind::Box, o, clock * glm::rotate(mat4(1), ah, vec3(0, 0, 1)) * glm::translate(mat4(1), vec3(0, -0.01f, 0)) * glm::scale(mat4(1), vec3(0.008f, 0.12f, 0.016f)), ink, 0, false);
     c_.shapes->oriented(r, Shapes::Kind::Box, o, clock * glm::rotate(mat4(1), am, vec3(0, 0, 1)) * glm::translate(mat4(1), vec3(0, -0.01f, -0.004f)) * glm::scale(mat4(1), vec3(0.006f, 0.18f, 0.01f)), ink, 0, false);
+  };
+  if (c_.shapes) {
+    if (def_ && def_->hasClock) hands(def_->clock);
+    if (decor) for (const mat4& clock : decor->clocks) hands(clock);
   }
   for (const Prop& p : props) {
     if (!p.model) continue;
@@ -519,6 +523,8 @@ Lighting Interiors::lighting(const Lighting& outside) const {
     // (the ski shop: interior.js scene.environment = RoomEnvironment at environmentIntensity 0.22: a neutral light
     // beside the lanterns' warm one, the wood brown rather than orange, the jackets' and skis' colours true)
     if (D == &c_.data->shop) L.roomEnv = 0.22f * SHOP_ENV;
+    // (the Autohaus on the lower presets: not all of its spots are lit at once, a brighter fill in their place)
+    if (D == &c_.data->autohaus) { const float k = 1 + 0.8f * (1 - lampK_); L.sky *= k; L.ground *= k; }
     return L;
   }
   if (decor && decor->sun) {

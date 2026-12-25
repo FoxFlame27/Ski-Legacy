@@ -52,6 +52,8 @@ public:
   /// the light the room's lamps (Surf::Lamp) and screens show themselves with
   float lampGlow = 2.4f, screenGlow = 1.1f;
   std::shared_ptr<Model> build(const std::string& name);
+  /// the small things apart (keys, knobs, stalks: under SMALL m), drawn without casting shadows; none: null
+  std::shared_ptr<Model> buildSmall(const std::string& name);
   static mat4 at(float x, float y, float z, float yaw = 0, float pitch = 0, float roll = 0);
 
   // ---- shapes, their middle at 0 unless it says otherwise
@@ -87,10 +89,12 @@ public:
   void socket(const mat4& M, bool lightSwitch = false);
 
 private:
+  static constexpr float SMALL = 0.11f;
+  std::shared_ptr<Model> merge(const std::string& name, size_t from);
   gfx::Device& dev_;
   std::unique_ptr<Canvas2D> art_;
   int artX_ = 0, artY_ = 0, artRow_ = 0;
-  std::vector<Geo> geo_;
+  std::vector<Geo> geo_;   // by surface: the room's, then its small things
 };
 
 } // namespace sl

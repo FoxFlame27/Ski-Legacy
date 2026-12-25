@@ -17,7 +17,6 @@ vec4 clockFace(RoomKit& k, int s);
 vec4 exitSign(RoomKit& k, int w, int h);
 vec4 chart(RoomKit& k, int w, int h);                       // a temperature chart on a clipboard
 vec4 pinboard(RoomKit& k, int w, int h, const std::string& title, const std::vector<std::string>& notes);
-vec4 price(RoomKit& k, int w, int h, const std::string& car, const std::string& price, const std::string& paint);
 vec4 magazine(RoomKit& k, int w, int h, unsigned seed);
 vec4 label(RoomKit& k, int w, int h, const std::string& ground, const std::string& ink, const std::string& text);
 }

@@ -247,7 +247,7 @@ vec3 anyNormal(const vec3& t) { return glm::normalize(glm::cross(t, std::fabs(t.
 float rnd(unsigned& s) { s = s * 1664525u + 1013904223u; return float((s >> 8) & 0xffffffu) / 16777216.f; }
 } // namespace
 
-RoomKit::RoomKit(gfx::Device& dev, const FontSet* fonts, int artW, int artH) : dev_(dev), art_(std::make_unique<Canvas2D>(artW, artH, fonts)), geo_(size_t(N)) {}
+RoomKit::RoomKit(gfx::Device& dev, const FontSet* fonts, int artW, int artH) : dev_(dev), art_(std::make_unique<Canvas2D>(artW, artH, fonts)), geo_(size_t(N) * 2) {}
 RoomKit::~RoomKit() = default;
 void RoomKit::prepare() { mapsReady(); }
 
@@ -272,7 +272,13 @@ void RoomKit::put(Surf s, Geo g, const vec3& colour, const mat4& M) {
   for (vec2& q : g.uv) q = q / t + off;
   if (g.col.size() == g.pos.size()) { for (vec3& c : g.col) c *= colour; }
   else g.col.assign(g.pos.size(), colour);
-  geo_[size_t(s)].append(g);
+  bool small = s != Surf::Print && s != Surf::Screen;
+  if (small) {
+    vec3 mn(1e9f), mx(-1e9f);
+    for (const vec3& p : g.pos) { mn = glm::min(mn, p); mx = glm::max(mx, p); }
+    small = glm::length(mx - mn) < SMALL;
+  }
+  geo_[size_t(s) + (small ? size_t(N) : 0)].append(g);
 }
 
 vec4 RoomKit::space(int w, int h) {
@@ -294,10 +300,13 @@ void RoomKit::picture(Surf s, const vec4& r, float w, float h, const mat4& M) {
   put(s, std::move(g), vec3(1), M);
 }
 
-std::shared_ptr<Model> RoomKit::build(const std::string& name) {
+std::shared_ptr<Model> RoomKit::build(const std::string& name) { return merge(name, 0); }
+std::shared_ptr<Model> RoomKit::buildSmall(const std::string& name) { return merge(name, size_t(N)); }
+
+std::shared_ptr<Model> RoomKit::merge(const std::string& name, size_t from) {
   const Uploaded& U = uploaded(dev_);
   gfx::Texture art{};
-  if (!geo_[size_t(Surf::Print)].empty() || !geo_[size_t(Surf::Screen)].empty()) {
+  if (!geo_[from + size_t(Surf::Print)].empty() || !geo_[from + size_t(Surf::Screen)].empty()) {
     const int W = art_->width(), H = art_->height();
     const std::vector<uint8_t>& px = art_->pixels();
     std::vector<uint8_t> flip(px.size());
@@ -309,7 +318,8 @@ std::shared_ptr<Model> RoomKit::build(const std::string& name) {
   std::vector<std::pair<Geo, Material>> parts;
   size_t tris = 0;
   for (int i = 0; i < N; i++) {
-    if (geo_[size_t(i)].empty()) continue;
+    Geo& g = geo_[from + size_t(i)];
+    if (g.empty()) continue;
     Material m;
     m.metallic = 0; m.roughness = 0.5f; m.vertexColor = true; m.shading = 3;
     m.doubleSided = true;   // (thin things, seen from both sides: cloth, leaves, plates)
@@ -334,10 +344,11 @@ std::shared_ptr<Model> RoomKit::build(const std::string& name) {
       case Surf::Glass: m.baseColor = vec4(0.80f, 0.90f, 0.92f, 0.13f); m.roughness = 0.05f; m.alpha = Material::Alpha::Blend; m.shading = 0; break;
       default: break;
     }
-    tris += geo_[size_t(i)].idx.size() / 3;
-    parts.push_back({std::move(geo_[size_t(i)]), m});
-    geo_[size_t(i)] = Geo{};
+    tris += g.idx.size() / 3;
+    parts.push_back({std::move(g), m});
+    g = Geo{};
   }
+  if (parts.empty()) return nullptr;
   SL_INFO("%s: %zu surfaces, %zu triangles", name.c_str(), parts.size(), tris);
   return buildModel(dev_, parts, name);
 }
@@ -461,14 +472,15 @@ Geo RoomKit::tube(const std::vector<vec3>& in, float r, int sides, bool closed) 
     if (have) for (int i = 0; i < sides; i++) { const uint32_t q = uint32_t(i); face(g, last + q, last + q + 1, b + q + 1, b + q); }
     last = b; have = true;
   };
-  if (!closed) for (int k = 0; k < 3; k++) { const float a = PIf / 2 * (1 - float(k) / 3); ring(p[0] - tangent(0) * (r * 0.6f * std::sin(a)), tangent(0), r * std::cos(a) + 1e-5f, -std::sin(a)); }
+  const int cap = r < 0.004f ? 1 : 3;   // (a thread's ends: a point)
+  if (!closed) for (int k = 0; k < cap; k++) { const float a = PIf / 2 * (1 - float(k) / float(cap)); ring(p[0] - tangent(0) * (r * 0.6f * std::sin(a)), tangent(0), r * std::cos(a) + 1e-5f, -std::sin(a)); }
   for (size_t i = 0; i < n + (closed ? 1 : 0); i++) {
     const size_t k = i % n;
     const vec3 t = tangent(k);
     if (i > 0) { l += glm::length(p[k] - p[(i - 1) % n]); const vec3 q = nn - t * glm::dot(nn, t); nn = glm::length(q) > 1e-4f ? glm::normalize(q) : anyNormal(t); }
     ring(p[k], t, r, 0);
   }
-  if (!closed) for (int k = 1; k <= 3; k++) { const float a = PIf / 2 * float(k) / 3; ring(p[n - 1] + tangent(n - 1) * (r * 0.6f * std::sin(a)), tangent(n - 1), r * std::cos(a) + 1e-5f, std::sin(a)); }
+  if (!closed) for (int k = 1; k <= cap; k++) { const float a = PIf / 2 * float(k) / float(cap); ring(p[n - 1] + tangent(n - 1) * (r * 0.6f * std::sin(a)), tangent(n - 1), r * std::cos(a) + 1e-5f, std::sin(a)); }
   return g;
 }
 

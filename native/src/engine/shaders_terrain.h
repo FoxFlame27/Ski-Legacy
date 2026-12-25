@@ -245,8 +245,8 @@ void main() {
       tTrk = pisteTracks(vWPos.xz, normalize(vData.zw + 1e-4), tDx.xz, tDy.xz);
       float on = tGroomed * (1.0 - 0.75 * uSnowCover) * (1.0 - smoothstep(240.0, 420.0, tDist));
       tTrk *= on;
-      snow *= mix(vec3(1.0), vec3(0.86, 0.885, 0.92), tTrk.b);
-      snow *= 1.0 - tTrk.a * 0.06;
+      snow *= mix(vec3(1.0), vec3(0.74, 0.79, 0.86), tTrk.b);
+      snow *= 1.0 - tTrk.a * 0.09;
     }
     // the kinds of snow: each has its own colour. Untouched powder is the brightest; the packed run a shade greyer,
     // greyer still where everyone skis (its middle, the pitches), cream where the sun has softened it, blue-grey where
@@ -413,7 +413,7 @@ void main() {
         float th = 0.66 - uIcy * 0.12;
         tIce = smoothstep(th, th + 0.1, ic.r * 0.75 + ic.a * 0.25) * tGroomed * (0.3 + 0.7 * pitch) * (1.0 - uSnowCover)
           * (1.0 - smoothstep(500.0, 900.0, tDist));
-        alb = mix(alb, vec3(0.6, 0.67, 0.76), tIce * 0.42);
+        alb = mix(alb, vec3(0.68, 0.74, 0.81), tIce * 0.20);
       }
     }
 #endif
@@ -506,7 +506,7 @@ void main() {
           g += sg * near * (1.0 - 0.72 * tGroomed) * (1.0 - 0.7 * tIce) * (1.0 - 0.4 * tCrust);
         }
         vec2 sw = (R2 * vWPos.xz) * (1.0 / 5.2) + 0.11, sv = (R2 * vWPos.xz) * (1.0 / 19.0) + 0.53;
-        vec2 rg = (texture(uSnowTex, sw).ba - 0.5) * (0.25 + 1.0 * tCrust) + (texture(uSnowTex, sv).ba - 0.5) * 0.55;
+        vec2 rg = (texture(uSnowTex, sw).ba - 0.5) * (0.24 + 0.42 * tCrust) + (texture(uSnowTex, sv).ba - 0.5) * 0.55;
         g += (rg * R2) * mid * (1.0 - 0.93 * tGroomed) * (1.0 - 0.5 * uSnowCover);
       }
 #else
@@ -527,7 +527,7 @@ void main() {
     float fw = fwidth(across) / 0.045;
     float cordKept = smoothstep(0.40, 0.62, nTexG(vWPos.xz * 0.045 + 2.2, tDx.xz * 0.045, tDy.xz * 0.045).r);
     float cordFade = (1.0 - smoothstep(0.15, 0.4, fw)) * (1.0 - smoothstep(14.0, 55.0, tDist)) * tGroomed * (1.0 - 0.9 * saturate(tTrk.a * 1.6 + tTrk.b));
-    g += vec2(-pd.y, pd.x) * cord * 0.13 * cordFade * (0.12 + 0.88 * cordKept);
+    g += vec2(-pd.y, pd.x) * cord * 0.22 * cordFade * (0.12 + 0.88 * cordKept);
 #if TERRAIN_FX >= 1
     if (fade * onSnow > 0.0) {
       vec2 gq = mat2(0.6, -0.8, 0.8, 0.6) * vWPos.xz;
@@ -539,7 +539,7 @@ void main() {
     }
     g *= 1.0 - 0.8 * tIce;
 #endif
-    g += tTrk.xy * 1.15;
+    g += tTrk.xy * 1.9;
     // the trails: their slopes (and the snow inside them is smoother: the grain and corduroy are pressed flat)
     if (trOn > 0.001) {
       float flatT = saturate(trT.b * 1.5) * trOn;

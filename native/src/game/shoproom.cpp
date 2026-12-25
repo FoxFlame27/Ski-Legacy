@@ -150,9 +150,8 @@ void ShopRoom::talk(const std::string& name, const std::string& role, const std:
     float y = bottom - bh - 48 * u - float(lines.size()) * sayS * 1.45f - 12 * d - roleS * 1.3f - 8 * d - nameH;
     {
       const float nw = ui.textWidth(talkName_, nameS, UiFont::CondItalic, 0.03f) + 60 * d;
-      Ui::Shadow sh{0, 6 * d, 14 * d, a(hex(0x000000), 0.3f)};
-      ui.brushPanel(x, y, nw, nameH, white, 0, &sh);
-      ui.textLH(x + 20 * d, y, nameH, nameS, UiFont::CondItalic, blue, talkName_, UiAlign::Left, 0.03f);
+      uiw::glass(ui, x, y, nw - 20 * d, nameH, 10 * d, d);
+      ui.textLH(x + 20 * d, y, nameH, nameS, UiFont::CondItalic, white, talkName_, UiAlign::Left, 0.03f);
       y += nameH + 8 * d;
     }
     if (!talkRole_.empty()) {
@@ -169,10 +168,8 @@ void ShopRoom::talk(const std::string& name, const std::string& role, const std:
     // .dlg-sec.is-focus: THANKS, shifted 8u with the red bar; the key hint
     const std::string label = "THANKS";
     const float bw = ui.textWidth(label, 26 * u, UiFont::CondItalic, 0.05f) + 58 * u, dx = 8 * u;
-    ui.rect(x - 12 * u + dx, y + bh * 0.3f, 5 * u, bh * 0.4f, red);
-    Ui::Shadow sh{0, 6 * u, 12 * u, a(hex(0x000000), 0.25f)};
-    ui.brushPanel(x + dx, y, bw, bh, white, 1, &sh);
-    ui.textLH(x + dx + 24 * u, y, bh, 26 * u, UiFont::CondItalic, blue, label, UiAlign::Left, 0.05f);
+    uiw::glass(ui, x + dx, y, bw, bh, bh / 2, u);
+    ui.textLH(x + dx + 24 * u, y, bh, 26 * u, UiFont::CondItalic, white, label, UiAlign::Left, 0.05f);
     uiw::hints(ui, x + bw + 18 * u, y + bh / 2 - ui.kcHeight(u) / 2, u, {{{prompts::K(*c_.input, "cancel")}, "CLOSE"}});
     ui.popTransform();
     ui.popAlpha();

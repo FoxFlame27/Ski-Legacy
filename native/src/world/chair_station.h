@@ -1,5 +1,5 @@
 // The lifts' own models, built here: the chairlift terminals (a long rounded pod on navy columns over the bullwheel, the
-// tyre row, the operator's hut, the queue with its rope posts and gates, the WAIT / LOAD boards and the loading mat),
+// tyre row, the queue with its rope posts and gates, the WAIT / LOAD boards and the loading mat),
 // the tubular towers with their cross-arm and sheave trains, the four-seat chairs with their safety bar, and the
 // gondola cabins with sliding doors.
 #pragma once
@@ -24,10 +24,8 @@ struct ChairTerminalParams {
   double x = 0, y = 0, z = 0, yaw = 0;
   bool top = false;
   float side = 2.6f, ropeY = 5.2f;
-  double hutX = 0, hutZ = 0, hutYaw = 0;   // (world; its front +z faces the line)
   std::string name, place;
-  bool ownPod = true, ownHut = true;   // (false: a modelled station / hut, public/models/lift/, stands there instead)
-  float hutFloor = 0;                  // (out) the hut's floor over p.y
+  bool ownPod = true;   // (false: a modelled station, public/models/lift/, stands there instead)
 };
 std::shared_ptr<Model> buildChairTerminal(gfx::Device& dev, World& world, const FontSet& fonts, ChairTerminalParams& p);
 std::shared_ptr<Model> buildBullwheel(gfx::Device& dev, float r);        // turning, its rim at the origin's height

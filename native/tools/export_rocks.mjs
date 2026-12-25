@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeData } from './datafile.mjs';
 globalThis.SL_FOREST_RUNS = true;   // (layout.js: this version's narrower runs, without fences where they lead through the woods)
+globalThis.SL_ALPS = true;
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(HERE, '../../src');

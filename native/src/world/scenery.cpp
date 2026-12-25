@@ -24,8 +24,9 @@ static const TreeKind TREES[Scenery::TREE_KINDS] = {
 // sy the placement's vertical scale, albedo the texture's brightness evened out
 struct RockKind { const char* model; double h, d, sy; float albedo; };
 static const RockKind ROCKS[5] = {
-  {"rocks/granite_boulder", 0.606, 0.962, 1, 0.92f}, {"rocks/limestone_block", 0.713, 0.984, 1, 0.95f},
-  {"rocks/gneiss_slab", 0.346, 0.316, 1, 2.6f}, {"rocks/crag_spire", 1.466, 0.809, 1, 1.7f}, {"rocks/scree_pile", 0.53, 0.998, 0.6, 0.67f},
+  // (scanned stones, CC0 from Poly Haven, fitted by tools/rocks: all evened to the same grey)
+  {"rocks/granite_boulder", 0.754, 0.990, 1, 1.15f}, {"rocks/limestone_block", 0.481, 0.783, 1.15, 1.15f},
+  {"rocks/gneiss_slab", 0.349, 0.489, 1, 1.15f}, {"rocks/crag_spire", 1.067, 0.805, 1.25, 1.15f}, {"rocks/scree_pile", 0.338, 0.880, 1, 1.15f},
 };
 enum { R_GRANITE = 0, R_LIMESTONE, R_SLAB, R_CRAG, R_SCREE };
 static const double VILLAGE_CLEAR = 160, BIG_ROCK = 2.6, LOW_ROCK = 0.55, BIG_FAR = 4;
@@ -55,7 +56,7 @@ Scenery::Scenery(gfx::Device& dev, World& world, JobSystem& jobs, AssetManager& 
     }
   }
   if (vs_.impostorR > vs_.farR) impostors_.init(dev_, uint32_t(std::max(1000, vs_.maxImpostors)));
-  // the rocks: the Meshy models with meshoptimizer LODs, snow-on-top rock shading (renderer: shading 4)
+  // the rocks: scanned stones with meshoptimizer LODs, snow-on-top rock shading (renderer: shading 4)
   ModelLoadOptions ro;
   ro.lodRatios = {0.25f, 0.08f};
   ro.maxTextureSize = 1024;

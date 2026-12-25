@@ -71,6 +71,7 @@
 #include "core/hitch.h"
 #include "engine/ui.h"
 #include "world/scenery.h"
+#include "world/snow_drifts.h"
 #include "world/snowtrails.h"
 #include "world/terrain.h"
 #include "world/world.h"
@@ -251,6 +252,14 @@ int verifyHeights(platform::Platform& p, const AssetPaths& paths, World& world) 
     if (!rocksOk) SL_WARN("  rocks: the C++ placement does not match the JS");
     ok = ok && rocksOk;
   } else SL_INFO("  rocks: no data/rocks_ref.json (node native/tools/export_rocks.mjs): not compared");
+  if (const char* q = std::getenv("SKI_LEGACY_AT")) {   // (debug: what makes up the ground at "x,z;x,z;...")
+    for (const char* c = q; c && *c; c = std::strchr(c, ';'), c = c ? c + 1 : nullptr) {
+      double x = 0, z = 0;
+      if (std::sscanf(c, "%lf,%lf", &x, &z) != 2) break;
+      SL_INFO("  at (%.1f, %.1f): height %.2f mesh %.2f base %.2f cuts %.2f region %.2f village %.2f groomed %.2f", x, z, world.height(x, z), world.meshHeight(x, z),
+              world.baseHeight(x, z), world.cutDelta(x, z), world.regionDelta(x, z), world.village().delta(x, z), world.groomedRise(x, z));
+    }
+  }
   SL_INFO("verify-heights: %s", ok ? "PASS" : "FAIL");
   return ok ? 0 : 1;
 }
@@ -513,7 +522,37 @@ int runGame(const GameOptions& opt) {
   if (const nlohmann::json* net = resort.transportNet()) transport.load(*net, resort.transportBin());
   memAt("transport data");
   if (transport.loaded()) world.roadSurface = [&](double x, double z, double mesh, double yHint) { return transport.roadSurface(world, x, z, mesh, yHint); };
+  if (transport.loaded()) world.roadLevel = [&transport](double x, double z, double& d, double& y) { return transport.roadLevel(x, z, d, y); };
+  if (transport.loaded()) { world.roadGap = [&transport](double x, double z) { double d = transport.laneDistance(x, z);
+    if (d > 5 && transport.onTarmac(x, z)) return 5.0;
+    if (d > 11 && transport.rail.ok) d = std::min(d, transport.rail.line.nearest(x, z, 12).d);
+    if (d > 11 && transport.express.ok) d = std::min(d, transport.express.line.nearest(x, z, 12).d);
+    return d; }; world.setVillageRelief(world.village().reliefOn); }   // (and the heights kept so far go)
   world.groveFree = [&transport](double x, double z) { return transport.laneDistance(x, z) > Transport::ROAD_HALF + 7 && !transport.onTarmac(x, z); };
+  if (const char* d = std::getenv("SKI_LEGACY_DEBUG"); d && std::strstr(d, "roadcover") && transport.loaded()) {
+    // (debug: where the drawn ground lies over a road, or falls away under it, along every road's middle and edges)
+    for (size_t ri = 0; ri < transport.roads.size(); ri++) {
+      const Road& r = transport.roads[ri];
+      size_t over = 0, under = 0; double worst = -1e9, low = 1e9; dvec2 at{0}, atLow{0};
+      std::string runs;
+      size_t from = 0; bool in = false;
+      for (size_t i = 0; i < r.X.size(); i++) {
+        const size_t k = std::min(i + 1, r.X.size() - 1), q = i ? i - 1 : 0;
+        const dvec2 t = glm::normalize(dvec2(r.X[k] - r.X[q], r.Z[k] - r.Z[q]) + dvec2(1e-9, 0));
+        double top = -1e9, bot = 1e9;
+        for (double o : {-3.0, -1.5, 0.0, 1.5, 3.0}) { const double g = world.meshHeight(r.X[i] - t.y * o, r.Z[i] + t.x * o); top = std::max(top, g - r.Y[i]); bot = std::min(bot, g - r.Y[i]); }
+        if (top > worst) { worst = top; at = {r.X[i], r.Z[i]}; }
+        if (bot < low) { low = bot; atLow = {r.X[i], r.Z[i]}; }
+        const bool cov = top > 0.06;
+        over += cov; under += bot < -0.5;
+        if (cov && !in) from = i;
+        if ((!cov || i + 1 == r.X.size()) && (in || cov) && runs.size() < 400) { if (!cov || i + 1 == r.X.size()) { char b[80]; std::snprintf(b, sizeof b, " [%.0f..%.0f m]", double(r.S[from]), double(r.S[i])); runs += b; } }
+        in = cov;
+      }
+      SL_INFO("[roadcover] road %zu%s: %zu points, %zu under snow (worst %+.2f m at %.0f, %.0f), %zu with a gap (%.2f m at %.0f, %.0f)%s", ri, r.village ? " (village)" : "", r.X.size(), over, worst, at.x, at.y, under, low, atLow.x, atLow.y, runs.c_str());
+    }
+    std::fflush(stdout); std::exit(0);
+  }
   if (const char* d = std::getenv("SKI_LEGACY_DEBUG"); d && std::strstr(d, "treeroad") && transport.loaded()) {
     // (debug: the forest's trees standing on a road, its shoulder, a car park, a junction or a lay-by)
     std::set<std::pair<int64_t, int64_t>> cells;
@@ -1018,6 +1057,8 @@ int runGame(const GameOptions& opt) {
   std::function<void()> mpLiveLog;
   std::function<void(const Lifts::Station&, bool)> boardLiftFn;
   LiftBoarding boarding(player, world, lifts);   // (through the queue, onto the chair, off it again: game/lift_board.h)
+  SnowDrifts drifts;                             // (the snow banked against the houses' walls, laid before the first frame)
+  bool driftsLaid = false;
   LiftCrowd liftCrowd;                           // (the queues and riders of the chairlifts)
   int boardCar = -1;                              // (the car it picked for boardLift; -1: at once)
   auto boardLift = [&](const Lifts::Station& st, bool up) {
@@ -5914,6 +5955,28 @@ int runGame(const GameOptions& opt) {
     if (drawTerrain && !camUnderground && !indoor) terrain.submit(renderer, 512, pass == 0);   // (a window's view: the coarse grid)
     if (!indoor) scenery.submit(renderer, drawTrees && !camUnderground, drawVillage && !haveResort, pass == 0);
     if (drawVillage && !indoor) resort.submit(renderer, true, true, pass == 0);
+    if (!driftsLaid) {
+      driftsLaid = true;
+      std::vector<dvec3> doors;   // (x, z, how far round it stays clear)
+      auto door = [&](double x, double z, double r) { if (std::isfinite(x) && std::isfinite(z)) doors.push_back({x, z, r}); };
+      for (const VillageBuilding& b : world.village().buildings()) {
+        const bool wide = b.id.find("garages") != std::string::npos || b.id.find("bus_") != std::string::npos || b.id.find("lift_hall") != std::string::npos || b.kind == "shop";
+        const double half = wide ? b.w * 0.45 : 1.6;
+        for (double t = -half; t <= half + 1e-9; t += 1.6) door(b.x + std::sin(b.yaw) * b.d * 0.44 + std::cos(b.yaw) * t, b.z + std::cos(b.yaw) * b.d * 0.44 - std::sin(b.yaw) * t, 1.9);
+      }
+      if (playData.hospital.ok) for (double t = -6; t <= 6; t += 2) door(playData.hospital.ex + playData.hospital.dirz * t, playData.hospital.ez - playData.hospital.dirx * t, 3);
+      if (playData.prisonDef.hasOutside) door(playData.prisonDef.doorX, playData.prisonDef.doorZ, 3);
+      door(playData.shop.doorX, playData.shop.doorZ, 3);
+      for (const ChaletHouse& h : playData.chalets) door(h.doorX, h.doorZ, 2.4);
+      dvec3 dp; dvec2 dout;
+      if (showroom.doorSpot(dp, dout)) for (double t = -10; t <= 10; t += 2) door(dp.x + dout.y * t, dp.z - dout.x * t, 3);
+      drifts.build(*dev, scenery.colliders(), [&](double x, double z) { return world.groundHeight(x, z); }, [&](double x, double z) {
+        for (const dvec3& q : doors) if (std::hypot(x - q.x, z - q.y) < q.z) return true;
+        return transport.loaded() && (transport.laneDistance(x, z) < Transport::ROAD_HALF + 1.2 || transport.onTarmac(x, z));
+      });
+      SL_INFO("snow drifts along %zu walls", drifts.walls());
+    }
+    if (drawVillage && !indoor) drifts.submit(renderer, viewCam.pos);
     vmodels.setBusGlassInside(rideKind == Ride::Bus && seatView);   // (bus.js busGlass: you see out from inside)
     breakFx.update(paused ? 0 : frameDt, simTime, cam);
     for (const Player::TreeHit& h : player.treeHits) treeFx.hit(h.tree, h.at, h.v, h.trunk, simTime, trails, &audio);

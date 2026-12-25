@@ -1,4 +1,5 @@
 #include "game/werkstatt.h"
+#include "game/ui_widgets.h"
 #include "engine/renderer.h"
 #include "game/drive.h"
 #include "game/economy.h"
@@ -147,16 +148,15 @@ void Werkstatt::hud(Ui& ui, float u) {
   const float hs = 18 * u, ms = 34 * u, ss = 14.5f * u, w = 430 * u;
   const float h = 12 * u + hs * 1.15f + ms * 1.05f + (sub.empty() ? 0 : 4 * u + ss * 1.3f) + (bar >= 0 ? 8 * u + 10 * u : 0) + 14 * u;
   const float x = 22 * ui.dpr(), y = H - 92 * ui.dpr() - h;
-  Ui::Shadow sh{0, 6 * ui.dpr(), 14 * ui.dpr(), hex(0x00143c, 0.28f)};
-  ui.brushPanel(x, y, w, h, white, 0, &sh);
+  uiw::glass(ui, x, y, w, h, 12 * u, u);
   float ty = y + 12 * u;
-  ui.textLH(x + 24 * u, ty, hs * 1.15f, hs, UiFont::CondItalic, hex(0xd98a00), head, UiAlign::Left, 0.08f);
+  ui.textLH(x + 24 * u, ty, hs * 1.15f, hs, UiFont::CondItalic, hex(0xffc15a), head, UiAlign::Left, 0.08f);
   ty += hs * 1.15f;
   Ui::Tabular tab(ui);
-  ui.textLH(x + 24 * u, ty, ms * 1.05f, ms, UiFont::CondItalic, blue, main);
+  ui.textLH(x + 24 * u, ty, ms * 1.05f, ms, UiFont::CondItalic, white, main);
   ty += ms * 1.05f;
-  if (!sub.empty()) { ty += 4 * u; ui.textLH(x + 24 * u, ty, ss * 1.3f, ss, UiFont::BodyBold, blueDim, sub); ty += ss * 1.3f; }
-  if (bar >= 0) { ty += 8 * u; ui.rect(x + 24 * u, ty, w - 54 * u, 10 * u, hex(0xdfe6f7)); ui.rect(x + 24 * u, ty, (w - 54 * u) * bar, 10 * u, blue); }
+  if (!sub.empty()) { ty += 4 * u; ui.textLH(x + 24 * u, ty, ss * 1.3f, ss, UiFont::BodyBold, hex(0xc3cedd), sub); ty += ss * 1.3f; }
+  if (bar >= 0) { ty += 8 * u; ui.rect(x + 24 * u, ty, w - 54 * u, 10 * u, hex(0xffffff, 0.16f)); ui.rect(x + 24 * u, ty, (w - 54 * u) * bar, 10 * u, hex(0xffc15a)); }
 }
 
 } // namespace sl

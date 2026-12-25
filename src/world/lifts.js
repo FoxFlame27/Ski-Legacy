@@ -504,7 +504,7 @@ class LiftLine {
     hut.rotation.y = this.yaw + (sd > 0 ? -Math.PI / 2 : Math.PI / 2); // its front (+z) faces the line
     group.add(hut);
     const sz = hut.userData.size || new THREE.Vector3(6.4, 4, 6.4);
-    colliders.push({ x: q.x, z: q.z, hw: sz.x / 2 * 0.97, hd: sz.z / 2 * 0.97, rot: -hut.rotation.y });
+    if (!globalThis.SL_FOREST_RUNS) colliders.push({ x: q.x, z: q.z, hw: sz.x / 2 * 0.97, hd: sz.z / 2 * 0.97, rot: -hut.rotation.y });
   }
 
   // where a rider steps off at the mid-station: just in front of the foot of its outside stair (side sd:

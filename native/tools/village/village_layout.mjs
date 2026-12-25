@@ -27,6 +27,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const native = path.resolve(here, '..', '..'), root = path.resolve(native, '..');
 const DATA = path.join(native, 'data');
+globalThis.SL_FOREST_RUNS = true;   // (this version's runs and mountains: layout.js, world.js)
+globalThis.SL_ALPS = true;
 const { world } = await import(pathToFileURL(path.join(root, 'src', 'world', 'world.js')).href);
 const { writeData } = await import(pathToFileURL(path.join(native, 'tools', 'datafile.mjs')).href);
 const readJ = (n) => {
@@ -68,7 +70,17 @@ const MODELS = {
   chalet_small: [1.485, 1.240, 1.896], garages: [1.898, 0.717, 1.183], fountain: [1.612, 1.898, 1.612],
   retaining_wall: [1.899, 0.666, 0.615], stone_stairs: [1.730, 1.735, 1.899], bus_shelter: [1.898, 1.549, 0.833],
 };
-const OTHER = { lamp_post: [0.475, 1.899, 0.887], pine_tree: [1.060, 1.866, 1.015], pine_tree2: [0.801, 1.892, 0.857], wooden_bench: [1.9, 1.085, 1.201],
+// (the houses modelled for this village, tools/houses: made in metres, so they stand at their own size whatever width is
+// asked for; their doors, windows and storeys then match from house to house)
+const TRUE_SIZE = new Set(['chalet_classic', 'chalet_stone', 'chalet_small', 'hotel_tyrol', 'hotel_lodge']);
+for (const id of [...TRUE_SIZE]) {
+  const b = fs.readFileSync(path.join(root, 'public/models/village', `${id}.glb`)), J = JSON.parse(b.subarray(20, 20 + b.readUInt32LE(12)).toString());
+  if (J.extensionsUsed?.includes('EXT_meshopt_compression')) { TRUE_SIZE.delete(id); continue; }   // (still the old model)
+  const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  for (const m of J.meshes) for (const p of m.primitives) { const a = J.accessors[p.attributes.POSITION]; for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], a.min[k]); hi[k] = Math.max(hi[k], a.max[k]); } }
+  MODELS[id] = [0, 1, 2].map((k) => Math.round((hi[k] - lo[k]) * 1000) / 1000);
+}
+const OTHER = { lamp_post: [0.475, 1.899, 0.887], pine_tree: [1.060, 1.866, 1.015], pine_tree2: [0.801, 1.892, 0.857], wooden_bench: [1.95, 1.11, 0.72],
   'snow/drift_long': [1.898, 0.162, 0.5], 'snow/snow_heap': [1.783, 0.602, 1.898], picket_fence: [1.899, 1.187, 0.252],
   'decor/planter_spruce': null, 'decor/litter_bin': null, outdoor_ski_rack: null };
 
@@ -86,6 +98,7 @@ function building(id, x, z, yaw, w, o = {}) {
     const u = U(x, z);
     for (let k = 0; k < BANDS.length - 1; k++) if (u >= BANDS[k] - 6 && u < BANDS[k + 1] - 6) { const du = (BANDS[k] + BANDS[k + 1]) / 2 - u; x += -0.6 * du; z += -0.8 * du; break; }
   }
+  if (TRUE_SIZE.has(id)) w = MODELS[id][0];
   const S = MODELS[id], k = w / S[0];
   PENDING.push({ id, x, z, yaw, w, d: S[2] * k, o, x0: x, z0: z });
 }
@@ -343,6 +356,12 @@ street('Postgasse', [[-71.5, 45.5], [-71, 22], [-64, 4], [-58, -6]], 2.6, { lamp
 // Busbahnhof's back, the Gemeindeamt, the Residenz Edelweiss)
 street('Lärchenweg', [[-12, 57], [-14, 90], [-15, 120], [-16, 146]], 2.6, { lamps: 26 });
 street('Rathausweg', [[8, 59], [5, 90], [34, 91], [34, 118]], 2.6, { lamps: 26 });
+// (Dec 25 2026) the lanes of the new quarters: the Unterdorf south of the Dorfstrasse, the Sonnenweg east of the square
+street('Unterdorfgasse', [[-70, 58], [-74, 78], [-92, 92], [-116, 98], [-142, 94]], 3.2, { lamps: 26 });
+street('Mühlgasse', [[-112, 58], [-114, 78], [-116, 98], [-108, 122]], 3, { lamps: 26 });
+street('Angerweg', [[-56, 82], [-74, 100], [-84, 122], [-82, 146]], 3, { lamps: 28 });
+street('Sonnenweg', [[30, 22], [36, 40], [40, 58], [62, 66], [90, 64], [104, 52]], 3.2, { lamps: 26 });
+street('Kirchgasse', [[36, -8], [36, -24], [46, -43]], 3, { lamps: 24 });
 street('Werkstattgasse', [[-139, 45.5], [-142, 30], [-146, 14]], 2.6, { lamps: 26 });
 {
   const lv = (x, z) => r3(bandLevel(U(x, z)));
@@ -424,7 +443,8 @@ const railDist = (x, z) => { let d = 1e9; for (const L of RAILS) for (const [a, 
 const PISTES = W.corridors.filter((c) => c[5] !== 2 && Math.hypot(c[2] - c[0], c[3] - c[1]) >= 5 && inBox(c[0], c[1], 300));
 const pisteDist = (x, z) => { let d = 1e9; for (const c of PISTES) d = Math.min(d, sDist(x, z, [[c[0], c[1]], [c[2], c[3]]]) - c[4]); return d; };
 const LEGS = (T.net.busLegs || []).map((r) => { const X = fa(r.X), Z = fa(r.Z); return Array.from(X, (x, i) => [x, Z[i]]); });
-const ALLROADS = [...roads, ...LEGS];
+// (only their stretches near the village: every distance below runs over them)
+const ALLROADS = [...roads, ...LEGS].flatMap((pts) => { const o = []; let run = []; for (const p of pts) { if (inBox(p[0], p[1], 90)) run.push(p); else { if (run.length > 1) o.push(run); run = []; } } if (run.length > 1) o.push(run); return o; });
 const roadDist = (x, z) => { let d = 1e9; for (const pts of ALLROADS) if (pts.length && pts.some(([a, b]) => Math.abs(a - x) < 80 && Math.abs(b - z) < 80)) d = Math.min(d, sDist(x, z, pts)); return d; };
 const LOTS = T.net.lots.map((L) => { const m = moveOf(L.x, L.z); if (!m) return L; const [x, z] = movePt(m, L.x, L.z), c = Math.cos(m.rot), sn = Math.sin(m.rot); return { ...L, x, z, ux: L.ux * c + L.uz * sn, uz: -L.ux * sn + L.uz * c, vx: L.vx * c + L.vz * sn, vz: -L.vx * sn + L.vz * c }; });
 const inLot = (x, z, m) => LOTS.some((L) => { const dx = x - L.x, dz = z - L.z; return Math.abs(dx * L.ux + dz * L.uz) < L.hw + m && Math.abs(dx * L.vx + dz * L.vz) < L.hd + m; });
@@ -477,6 +497,55 @@ for (const p of PENDING) {
   emitBuilding(p.id, best[0], best[1], p.yaw, p.w, p.o);
 }
 log(`buildings settled: ${nSettled} moved clear`);
+// ---------------------------------------------------------------- the rows of houses (Dec 25 2026)
+// (the user: "i was expecting a new layout", "how do skiing villages look in real") A Tyrolean village is a cluster
+// grown along its lanes: gables to the street, 4 to 8 m between neighbours, big inns and shops by the church and the
+// square, farmhouses and chalets further out, hardly an empty plot inside. Both sides of every street and road are
+// walked and each plot that is clear of everything gets a house, facing the street, set back a little unevenly.
+{
+  let sd = 20261225; const rnd = () => ((sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const SHOPS = [['shop_timber', 15], ['shop_townhouse', 7.5], ['hotel_tyrol', 21], ['shop_timber', 15], ['chalet_stone', 11]];
+  const HOMES = [['chalet_classic', 14], ['chalet_small', 9], ['chalet_stone', 11], ['chalet_small', 9], ['chalet_classic', 14]];
+  const small = keptPts.filter((q) => q[2] < 9), VIEW = (x, z) => Math.hypot(x, z + 4) < 25 || (Math.abs(x) < 9 && z < 6 && z > -75);   // (the square and the sight of the gondola stay open)
+  const keptHit = (p, x, z) => { const b = { x, z, yaw: p.yaw, w: p.w, d: p.d }; return small.some(([a, c, r]) => Math.abs(a - x) < 24 && Math.abs(c - z) < 24 && inRect(b, a, c, Math.max(0, r - 3.5))); };
+  const lines = [...streets.filter((q) => q.walk && q.name !== 'ring' && q.name !== 'Kirchstiege' && q.name !== 'Bahnhofstiege').map((q) => ({ pts: q.pts, off: q.w / 2 + 1.6, name: q.name })), ...VROADS.map((R) => ({ pts: R.pts, off: R.half + 5.0, name: R.name }))];
+  let n = 0, turn = 0;
+  // (what blocks a plot for good, kept per square metre: the rows try thousands of plots)
+  const memo = new Map();
+  const badAt = (x, z) => { const i = Math.round(x), j = Math.round(z), key = i * 4096 + j; let v = memo.get(key); if (v === undefined) { v = railDist(i, j) < 6.9 || pisteDist(i, j) < 1.2 || roadDist(i, j) < 7.9 || inLot(i, j, 3) || !liftClear(i, j, 1.7); memo.set(key, v); } return v; };
+  const corners = (p, x, z) => { const c = Math.cos(p.yaw), q = Math.sin(p.yaw), o = []; for (const a of [-0.5, -0.17, 0.17, 0.5]) for (const b of [-0.5, -0.17, 0.17, 0.5]) { const u = a * p.w, v = b * p.d; o.push([x + u * c + v * q, z - u * q + v * c]); } return o; };
+  const plotBad = (p, x, z) => corners(p, x, z).some(([a, b]) => badAt(a, b) || streets.some((q) => q.walk && Math.abs(q.pts[0][0] - a) < 260 && sDist(a, b, q.pts) < q.w / 2 + 1.0));
+  for (const L of lines) for (const side of [1, -1]) {
+    let next = 0, acc = 0;
+    for (let q = 1; q < L.pts.length; q++) {
+      const [ax, az] = L.pts[q - 1], [bx, bz] = L.pts[q], len = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / len, dz = (bz - az) / len, nx = -dz * side, nz = dx * side;
+      for (let t = 0; t < len; t += 1.5) {
+        if (acc + t < next || n >= 90) continue;
+        // (close together round the square, thinning out into single farms and open meadows at the edge)
+        const far = Math.hypot(ax + dx * t, az + dz * t + 4);
+        if (far > 185) continue;
+        const px = ax + dx * t, pz = az + dz * t, centre = Math.hypot(px, pz + 4) < 95, list = centre ? SHOPS : HOMES;
+        let placed = null;
+        for (let k = 0; k < list.length && !placed; k++) {
+          const [id, w0] = list[(turn + k) % list.length], w = TRUE_SIZE.has(id) ? MODELS[id][0] : w0, d = MODELS[id][2] * w / MODELS[id][0];
+          for (const back of [rnd() * 1.6, 0, 2.5, 5]) {
+            const x = px + nx * (L.off + d / 2 + back), z = pz + nz * (L.off + d / 2 + back), yaw = facing(-nx, -nz) + (rnd() - 0.5) * 0.10, p = { id, x, z, yaw, w, d, o: {} };
+            if (VIEW(x, z) || buildings.some((b) => Math.hypot(b.x - x, b.z - z) < (Math.max(b.w, b.d) + Math.max(w, d)) / 2 * 0.72 + 2.5) || plotBad(p, x, z) || keptHit(p, x, z) || buildingBlocked(p, x, z)) continue;
+            placed = p; break;
+          }
+        }
+        if (!placed) continue;
+        const NAMES = ['Haus Zirbe', 'Haus Gamsblick', 'Haus Almrausch', 'Haus Sonnleitn', 'Haus Karwendel', 'Haus Wendelstein', 'Haus Tannenhof', 'Haus Bergkranz', 'Haus Steinbock', 'Haus Isartal', 'Haus Firn', 'Haus Latschen'];
+        const isInn = placed.id === 'hotel_tyrol';
+        emitBuilding(placed.id, placed.x, placed.z, placed.yaw, placed.w, { name: isInn ? `Gasthof ${['Post', 'Alpina', 'Hirsch', 'Traube'][n % 4]}` : `${NAMES[n % NAMES.length]}${n >= NAMES.length ? ' ' + (1 + Math.floor(n / NAMES.length)) : ''}`, kind: 'house' });
+        n++; turn++;
+        next = acc + t + placed.w + 3.5 + rnd() * 4.5 + (far > 90 ? (far - 90) * 0.28 * rnd() : 0);
+      }
+      acc += len;
+    }
+  }
+  log(`rows of houses: ${n} more along the streets, ${buildings.length} buildings in all`);
+}
 
 // ---------------------------------------------------------------- the relief grid
 const STEP = 2;
@@ -609,6 +678,32 @@ for (const R of VROADS) {
     const w = (1 - sstep(hw, hw + sh, best)) * sstep(0, 8, dist[k]);
     relief[k] = lerp(relief[k], y - 0.12 * (1 - sstep(R.half, hw, best)) - base[k], w);
   }
+}
+// ---------------------------------------------------------------- the snow's depth (Dec 25 2026)
+// (the user: "the snow looks the same level everywhere") Between the houses it lies untouched, 0.45 to 1 m deep, in long
+// swells, deeper behind the houses (the lee, away from the west wind), thin before them; the streets, yards, doorways and everything
+// people use are cleared down to the ground as it was.
+{
+  const hash = (i, j) => { const q = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return q - Math.floor(q); };
+  const noise = (x, z) => { const i = Math.floor(x), j = Math.floor(z), f = x - i, g = z - j, u = f * f * (3 - 2 * f), v = g * g * (3 - 2 * g); return lerp(lerp(hash(i, j), hash(i + 1, j), u), lerp(hash(i, j + 1), hash(i + 1, j + 1), u), v); };
+  const doors = buildings.map((b) => b.door.out);
+  let deep = 0, most = 0;
+  for (let j = 0; j < G.nz; j++) for (let i = 0; i < G.nx; i++) {
+    const k = j * G.nx + i, x = G.x0 + i * STEP, z = G.z0 + j * STEP;
+    let c = Math.min(dist[k], roadDist(x, z) - 4.6);
+    if (c <= 0.4) continue;
+    for (const st of streets) if (st.walk) c = Math.min(c, sDist(x, z, st.pts) - st.w / 2 - 0.5);
+    for (const [dx, dz] of doors) c = Math.min(c, Math.hypot(dx - x, dz - z) - 3);
+    for (const m of MOVES) c = Math.min(c, Math.hypot(x - m.to[0], z - m.to[1]) - m.r - 1);
+    if (inRPark(x, z, 3) || inLot(x, z, 3)) continue;
+    if (c <= 0.4) continue;
+    let lee = 0;
+    for (const b of buildings) { const ex = x - b.x, ez = z - b.z, r = Math.max(b.w, b.d) / 2, along = ex * 0.89 + ez * 0.45, across = Math.abs(-ex * 0.45 + ez * 0.89); if (along > 0 && along < r + 12 && across < r + 2) lee = Math.max(lee, (1 - sstep(r, r + 12, along)) * (1 - sstep(r - 2, r + 2, across))); }
+    const edge = 1 - sstep(20, 90, Math.max(G.x0 + 40 - x, x - (G.x0 + (G.nx - 1) * STEP - 40), G.z0 + 40 - z, z - (G.z0 + (G.nz - 1) * STEP - 40), 0) + 20);
+    const D = (0.42 + 0.38 * noise(x / 15, z / 15) + 0.16 * noise(x / 5 + 9, z / 5) + 0.40 * lee) * sstep(0.4, 4.0, c) * edge * Math.min(1, Math.min(i, j, G.nx - 1 - i, G.nz - 1 - j) / 10);
+    relief[k] += D; if (D > 0.1) deep++; most = Math.max(most, D);
+  }
+  log(`the snow's depth: ${deep} cells, up to ${most.toFixed(2)} m`);
 }
 const groundAt = (x, z) => {
   const fi = (x - G.x0) / STEP, fj = (z - G.z0) / STEP;
@@ -922,6 +1017,7 @@ log(`relief: ${G.nx} x ${G.nz} at ${STEP} m, ${nz} cells raised / cut, max ${max
 const out = {
   version: 1,
   generated: 'native/tools/village/village_layout.mjs',
+  streets: streets.filter((q) => q.walk && q.name !== 'Kirchstiege' && q.name !== 'Bahnhofstiege').map((q) => ({ w: q.w, pts: q.pts.map((p) => [r3(p[0]), r3(p[1])]) })),
   relief: { x0: G.x0, z0: G.z0, step: STEP, nx: G.nx, nz: G.nz, off: 0 },
   clear: { zone: VILLAGE_ZONE, keep: KEEP_ZONES, models: CLEAR_MODELS, meshMats: PATH_MAT >= 0 ? [PATH_MAT] : [], pack: 'resort' },
   pathMat: PATH_MAT,

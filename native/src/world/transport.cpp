@@ -481,6 +481,24 @@ bool Transport::roadTunnelBehind(const dvec3& p, const dvec3& fwd, double back, 
   }
   return false;
 }
+bool Transport::roadLevel(double x, double z, double& d, double& y) const {
+  const auto it = laneGrid_.find(gkey(int64_t(std::floor(x / 16)), int64_t(std::floor(z / 16))));
+  if (it == laneGrid_.end()) return false;
+  d = 1e18;
+  for (const Seg& g : it->second) {
+    const Road& r = roads[size_t(g.ri)];
+    if (r.village) continue;   // (the village's own: world/village.cpp roadCut)
+    double ex = g.bx - g.ax, ez = g.bz - g.az, l2 = ex * ex + ez * ez;
+    if (l2 < 1e-12) l2 = 1;
+    const double t = clamp(((x - g.ax) * ex + (z - g.az) * ez) / l2, 0, 1), q = std::hypot(g.ax + ex * t - x, g.az + ez * t - z);
+    if (q >= d) continue;
+    d = q;
+    const auto up = std::upper_bound(r.S.begin(), r.S.end(), float(g.s) + 1e-3f);
+    const size_t i = size_t(std::clamp<int64_t>(int64_t(up - r.S.begin()) - 1, 0, int64_t(r.Y.size()) - 2));
+    y = r.Y[i] + (r.Y[i + 1] - r.Y[i]) * t;
+  }
+  return d < 1e17;
+}
 double Transport::roadSurface(const World& world, double x, double z, double mesh, double yHint) const {
   if (roads.empty()) return std::nan("");
   double exactHeight = std::nan("");
@@ -501,6 +519,10 @@ double Transport::roadSurface(const World& world, double x, double z, double mes
   double d = laneDistance(x, z);
   if (d > ROAD_HALF + 2) return std::nan("");
   double r = exact() + 0.035;
+  {   // (the ground is held 12 cm under the road: World::height)
+    double ld = 0, ly = 0;
+    if (roadLevel(x, z, ld, ly) && ld <= ROAD_HALF + 2 && std::fabs(ly - 0.12 - exact()) < 0.35) r = ly + 0.04;
+  }
   if (d <= ROAD_HALF + 0.5) return r;
   return r + (mesh - r) * clamp((d - ROAD_HALF - 0.5) / 1.5, 0, 1);
 }

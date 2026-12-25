@@ -174,12 +174,12 @@ export class Decor {
     const sf = village.shopFront, sd = village.shopDoor, side = new THREE.Vector3(-sf.z, 0, sf.x);
     const yawShop = Math.atan2(sf.x, sf.z);
     const at = (d, s) => [sd.x + sf.x * d + side.x * s, sd.z + sf.z * d + side.z * s];
-    P('outdoor_ski_rack', ...at(1.2, -4.2), yawShop, 3.0, 'xz', 1.2);
+    P('outdoor_ski_rack', ...at(1.2, -4.2), yawShop, 2.66, 'xz', 1.2);
     P('wooden_sled', ...at(1.5, 6.2), yawShop + 0.5, 1.2, 'xz', 0);
     P('firewood_pile', ...at(-1.0, -7.5), yawShop, 2.2, 'xz', 1.0);
     // gondola base: ski racks (the snowmobile there is a drivable one, game/snowmobile.js)
-    P('outdoor_ski_rack', -8, -58, 0, 3.0, 'xz', 1.2);
-    P('outdoor_ski_rack', 8, -58, 0, 3.0, 'xz', 1.2);
+    P('outdoor_ski_rack', -8, -58, 0, 2.66, 'xz', 1.2);
+    P('outdoor_ski_rack', 8, -58, 0, 2.66, 'xz', 1.2);
     // hotels: a snowman, firewood, fences
     P('snowman', 48, 22, face(48, 22, 0, 0), 1.7, 'y', 0.5);
     P('snowman', -60, 30, face(-60, 30, 0, 0), 1.5, 'y', 0.5);

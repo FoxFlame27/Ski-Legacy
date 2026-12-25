@@ -379,6 +379,7 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
         // (Nov 19, the user: "big models from Meshy look not HD") their 2048 px maps were cut to 1024 px: a 20 m
         // house got 50 px a metre; full size now (under the preset's own cap)
         o.colorTextureSize = 2048;
+        if (name == "village/chalet_classic") { o.lodRatios = {0.3f, 0.08f}; o.colorTextureSize = 4096; }   // (modelled, baked at 4096)
         break;
       }
     return o;
@@ -492,6 +493,10 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
   // ---- instanced sets (GLB props and repeated procedural pieces), split into 512 m cells
   auto addSet = [&](std::shared_ptr<Model> model, const std::vector<glm::dmat4>& inst, float glow, bool shadow) {
     if (!model) return;
+    // (the modelled houses' panes: see-through, with the sky in them; the lit rooms and curtains are behind)
+    for (Material& q : model->materials) if (q.name.rfind("glass", 0) == 0) {
+      q.baseColor = vec4(0.30f, 0.38f, 0.42f, 0.34f); q.roughness = 0.05f; q.metallic = 0.05f; q.shading = 7; q.alpha = Material::Alpha::Blend; q.doubleSided = true;
+    }
     if (glow > 0) { auto m2 = std::make_shared<Model>(*model); for (auto& mt : m2->materials) mt.glow = glow; model = m2; }
     if (model->name == "lamp_post") {   // (Phase 7) the head: the top of the bounds, over the box's centre
       vec3 c = (model->bmin + model->bmax) * 0.5f;

@@ -1,4 +1,5 @@
 #include "game/heli.h"
+#include "game/ui_widgets.h"
 #include "core/log.h"
 #include "engine/asset_manager.h"
 #include "engine/mesh_kit.h"
@@ -933,16 +934,15 @@ void Heli::hud(Ui& ui, float u) {
   if (!ok_ || state != State::Flying) return;
   using namespace ui_color;
   float W = float(ui.width()), H = float(ui.height());
-  Ui::Shadow sh{0, 6 * u, 14 * u, hex(0x00143c, 0.28f)};
   // the prompt bottom-centre
   if (!promptText_.empty()) {
     float ts = 14 * u, tw = ui.textWidth(promptText_, ts, UiFont::BodyBold);
     float kw = promptKey_.empty() ? 0 : ui.keycapWidth(26 * u, promptKey_) + 10 * u;
     float w = tw + kw + (promptKey_.empty() ? 44 : 34) * u, h = 44 * u, x = W * 0.5f - w * 0.5f, y = H - 84 * u - h;
-    ui.brushPanel(x, y, w, h, white, 1, &sh);
+    uiw::glass(ui, x, y, w, h, h / 2, u);
     float cx = x + (promptKey_.empty() ? 22 : 12) * u;
     if (!promptKey_.empty()) cx += ui.keycap(cx, y + 9 * u, 26 * u, promptKey_, true) + 10 * u;
-    ui.text(cx, y + (h - ui.lineHeight(ts, UiFont::BodyBold)) * 0.5f, ts, UiFont::BodyBold, promptWarn_ ? ko : blue, promptText_);
+    ui.text(cx, y + (h - ui.lineHeight(ts, UiFont::BodyBold)) * 0.5f, ts, UiFont::BodyBold, promptWarn_ ? hex(0xff8a80) : white, promptText_);
   }
   // the controls card bottom-left for the first seconds of a flight
   if (keysT_ > 0) {
@@ -953,12 +953,12 @@ void Heli::hud(Ui& ui, float u) {
     float a = float(clamp(keysT_ / 0.6, 0.0, 1.0));
     float cw = 330 * u, chh = (40 + 24 * 6) * u, cx = 22 * u - (1 - a) * 24 * u, cy = H - 92 * u - chh;
     ui.pushAlpha(a);
-    ui.brushPanel(cx, cy, cw, chh, white, 1, &sh);
-    ui.text(cx + 20 * u, cy + 10 * u, 15 * u, UiFont::CondItalic, red, "HELICOPTER", UiAlign::Left, 0.08f);
+    uiw::glass(ui, cx, cy, cw, chh, 12 * u, u);
+    ui.text(cx + 20 * u, cy + 10 * u, 15 * u, UiFont::CondItalic, hex(0xffc15a), "HELICOPTER", UiAlign::Left, 0.08f);
     for (int i = 0; i < 6; i++) {
       float ry = cy + (36 + 24 * i) * u;
-      ui.text(cx + 20 * u, ry, 12.5f * u, UiFont::BodyHeavy, blue, rows[i].first);
-      ui.text(cx + 118 * u, ry, 12.5f * u, UiFont::BodySemi, blueDim, rows[i].second);
+      ui.text(cx + 20 * u, ry, 12.5f * u, UiFont::BodyHeavy, white, rows[i].first);
+      ui.text(cx + 118 * u, ry, 12.5f * u, UiFont::BodySemi, hex(0xc3cedd), rows[i].second);
     }
     ui.popAlpha();
   }

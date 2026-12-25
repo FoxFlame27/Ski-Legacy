@@ -25,6 +25,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeData } from './datafile.mjs';
 globalThis.SL_FOREST_RUNS = true;   // (layout.js: this version's narrower runs, without fences where they lead through the woods)
+globalThis.SL_ALPS = true;
 
 register('./resort_hooks.mjs', import.meta.url);
 

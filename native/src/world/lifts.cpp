@@ -381,15 +381,12 @@ void Lifts::buildStations(gfx::Device& dev, World& world, const FontSet& fonts) 
       ChairTerminalParams p;
       p.x = o.x; p.y = o.y; p.z = o.z; p.yaw = l.yaw + (top ? PI : 0); p.top = top != 0;
       p.side = float(l.cfg.side); p.ropeY = float(l.cfg.stationH);
-      const double hx = top ? 8.8 : -8.8, hz = -1.5, c = std::cos(p.yaw), s = std::sin(p.yaw);
-      p.hutX = o.x + hx * c + hz * s; p.hutZ = o.z - hx * s + hz * c; p.hutYaw = p.yaw + (top ? -PI / 2 : PI / 2);
       p.name = l.name;
-      const auto station = part("station", {0.2f, 0.04f}, 4096), hut = part("hut", {0.2f, 0.04f}, 4096);
-      p.ownPod = !station; p.ownHut = !hut;
+      const auto station = part("station", {0.2f, 0.04f}, 4096);
+      p.ownPod = !station;
       auto add = [&](const std::shared_ptr<Model>& q, const dvec3& at, double yaw) { if (q) terminals_.push_back({q, at, glm::rotate(mat4(1), float(yaw), vec3(0, 1, 0)), glm::length(glm::max(glm::abs(q->bmin), glm::abs(q->bmax)))}); };
       add(buildChairTerminal(dev, world, fonts, p), o, p.yaw);
       add(station, o, p.yaw);
-      add(hut, dvec3(p.hutX, p.y + p.hutFloor, p.hutZ), p.hutYaw);
     }
   }
 }

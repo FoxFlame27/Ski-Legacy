@@ -221,6 +221,8 @@ public:
   const nlohmann::json* railModels = nullptr;
 
   static constexpr double ROAD_HALF = 3.4;
+  /// the level of the nearest exported road's middle at (x, z), d its distance; false: none within its grid's reach
+  bool roadLevel(double x, double z, double& d, double& y) const;
 
 private:
   struct Seg { float ax, az, bx, bz; int ri; float s; };

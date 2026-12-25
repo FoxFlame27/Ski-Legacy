@@ -28,9 +28,9 @@ void mats(Material (&m)[KINDS]) {
   m[PANE].roughness = 0.06f; m[PANE].metallic = 0.35f; m[PANE].emissive = hexColor("#ffb45e"); m[PANE].emissiveNight = vec2(0.0f, 1.1f);
 }
 
-// where the modelled hut (its own frame, from its floor) and station (the terminal's frame) have their blank boards
-constexpr vec3 HUT_SIGN(1.87f, 2.62f, 0), POD_SIGN(3.63f, 6.66f, 2.0f), POD_SIGN_END(0, 6.66f, -3.70f);
-constexpr float POD_SIGN_TILT = 0.12f;
+// where the modelled station (the terminal's frame) has its blank boards
+constexpr vec3 POD_SIGN(3.665f, 6.66f, 2.0f), POD_SIGN_END(0, 6.66f, -3.765f);
+constexpr float POD_SIGN_TILT = 0.02f;
 struct Signs { Geo g; };
 void sign(Signs& s, vec3 c, vec3 n, float w, float h, vec4 uv) {   // uv: u0, v0 (bottom), u1, v1
   const vec3 r = glm::normalize(glm::cross(vec3(0, 1, 0), n)) * (w / 2), up = glm::normalize(glm::cross(n, r)) * (h / 2);
@@ -255,111 +255,6 @@ std::shared_ptr<Model> buildChairTerminal(gfx::Device& dev, World& world, const 
 
   }
 
-  // the operator's cabin: planks on a fieldstone footing, white windows, a green door, a gabled roof under its snow
-  vec3 hutSign(0), hutN(1, 0, 0);
-  float hutW = 1.5f, hutH = 0.263f;
-  {
-    MeshKit Q(KINDS);
-    const float hx = 1.75f, hz = 1.35f, h = 2.5f;
-    const double dx = p.hutX - p.x, dz = p.hutZ - p.z;
-    const float lx = float(dx * cy - dz * sy), lz = float(dx * sy + dz * cy), rot = float(p.hutYaw - p.yaw);
-    float g = 1e9f, gt = -1e9f;
-    for (float ax : {-1.f, 1.f}) for (float az : {-1.f, 1.f}) { const float ex = ax * 2.6f, ez = az * 2.2f, q = ground(lx + ex * std::cos(rot) + ez * std::sin(rot), lz - ex * std::sin(rot) + ez * std::cos(rot)); g = std::min(g, q); gt = std::max(gt, q); }
-    const float f = gt + 0.22f, rise = 0.95f, ov = 0.62f, wallH = h - 0.15f;
-    p.hutFloor = f;
-    if (p.ownHut) {
-    const vec3 plank[4] = {hexColor("#6d4527"), hexColor("#7c5230"), hexColor("#623d22"), hexColor("#754b2b")}, beam = hexColor("#3f2715"), frame = hexColor("#e9e4d8"), pane = hexColor("#18242e");
-    auto rn = [](int i) { const float t = std::sin(float(i) * 78.233f + 1.7f) * 43758.5453f; return t - std::floor(t); };
-    // a fieldstone footing, a plank deck in front of the door with its step
-    int si = 0;
-    for (float sz : {-1.f, 1.f}) for (float x = -hx - 0.1f; x < hx + 0.05f;) { const float w = 0.32f + 0.3f * rn(si), v = 0.36f + 0.16f * rn(si + 50); si++; const float e = std::min(x + w, hx + 0.1f); Q.box(MATTE, x + 0.01f, e - 0.01f, g - 0.4f, f - 0.02f * rn(si), sz * (hz + 0.02f) - 0.12f, sz * (hz + 0.02f) + 0.12f + 0.04f * rn(si + 9), vec3(v * 0.62f, v * 0.60f, v * 0.57f)); x = e; }
-    for (float sx : {-1.f, 1.f}) for (float z = -hz; z < hz - 0.05f;) { const float w = 0.32f + 0.3f * rn(si), v = 0.36f + 0.16f * rn(si + 50); si++; const float e = std::min(z + w, hz); Q.box(MATTE, sx * (hx + 0.02f) - 0.12f, sx * (hx + 0.02f) + 0.12f + 0.04f * rn(si + 9), g - 0.4f, f - 0.02f * rn(si), z + 0.01f, e - 0.01f, vec3(v * 0.62f, v * 0.60f, v * 0.57f)); z = e; }
-    Q.box(MATTE, -hx, hx, g - 0.2f, f, -hz, hz, beam);
-    for (int i = 0; i < 7; i++) Q.box(MATTE, hx + 0.16f + 0.17f * float(i), hx + 0.31f + 0.17f * float(i), g - 0.3f, f - 0.04f - 0.008f * float(i % 2), -hz + 0.15f, hz + 0.1f, plank[(i * 3) % 4]);
-    Q.box(MATTE, hx + 1.36f, hx + 1.66f, g - 0.3f, f - 0.20f, -0.6f, 0.6f, plank[2]);
-    // walls of planks: up to the sills, and over the windows; the big timbers at the corners
-    const float sill = 1.02f, head = 2.0f;
-    auto wall = [&](float y0, float y1, int seed) {
-      const int n = std::max(1, int(std::round((y1 - y0) / 0.165f)));
-      for (int i = 0; i < n; i++) {
-        const float a0 = f + y0 + (y1 - y0) * float(i) / float(n), a1 = f + y0 + (y1 - y0) * float(i + 1) / float(n) - 0.012f, j = 0.012f * rn(i + seed);
-        const vec3 col = plank[size_t(rn(i * 7 + seed) * 3.99f)] * (0.92f + 0.16f * rn(i + seed + 30));
-        Q.box(MATTE, -hx + 0.02f - j, hx - 0.02f + j, a0, a1, -hz - j, hz + j, col);
-      }
-    };
-    wall(0, sill, 3); wall(head, wallH, 21);
-    for (float ax : {-1.f, 1.f}) for (float az : {-1.f, 1.f}) Q.box(MATTE, ax * hx - 0.10f, ax * hx + 0.10f, f - 0.02f, f + wallH, az * hz - 0.10f, az * hz + 0.10f, beam);
-    // the windows: white frames, glazing bars, dark panes, a board under each with snow on it
-    auto win = [&](bool alongX, float at, float u0, float u1, int bays) {
-      auto bx = [&](int kind, float a0, float a1, float y0, float y1, float d0, float d1, const vec3& col) { const float lo = std::min(at + d0, at + d1), hi = std::max(at + d0, at + d1); if (alongX) Q.box(kind, a0, a1, y0, y1, lo, hi, col); else Q.box(kind, lo, hi, y0, y1, a0, a1, col); };
-      const float o = at > 0 ? 1.f : -1.f, y0 = f + sill, y1 = f + head;
-      bx(PANE, u0, u1, y0, y1, -0.05f * o, -0.02f * o, pane);
-      for (float y : {y0, y1 - 0.07f}) bx(PAINT, u0, u1, y, y + 0.07f, -0.04f * o, 0.035f * o, frame);
-      for (int i = 0; i <= bays; i++) { const float u = glm::mix(u0 + 0.035f, u1 - 0.035f, float(i) / float(bays)); bx(PAINT, u - 0.035f, u + 0.035f, y0, y1, -0.04f * o, 0.035f * o, frame); }
-      bx(PAINT, u0, u1, f + 1.66f, f + 1.69f, -0.04f * o, 0.02f * o, frame);
-      bx(MATTE, u0 - 0.05f, u1 + 0.05f, y0 - 0.06f, y0, 0, 0.14f * o, beam);
-      bx(MATTE, u0, u1, y0, y0 + 0.045f, 0.03f * o, 0.13f * o, c.snow);
-    };
-    win(true, hz, -hx + 0.1f, hx - 0.1f, 4); win(true, -hz, -hx + 0.1f, hx - 0.1f, 4); win(false, -hx, -hz + 0.1f, hz - 0.1f, 3);
-    win(false, hx, 0.50f, hz - 0.1f, 1);
-    // the door side: planks round a green door with its own little window, a lantern, the lift's name in the gable
-    for (int i = 0; i < 6; i++) Q.box(MATTE, hx - 0.06f, hx, f + sill + 0.165f * float(i), f + sill + 0.165f * float(i) + 0.153f, -hz + 0.1f, -0.44f, plank[(i * 5 + 1) % 4]);
-    Q.box(PAINT, hx - 0.02f, hx + 0.05f, f, f + 2.08f, -0.44f, 0.46f, frame);
-    Q.box(PAINT, hx, hx + 0.08f, f + 0.03f, f + 2.0f, -0.37f, 0.39f, hexColor("#24503b"));
-    for (int i = 0; i < 4; i++) Q.box(PAINT, hx + 0.07f, hx + 0.095f, f + 0.1f, f + 1.0f, -0.33f + 0.18f * float(i), -0.18f + 0.18f * float(i), hexColor("#2b5e46"));
-    Q.box(PAINT, hx + 0.07f, hx + 0.10f, f + 1.15f, f + 1.82f, -0.25f, 0.27f, frame);
-    Q.box(PANE, hx + 0.09f, hx + 0.107f, f + 1.21f, f + 1.76f, -0.19f, 0.21f, pane);
-    Q.box(METAL, hx + 0.09f, hx + 0.15f, f + 1.02f, f + 1.06f, 0.20f, 0.34f, c.steel);
-    Q.box(METAL, hx + 0.0f, hx + 0.20f, f + 1.98f, f + 2.01f, -0.70f, -0.66f, c.black);
-    Q.box(PANE, hx + 0.13f, hx + 0.24f, f + 1.76f, f + 1.95f, -0.74f, -0.62f, hexColor("#e8c27a"));
-    Q.box(METAL, hx + 0.11f, hx + 0.26f, f + 1.95f, f + 1.98f, -0.76f, -0.60f, c.black);
-    // the gables, the roof: rafters, planks, a thick quilt of snow hanging over the eaves with icicles
-    for (int i = 0; i < 7; i++) { const float y = rise * float(i) / 7, hw = (hz + 0.02f) * (1 - (float(i) + 0.55f) / 7); if (hw > 0.05f) Q.box(MATTE, -hx + 0.01f, hx - 0.01f, f + wallH + y, f + wallH + y + rise / 7 - 0.012f, -hw, hw, plank[(i * 3 + 2) % 4]); }
-    const float ang = std::atan2(rise, hz), slopeL = std::hypot(rise, hz) * (hz + ov) / hz, roofY = f + wallH;
-    auto rf = [&](float z) { return roofY + rise * (1 - std::fabs(z) / hz); };
-    for (float sz : {-1.f, 1.f}) {
-      auto tilt = [&](float w, float t, float len, float x, float up, const vec3& col) {
-        Geo b0 = boxGeo(w, t, len); b0.rotateX(sz * ang);
-        const float zc = sz * (hz + ov) / 2; b0.translate(x, rf(zc) + up, zc); Q.add(MATTE, std::move(b0), col);
-      };
-      tilt(2 * hx + 1.5f, 0.07f, slopeL, 0.12f, 0.07f, beam);
-      for (int i = 0; i < 6; i++) tilt(0.10f, 0.13f, slopeL - 0.06f, -hx - 0.4f + (2 * hx + 1.04f) * float(i) / 5, -0.02f, plank[1]);
-      tilt(0.06f, 0.24f, slopeL, hx + 0.87f, 0.03f, frame); tilt(0.06f, 0.24f, slopeL, -hx - 0.63f, 0.03f, frame);
-      for (int i = 0; i < 15; i++) { const float hh = 0.10f + 0.34f * rn(i + (sz > 0 ? 80 : 120)); Geo ic = cylinderGeo(0.026f, 0.002f, hh, 5); ic.translate(-hx - 0.5f + (2 * hx + 1.25f) * (float(i) + rn(i + 7)) / 15, rf(hz + ov) + 0.06f - hh / 2, sz * (hz + ov - 0.01f)); Q.add(PAINT, std::move(ic), hexColor("#cfe0ec")); }
-    }
-    {
-      const float x0 = -hx - 0.72f, x1 = hx + 0.96f, zE = hz + ov + 0.07f, th = 0.40f;
-      auto top = [=](float x, float z) {
-        const float u = std::min(x - x0, x1 - x), v = zE - std::fabs(z), e = std::min(1.f, std::max(0.f, std::min(u, v)) / 0.30f);
-        const float az = std::sqrt(z * z + 0.06f) - 0.02f;
-        return roofY + 0.05f + rise * (1 - az / hz) + th * std::sqrt(std::max(0.f, 1 - (1 - e) * (1 - e))) * (0.88f + 0.12f * std::sin(x * 1.9f + z * 1.3f));
-      };
-      Q.sheet(MATTE, x0, x1, -zE, zE, 28, 26, top, c.snow);
-    }
-    cyl(Q, METAL, vec3(-0.8f, roofY + rise + 0.45f, -0.45f), 0.10f, 0.10f, 1.3f, 12, c.black);
-    cyl(Q, METAL, vec3(-0.8f, roofY + rise + 1.16f, -0.45f), 0.19f, 0.03f, 0.14f, 12, c.black);
-    snowLump(Q, vec3(-0.8f, roofY + rise + 1.21f, -0.45f), 0.15f, 0.07f, 0.15f, 8);
-    // what stands about: a bench along the wall, two snow shovels, the grit box
-    Q.box(MATTE, -0.9f, 0.7f, f + 0.36f, f + 0.42f, hz + 0.16f, hz + 0.50f, plank[1]);
-    for (float x : {-0.75f, 0.55f}) Q.box(MATTE, x - 0.05f, x + 0.05f, g - 0.3f, f + 0.36f, hz + 0.18f, hz + 0.46f, beam);
-    snowLump(Q, vec3(-0.45f, f + 0.42f, hz + 0.33f), 0.40f, 0.06f, 0.13f, 10);
-    for (float z : {-1.05f, -0.86f}) { Q.bar(MATTE, vec3(hx + 0.34f, f - 0.02f, z), vec3(hx + 0.12f, f + 1.35f, z), 0.035f, plank[1], true); Q.box(PAINT, hx + 0.27f, hx + 0.40f, f - 0.04f, f + 0.36f, z - 0.15f, z + 0.15f, z < -1 ? c.red : hexColor("#2f6fb5")); }
-    Q.box(PAINT, -hx - 1.20f, -hx - 0.30f, g - 0.2f, f + 0.62f, -hz + 0.2f, -hz + 1.0f, hexColor("#d9a514"));
-    snowRoof(Q, -hx - 1.27f, -hx - 0.23f, -hz + 0.13f, -hz + 1.07f, f + 0.60f, 0.20f);
-    snowLump(Q, vec3(-hx + 0.3f, g - 0.10f, hz + 1.0f), 1.7f, 0.46f, 0.8f, 16);
-    snowLump(Q, vec3(0.2f, g - 0.10f, -hz - 0.4f), 1.9f, 0.60f, 0.7f, 16);
-    snowLump(Q, vec3(-hx - 0.2f, g - 0.10f, 0.6f), 0.8f, 0.42f, 1.3f, 14);
-    }
-    {
-      const float cr = std::cos(rot), sr = std::sin(rot);
-      auto wp = [&](vec3 q) { return vec3(lx + q.x * cr + q.z * sr, q.y, lz - q.x * sr + q.z * cr); };
-      const float roofY = f + h - 0.15f;
-      if (p.ownHut) Q.box(MATTE, hx + 0.0f, hx + 0.05f, roofY + 0.06f, roofY + 0.42f, -0.78f, 0.78f, hexColor("#3f2715"));
-      hutSign = p.ownHut ? wp(vec3(hx + 0.056f, roofY + 0.24f, 0)) : wp(vec3(HUT_SIGN.x, f + HUT_SIGN.y, HUT_SIGN.z)); hutN = vec3(cr, 0, -sr);
-      if (!p.ownHut) hutW = 1.2f, hutH = 0.21f;
-    }
-    for (int k = 0; k < KINDS; k++) for (Geo& q : Q.parts()[size_t(k)]) { q.rotateY(rot); q.translate(lx, 0, lz); K.parts()[size_t(k)].push_back(std::move(q)); }
-  }
 
   // ---- the boards' texture
   // (the name band, the cabin's board, four panels: a pictogram over the words, as the lift companies have them)
@@ -397,8 +292,7 @@ std::shared_ptr<Model> buildChairTerminal(gfx::Device& dev, World& world, const 
   panel(2, "#1d8a48", "Aussteigen", "Unload here"); chair(1024 + 206, 500, 10); arrow(1024 + 330, 600, 1024 + 440, 690);
   panel(3, "#0d57a6", "Skispitzen hoch", "Keep ski tips up"); chair(1536 + 206, 540, 30); arrow(1536 + 424, 560, 1536 + 424, 380);
   auto uv = [](float x, float y, float w, float h) { return vec4(x / 2048, 1 - (y + h) / 1024, (x + w) / 2048, 1 - y / 1024); };
-  const vec4 uName = uv(0, 0, 1024, 128), uHut = uv(1034, 8, 1004, 176), uWait = uv(0, 208, 512, 816), uLoad = uv(512, 208, 512, 816), uOff = uv(1024, 208, 512, 816), uTips = uv(1536, 208, 512, 816);
-  sign(S, hutSign, hutN, hutW, hutH, uHut);
+  const vec4 uName = uv(0, 0, 1024, 128), uWait = uv(0, 208, 512, 816), uLoad = uv(512, 208, 512, 816), uOff = uv(1024, 208, 512, 816), uTips = uv(1536, 208, 512, 816);
   if (p.ownPod) {
   for (float sx : {-1.f, 1.f}) sign(S, vec3(sx * (W - 0.13f), b + 0.83f, (Z1 - W) * 0.45f), glm::normalize(vec3(sx, 0.25f, 0)), 3.9f, 0.49f, uName);
   sign(S, vec3(0, b + 0.83f, Z1 - 0.13f), glm::normalize(vec3(0, 0.25f, 1)), 2.6f, 0.325f, uName);

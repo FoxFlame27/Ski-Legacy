@@ -2338,32 +2338,6 @@ TrailMap::Travel TrailMap::heliTravel(long long money, int price) const {
   return T;
 }
 
-TrailMap::Travel TrailMap::liftTravel(int line, bool pass, long long money) const {
-  const Impl& M = *m_;
-  Travel T;
-  T.lineStyle = 2;
-  if (line < 0 || size_t(line) >= M.lifts.size() || !M.lifts[size_t(line)].hasMid) return T;
-  const Impl::Lift& l = M.lifts[size_t(line)];
-  auto cap = [](std::string t) { if (!t.empty()) t[0] = char(std::toupper(static_cast<unsigned char>(t[0]))); return t; };
-  const std::string base = stripSuffix(l.name, {" Gondola"});
-  const std::string topN = cap(l.topName.empty() ? base + " summit" : l.topName), botN = cap(l.bottomName.empty() ? base + " base" : l.bottomName);
-  T.title = l.name; T.kicker = "MID-STATION"; T.subPre = "From "; T.subBold = l.midName; T.subPost = " \xC2\xB7 up or down?";
-  T.lines.push_back({dvec3(l.bottom.x, l.bottom.y, 0), dvec3(l.top.x, l.top.y, 0)});
-  T.stops = {{botN, l.bottom.x, l.bottom.y, ""}, {l.midName, l.mid.x, l.mid.y, ""}, {topN, l.top.x, l.top.y, ""}};
-  T.from = {l.midName, l.mid.x, l.mid.y, ""};
-  const int price = l.price > 0 ? l.price : 20;
-  TravelDest up;
-  up.name = topN; up.x = l.top.x; up.z = l.top.y; up.id = 1; up.path = {l.mid, l.top};
-  up.meta = fmtMin((l.L - l.midU) / l.speed / 60) + " \xC2\xB7 up";
-  if (l.gondola) up.tag = "FREE"; else if (pass) up.tag = "DAY PASS"; else { up.price = price; up.shortMoney = money < price; }
-  TravelDest down;
-  down.name = botN; down.x = l.bottom.x; down.z = l.bottom.y; down.id = 0; down.path = {l.mid, l.bottom};
-  down.meta = fmtMin(l.midU / l.speed / 60) + " \xC2\xB7 down"; down.tag = "FREE";
-  T.dests = {up, down};
-  T.goLabel = [](const TravelDest& d) { return "Ride to " + stripSuffix(d.name, {" Gondola"}); };
-  return T;
-}
-
 TrailMap::Travel TrailMap::expressTravel(int st, bool pass, long long money) const {
   const Impl& M = *m_;
   Travel T;

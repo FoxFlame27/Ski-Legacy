@@ -298,7 +298,7 @@ std::string stationLabel(const Lifts::Station& st) {
   const LiftLine& l = *st.line;
   if (st.mid) return l.mid.name + " - " + l.name;
   if (st.up) return "Ride " + l.name;
-  return "Ride " + (l.gondola ? std::string() : l.name + " ") + "down to " + (!l.bottomName.empty() ? l.bottomName : l.main ? "the village" : "the valley");
+  return "Ride " + l.name + " down to " + (!l.bottomName.empty() ? l.bottomName : std::string("the valley"));   // (a chairlift: gondolas only go up)
 }
 
 void writePng(Renderer& renderer, const std::string& path) {
@@ -1015,7 +1015,8 @@ int runGame(const GameOptions& opt) {
   std::function<void(const Lifts::Station&, bool)> boardLiftFn;
   auto boardLift = [&](const Lifts::Station& st, bool up) {
     LiftLine& line = *st.line;
-    // (Phase 4, main.js boardLift) skis first; gondolas are free, a chairlift costs its price (or a day pass); riding down free
+    // (Phase 4, main.js boardLift) skis first; gondolas are free, a chairlift costs its price (or a day pass); riding a chairlift down is free, a gondola only goes up
+    if (line.gondola && !up) return;
     if (save.skis.empty()) { flash("Buy skis first - the ski shop in Legacy Village", Hud::Flash::Bad); return; }
     const bool mpPick = mp.active() && lifts.mp() && mpLift.ready && mpLift.st.line == &line && mpLift.up == up && mpLift.st.mid == st.mid;
     if (mp.active() && lifts.mp() && !mpPick) {
@@ -4752,22 +4753,8 @@ int runGame(const GameOptions& opt) {
       Lifts::Station st = lifts.nearestStation(player.pos);
       if (st.line && st.dist < (st.line->gondola ? 20 : 13)) {
         prompt = stationLabel(st);
-        if (st.up && !st.mid) prompt += st.line->gondola ? " \xC2\xB7 Free" : save.hasPass() ? " \xC2\xB7 Day pass" : " \xC2\xB7 $" + std::to_string(st.line->price > 0 ? st.line->price : Prices::chair);
-        if (st.mid) prompt += "  (" + std::string(input.down(Action::Back) ? "down" : "up") + ")";
-        // a mid-station serves both ways: up by default, down while holding back (S)
-        // a gondola's mid-station: the route picker (main.js openLiftMap): up or down (gondolas are free)
-        if (st.mid && travelPick.kind == 4) { bool up = travelPick.up; travelPick = {}; boardLift(st, up); }
-        else if (st.mid && interact) {
-          int li = int(st.line - lifts.lines().data());
-          TrailMap::Travel T = tmap.liftTravel(li, save.hasPass(), save.money);
-          if (T.dests.empty()) boardLift(st, !input.down(Action::Back));
-          else {
-            for (auto& d : T.dests) { bool up = d.id == 1; d.act = [&travelPick, up] { travelPick = {4, 0, 0, up}; }; }
-            tmap.openTravel(std::move(T));
-            plat->setRelativeMouse(false);
-          }
-        }
-        else if (interact) boardLift(st, st.up);
+        if (st.up) prompt += st.line->gondola ? " \xC2\xB7 Free" : save.hasPass() ? " \xC2\xB7 Day pass" : " \xC2\xB7 $" + std::to_string(st.line->price > 0 ? st.line->price : Prices::chair);
+        if (interact) boardLift(st, st.up);   // (a gondola's mid-station: on up to the summit)
       }
     }
     if (!opt.autotest && !paused) {
@@ -5674,7 +5661,7 @@ int runGame(const GameOptions& opt) {
     }
     // (Phase 4) the 2D layer: HUD, menus / dialogs, the trail map (drawn after the 3D frame)
     ui.begin(renderer.width(), renderer.height());
-    if (started && !off("nohud") && !tmap.isOpen() && !tmap.travelOpen() && !(uiTest && uiT.step >= 11) && (!menus.isOpen() || menus.dialogOpen()) && !admin.hidesHud()) {   // (a card dialog: over the HUD, as the web's modal; the route picker: the HUD steps aside)
+    if (started && !off("nohud") && !tmap.isOpen() && !tmap.travelOpen() && !(uiTest && uiT.step >= 10) && (!menus.isOpen() || menus.dialogOpen()) && !admin.hidesHud()) {   // (a card dialog: over the HUD, as the web's modal; the route picker: the HUD steps aside)
       HudFrame hf;
       // (main.js hud.frame: a vehicle shows its own speed; on foot the speedometer reads 0, indoors too; it is hidden on
       // chairs and gondolas (seated, no vehicle); its label is the vehicle, else the skis ("(off)" when carried))
@@ -5775,7 +5762,7 @@ int runGame(const GameOptions& opt) {
       if (!tmap.isOpen() && started && !opt.autotest) plat->setRelativeMouse(true);
       { std::string lay; for (int i = 0; i < 7; i++) lay += tmap.layer(i) ? '1' : '0'; if (lay != save.settingStr("mapLayers", "1111111")) save.set("mapLayers", lay); }
     }
-    if (uiTest && uiT.step >= 11 && uiT.step - 11 < int(uiTestScreens().size())) uiTestDraw(ui, nav, input, uiTestScreens()[size_t(uiT.step - 11)], uiT.f * frameDt, plat->timeSeconds());
+    if (uiTest && uiT.step >= 10 && uiT.step - 10 < int(uiTestScreens().size())) uiTestDraw(ui, nav, input, uiTestScreens()[size_t(uiT.step - 10)], uiT.f * frameDt, plat->timeSeconds());
     if (tmap.travelOpen()) {   // (the route picker: ui/travel.js)
       // (autotest: the picker is driven like the menus: the highlighted stop is ridden to)
       if (opt.autotest && !atRealKeys && !off("uitest") && !heliRun) tmap.travelChoose();   // (the helicopter's debug runs pick on the chart themselves)
@@ -6066,12 +6053,29 @@ int runGame(const GameOptions& opt) {
             if (lifts.timeScale > 1 && rendered && ffShot < 2 && ++ffShot == 2 && !opt.png.empty()) writePng(renderer, pngVariant(opt.png, "ride_ff"));
           } else {
             gotOff = true;
+            bool upOnlyOk = true;
+            {   // (gondolas only go up: no summit station boards anyone, every mid-station takes you up)
+              int bad = 0, n = 0;
+              for (auto& l : lifts.lines()) {
+                if (!l.gondola) continue;
+                n++;
+                const Lifts::Station t = lifts.nearestStation(l.top);
+                if (t.line == &l && t.dist < 20) { bad++; SL_WARN("[autotest] %s boards at its summit", l.name.c_str()); }
+                if (l.hasMid && !lifts.nearestStation(dvec3(l.mid.x, l.mid.y, l.mid.z)).up) bad++;
+              }
+              const PlayerMode m0 = player.mode;
+              Lifts::Station down; down.line = testLine; down.up = false; down.dist = 1;
+              boardLift(down, false);
+              if (testLine->gondola && (lifts.riding() || player.mode != m0)) bad++;
+              upOnlyOk = bad == 0;
+              SL_INFO("[autotest] gondolas take nobody down: %d checked -> %s", n, bad ? "FAILED" : "ok");
+            }
             expectExit = testLine->midExit;
             double dExit = std::hypot(player.pos.x - expectExit.x, player.pos.z - expectExit.z);
             double dTop = std::hypot(player.pos.x - testLine->exitUp.x, player.pos.z - testLine->exitUp.z);
             SL_INFO("[autotest] lift: off after %.1f s riding (%.1f%% -> %.1f%%) at (%.1f, %.1f, %.1f), %.1f m from the mid-station exit, %.1f m from the top exit, mode %s",
                     rideT, rideP0 * 100, rideP1 * 100, player.pos.x, player.pos.y, player.pos.z, dExit, dTop, player.modeName());
-            liftOk = rideT >= 30 && rideP1 > rideP0 && std::min(dExit, dTop) < 1.0 && player.mode != PlayerMode::Sit;
+            liftOk = upOnlyOk && rideT >= 30 && rideP1 > rideP0 && std::min(dExit, dTop) < 1.0 && player.mode != PlayerMode::Sit;
           }
         }
         if (gotOff || !testLine || phaseFrame > 900 * atSlow || (!boarded && phaseFrame > 10)) {
@@ -6195,7 +6199,7 @@ int runGame(const GameOptions& opt) {
         }
       }
       else if (at == AT::Map && uiTest) {
-        static const char* names[] = {"map", "map_out1", "map_out2", "map_legend", "map_hover", "travel_bus", "travel_bus3", "travel_rail", "travel_express", "travel_lift", "travel_heli"};
+        static const char* names[] = {"map", "map_out1", "map_out2", "map_legend", "map_hover", "travel_bus", "travel_bus3", "travel_rail", "travel_express", "travel_heli"};
         const int nSteps = int(sizeof names / sizeof *names);
         if (uiT.f == 0) {
           if (uiT.step == 0) { player.setSkisOn(false); player.teleport(4, 34, PI); tmap.open(dvec3(4, 0, 34)); }
@@ -6206,8 +6210,7 @@ int runGame(const GameOptions& opt) {
           if (uiT.step == 5) { tmap.close(); TrailMap::Travel T = tmap.busTravel(0, buses.destinations(0)); tmap.openTravel(std::move(T)); }
           if (uiT.step == 7) { tmap.openTravel(tmap.railTravel(0, false, save.money)); }
           if (uiT.step == 8) { tmap.openTravel(tmap.expressTravel(0, false, save.money)); }
-          if (uiT.step == 9) { int li = 0; for (size_t i = 0; i < lifts.lines().size(); i++) if (lifts.lines()[i].hasMid) { li = int(i); break; } tmap.openTravel(tmap.liftTravel(li, false, save.money)); }
-          if (uiT.step == 10) { tmap.openTravel(tmap.heliTravel(save.money + 5000)); }
+          if (uiT.step == 9) { tmap.openTravel(tmap.heliTravel(save.money + 5000)); }
         }
         if (uiT.f == 0 && uiT.step >= nSteps && uiT.step - nSteps < int(uiTestScreens().size())) {
           // the menus' own screens and a card dialog, opened for their shot

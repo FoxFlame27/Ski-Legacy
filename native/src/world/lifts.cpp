@@ -296,7 +296,9 @@ Lifts::Station Lifts::nearestStation(const dvec3& p) {
   for (auto& l : lines_) {
     double db = std::hypot(p.x - l.bottom.x, p.z - l.bottom.z);
     if (db < best.dist) best = {&l, true, false, db};
-    double dt = std::hypot(p.x - l.top.x, p.z - l.top.z);
+    // a chairlift also takes you back down from its top station; a gondola only goes up (Dec 25 2026, the user: "make it
+    // so you cant take a gondola back down"): its summit station boards nobody
+    double dt = l.gondola ? 1e30 : std::hypot(p.x - l.top.x, p.z - l.top.z);
     if (dt < best.dist) best = {&l, false, false, dt};
     if (l.hasMid) {
       double dm = std::hypot(p.x - l.mid.x, p.z - l.mid.z);

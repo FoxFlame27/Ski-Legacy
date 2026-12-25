@@ -75,7 +75,7 @@ public:
   void submit(Renderer& r, const dvec3& viewer);
 
   struct Station { LiftLine* line = nullptr; bool up = true, mid = false; double dist = 1e18; };
-  /// lifts.js nearestStation: the closest bottom (up) / top (down) / mid-station (both ways)
+  /// lifts.js nearestStation: the closest bottom (up) / chairlift's top (down) / gondola's mid-station (up)
   Station nearestStation(const dvec3& p);
   /// pickIdx >= 0 (multiplayer): the cabin you waited for and the seat the server gave you; the loop is not moved
   Seat board(LiftLine& line, bool up, bool atMid, int pickIdx = -1, int seat = -1);

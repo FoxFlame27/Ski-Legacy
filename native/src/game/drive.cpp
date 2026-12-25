@@ -11,14 +11,11 @@ namespace sl {
 
 namespace {
 constexpr double G = 9.81;
-const double RATIOS[6] = {3.6, 2.2, 1.5, 1.15, 0.92, 0.76};
-constexpr double FINAL = 3.7, IDLE = 820, REDLINE = 6400;
 constexpr double CRASH_V = 70 / 3.6, EXTREME_V = 150 / 3.6, KNOCK_V = 30 / 3.6;
 constexpr double UNSTUCK_V = 5 / 3.6, UNSTUCK_CD = 10, REST_SLACK = 0.15;
 const double RAIL_BREAK_V = 100 / 3.6, RAIL_BREAK_SIN = std::sin(15 * PI / 180);
 constexpr double BREAK_V = 8 / 3.6;    // world/breakables.js BREAK_V: a little pole knocked flying (slower: just a bump)
-struct Surf { double mu, roll, rough; bool road; };
-const Surf S_ROAD{1.0, 0.015, 0.1, true}, S_SHOULDER{0.72, 0.03, 0.5, false}, S_SNOW{0.58, 0.05, 1, false}, S_PISTE{0.4, 0.02, 0.4, false};
+constexpr double WHEEL_TURN = 1.75;    // rad the steering wheel turns at full lock (carpeople.js: as far as the hands follow it)
 
 // drive.js obb(): two boxes overlapping -> normal (from B to A), depth, a contact point
 struct Hit { double nx, nz, depth, px, pz; };
@@ -142,7 +139,8 @@ int Drive::addOwned(const std::string& model, const std::string& plate, double d
   e.x = x; e.z = z; e.yaw = yaw; e.y = world_.height(x, z) + 0.03;
   e.uid = nextUid_++;
   parked.push_back(e);
-  models_.full(model);   // (its cockpit model loaded now, at the load or the purchase, not in the frame you get in: ~175 ms)
+  // (its cockpit model and its instruments made now, at the load or the purchase, not in the frame you get in: ~175 ms)
+  if (const VehicleModel* full = models_.full(model)) { if (!cockpit_) cockpit_ = std::make_unique<Cockpit>(models_, world_, t_); if (!d_.on) cockpit_->use(model, full); }
   return int(parked.size()) - 1;
 }
 void Drive::dress(int idx, const std::string& paint, const std::string& rims) {
@@ -166,9 +164,19 @@ bool Drive::enter(int idx) {
   d_.on = true; d_.e = idx; d_.spec = e.spec;
   // (drive.js: the full-detail model, its interior, for the car you drive, when there is one)
   fullVm_ = models_.full(e.name);
+  if (!cockpit_) cockpit_ = std::make_unique<Cockpit>(models_, world_, t_);
+  cockpit_->use(e.name, fullVm_);
   d_.x = e.x; d_.z = e.z; d_.y = e.y; d_.yaw = e.yaw;
   d_.wheelBase = std::max(2.4, e.length * 0.6); d_.half = e.length / 2; d_.w = e.spec->size.x;
   d_.offT = 0.6;
+  // the drag that lets it reach its top speed and no more, from the most its gears give there
+  d_.dyn = &carDyn(e.name);
+  d_.rpm = d_.dyn->idle;
+  double topF = 0;
+  for (int g = 0; g < d_.dyn->gears; g++) { const double n = d_.dyn->rpmAt(g, e.spec->top); if (n <= d_.dyn->red * 1.03) topF = std::max(topF, d_.dyn->thrust(g, n)); }
+  if (topF <= 0) topF = d_.dyn->power * 0.88 / e.spec->top;
+  topF = std::min(topF, e.spec->mass * e.spec->accel) - 0.015 * e.spec->mass * G;
+  d_.dragC = std::max(200.0, topF) / (e.spec->top * e.spec->top);
   camReady_ = false; lookYaw_ = 0; lookPitch_ = -0.05;
   return true;
 }
@@ -290,7 +298,7 @@ void Drive::fixedUpdate(double h, const DriveInput& in, double now) {
   double thr = live && !cranking ? in.throttle : 0, brk = live ? in.brake : 0;
   double steerIn = live ? clamp(in.steer, -1, 1) : 0;
   bool hb = live && in.handbrake;
-  d.horn = in.horn;
+  d.horn = in.horn; d.hand = hb;
   lookBackPrev_ = in.lookBack;
   // the pedals: pressed progressively (the throttle opens over ~0.3 s, the brake bites over ~0.2 s)
   auto pd = [&](double v, double want, double up, double down) { return want > v ? std::min(want, v + up * h) : std::max(want, v - down * h); };
@@ -300,7 +308,7 @@ void Drive::fixedUpdate(double h, const DriveInput& in, double now) {
   else step(h, thrE, brkE, steerIn, hb, thr > 0, brk > 0);
   if (!d.spec->electric && d.start < 2.4) {
     if (cranking) d.rpm = 210 + 70 * std::fabs(std::sin(d.start * 26));
-    else { double k = d.start - 0.85; d.rpm = std::max(d.rpm, IDLE + 900 * std::exp(-k * 2.4) * std::min(1.0, k * 10)); }
+    else { double k = d.start - 0.85; d.rpm = std::max(d.rpm, d.dyn->idle + 900 * std::exp(-k * 2.4) * std::min(1.0, k * 10)); }
   }
   d.load += (thr - d.load) * (1 - std::exp(-h * 9));
   d.railT = std::max(0.0, d.railT - h);
@@ -328,11 +336,24 @@ void Drive::step(double dt, double thr, double brk, double steerIn, bool hb, boo
   const CarSpec& spec = *d.spec;
   double fx = std::sin(d.yaw), fz = std::cos(d.yaw), lx = fz, lz = -fx;
   double u = d.vx * fx + d.vz * fz, v = d.vx * lx + d.vz * lz, r = d.yawRate;
-  // grip(): the ploughed tarmac, the shoulder (a cleared corridor), groomed pistes, loose snow
-  Surf s = S_SNOW;
-  if (t_.onTarmac(d.x, d.z)) s = S_ROAD;
-  else { CorridorHit c = world_.corridorAt(d.x, d.z); if (c.any && c.d < 0) s = c.kind == CorridorKind::Lift ? S_SHOULDER : S_PISTE; }
-  d.rough = s.rough;
+  const CarDyn& dyn = *d.dyn;
+  const double m = spec.mass, L = d.wheelBase, a = L * (1 - dyn.front), b = L - a, hcg = dyn.hcg, Iz = m * a * b * 1.15;
+  double au = std::fabs(u), sgn = u >= 0 ? 1 : -1;
+  // grip(): the ploughed tarmac, the shoulder (a cleared corridor), groomed pistes, loose snow: under each axle, the front
+  // one there first, and eased over the metres the tyres roll
+  auto ground = [&](double x, double z) {
+    if (t_.onTarmac(x, z)) return Ground::Road;
+    const CorridorHit c = world_.corridorAt(x, z);
+    return c.any && c.d < 0 ? (c.kind == CorridorKind::Lift ? Ground::Shoulder : Ground::Piste) : Ground::Snow;
+  };
+  const Grip wantF = gripOf(ground(d.x + fx * a, d.z + fz * a), icy_), wantR = gripOf(ground(d.x - fx * b, d.z - fz * b), icy_);
+  const double ease = d.gripSet ? 1 - std::exp(-dt * (3 + au * 1.1)) : 1;
+  gripToward(d.gf, wantF, ease); gripToward(d.gr, wantR, ease);
+  d.gripSet = true;
+  const Grip& gf = d.gf;
+  const Grip& gr = d.gr;
+  const double tar = (gf.tar + gr.tar) / 2, muA = (gf.mu + gr.mu) / 2, deep = (gf.deep + gr.deep) / 2;
+  d.rough = (gf.rough + gr.rough) / 2;
   const double e = 1.4, h0 = world_.groundHeight(d.x, d.z, d.y + 1);
   double gx = (world_.groundHeight(d.x + e, d.z, d.y + 1) - world_.groundHeight(d.x - e, d.z, d.y + 1)) / (2 * e);
   double gz = (world_.groundHeight(d.x, d.z + e, d.y + 1) - world_.groundHeight(d.x, d.z - e, d.y + 1)) / (2 * e);
@@ -343,51 +364,66 @@ void Drive::step(double dt, double thr, double brk, double steerIn, bool hb, boo
     else d.holdR = 0;
     if (thrKey && d.gear != 'D') d.gear = 'D';
   }
-  const double m = spec.mass, L = d.wheelBase;
-  bool fwd = spec.drive == "fwd", rwd = spec.drive == "rwd";
-  double a = L * (fwd ? 0.4 : rwd ? 0.47 : 0.46), b = L - a, hcg = 0.55, Iz = m * a * b * 1.15;
-  double au = std::fabs(u), sgn = u >= 0 ? 1 : -1;
-  double latOk = std::sqrt(std::max(std::pow(0.3 * s.mu * G, 2), std::pow(s.mu * G, 2) - d.la * d.la));
+  double latOk = std::sqrt(std::max(std::pow(0.3 * gf.mu * G, 2), std::pow(gf.mu * G, 2) - d.la * d.la));
   double lock = clamp((L * latOk) / std::max(1.0, au * au) + 0.015, 0.03, 0.6);
   double rate = std::min((steerIn != 0 ? 4.2 : 3.6) / (1 + au / 18), std::max(lock * (steerIn != 0 ? 5.1 : 5), steerIn != 0 ? 0.32 : 0.35));
   d.steer += clamp(steerIn * lock - d.steer, -rate * dt, rate * dt);
   double delta = d.steer;
   bool held0 = false;
   if (!d.air) {
-    double Wt = m * G * cosT;
-    double Fzf = std::max(Wt * 0.15, (Wt * b) / L - (m * d.la * hcg) / L), Fzr = std::max(Wt * 0.15, (Wt * a) / L + (m * d.la * hcg) / L);
-    double tw = std::max(1.4, d.w - 0.3), ltK = 1 - 0.06 * std::min(1.0, (std::fabs(d.lat) * hcg) / (tw * 0.5 * G));
-    double mu = s.mu * ltK, capF = mu * Fzf, capR = mu * Fzr;
+    // the load on each axle: it takes the springs a moment to carry it forward, back and across
+    d.ltX += (d.la - d.ltX) * std::min(1.0, dt * 9);
+    d.ltY += (d.lat - d.ltY) * std::min(1.0, dt * 8);
+    const double Wt = m * G * cosT, F0f = Wt * b / L, F0r = Wt * a / L, dX = m * d.ltX * hcg / L;
+    const double Fzf = std::max(Wt * 0.12, F0f - dX), Fzr = std::max(Wt * 0.12, F0r + dX);
+    // a tyre pressed harder holds a little less for its load; the outer pair carries the car in a bend
+    const double tw = std::max(1.4, d.w - 0.3), across = std::min(1.0, std::fabs(d.ltY) * hcg / (tw * 0.5 * G));
+    auto hold = [&](double mu, double Fz, double F0, double k) { return mu * clamp(1 - 0.07 * (Fz / F0 - 1), 0.88, 1.05) * (1 - k * across * across); };
+    const double capF = hold(gf.mu, Fzf, F0f, 0.11 + 0.04 * (dyn.front - 0.5)) * Fzf, capR = hold(gr.mu, Fzr, F0r, 0.11 - 0.04 * (dyn.front - 0.5)) * Fzr;
     double Fdrive = 0, Fbrake = 0;
-    if (!s.road) thr *= 0.6;
-    double x = clamp((d.rpm - 800) / 5600, 0, 1), curve = 0.62 + 0.38 * std::sin(PI * x);
-    double gearK = spec.electric ? 1 : std::pow(RATIOS[d.gi] / RATIOS[0], 0.85);
-    double Fmax = m * spec.accel;
+    thr *= 1 - 0.4 * (1 - tar);
+    const double Fmax = m * spec.accel;
+    // the turbo comes up behind the throttle
+    if (dyn.lag > 0) d.boost += ((d.rpm > dyn.peakLo * 0.55 ? thr : thr * 0.35) - d.boost) * (1 - std::exp(-dt / (thr > d.boost ? dyn.lag : 0.18)));
+    else d.boost = thr;
     if (d.gear == 'D') {
-      if (thr > 0) Fdrive = spec.electric ? std::min(Fmax, (Fmax * 0.42 * spec.top) / std::max(1.0, au)) * thr : Fmax * gearK * curve * thr * (d.shiftT > 0 ? 0.3 : 1);
+      if (thr > 0) {
+        const double breath = dyn.lag > 0 ? 0.62 + 0.38 * std::min(1.0, d.boost / std::max(0.05, thr)) : 1;
+        const double cut = d.shiftT > 0 && dyn.shift > 0 ? 1 - 0.8 * std::sin(PI * clamp(1 - d.shiftT / (dyn.shift + 0.05), 0.0, 1.0)) : 1;
+        const double limiter = clamp((dyn.red * 1.02 - dyn.rpmAt(d.gi, au)) / (dyn.red * 0.03), 0.0, 1.0);
+        Fdrive = std::min(Fmax * 1.05, dyn.thrust(d.gi, d.rpm) * breath) * thr * cut * limiter;
+      }
       if (brk > 0) Fbrake = m * 10 * brk;
-      else if (thr < 0.3 && u > 1) Fbrake = (1 - thr / 0.3) * m * (spec.electric ? 1.1 : std::min(1.6, (0.25 + 0.85 * (d.rpm / (REDLINE * spec.rev))) * clamp(std::sqrt(RATIOS[d.gi] / RATIOS[3]), 0.75, 1.5)));
+      else if (thr < 0.3 && u > 1) Fbrake = (1 - thr / 0.3) * m * (spec.electric ? 1.1 : std::min(1.6, (0.25 + 0.85 * (d.rpm / dyn.red)) * clamp(std::sqrt(dyn.ratio[d.gi] / dyn.ratio[dyn.gears / 2]), 0.75, 1.5)));
     } else if (d.gear == 'R') {
-      if (brk > 0) Fdrive = u > -5.5 ? -m * 3.4 * (s.road ? 1 : 0.7) : 0;
+      if (brk > 0) Fdrive = u > -5.5 ? -m * 3.4 * (0.7 + 0.3 * tar) : 0;
       if (thr > 0) Fbrake = m * 10;
     }
-    double split = fwd ? 1 : rwd ? 0 : 0.4;
-    double Fxf = Fdrive * split - Fbrake * 0.65 * sgn, Fxr = Fdrive * (1 - split) - Fbrake * 0.35 * sgn;
+    // the brakes shared out by the load each axle carries right now (the front does most of a hard stop)
+    const double biasF = clamp(capF / std::max(1.0, capF + capR), 0.45, 0.85);
+    double Fxf = Fdrive * dyn.split - Fbrake * biasF * sgn, Fxr = Fdrive * (1 - dyn.split) - Fbrake * (1 - biasF) * sgn;
     double kx = 0.9 - 0.3 * std::min(1.0, std::fabs(steerIn) + std::fabs(d.steer) * 4);
+    // more drive than the tyres hold: they spin up a little before the traction control has them again
+    const double push = std::max(dyn.split > 0 ? std::fabs(Fdrive * dyn.split) / std::max(1.0, kx * capF) : 0, dyn.split < 1 ? std::fabs(Fdrive * (1 - dyn.split)) / std::max(1.0, kx * capR) : 0);
+    d.spin += ((Fbrake > 0 ? 0 : clamp(push - 1, 0.0, 1.0)) - d.spin) * std::min(1.0, dt * 5);
+    d.lock += ((Fbrake > (capF + capR) * kx && au > 2 ? 1 : 0) - d.lock) * std::min(1.0, dt * 8);
     Fxf = clamp(Fxf, -kx * capF, kx * capF);
     Fxr = clamp(Fxr, -kx * capR, kx * capR);
     double latR = 1;
     if (hb && au > 0.5) { Fxr = -sgn * 0.75 * capR; latR = 0.32; }
     double uu = std::max(au, 1.5);
     double af = std::atan2(v + a * r, uu) - delta * sgn, ar = std::atan2(v - b * r, uu);
-    auto tyre = [](double al) { return std::sin(1.2 * std::atan(14 * al)); };
+    auto tyre = [](double al, double B) { return std::sin(1.2 * std::atan(B * al)); };
     double kf = std::min(1.0, std::fabs(Fxf) / std::max(1.0, capF)), kr = std::min(1.0, std::fabs(Fxr) / std::max(1.0, capR));
     double kLow = clamp((au - 1) / 3, 0, 1);
-    double Fyf = -capF * std::sqrt(std::max(0.0, 1 - kf * kf)) * tyre(af) * kLow;
-    double Fyr = -capR * std::sqrt(std::max(0.0, 1 - kr * kr)) * latR * tyre(ar) * kLow;
-    double topF = spec.electric ? Fmax * 0.42 : Fmax * std::pow(RATIOS[5] / RATIOS[0], 0.85) * 0.66;
-    double drag = (topF / (spec.top * spec.top)) * u * au;
-    double roll = s.roll * Wt * sgn * std::min(1.0, au / 0.5);
+    // (the side force builds as the tyre rolls, over about its own contact length: no snap when a slide starts or ends)
+    const double relax = std::min(1.0, dt * (6 + au / 0.35));
+    d.fyF += (-capF * std::sqrt(std::max(0.0, 1 - kf * kf)) * tyre(af, gf.stiff) * kLow - d.fyF) * relax;
+    d.fyR += (-capR * std::sqrt(std::max(0.0, 1 - kr * kr)) * latR * tyre(ar, gr.stiff) * kLow - d.fyR) * relax;
+    const double Fyf = d.fyF, Fyr = d.fyR;
+    // the air, and loose snow pushed aside ahead of the wheels
+    double drag = d.dragC * u * au + deep * 0.012 * m * u;
+    double roll = (gf.roll * Fzf + gr.roll * Fzr) * sgn * std::min(1.0, au / 0.5);
     double gF = -G * (gx * fx + gz * fz) * cosT * m, gL = -G * (gx * lx + gz * lz) * cosT * m;
     d.downhill = gF / (m * G) * (u >= 0 ? 1 : -1);
     double cs = std::cos(delta), sn = std::sin(delta);
@@ -398,23 +434,28 @@ void Drive::step(double dt, double thr, double brk, double steerIn, bool hb, boo
     v += (FL / m - r * u0) * dt;
     r += ((a * (Fxf * sn + Fyf * cs) - b * Fyr) / Iz) * dt;
     {   // stability assist (ESC), the handbrake mostly overriding it
-      double rMax = (latOk * (s.road ? 1.3 : 1.2)) / std::max(std::fabs(u), 2.0);
+      double rMax = (latOk * (1.2 + 0.1 * tar)) / std::max(std::fabs(u), 2.0);
       double rT = clamp((u / L) * std::tan(delta), -rMax, rMax);
       bool over = r * rT < 0 || std::fabs(r) > std::fabs(rT);
       double hbK = hb && au > 0.5 ? 0.15 : 1;
-      r += (rT - r) * (1 - std::exp(-dt * (s.road ? 7 : 3.5) * (over ? 1 : s.road ? 0.8 : 0.25) * hbK));
-      v = b * r + (v - b * r) * std::exp(-dt * (s.road ? 6 : 2) * hbK);
+      r += (rT - r) * (1 - std::exp(-dt * (3.5 + 3.5 * tar) * (over ? 1 : 0.25 + 0.55 * tar) * hbK));
+      v = b * r + (v - b * r) * std::exp(-dt * (2 + 4 * tar) * hbK);
     }
     if (Fbrake > 0 && (u > 0) != (u0 > 0) && u0 != 0) u = 0;
     if (d.gear == 'P' || (d.gear == 'D' && thr <= 0 && brk > 0 && std::fabs(u) < 0.3)) { u = 0; v *= 0.5; held0 = true; }
-    if (thr <= 0 && !(d.gear == 'R' && brk > 0) && std::fabs(u) < 0.5 && std::fabs(gF) < 0.6 * mu * Wt) { u = 0; v = 0; r = 0; held0 = true; }
+    if (thr <= 0 && !(d.gear == 'R' && brk > 0) && std::fabs(u) < 0.5 && std::fabs(gF) < 0.6 * muA * Wt) { u = 0; v = 0; r = 0; held0 = true; }
     double kd = clamp((std::fabs(u) - 1) / 3, 0, 1);
     if (kd < 1) { double rk = (u / L) * std::tan(delta); r = rk + (r - rk) * kd; v = v * kd + rk * b * (1 - kd); }
     d.la += ((u - u0) / dt - d.la) * std::min(1.0, dt * 12);
     d.lat = FL / m;
     double slide = std::max(std::fabs(af), std::fabs(ar));
-    d.squeal = s.road ? clamp((slide - 0.12) * 5 + (hb && au > 4 ? 0.4 : 0) + (kr > 0.94 && thr > 0 ? 0.3 : 0), 0, 1) : 0;
-  } else r *= std::exp(-dt * 1.2);
+    const double sq = clamp((slide - 0.12) * 5 + (hb && au > 4 ? 0.4 : 0) + d.spin * 0.6 + d.lock * 0.25, 0, 1) * kLow;
+    d.squeal += (sq * tar * (1 - 0.6 * icy_) - d.squeal) * std::min(1.0, dt * 14);
+    d.slip += (std::max(clamp((slide - 0.06) * 4 + (hb && au > 2 ? 0.5 : 0), 0, 1) * kLow, std::max(d.spin, d.lock)) - d.slip) * std::min(1.0, dt * 14);
+  } else {
+    r *= std::exp(-dt * 1.2);
+    d.fyF = d.fyR = 0; d.squeal = d.slip = 0; d.spin *= 0.98;
+  }
   d.vx = fx * u + lx * v; d.vz = fz * u + lz * v; d.yawRate = r;
   d.yaw = wrapPi(d.yaw + r * dt);
   d.x += d.vx * dt; d.z += d.vz * dt;
@@ -430,20 +471,23 @@ void Drive::step(double dt, double thr, double brk, double steerIn, bool hb, boo
     if (d.y <= g1) { events.push_back({VehicleEvent::Type::Land, float(clamp((-d.vy - 1) / 11, 0, 1)), ""}); d.pitchV += std::min(1.5, -d.vy * 0.08); d.y = g1; d.vy = 0; d.air = false; }
   }
   // engine revs and gears
-  const double wr = 0.34, speedAbs = std::fabs(u);
-  if (spec.electric) d.rpm = IDLE + speedAbs * 220;
-  else {
-    d.shiftT = std::max(0.0, d.shiftT - dt);
-    double rev = spec.rev;
-    auto rpmAt = [&](int gi) { return (speedAbs / wr) * RATIOS[gi] * FINAL * 60 / (2 * PI) * rev; };
-    if (d.gear == 'D') {
-      bool hold = thr < 0.1 && d.downhill > 0.05;
-      double up = hold ? 6200 : 5800, down = hold ? 3300 : thr > 0.85 ? 2800 : 2200;
-      if (rpmAt(d.gi) > up * rev && d.gi < 5) { d.gi++; d.shiftT = 0.25; }
-      else if (d.gi > 0 && rpmAt(d.gi) < down * rev && rpmAt(d.gi - 1) < 6000 * rev) d.gi--;
-    } else d.gi = 0;
-    d.rpm = clamp(std::max(IDLE + thr * 600, rpmAt(d.gi)), IDLE, REDLINE * rev);
-  }
+  const double speedAbs = std::fabs(u) + (d.gear == 'D' ? d.spin * 2.2 : 0);
+  d.shiftT = std::max(0.0, d.shiftT - dt);
+  d.sinceShift += dt;
+  // how it is driven: up at once with the pedal, forgotten slowly (it holds the gear when you lift for a bend)
+  d.sport += (thr - d.sport) * (1 - std::exp(-dt * (thr > d.sport ? 6.0 : 0.35)));
+  if (d.gear == 'D') {
+    const bool hill = thr < 0.1 && d.downhill > 0.05;
+    const double up = dyn.red * (spec.electric ? 0.78 : hill ? 0.9 : 0.38 + 0.585 * d.sport), down = dyn.red * (spec.electric ? 0.3 : hill ? 0.42 : 0.17 + 0.3 * d.sport);
+    const double cur = dyn.rpmAt(d.gi, speedAbs);
+    if (d.sinceShift > dyn.shift + 0.3) {
+      if (cur > up && d.gi + 1 < dyn.gears && (spec.electric || dyn.rpmAt(d.gi + 1, speedAbs) > dyn.idle * 1.3)) { d.gi++; d.shiftT = dyn.shift + 0.05; d.sinceShift = 0; }
+      else if (d.gi > 0 && cur < std::max(down, dyn.idle * 1.35) && dyn.rpmAt(d.gi - 1, speedAbs) < up * 0.86) { d.gi--; d.shiftT = dyn.shift * 0.6; d.sinceShift = 0; }
+    }
+  } else d.gi = 0;
+  // (the revs follow through the clutch and the engine's own mass: never a jump)
+  const double free = spec.electric ? 0 : dyn.idle + thr * (d.gear == 'D' ? dyn.stall - dyn.idle : 600);
+  d.rpm += (clamp(std::max(free, dyn.rpmAt(d.gi, speedAbs)), dyn.idle, dyn.red) - d.rpm) * (1 - std::exp(-dt * (d.shiftT > 0 ? 11 : 18)));
   // at rest off the pedals the collisions may move it at most REST_SLACK from where it settled (no creeping out)
   bool pedal = (d.gear == 'D' && thrKey) || (d.gear == 'R' && brkKey);
   bool rest = held0 && !pedal && !d.air && !d.crash;
@@ -763,6 +807,7 @@ void Drive::effects(double dt, const dvec3& cam, double windX, double windZ) {
 
 void Drive::addFx(Renderer& r) const {
   for (const Parked& e : parked) if (e.smoke && e.smoke->any()) e.smoke->draw(r);
+  if (d_.on && cockpit_) cockpit_->draw(r, carMatrix(), clamp(-d_.steer * 3, -WHEEL_TURN, WHEEL_TURN));
 }
 
 void Drive::crash(double v, double nx, double nz) {
@@ -822,6 +867,13 @@ void Drive::frame(double dt, const DriveFrameInput& in) {
   else if (in.unstuck) unstuck();
   pose(dt);
   placeCamera(dt, in);
+  if (cockpit_) {
+    Cockpit::State s;
+    s.pos = pos(); s.yaw = d.yaw; s.speed = speed(); s.rpm = d.rpm; s.load = d.load; s.brake = d.brkP; s.lat = d.lat; s.along = d.la;
+    s.slip = slip(); s.damage = damage(); s.boost = d.boost; s.steer = d.steer; s.gear = d.gear; s.gi = d.gi;
+    s.lights = d.lights; s.hand = d.hand; s.crashed = d.crash; s.start = d.start; s.hour = hour_; s.dyn = d.dyn;
+    cockpit_->update(dt, s);
+  }
   // a wreck: the car comes to rest, then you are out beside it (the game takes you out: exit is allowed)
   // (drive.js: crash.t > 1.9, slow, the roll done -> wreckOut: the game takes you out beside it, wreckOut())
   if (d.crash && d.crashT > 1.9 && speed() < 1.2 && std::fabs(d.crashRollTo - d.crashRoll) < 0.05) wreckDone_ = true;
@@ -936,7 +988,7 @@ void Drive::unstuck() {
   d.y = world_.groundHeight(bx, bz, d.y + 3) + 0.25;
   d.vx = d.vz = d.vy = 0; d.yawRate = 0; d.air = true; d.steer = 0;
   d.pitch = d.roll = d.pitchV = d.rollV = 0; d.flipT = 0; d.stuckT = 0; d.restSet = false;
-  d.la = d.lat = 0; d.thrP = d.brkP = 0; d.gear = 'D'; d.gi = 0; d.railT = 0; d.railSlide = 0;
+  d.la = d.lat = d.ltX = d.ltY = d.fyF = d.fyR = d.spin = d.lock = 0; d.thrP = d.brkP = 0; d.gear = 'D'; d.gi = 0; d.railT = 0; d.railSlide = 0;
   camReady_ = false;
   events.push_back({VehicleEvent::Type::Bump, 0, "Unstuck"});
 }
@@ -967,7 +1019,7 @@ void Drive::addDraw(VehicleDraw& draw, const dvec3& cam) const {
     const VehicleModel* vm = mine && fullVm_ ? fullVm_ : e.vm;
     if (!e.dents.empty() && dist < 70) vm = models_.dented(vm, e.uid, e.dents);
     // (drive.js updateBody: the steering wheel ~100 degrees either way at full lock: -steer x 3 about its column)
-    draw.addCar(*vm, M, dist < 70 ? 0 : 1, e.paint, mine ? wheelSpin_ : 0, mine ? d_.steer : 0, mine ? -d_.steer * 3 : 0);
+    draw.addCar(*vm, M, dist < 70 ? 0 : 1, e.paint, mine ? wheelSpin_ : 0, mine ? d_.steer : 0, mine ? clamp(-d_.steer * 3, -WHEEL_TURN, WHEEL_TURN) : 0);
   }
 }
 

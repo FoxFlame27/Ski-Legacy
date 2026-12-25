@@ -23,6 +23,8 @@ public:
   void carPoses(std::vector<CarPose>& out, const dvec3& cam, double maxD, bool night) const;
   Traffic(World& w, Transport& t, VehicleModels& m) : world_(w), t_(t), models_(m) {}
   void init();
+  /// (weather.h icy) the roads iced over: they drive by the same grip your car has (car_dyn.h)
+  void setIcy(double icy);
   /// per frame: player position (on foot) / your car (drive), the bus boxes to brake for
   void update(double dt, const dvec3& player, const Drive* you, const std::vector<Obb>& buses, const Camera& cam);
   /// carpeople.js: the people in the cars that drive near the camera (seated skiers; `kinds`: the looks to pick from)
@@ -76,6 +78,7 @@ public:
   int noRoom = 0;   // (wrecktest) how many times a car found no room on either side of something in its lane   // (wrecktest) how many times a car pulled out round something standing in its lane
 
 private:
+  double bend_ = 1, pace_ = 1;
   void spawn(Car& c, const dvec3& player, bool first);
   void drive(Car& c, double dt, const dvec3& player, const Drive* you, const std::vector<Obb>& buses);
   double clearance(const Car& c, const dvec3& player, const Drive* you, const std::vector<Obb>& buses) const;

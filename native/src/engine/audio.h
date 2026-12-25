@@ -7,7 +7,7 @@
 //             ducking the music (and a close siren too); sample voices with pitch, low / high pass, delay, sprites
 //             (variations inside one file), loops crossfaded into themselves (loopify), synthesized voices (tones,
 //             filtered noise bursts: the web game's procedural fallbacks) and continuous instruments (the police
-//             siren, the helicopter rotor, the snowmobile's two-stroke, the electric car, tyre squeal), air horns
+//             siren, the helicopter rotor, the snowmobile's two-stroke, the car you drive: engine_synth), air horns
 //             rendered once at start-up (horn()), the music decks crossfading through per-context playlists
 //   3D        positional sounds: inverse-distance attenuation (refDistance / rolloff like Web Audio's 'inverse'),
 //             equal-power panning from the listener's right vector, air absorption (a low pass with distance)
@@ -101,7 +101,8 @@ public:
   struct Car {
     bool on = false, electric = false, horn = false, shift = false, inside = false;
     float rpm = 800, load = 0, squeal = 0, speed = 0, crank = 0, firing = 1;
-    std::string profile = "i4";   // drive.js CAR_SPECS sound: v8 gti i6 i4 v10 i3t v8s
+    std::string profile;          // the car's model name: its own voice (engine/engine_synth.h)
+    float brake = 0, slip = 0, tar = 1, snow = 0, deep = 0;   // the brake pedal; the tyres' slide and what they roll on
   };
   void setCar(const Car& c);
   void setSled(bool on, float rpm, float load, float speed);
@@ -140,7 +141,7 @@ private:
   void ensureLoops();
   void startTrack(int idx, float fadeIn);
   int pickTrack(const std::string& c);
-  void engineLoops(const std::string& profile);
+  void engineLoops(const std::string& rec);
 
   std::unique_ptr<audio_detail::Mixer> mx_;
   platform::Platform* plat_ = nullptr;
@@ -162,8 +163,7 @@ private:
   float liftNear_ = 0;
   // car
   Car car_;
-  bool carWasOn_ = false, cranking_ = false, lastShift_ = false;
-  float boost_ = 0, lastLoad_ = 0;
+  bool carWasOn_ = false, cranking_ = false;
   std::string engProfile_;
   struct EngLoop { int id = 0; float rpm = 1000; };
   std::vector<EngLoop> eng_;

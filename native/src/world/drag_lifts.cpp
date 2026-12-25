@@ -191,7 +191,7 @@ void DragLifts::stop() { if (mine_ >= 0 && hang_ >= 0) release(size_t(mine_), ha
 // ------------------------------------------------------------------ drawing
 void DragLifts::submit(Renderer& r, const dvec3& cam) {
   for (Line& l : lines_) {
-    if (!l.near) continue;
+    if (!l.near && std::hypot(cam.x - (l.b.x + l.t.x) * 0.5, cam.z - (l.b.y + l.t.y) * 0.5) > 900) continue;
     const mat4 Y = glm::rotate(mat4(1), float(l.yaw), vec3(0, 1, 0));
     auto put = [&](const std::shared_ptr<Model>& m, const dvec3& p, const mat4& at, double rad, double far, double sh) {
       const double d = glm::length(p - cam);

@@ -5256,6 +5256,29 @@ int runGame(const GameOptions& opt) {
       }
       if (t > 90 || (offAt >= 0 && t > offAt + 7)) { SL_INFO("[boardtest] done"); at = AT::Done; }
     }
+    // (debug: dragtest,shotonly --autotest --png o.png, SKI_LEGACY_DRAG=<line>) up a button lift and off at the top
+    if (off("dragtest") && opt.autotest && at == AT::Ski && !drags.lines().empty()) {
+      static double t0 = -1, next = 0, upAt = -1, offAt = -1;
+      static int n = 0, li = 0;
+      if (t0 < 0) {
+        t0 = simTime; next = 1;
+        if (const char* e = std::getenv("SKI_LEGACY_DRAG")) li = std::atoi(e) % int(drags.lines().size());
+        const auto& l = drags.lines()[size_t(li)];
+        if (save.skis.empty()) save.skis = "rental";
+        player.hasSkis = true; player.view = Player::View::Third; player.setSkisOn(true);
+        player.teleport(l.b.x - l.dir.x * 11 + l.side.x * 2.5, l.b.y - l.dir.y * 11 + l.side.y * 2.5, std::atan2(l.dir.x, l.dir.y));
+      }
+      const double t = simTime - t0;
+      if (t > 4 && upAt < 0 && !drags.active() && offAt < 0) { drags.start(size_t(li), player); SL_INFO("[dragtest] in the queue"); upAt = -2; }
+      if (upAt == -2 && drags.pulled()) { upAt = t; SL_INFO("[dragtest] on the plate after %.1f s", t); }
+      if (upAt >= 0 && !drags.active() && offAt < 0) { offAt = t; next = t; SL_INFO("[dragtest] off after %.1f s", t); }
+      if (t >= next && pendingPng.empty() && !opt.png.empty()) {
+        next = t + (upAt >= 0 && offAt < 0 && t > upAt + 8 ? 8 : 1.5);
+        SL_INFO("[dragtest] %02d t %.1f mode %d pos %.2f %.2f %.2f ground %.2f speed %.1f", n, t, int(player.mode), player.pos.x, player.pos.y, player.pos.z, world.groundHeight(player.pos.x, player.pos.z), player.speed());
+        pendingPng = pngVariant(opt.png, std::to_string(100 + n++).c_str());
+      }
+      if (t > 120 || (offAt >= 0 && t > offAt + 6)) { SL_INFO("[dragtest] done"); at = AT::Done; }
+    }
     // (debug) SKI_LEGACY_SHOTS="name:x,y,z,tx,ty,tz[,hour[,weather]];...": several fixed cameras in one run (heights
     // above the ground with SKI_LEGACY_SHOT_GROUND), each held SKI_LEGACY_SHOT_FRAMES frames (default 45) and written
     // to <png>_<name>.png; SKI_LEGACY_DEBUG=shotonly ends the run after the skiing phase, nohud hides the HUD

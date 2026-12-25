@@ -936,9 +936,10 @@ double World::forest(double x, double z, double h, double slope) const {
   double n = N2_.fbm(x * 0.0022 + 40, z * 0.0022 - 17, 3) * 0.5 + 0.5;
   double tl = 520 + N_.noise(x * 0.001, z * 0.001) * 90;
   double alt = 1 - smoothstep(tl - 120, tl, h);
-  double steep = 1 - smoothstep(0.7, 1.1, slope);
+  // (as in the Alps: the valley floors are meadows, their steep sides are wooded, up to where only rock holds)
+  double steep = 1 - smoothstep(1.0, 1.45, slope);
   double nearVillage = smoothstep(VILLAGE_R * 0.9, VILLAGE_R * 1.6, std::hypot(x, z));
-  return thinned(x, z, clamp((n - 0.38) * 2.6, 0, 1) * alt * steep * nearVillage);
+  return thinned(x, z, clamp((n - 0.38 + 0.30 * smoothstep(0.26, 0.6, slope)) * 2.6, 0, 1) * alt * steep * nearVillage);
 }
 
 // the woods the pistes are cut through: a belt of spruces along both sides of a run, thick in places and open in others,

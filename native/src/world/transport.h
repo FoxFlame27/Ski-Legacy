@@ -113,6 +113,8 @@ public:
   double roadSurface(const World& world, double x, double z, double mesh, double yHint) const;
   /// drive.js onTarmac: the ploughed road, car parks, junctions, lay-bys
   bool onTarmac(double x, double z) const;
+  /// beside a road and inside the mouth of another one that joins it (where no snow may be heaped: a car could not see past it)
+  bool inMouth(double x, double z, double reach) const;
   /// speedlimits.js speedLimitAt: the signed limit (km/h) at the nearest road sample within maxD, 0 if none
   int speedLimitAt(double x, double z, double maxD = 3.4 + 2.5) const;
   /// busRoads.tunnelAt: inside a road tunnel's tube?

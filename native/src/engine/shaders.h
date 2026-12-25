@@ -721,12 +721,21 @@ void main() {
   }
   if (kind == 10) {
     // heaped snow (a wall's drift, the plough's bank): the ground's own snow, grain and crumbs (shaders_terrain.h)
-    vec2 Wp = vRel.xz + uCamPos.xz;
-    float ns = 1.0 - smoothstep(18.0, 70.0, dist);
-    vec4 a = texture(uNoise, Wp * 0.21), b = texture(uNoise, mat2(0.6, -0.8, 0.8, 0.6) * Wp * 0.62 + 0.37), c = texture(uNoise, Wp.yx * 2.1 + 0.11);
-    vec2 g = (a.gb - 0.5) * 0.85 + ((b.gb - 0.5) * 0.65 + (c.gb - 0.5) * 0.32 * (1.0 - smoothstep(6.0, 22.0, dist))) * ns;
-    n = normalize(n + vec3(-g.x, 0.0, -g.y));
-    base.rgb *= mix(vec3(0.93, 0.955, 0.985), vec3(1.05, 1.035, 1.01), smoothstep(0.3, 0.7, a.a)) * (0.96 + 0.08 * b.r);
+    vec3 wp = vRel + uCamPos.xyz;
+    float ns = 1.0 - smoothstep(18.0, 70.0, dist), nf = 1.0 - smoothstep(6.0, 22.0, dist);
+    // (its steep sides take the grain from the side: from above it ran down them in streaks)
+    vec3 sw = pow(abs(gn), vec3(3.0)); sw /= sw.x + sw.y + sw.z;
+    vec4 tone = vec4(0.0); vec3 dn = vec3(0.0);
+    for (int ax = 0; ax < 3; ax++) {
+      float w = ax == 0 ? sw.x : ax == 1 ? sw.y : sw.z;
+      vec2 P = ax == 0 ? wp.zy : ax == 1 ? wp.xz : wp.xy;
+      vec4 a = texture(uNoise, P * 0.21), b = texture(uNoise, mat2(0.6, -0.8, 0.8, 0.6) * P * 0.62 + 0.37), c = texture(uNoise, P.yx * 2.1 + 0.11);
+      vec2 g = (a.gb - 0.5) * 0.85 + ((b.gb - 0.5) * 0.65 + (c.gb - 0.5) * 0.32 * nf) * ns;
+      tone += vec4(a.a, b.r, 0.0, 0.0) * w;
+      dn += (ax == 0 ? vec3(0.0, g.y, g.x) : ax == 1 ? vec3(g.x, 0.0, g.y) : vec3(g.x, g.y, 0.0)) * w;
+    }
+    n = normalize(n - dn);
+    base.rgb *= mix(vec3(0.93, 0.955, 0.985), vec3(1.05, 1.035, 1.01), smoothstep(0.3, 0.7, tone.x)) * (0.96 + 0.08 * tone.y);
     rough = 0.86;
   }
   if (kind == 1) {

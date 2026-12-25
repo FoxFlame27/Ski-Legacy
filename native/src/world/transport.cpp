@@ -537,6 +537,23 @@ double Transport::roadSurface(const World& world, double x, double z, double mes
   if (d <= ROAD_HALF + 0.5) return r;
   return r + (mesh - r) * clamp((d - ROAD_HALF - 0.5) / 1.5, 0, 1);
 }
+bool Transport::inMouth(double x, double z, double reach) const {
+  const auto it = laneGrid_.find(gkey(int64_t(std::floor(x / 16)), int64_t(std::floor(z / 16))));
+  if (it == laneGrid_.end()) return false;
+  // the nearest point of each road here; one that ends across the way (the far side of a junction) does not count
+  int first = -1;
+  for (const Seg& g : it->second) {
+    if (g.ri == first) continue;
+    const double ex = g.bx - g.ax, ez = g.bz - g.az, l2 = std::max(1e-9, ex * ex + ez * ez), t0 = ((x - g.ax) * ex + (z - g.az) * ez) / l2, t = clamp(t0, 0, 1);
+    if (std::hypot(g.ax + ex * t - x, g.az + ez * t - z) > reach) continue;
+    const Road& r = roads[size_t(g.ri)];
+    const bool start = g.ax == r.X[0] && g.az == r.Z[0], end = g.bx == r.X[size_t(r.n - 1)] && g.bz == r.Z[size_t(r.n - 1)];
+    if ((start && t0 < 0) || (end && t0 > 1)) continue;
+    if (first >= 0) return true;
+    first = g.ri;
+  }
+  return false;
+}
 bool Transport::onTarmac(double x, double z) const {
   if (roads.empty()) return false;
   if (laneDistance(x, z) < ROAD_HALF + 0.9) return true;

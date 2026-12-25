@@ -87,7 +87,10 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
           G->second.uv.push_back(vec2(0));
           // the road's grit in its foot
           const float dirt = float(j < 5 ? (0.55 - 0.11 * j) * (0.4 + 0.6 * wave(p.x * 0.8, p.y * 0.8)) * std::min(1.0, ln.half / 3.4) : 0);
-          G->second.col.push_back(glm::mix(vec3(0.90f, 0.888f, 0.87f), vec3(0.50f, 0.48f, 0.46f), dirt * 0.75f));
+          // (its thin back edge in the ground's own tone: the two run into each other)
+          const float thin = float(j >= R - 4 ? 0.34 * (j - (R - 5)) / 4.0 * 1.0 : 0) + float(0.2 * (1 - std::min(1.0, h * 2.5)));
+          const vec3 snow = vec3(0.90f, 0.888f, 0.87f) * glm::mix(vec3(1), vec3(0.88f, 0.925f, 0.965f), std::min(1.f, thin * 2.2f));
+          G->second.col.push_back(glm::mix(snow, vec3(0.50f, 0.48f, 0.46f), dirt * 0.75f));
           if (up > 0.03 && j > 0) {
             // (between this point and the one before it across the bank)
             const double r0 = OUT[j - 1] * wide;

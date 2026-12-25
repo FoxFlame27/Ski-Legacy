@@ -123,18 +123,7 @@ void NightRuns::build(gfx::Device& dev, AssetManager& assets, World& world, cons
       return true;
     };
     auto at = [&](int i, int side, double off) { const dvec2 d = dir[size_t(i)]; return P[size_t(i)] + dvec2(d.y, -d.x) * (double(side) * (hw[size_t(i)] + off)); };
-    // ---- the masts, left and right in turn
-    int side = 1;
-    for (int i = 14; i < N - 12; i += int(MAST_GAP), side = -side) {
-      dvec2 q(0); bool ok = false;
-      for (int k = 0; k < 56 && !ok; k++) {   // (its place at the edge, or a few metres along, further out, on the other side)
-        static constexpr double OFF[4] = {1.6, 2.6, 4.2, 6.0};
-        const int j = std::clamp(i + (k % 7) * 3 - 9, 0, N - 1), sd = k % 14 < 7 ? side : -side;
-        q = at(j, sd, OFF[k / 14]); ok = clear(q, 0.5);
-        if (ok) side = sd;
-      }
-      if (!ok) continue;
-      const dvec2 to = P[size_t(std::min(N - 1, i + 6))] - q;
+    auto raise = [&](const dvec2& q, const dvec2& to) {   // (a mast at q, its lamps on the point `to` away from it)
       const double y = world.height(q.x, q.y), yaw = std::atan2(to.x, to.y);
       Piece p; p.m = mast; p.at = dvec3(q.x, y, q.y); p.rot = glm::rotate(mat4(1), float(yaw), vec3(0, 1, 0)); p.rad = 11.5f; p.far = 1500; p.shadow = 120;
       pieces_.push_back(p);
@@ -143,6 +132,19 @@ void NightRuns::build(gfx::Device& dev, AssetManager& assets, World& world, cons
       l.dir = glm::normalize(vec3(dvec3(aim.x, world.height(aim.x, aim.y), aim.y) - l.pos));
       lamps_.push_back(l);
       Collider c; c.x = q.x; c.z = q.y; c.r = 0.3; c.top = y + MAST_H; cols_.push_back(c);
+    };
+    // ---- the masts, left and right in turn
+    int side = 1;
+    for (int i = 14; i < N - 12; i += int(MAST_GAP), side = -side) {
+      dvec2 q(0); bool ok = false;
+      for (double off = 1.6; off < 48 && !ok; off += off < 6 ? 1.4 : 3)   // (its place at the edge, or a few metres along; where runs meet, beyond them all)
+        for (int k = 0; k < 14 && !ok; k++) {
+          const int j = std::clamp(i + (k % 7) * 3 - 9, 0, N - 1), sd = k < 7 ? side : -side;
+          q = at(j, sd, off); ok = clear(q, 0.5);
+          if (ok) side = sd;
+        }
+      if (!ok) continue;
+      raise(q, P[size_t(std::min(N - 1, i + 6))] - q);
     }
     SL_INFO("floodlit run %s: %d m, half width %.0f..%.0f m, places refused: %d on a run, %d a tree, %d something standing there", run.name.c_str(), N,
             *std::min_element(hw.begin(), hw.end()), *std::max_element(hw.begin(), hw.end()), why[0], why[1], why[2]);
@@ -243,6 +245,12 @@ void NightRuns::build(gfx::Device& dev, AssetManager& assets, World& world, cons
         pieces_.push_back(q);
         Collider k; k.x = w.x; k.z = w.y; k.r = 0.5; k.top = y + g + 1.6; cols_.push_back(k);
       }
+      // (two masts light the last slope and the gate, two more the run-out behind it, whatever runs meet there)
+      for (double s : {-1.0, 1.0}) {
+        const dvec2 q0 = c + x * ((half + 5.5) * s) - d * 9.0, q1 = c + x * ((half + 7.5) * s) + d * 24.0;
+        raise(q0, c - d * 17.0 - q0);
+        raise(q1, c + d * 13.0 - q1);
+      }
       for (float yy : {H - 1.12f, H}) K.bar(0, vec3(-B, yy, 0), vec3(B, yy, 0), 0.07f, galv, true);
       // (black ends with the resort's name, chequers, FINISH in red on white in the middle)
       Canvas2D g(2048, 160, &fonts);
@@ -281,8 +289,11 @@ void NightRuns::submit(Renderer& r, const dvec3& cam, float night) {
   for (const auto& n : near) {
     PointLight l;
     // (a real floodlight's optics spread its light evenly down the run: an even pool, as from a lamp standing higher)
-    l.pos = n.second->pos + dvec3(n.second->dir.x * 5.0, 15.0, n.second->dir.z * 5.0);
-    l.dir = glm::normalize(vec3(n.second->dir.x * 0.35f, -1.f, n.second->dir.z * 0.35f));
+    const vec3 D = n.second->dir;
+    const double flat = std::max(1e-3, std::hypot(double(D.x), double(D.z))), reach = std::clamp(MAST_H * flat / std::max(0.05, -double(D.y)), 8.0, 60.0);   // (to the run's middle)
+    const vec3 to(float(D.x / flat), 0, float(D.z / flat));
+    l.pos = n.second->pos + dvec3(to) * (reach * 0.45) + dvec3(0, 15, 0);
+    l.dir = glm::normalize(to * 0.35f + vec3(0, -1, 0));
     l.color = vec3(1.0f, 0.92f, 0.80f) * (2600.f * std::min(1.f, night * 1.4f) * float(1 - smoothstep(330.0, 420.0, n.first)));
     l.range = 120; l.cosOuter = 0.30f; l.cosInner = 0.86f;
     r.addLight(l);

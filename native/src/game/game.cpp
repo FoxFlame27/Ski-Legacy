@@ -6108,33 +6108,41 @@ int runGame(const GameOptions& opt) {
         if (e > 60) continue;
         for (double x = std::floor((c.x - e) / 16) * 16; x <= c.x + e; x += 16) for (double z = std::floor((c.z - e) / 16) * 16; z <= c.z + e; z += 16) near[k16(x, z)].push_back(i);
       }
+      size_t whyNot[9] = {};
+      auto no = [&](int k) { whyNot[k]++; return true; };
       banks.build(*dev, lines, [&](double x, double z) { return world.meshHeight(x, z); }, [&](double x, double z) {
-        for (const dvec3& q : doors) if (std::hypot(x - q.x, z - q.y) < q.z + 0.6) return true;
+        for (const dvec3& q : doors) if (std::hypot(x - q.x, z - q.y) < q.z + 0.6) return no(0);
         if (transport.loaded()) {
-          if (transport.laneDistance(x, z) < Transport::ROAD_HALF + 0.6 || transport.onTarmac(x, z)) return true;
+          if (transport.laneDistance(x, z) < Transport::ROAD_HALF + 0.6) return no(1);
+          // (car parks and lay-bys; at a junction only the mouth of the side road: across from it the bank runs on)
+          bool atJ = false;
+          for (const dvec2& j : transport.junctions) atJ |= std::fabs(j.x - x) < 10 && std::fabs(j.y - z) < 10;
+          if (atJ ? transport.inMouth(x, z, Transport::ROAD_HALF + 4.5) : transport.onTarmac(x, z)) return no(2);
           // (a bridge or a tunnel: the road is not on the ground there)
           double d = 0, y = 0;
-          if (world.roadLevel && world.roadLevel(x, z, d, y) && (y - world.meshHeight(x, z) > 1.1 || transport.overTunnel(x, z))) return true;
+          if (world.roadLevel && world.roadLevel(x, z, d, y) && (y - world.meshHeight(x, z) > 1.1 || transport.overTunnel(x, z))) return no(3);
         }
         for (size_t i = 0; i < lanes.size(); i++) {
           const dvec2 a = lanes[i].first, e = lanes[i].second - a, p(x, z);
           const double t = glm::clamp(glm::dot(p - a, e) / std::max(1e-6, glm::dot(e, e)), 0.0, 1.0);
-          if (glm::length(a + e * t - p) < laneHalf[i] + 0.12) return true;
+          if (glm::length(a + e * t - p) < laneHalf[i] + 0.12) return no(4);
         }
         const CorridorHit h = world.corridorAt(x, z);
-        if (h.any && h.kind == CorridorKind::Piste && h.d < 2) return true;   // (a run crosses here)
+        if (h.any && h.kind == CorridorKind::Piste && h.d < 2) return no(5);   // (a run crosses here)
         auto it = near.find(k16(x, z));
         if (it != near.end()) for (size_t i : it->second) {
           const Collider& c = cols[i];
           const double dx = x - c.x, dz = z - c.z;
-          if (c.r >= 0) { if (std::hypot(dx, dz) < c.r + 0.25) return true; continue; }
+          if (c.r >= 0) { if (std::hypot(dx, dz) < c.r + 0.25) return no(6); continue; }
           const double cs = std::cos(c.rot), sn = std::sin(c.rot);
-          if (std::fabs(dx * cs + dz * sn) < c.hw + 0.25 && std::fabs(-dx * sn + dz * cs) < c.hd + 0.25) return true;
+          if (std::fabs(dx * cs + dz * sn) < c.hw + 0.25 && std::fabs(-dx * sn + dz * cs) < c.hd + 0.25) return no(7);
         }
+        whyNot[8]++;
         return false;
       });
       world.bankOver = [&banks](double x, double z) { return banks.over(x, z); };
-      SL_INFO("ploughed banks along %.1f km", banks.metres() / 1000);
+      SL_INFO("ploughed banks along %.1f km (points left out: door %zu, lane %zu, tarmac %zu, bridge / tunnel %zu, street %zu, run %zu, thing %zu, wall %zu; kept %zu)", banks.metres() / 1000,
+              whyNot[0], whyNot[1], whyNot[2], whyNot[3], whyNot[4], whyNot[5], whyNot[6], whyNot[7], whyNot[8]);
     }
     if (drawVillage && !indoor) { drifts.submit(renderer, viewCam.pos); banks.submit(renderer, viewCam.pos); }
     vmodels.setBusGlassInside(rideKind == Ride::Bus && seatView);   // (bus.js busGlass: you see out from inside)

@@ -103,6 +103,8 @@ public:
   // ---- roads.js queries
   /// distance from (x, z) to the nearest road centre line (Infinity beyond ~16 m)
   double laneDistance(double x, double z) const;
+  /// (x, z) lies over one of the road tunnels
+  bool overTunnel(double x, double z, double pad = 3) const;
   /// nearest point on any road: road index, arc length, distance, and which side
   struct RoadHit { int road = -1; double s = 0, d = 1e18; };
   RoadHit nearestRoad(double x, double z, double maxD = 16) const;

@@ -51,12 +51,12 @@ const CLIP = { minx: 2380, maxx: 4200, minz: -640, maxz: 1150 };
 const FLATS = [[2960, 150], [3070, 930], [2905, 150], [2430, -455], [3880, 150], [3740, 1010], [2700, 190], [3770, 200]];
 
 export function buildSectors(kit) {
-  const { layout, addLift, addPiste, routePiste, faceUV, BAND, PISTE_WIDTH } = kit;
+  const { layout, addLift, addPiste, routePiste, faceUV, BAND, halfWidth } = kit;
   const adler = layout.peaks.find((pk) => pk.id === 'adlerhorn');
   // the area shaper first: everything below (stations, routes, pads) is laid out on the reshaped ground. What must
   // keep its ground pins it: the other resorts' runs, lifts and pads (the Adlerhorn's top station and hut nearby)
   const keep = [
-    ...layout.pistes.map((p) => ({ pts: p.pts, w: PISTE_WIDTH[p.diff] + 40 })),
+    ...layout.pistes.map((p) => ({ pts: p.pts, w: halfWidth(p) + 40 })),
     ...layout.lifts.map((l) => ({ pts: [[l.bottom.x, l.bottom.z], [l.top.x, l.top.z]], w: 40 })),
     ...world.pads.map((pd) => ({ pts: [[pd.x, pd.z]], w: pd.r + pd.blend + 10 })),
   ];
@@ -153,7 +153,7 @@ export function buildSectors(kit) {
   // then the runs themselves: each one graded like a built piste (see pisteBench)
   // (the gentlest first: where a steeper run crosses an easier one it takes the easier one's level, never the reverse)
   const order = ['Talweg', 'Hirschweg', 'Kammweg', 'Höhenweg', 'Almrausch', 'Murmeltier', 'Kammabfahrt', 'Ostkar', 'Steinbock', 'Kamin'];
-  world.addCut(pisteBench([...pistesA, ...pistesB].sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name)).map((p) => ({ pts: p.pts, w: PISTE_WIDTH[p.diff] + 4, gMax: GRADE_CAP[p.diff] }))));
+  world.addCut(pisteBench([...pistesA, ...pistesB].sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name)).map((p) => ({ pts: p.pts, w: halfWidth(p) + 4, gMax: GRADE_CAP[p.diff] }))));
 }
 
 // ---------------------------------------------------------------- the piste bench

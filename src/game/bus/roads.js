@@ -10,7 +10,7 @@
 // The network is a tree: the village to each base, a base on the way reused as a junction (Sonnenkopf on the way
 // down the valley), so roads never run twice over the same ground.
 import { world } from '../../world/world.js';
-import { layout, VILLAGE_BUILDINGS, PISTE_WIDTH, ensureRaceCells } from '../../world/layout.js';
+import { layout, VILLAGE_BUILDINGS, PISTE_WIDTH, halfWidth, ensureRaceCells } from '../../world/layout.js';
 import { RAIL } from '../../world/railroute.js';
 import { planScenic, shapeScenic } from './scenic.js'; // the scenic mountain road (Panoramastrasse) + its roundabout
 import { planScenicLoop } from './scenicloop.js'; // the Passstrasse and the loop round the back of the mountains
@@ -116,7 +116,7 @@ export function buildObstacles(stops) {
   for (const s of stops) { minx = Math.min(minx, s.x); minz = Math.min(minz, s.z); maxx = Math.max(maxx, s.x); maxz = Math.max(maxz, s.z); }
   try { ensureRaceCells(minx - 900, minz - 900, maxx + 900, maxz + 900); } catch (e) { console.warn('bus roads: race cells', e); }
   const P = (p) => (Array.isArray(p) ? p : [p.x, p.z]);
-  for (const p of layout.pistes) if (p.pts?.length > 1) O.line(p.pts, PISTE_WIDTH[p.diff] ?? 20, 'ski', p.name, P);
+  for (const p of layout.pistes) if (p.pts?.length > 1) O.line(p.pts, halfWidth(p) ?? 20, 'ski', p.name, P);
   for (const r of layout.races) {
     if (r.path?.length > 1) O.line(r.path, r.halfWidth ?? 16, 'ski', r.name, P);
     if (r.start) O.disc(r.start.x, r.start.z, 30, 'block', `${r.name} start`);

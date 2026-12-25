@@ -50,6 +50,9 @@ public:
   std::vector<dvec2> route(const dvec2& from, const dvec2& to, double lane = 0) const;
   const std::vector<VillageDoor>& hotels() const { return hotels_; }
   const std::vector<VillageBuilding>& buildings() const { return buildings_; }
+  /// the streets and lanes (their width, their middle line)
+  struct Street { double w = 3; std::vector<dvec2> pts; };
+  const std::vector<Street>& streets() const { return streets_; }
   /// the player's start on the square (x, z, yaw) and the hotel the autotest walks into
   dvec3 spawn() const { return spawn_; }
   dvec2 autotestHotel() const { return autotestHotel_; }
@@ -133,6 +136,7 @@ private:
   std::shared_ptr<nlohmann::json> j_;
   std::vector<VillageDoor> hotels_;
   std::vector<VillageBuilding> buildings_;
+  std::vector<Street> streets_;
   std::vector<dvec2> nodes_;
   std::vector<std::vector<int>> adj_;
   dvec3 spawn_{4, 34, PI};

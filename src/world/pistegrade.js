@@ -17,6 +17,64 @@ import { world } from './world.js';
 import { smoothstep } from '../core/noise.js';
 
 export const GRADE_CAP = [0.18, 0.25, 0.40, 0.60];
+// (the C++ version, Dec 25 2026, the user: "some parts steep etc, ours is just always the same, that's boring") every run
+// has a character of its own: steep pitches and flats in turn, rollers, banked bends and side hills. The steepest pitch
+// by colour, and how much of a flat's grade is left:
+const CHARACTER = !!globalThis.SL_ALPS, PITCH_CAP = [0.24, 0.36, 0.52, 0.70], FLAT = 0.38, DEV_C = 16;
+const rng = (seed) => { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
+function character(P, S, Y, lock, r) {
+  const n = P.length, L = S[n - 1], T = new Float64Array(n);
+  let seed = 7; for (const c of r.name || '') seed = (seed * 31 + c.charCodeAt(0)) | 0;
+  const rnd = rng(seed ^ (n * 131)), M = new Float64Array(n).fill(1), roll = [], capG = PITCH_CAP[r.diff];
+  // pitches and flats in turn, 70 to 190 m each, eased into one another over some 30 m
+  let steep = rnd() < 0.5;
+  for (let s = 50; s < L - 90;) {
+    const l = steep ? 70 + rnd() * 110 : 55 + rnd() * 95, m = steep ? 1.5 + rnd() * 0.7 : FLAT + rnd() * 0.3;
+    for (let i = 0; i < n; i++) { const k = Math.min(smoothstep(s - 16, s + 16, S[i]), 1 - smoothstep(s + l - 16, s + l + 16, S[i])); if (k > 0) M[i] += (m - 1) * k; }
+    if (!steep && l > 90 && rnd() < 0.6) roll.push([s + 12, s + l - 12, 26 + rnd() * 14, 0.35 + rnd() * 0.4]);
+    if (steep && rnd() < 0.35) roll.push([s + l * 0.2, s + l, 34 + rnd() * 16, 0.4 + rnd() * 0.5]);
+    s += l; steep = !steep;
+  }
+  // between two pinned points the drop stays what it was
+  const Y0 = Float64Array.from(Y);
+  for (let a = 1; a < n; a++) {
+    if (lock[a] > 0.02) continue;
+    let b = a; while (b < n - 1 && lock[b + 1] <= 0.02) b++;
+    const lo = a - 1, hi = Math.min(n - 1, b + 1), len = S[hi] - S[lo], drop = Y0[lo] - Y0[hi];
+    if (len > 150 && drop > 2) {
+      const g = new Float64Array(n), G = (i) => Math.max(0.01, (Y0[i - 1] - Y0[i]) / (S[i] - S[i - 1]));
+      let k = 1;
+      for (let it = 0; it < 8; it++) {
+        let sum = 0;
+        for (let i = lo + 1; i <= hi; i++) { const e = Math.min(smoothstep(0, 45, S[i] - S[lo]), smoothstep(0, 45, S[hi] - S[i])), g0 = G(i); g[i] = Math.min(Math.max(capG, g0), g0 * (1 + (M[i] - 1) * e) * k); sum += g[i] * (S[i] - S[i - 1]); }
+        k *= drop / sum;
+      }
+      let y = Y0[lo];
+      for (let i = lo + 1; i < hi; i++) { y -= g[i] * (S[i] - S[i - 1]); Y[i] = y; }
+      // (never more than DEV_C off the even profile: there the pitch is spread again)
+      for (let i = lo + 1; i < hi; i++) Y[i] = Y0[i] + DEV_C * Math.tanh((Y[i] - Y0[i]) / DEV_C);
+    }
+    a = b;
+  }
+  const free = (i) => (1 - smoothstep(0, 0.3, lock[i])) * Math.min(smoothstep(30, 80, S[i]), smoothstep(60, 130, L - S[i]));
+  // rollers: they never climb more than a little, whatever the grade
+  for (const [s0, s1, len, h] of roll) for (let i = 1; i < n - 1; i++) {
+    if (S[i] < s0 || S[i] > s1) continue;
+    const g = Math.max(0, (Y[i - 1] - Y[i + 1]) / (S[i + 1] - S[i - 1])), k = Math.min(smoothstep(s0, s0 + len, S[i]), smoothstep(0, len, s1 - S[i]));
+    M[i] = Math.min(h, (g + 0.03) * len / 6.283) * k * free(i) * Math.sin((S[i] - s0) / len * 6.283);
+    roll.y = roll.y || new Float64Array(n); roll.y[i] = M[i];
+  }
+  if (roll.y) for (let i = 0; i < n; i++) Y[i] += roll.y[i];
+  // banked into its bends, and a side hill here and there (tilt: the rise per metre to the right of the way down)
+  const f1 = 260 + rnd() * 160, p1 = rnd() * 6.283, side = [0.02, 0.05, 0.07, 0.07][r.diff];
+  for (let i = 6; i < n - 6; i++) {
+    const ax = P[i][0] - P[i - 6][0], az = P[i][1] - P[i - 6][1], bx = P[i + 6][0] - P[i][0], bz = P[i + 6][1] - P[i][1];
+    const turn = Math.atan2(ax * bz - az * bx, ax * bx + az * bz);   // (+: to the right)
+    T[i] = (Math.max(-0.085, Math.min(0.085, -turn * 0.16)) + side * Math.sin(S[i] / f1 * 6.283 + p1)) * free(i);
+  }
+  for (let it = 0; it < 6; it++) for (let i = 1; i < n - 1; i++) T[i] = (T[i - 1] + T[i] * 2 + T[i + 1]) / 4;
+  return T;
+}
 const RUNOUT = 140, RUNOUT_G = 0.11; // m of run-out at a run's foot and its grade
 const EASE_IN = 40, EASE_G = 0.16;   // m below a run's start that stay gentle (skiers set off from a standstill)
 const STEP = 6;                      // m between profile samples
@@ -61,11 +119,14 @@ export function gradePistes(runs, locks = [], pinAt = null) {
   let bw = 0, by = 0, bd = 0;
   const benchAt = (run, S, x, z, h0) => {
     let bestD = Infinity, n = 0;
-    for (let i = 0; i < S.length; i += 6) {
+    for (let i = 0; i < S.length; i += 7) {
       const ax = S[i], az = S[i + 1], ex = S[i + 2] - ax, ez = S[i + 3] - az, l2 = ex * ex + ez * ez || 1;
       const t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / l2));
       const dx = ax + ex * t - x, dz = az + ez * t - z, d = Math.sqrt(dx * dx + dz * dz);
-      if (n < 4096) { _d[n] = d; _y[n++] = S[i + 4] + (S[i + 5] - S[i + 4]) * t; }
+      if (n < 4096) {
+        const lat = S[i + 6] ? Math.max(-run.w, Math.min(run.w, (ex * -dz + ez * dx) / Math.sqrt(l2))) : 0;
+        _d[n] = d; _y[n++] = S[i + 4] + (S[i + 5] - S[i + 4]) * t + S[i + 6] * lat;
+      }
       if (d < bestD) bestD = d;
     }
     bw = 0; bd = bestD;
@@ -189,6 +250,7 @@ export function gradePistes(runs, locks = [], pinAt = null) {
       }
       Y = o;
     }
+    const tilt = CHARACTER ? character(P, S, Y, lock, r) : new Float64Array(n);
     for (let i = 0; i < n; i++) Y[i] += (raw[i] - Y[i]) * lock[i];
     const run = { order, w: r.w, Y, pts: P, lock, raw };
     const R = r.w + BANK_MAX + 8;
@@ -201,7 +263,7 @@ export function gradePistes(runs, locks = [], pinAt = null) {
           if (!arr) G.set(k, (arr = []));
           let e = arr.length && arr[arr.length - 1].run === run ? arr[arr.length - 1] : null;
           if (!e) arr.push((e = { run, segs: [], x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity }));
-          e.segs.push(ax, az, bx, bz, Y[i - 1], Y[i]);
+          e.segs.push(ax, az, bx, bz, Y[i - 1], Y[i], (tilt[i - 1] + tilt[i]) / 2);
           e.x0 = Math.min(e.x0, ax, bx); e.x1 = Math.max(e.x1, ax, bx); e.z0 = Math.min(e.z0, az, bz); e.z1 = Math.max(e.z1, az, bz);
         }
     }

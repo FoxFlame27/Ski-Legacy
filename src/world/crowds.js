@@ -10,7 +10,7 @@
 // is replaced by animated figures in the same spots and their grandstands are filled.
 import * as THREE from 'three';
 import { world } from './world.js';
-import { layout, PISTE_WIDTH } from './layout.js';
+import { layout, PISTE_WIDTH, halfWidth } from './layout.js';
 import { save } from '../game/economy.js';
 import { quality } from '../engine/quality.js';
 import { loadFanKits, FanCrowd } from './fans.js';
@@ -58,7 +58,7 @@ export class RunIndex {
         out.push({ part, w, owner, minx: minx - w, maxx: maxx + w, minz: minz - w, maxz: maxz + w });
       }
     };
-    for (const p of layout.pistes) chunk(p.pts, PISTE_WIDTH[p.diff], p, this.runs);
+    for (const p of layout.pistes) chunk(p.pts, halfWidth(p), p, this.runs);
     for (const r of layout.races) { chunk(r.path, r.halfWidth, r, this.runs); chunk(r.path, r.halfWidth, r, this.races); }
     for (const l of layout.lifts) this.lifts.push({ l, ax: l.bottom.x, az: l.bottom.z, bx: l.top.x, bz: l.top.z, w: l.type === 'gondola' ? 7 : 5 });
     for (const n of layout.nets || []) chunk(n.line, 0, n, this.nets, (p) => [p[0], p[1]]);

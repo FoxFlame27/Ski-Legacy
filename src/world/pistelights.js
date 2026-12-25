@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { terrainUniforms, PL_MAX, PL_RANGE, PL_BEAM_GLSL } from './terrain.js';
-import { PISTE_WIDTH, cannonSpots } from './layout.js';
+import { PISTE_WIDTH, halfWidth, cannonSpots } from './layout.js';
 import { quality, onQualityChange } from '../engine/quality.js';
 
 const MAST_H = 10;            // pole height (m)
@@ -192,7 +192,7 @@ function collectRuns(layout, world) {
     seen.add(pts);
     runs.push({ pts, w, name: String(name || 'run') });
   };
-  for (const p of layout.pistes || []) add(p.pts, PISTE_WIDTH[p.diff] ?? 18, p.name);
+  for (const p of layout.pistes || []) add(p.pts, halfWidth(p) ?? 18, p.name);
   for (const l of layout.lanes || []) add(l.pts || l.path || l.line, l.w ?? l.halfWidth ?? l.width ?? PISTE_WIDTH[l.diff] ?? 12, l.name || 'lane');
   if (layout.park?.line) add(layout.park.line, layout.park.halfWidth ?? 17, layout.park.name || 'Legacy Park');
   for (const r of layout.races || []) if (r.main && !r.procedural && !r.peak && r.path) add(r.path, r.halfWidth ?? 14, r.name);
@@ -274,7 +274,7 @@ function planMasts(layout, world, colliders) {
   try { for (const p of cannonSpots()) cannons.push(p); } catch { /* layout without cannons */ }
   for (const piste of layout.pistes || []) {
     for (let i = 20; i < piste.pts.length - 10; i += 28) {
-      const [ax, az] = piste.pts[i], [bx, bz] = piste.pts[i + 1], l = Math.hypot(bx - ax, bz - az) || 1, w = (PISTE_WIDTH[piste.diff] ?? 18) + 3;
+      const [ax, az] = piste.pts[i], [bx, bz] = piste.pts[i + 1], l = Math.hypot(bx - ax, bz - az) || 1, w = halfWidth(piste) + 3;
       cannons.push([ax + ((bz - az) / l) * w, az - ((bx - ax) / l) * w]);
     }
   }

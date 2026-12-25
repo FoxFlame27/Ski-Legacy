@@ -86,6 +86,12 @@ bool Village::load(platform::Platform& p, const AssetPaths& paths) {
   }
   if (P.contains("spawn")) spawn_ = dvec3(P["spawn"][0].get<double>(), P["spawn"][1].get<double>(), P["spawn"][2].get<double>());
   if (P.contains("autotestHotel")) autotestHotel_ = dvec2(P["autotestHotel"][0].get<double>(), P["autotestHotel"][1].get<double>());
+  if (j.contains("streets"))
+    for (auto& q : j["streets"]) {
+      Street s; s.w = q["w"].get<double>();
+      for (auto& p : q["pts"]) s.pts.push_back(dvec2(p[0].get<double>(), p[1].get<double>()));
+      if (s.pts.size() > 1) streets_.push_back(std::move(s));
+    }
   if (j.contains("moves"))
     for (auto& m : j["moves"]) {
       Move v;

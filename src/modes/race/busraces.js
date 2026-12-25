@@ -15,7 +15,7 @@
 //   busRaceEntries()                 // [{ id, name, course, D, reward, length, drop, start, finish, pts, stop, ... }]
 import * as THREE from 'three';
 import { world } from '../../world/world.js';
-import { layout, PISTE_WIDTH } from '../../world/layout.js';
+import { layout, PISTE_WIDTH, halfWidth } from '../../world/layout.js';
 import { fitModel } from '../../core/assets.js';
 import { buildPisteRaceMeshes } from '../parkour/props.js';
 import { laneDistance, ROAD_HALF } from '../../game/bus/roads.js';
@@ -125,7 +125,7 @@ export class PisteCourse {
     if (!p) throw new Error(`Bus race ${def.id}: no piste ${def.piste}`);
     this.piste = p;
     const { X, Z } = pisteLine(p.pts, def.from || 0, Number.isFinite(def.to) ? def.to : Infinity);
-    const w = Math.max(8, (PISTE_WIDTH[p.diff] ?? 18) - EDGE);
+    const w = Math.max(8, halfWidth(p) - EDGE);
     const T = (this.track = new PisteTrack(X, Z, new Float64Array(X.length).fill(w)));
     this.difficulty = p.diff <= 0 ? 'Easy' : p.diff === 1 ? 'Medium' : 'Hard';
     this.features = [];

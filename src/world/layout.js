@@ -19,6 +19,8 @@ export const DIFFICULTY = [
 // wide (Oct 30: wider runs, the blues and greens the widest)
 // (the C++ version, Dec 25 2026: runs of a real mountain's width, 38 / 34 / 28 / 26 m at their widest)
 export const PISTE_WIDTH = globalThis.SL_FOREST_RUNS ? [19, 17, 14, 13] : [26, 23, 18, 16];
+// (hw: a run with a width of its own, the open ones like the Legacy Valley Run)
+export const halfWidth = (p) => p.hw ?? PISTE_WIDTH[p.diff] ?? 18;
 
 // (Oct 31 2026, the user: "avalanche should go away": no 'Avalanche' run names, Enzian in its slot so the rest stay put)
 const ADJ = ['Glacier', 'Eagle', 'Black Pine', 'Thunder', 'Crystal', 'Wolf', 'Edelweiss', 'Enzian', 'Silver', 'Frost', 'Summit', 'Storm', 'Alpenglow', 'Ibex', 'Powder', 'Granite', 'North Face', 'Kandahar'];
@@ -404,12 +406,32 @@ function addLift(spec) {
 }
 
 function addPiste(name, diff, pts, extra = {}) {
-  const piste = { name, diff, pts, ...extra };
-  world.addCorridor(pts, PISTE_WIDTH[diff], 'piste', piste);
+  const piste = { name, diff, pts, ...OPEN_RUN[name], ...extra };
+  world.addCorridor(pts, halfWidth(piste), 'piste', piste);
   layout.pistes.push(piste);
   layout.emit('piste', piste);
   return piste;
 }
+
+const VALLEY_LINE = [[330, 0], [430, 4], [530, -6], [615, -62], [680, -148], [765, -186], [850, -140], [905, -40], [955, 70], [1030, 150],
+  [1130, 168], [1225, 118], [1290, 20], [1345, -80], [1425, -150], [1520, -146], [1590, -84], [1650, -12]];
+const handDrawn = (C) => {
+  const q = C.map(([z, o]) => [valleyCenter(z) + o, z]), out = [];
+  for (let i = 0; i + 1 < q.length; i++) {
+    const a = q[Math.max(0, i - 1)], b = q[i], c = q[i + 1], d = q[Math.min(q.length - 1, i + 2)];
+    for (let k = 0; k < 16; k++) {
+      const t = k / 16, f = (j) => 0.5 * (2 * b[j] + (c[j] - a[j]) * t + (2 * a[j] - 5 * b[j] + 4 * c[j] - d[j]) * t * t + (3 * b[j] - a[j] - 3 * c[j] + d[j]) * t * t * t);
+      out.push([f(0), f(1)]);
+    }
+  }
+  return smoothPts([...out, q.at(-1)], 40);
+};
+// (the C++ version, Dec 25 2026, the user: "copy the pistes ... 1 to 1 at least 1 of those, add more of that type and
+// maybe a few big ones") the open, rolling runs with the forest at both edges: half-widths in metres
+const OPEN_RUN = globalThis.SL_FOREST_RUNS ? {
+  'Legacy Valley Run': { hw: 27 }, Sonnenhang: { hw: 25 }, 'Lärchenweg': { hw: 24 }, Ostkar: { hw: 24 }, 'Valley Classic': { hw: 27 },
+  Panorama: { hw: 33 }, Gletscherpiste: { hw: 38 }, Sonnenwiese: { hw: 34 },   // (the big wide ones)
+} : {};
 
 // index of the gentlest spot in the first ~80 m of a course: the start platform goes there, so it sits
 // naturally in the slope instead of being cut deep into a steep pitch
@@ -648,8 +670,10 @@ function buildMainMountain() {
   // with a chairlift back up from the finish
   {
     const sz = 330, sx = valleyCenter(sz);
-    const { pts } = tracePath(sx, sz, { step: 6, maxLen: 1300, maxSlope: 0.4, wiggle: 0.35, phase: 1.7, stopFlat: false,
-      initDir: [0, 1], goal: [valleyCenter(1650), 1650], goalWeight: 0.6 });
+    // (the C++ version: drawn by hand after the user's video: a long straight beside the chairlift, then uneven bends
+    // through the woods, twice under the lift; [z, metres east of the valley's middle])
+    const pts = globalThis.SL_FOREST_RUNS ? handDrawn(VALLEY_LINE) : tracePath(sx, sz, { step: 6, maxSlope: 0.4, maxLen: 1300, wiggle: 0.35, phase: 1.7, stopFlat: false,
+      initDir: [0, 1], goal: [valleyCenter(1650), 1650], goalWeight: 0.6 }).pts;
     const vr = RESORT_RACES ? buildRace('Legacy Valley Run', 1, pts, 15, { main: true }) : runPiste('Legacy Valley Run', 1, pts, { number: 8 });
     const ex = vr.start.x - vr.finish.x, ez = vr.start.z - vr.finish.z, el = Math.hypot(ex, ez) || 1;
     const lift = addLift({ type: 'chair', name: 'Valley Chair', price: 20,
@@ -760,7 +784,7 @@ function buildPeaks() {
     // base), the ski lane, then the races by the gondola stops (they keep clear of the lane and the others)
     const race = (r) => {
       if (!RESORT_RACES) return;
-      const piste = pistes.find((p) => p.name === r.piste), hw = r.arena ? PISTE_WIDTH[piste.diff] + 5 : RACE_HW[r.diff];
+      const piste = pistes.find((p) => p.name === r.piste), hw = r.arena ? halfWidth(piste) + 5 : RACE_HW[r.diff];
       const pts = r.stop ? fromStop(routed.get(r.piste), stopExit(lift, r.stop), { ...r, hw }) : stretch(routed.get(r.piste), r);
       if (pathLength(pts) < 300) { console.warn(`${r.name}: no room for the course`); return; }
       buildRace(r.name, r.diff, pts, r.seed, {
@@ -823,7 +847,7 @@ function buildLane(m, def, lift) {
   const [gMin, gMax] = BAND[LANE_DIFF], w = PISTE_WIDTH[LANE_DIFF];
   const line = (l) => { const n = Math.ceil(l.length / 10); return Array.from({ length: n + 1 }, (_, i) => [l.bottom.x + (l.top.x - l.bottom.x) * i / n, l.bottom.z + (l.top.z - l.bottom.z) * i / n]); };
   const runs = [
-    ...layout.pistes.map((p) => ({ pts: p.pts, w: PISTE_WIDTH[p.diff] })),
+    ...layout.pistes.map((p) => ({ pts: p.pts, w: halfWidth(p) })),
     ...layout.races.map((r) => ({ pts: r.path, w: r.halfWidth })),
   ];
   const lines = layout.lifts.map((l) => ({ pts: line(l), w: 6 }));
@@ -891,7 +915,7 @@ function setMid(lift, at, side) {
 
 function planMidStations() {
   const runs = [
-    ...layout.pistes.map((p) => ({ pts: p.pts, w: PISTE_WIDTH[p.diff] })),
+    ...layout.pistes.map((p) => ({ pts: p.pts, w: halfWidth(p) })),
     ...layout.races.map((r) => ({ pts: r.path, w: r.halfWidth })),
   ];
   for (const lift of layout.lifts) {
@@ -928,7 +952,7 @@ function planMidStations() {
 // padding (lifts.js builds it).
 function placeTowers() {
   const runs = [
-    ...layout.pistes.map((p) => ({ pts: p.pts, w: PISTE_WIDTH[p.diff] })),
+    ...layout.pistes.map((p) => ({ pts: p.pts, w: halfWidth(p) })),
     ...layout.races.map((r) => ({ pts: r.path, w: r.halfWidth })),
   ];
   const clearance = (x, z) => {
@@ -970,7 +994,7 @@ function setCorridor(p) {
     const kept = arr.filter((sg) => sg.meta !== p);
     if (kept.length !== arr.length) { if (kept.length) world.corridorGrid.set(k, kept); else world.corridorGrid.delete(k); }
   }
-  world.addCorridor(p.pts, PISTE_WIDTH[p.diff], 'piste', p);
+  world.addCorridor(p.pts, halfWidth(p), 'piste', p);
 }
 function clearPistes() {
   const towers = layout.lifts.flatMap((l) => l.towers);
@@ -979,7 +1003,7 @@ function clearPistes() {
   const stats = { shifted: 0, towers: 0, trimmed: 0 };
   for (const p of layout.pistes) {
     if (p.benched && benchBuilt) continue;
-    const w = PISTE_WIDTH[p.diff], P = p.pts.map((q) => [q[0], q[1]]);
+    const w = halfWidth(p), P = p.pts.map((q) => [q[0], q[1]]);
     let moved = false;
     for (let pass = 0; pass < 4; pass++) {
       const acc = arcLengths(P), L = acc.at(-1);
@@ -1028,7 +1052,7 @@ function clearPistes() {
     stats.shifted++;
   }
   // the towers' padding, against the final lines
-  const runs = layout.pistes.map((p) => ({ pts: p.pts, w: PISTE_WIDTH[p.diff] }));
+  const runs = layout.pistes.map((p) => ({ pts: p.pts, w: halfWidth(p) }));
   for (const t of towers) {
     let c = Infinity;
     for (const r of runs) for (let i = 1; i < r.pts.length; i++) {
@@ -1103,7 +1127,7 @@ function planArenas() {
 // placed follow the change under them.
 function setCragMask() {
   const runs = [
-    ...layout.pistes.map((p) => ({ pts: p.pts, w: PISTE_WIDTH[p.diff] })),
+    ...layout.pistes.map((p) => ({ pts: p.pts, w: halfWidth(p) })),
     ...layout.races.map((r) => ({ pts: r.path.filter((_, i) => i % 2 === 0 || i === r.path.length - 1), w: r.halfWidth })),
     ...(layout.bowls || []).map((b) => ({ pts: b.pts, w: b.w })), // the freeride bowls (sectors.js)
   ];
@@ -1143,9 +1167,9 @@ function setCragMask() {
 // first: where a steeper run meets an easier one, it takes the easier one's level.
 const _near = {};
 function gradeRuns() {
-  const runs = layout.pistes.filter((p) => !p.benched && p.pts.length > 3).map((p) => ({ pts: p.pts, w: PISTE_WIDTH[p.diff] + 4, diff: p.diff, name: p.name }));
+  const runs = layout.pistes.filter((p) => !p.benched && p.pts.length > 3).map((p) => ({ pts: p.pts, w: halfWidth(p) + 4, diff: p.diff, name: p.name }));
   runs.sort((a, b) => a.diff - b.diff);
-  const locks = layout.pistes.filter((p) => p.benched).map((p) => ({ pts: p.pts, w: PISTE_WIDTH[p.diff] + 4 }));
+  const locks = layout.pistes.filter((p) => p.benched).map((p) => ({ pts: p.pts, w: halfWidth(p) + 4 }));
   // (where a run crosses the Legacy Express or the Wolkenspitzbahn it keeps the ground: the lines, their crossings,
   // bridges and portals were fitted to it)
   const pinAt = (x, z) => {
@@ -1271,7 +1295,7 @@ export function cannonSpotsFull() {
     for (let i = 20; i < piste.pts.length - 10; i += 28) {
       const [ax, az] = piste.pts[i], [bx, bz] = piste.pts[i + 1];
       const l = Math.hypot(bx - ax, bz - az) || 1, ux = (bx - ax) / l, uz = (bz - az) / l;
-      const side = (i / 28) % 2 ? 1 : -1, w = PISTE_WIDTH[piste.diff] + 3, yaw = Math.atan2(ux, uz) + side * 1.2;
+      const side = (i / 28) % 2 ? 1 : -1, w = halfWidth(piste) + 3, yaw = Math.atan2(ux, uz) + side * 1.2;
       const cy = Math.cos(yaw), sy = Math.sin(yaw);
       let best = null;
       for (const along of [0, -6, 6, -12, 12]) for (const out of [0, 2.5, 5]) {
@@ -1462,7 +1486,7 @@ function planNets() {
   // are fenced whole below)
   for (const p of layout.pistes) {
     if (p.lane) continue;
-    const w = PISTE_WIDTH[p.diff];
+    const w = halfWidth(p);
     const S = sampleRun(p.pts, w), n = S.length, pad = Math.round(16 / NET_STEP);
     runSamples.set(p, S); // (planPisteFences reuses them)
     for (const side of [1, -1]) {
@@ -1600,7 +1624,7 @@ export function planPisteFences() {
   const stats = { pistes: 0, B: 0, R: 0, lenB: 0, lenR: 0, gates: 0 };
   for (const p of layout.pistes) {
     if (p.lane) continue;
-    const w = PISTE_WIDTH[p.diff];
+    const w = halfWidth(p);
     const S = netKit.runSamples.get(p) || netKit.sampleRun(p.pts, w), n = S.length;
     if (n < 6) continue;
     stats.pistes++;
@@ -1621,7 +1645,9 @@ export function planPisteFences() {
         bowl[i] = probe.bowl ? 1 : 0;
         // (the C++ version only, Dec 25: the runs lead through the woods as at Brauneck or Sudelfeld, the trees are their
         // edge; a fence stays where the ground really falls away, and along the open stretches of a black run)
-        if (globalThis.SL_FOREST_RUNS && !(probe.drop > 7 || (p.diff >= 2 && c.bend))) on[i] = 0;
+        // (and, as in the user's video, one red net beside the valley run's long straight, and on the outside of its bends)
+        const shown = p.name === 'Legacy Valley Run' && ((side === 1 && S[i].s > 130 && S[i].s < 290) || c.bend);
+        if (globalThis.SL_FOREST_RUNS && !shown && !(probe.drop > 7 || (p.diff >= 2 && c.bend))) on[i] = 0;
         hard[i] = c.hz >= 1 || c.bend || probe.drop > 3 || probe.forest >= 0.28 || (!open) || (p.diff >= 2 && !probe.bowl) ? 1 : 0;
       }
       // B-net stretches grow 16 m each way; rope stretches under 40 m become B-net
@@ -1961,7 +1987,7 @@ export function initLayout() {
   step('peaks', buildPeaks);
   step('park', buildPark);
   // the Wolkenspitzbahn, the Wolkenspitze's lifts and the new gondolas / chairlifts (transport.js)
-  const kit = { layout, addLift, addPiste, keepOut, routePiste, tracePath, faceUV, placeMid, BAND, PISTE_WIDTH, VILLAGE_BUILDINGS, BUNNY_TOP };
+  const kit = { layout, addLift, addPiste, keepOut, routePiste, tracePath, faceUV, placeMid, BAND, PISTE_WIDTH, halfWidth, VILLAGE_BUILDINGS, BUNNY_TOP };
   step('transport', () => buildTransport(kit));
   step('sectors', () => buildSectors(kit)); // the Hirschalm + Ostkar sectors and their freeride bowls (sectors.js)
   step('legacyPeak', () => buildLegacyPeak(kit)); // Legacy Peak (4,000 m): its gondola and the run down to the village (transport.js)
@@ -1982,7 +2008,7 @@ export function initLayout() {
   for (const m of MASSIFS) keepOut(m.hx, m.hz, m.base.x, m.base.z, 950);
   const pk = layout.park;
   keepOut(pk.line[0][0], pk.line[0][1], pk.line.at(-1)[0], pk.line.at(-1)[1], 150);
-  for (const p of layout.pistes) for (let i = 10; i < p.pts.length; i += 10) keepOut(p.pts[i - 10][0], p.pts[i - 10][1], p.pts[i][0], p.pts[i][1], PISTE_WIDTH[p.diff] + 90);
+  for (const p of layout.pistes) for (let i = 10; i < p.pts.length; i += 10) keepOut(p.pts[i - 10][0], p.pts[i - 10][1], p.pts[i][0], p.pts[i][1], halfWidth(p) + 90);
   for (const r of layout.races) for (let i = 20; i < r.path.length; i += 20) keepOut(r.path[i - 20][0], r.path[i - 20][1], r.path[i][0], r.path[i][1], r.halfWidth + 90);
   for (const l of layout.lifts) keepOut(l.bottom.x, l.bottom.z, l.top.x, l.top.z, 90);
   world.featureProviders.push((minx, minz, maxx, maxz) => {

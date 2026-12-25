@@ -93,9 +93,12 @@ public:
   std::function<bool(double, double)> groveFree;
   /// how far (x, z) is from a road's middle or a car park (world/transport.h): the runs' raised snow stops before it
   std::function<double(double, double)> roadGap;
+  /// the ploughed snow beside the roads (world/plough_banks.h): its height over the ground, for whoever walks there
+  std::function<double(double, double)> bankOver;
   /// the exported roads (world/transport.h roadLevel): the level of the road at (x, z) and the distance d to its middle.
   /// height() holds the ground 12 cm under it across the ribbon and its shoulders, so no snow shows through the asphalt
   std::function<bool(double, double, double& d, double& y)> roadLevel;
+  std::function<bool(double, double)> overTunnel;   // (over a road tunnel: the mountain stays)
   double groves(double x, double z, double h, double slope, const CorridorHit& c) const;
   double cragAllow(double x, double z) const;
   double thinned(double x, double z, double f) const;

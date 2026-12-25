@@ -443,6 +443,31 @@ double pyramid(const Simplex& N, const Simplex& N2, double dx, double dz, double
   if (crest > 0.4) g += h * 0.055 * N.noise(r * 0.0045 + seed * 5, seed) * smoothstep(0.4, 0.85, crest) * smoothstep(0.05, 0.25, t) * (1 - t);
   return std::max(0.0, g);
 }
+// The Hauptkamm: the long white range right across the valley's far end, its crest in teeth and saddles, spurs and gullies
+// running down from it, the dark wooded Vorberge in front of it (the user's video)
+double hauptkamm(const Simplex& N, const Simplex& N2, double x, double z) {
+  const double end = 1 - smoothstep(7800, 9800, std::fabs(x));
+  if (z < 6700 || z > 14200 || end <= 0) return 0;
+  double g = 0;
+  {
+const double wx = x + N2.fbm(x * 0.0005, z * 0.0005 + 3, 3) * 420, wz = z + N.fbm(x * 0.0005 - 6, z * 0.0005, 3) * 420;
+    const double dz = z - (10900 + N.fbm(x * 0.00021 + 3.1, 7.7, 3) * 1100 + N2.fbm(x * 0.0009, 1.9, 3) * 420), t = std::fabs(dz) / (dz < 0 ? 3500 : 3300);
+    if (t < 1) {
+      // the crest: broad massifs, on them summits and saddles; below it the spurs stand out from the gullies between them
+      const double m = N.fbm(x * 0.00033 + 12.4, 3.3, 2), p = N2.fbm(x * 0.0011 - 4.2, 1.1, 4), top = 2850 + 900 * m + 620 * p;
+      const double spur = N.ridged(wx * 0.00062 + 4.4, wz * 0.00030 - 2.9, 4, 2.0, 0.5, 4), rock = N2.ridged(wx * 0.0019 + 1.3, wz * 0.0019 + 8.1, 3, 2.0, 0.5, 3);
+      g = top * std::pow(1 - t, 1.55 - 0.75 * spur) + (rock - 0.45) * 300 * smoothstep(0, 0.12, t) * (1 - t);
+    }
+  }
+  {
+    const double dz = z - (8650 + N2.fbm(x * 0.0003 - 8, 2.4, 3) * 450), t = std::fabs(dz) / 1650;
+    if (t < 1) {
+      const double top = 1080 + 620 * N.fbm(x * 0.00055 + 20, 5.5, 3), spur = 1 - std::fabs(N2.noise(x * 0.0013 + 3, z * 0.0003)), w = (1 - t * t) * (1 - t * t);
+      g = std::max(g, top * w * (0.72 + 0.28 * spur));
+    }
+  }
+  return std::max(0.0, g) * end;
+}
 double alpsHeight(const Simplex& N, const Simplex& N2, double x, double z, double spacing) {
   double top = 0;
   const double wx = x + N.fbm(x * 0.0011 + 4.1, z * 0.0011 - 2.7, 2) * 70, wz = z + N.fbm(x * 0.0011 - 9.3, z * 0.0011 + 6.2, 2) * 70;
@@ -455,7 +480,7 @@ double alpsHeight(const Simplex& N, const Simplex& N2, double x, double z, doubl
     const double k = std::max(0.0, 60 - std::fabs(g - top)), was = top;
     top = std::max(top, g) + (std::max(was, g) > 0 ? k * k / 240 : 0);
   }
-  return top;
+  return std::max(top, hauptkamm(N, N2, x, z));
 }
 }
 
@@ -472,7 +497,7 @@ double World::baseHeight(double x, double z, double spacing) const {
   double rid = N.ridged(wx * 0.00019 + 11.3, wz * 0.00019 - 7.1, std::max(1.0, oct(5200, 6, spacing)), 2.0, 0.34, 6);
   double big = N.fbm(wx * 0.00021 - 3.3, wz * 0.00021 + 5.2, 3) * 0.5 + 0.5;
   double vcDist = std::fabs(x - valleyCenter(z)), vMouth = smoothstep(-150, 240, z);
-  double valley = (1 - smoothstep(450, 1100, vcDist)) * smoothstep(40, 240, z);
+  double valley = (1 - smoothstep(450, 1100, vcDist)) * smoothstep(40, 240, z) * (1 - smoothstep(8000, 9000, z));
 
   double mx = (x - MAIN_SUMMIT_X) * 1.15, mz = z - MAIN_SUMMIT_Z;
   double md2 = mx * mx + mz * mz;
@@ -660,9 +685,11 @@ double World::height(double x, double z, double spacing) const {
   if (spacing < 10) h += groomedRise(x, z);
   h = h + regionDelta(x, z) + village_.siteGround(x, z, cutDelta(x, z)) + village_.delta(x, z);
   double d = 0, y = 0;
-  if (roadLevel && roadLevel(x, z, d, y) && d < 9.0) {
-    // (a tunnel's mountain and the valley under a bridge stay as they are)
-    const double off = std::fabs(h - y), w = (1 - smoothstep(5.2, 9.0, d)) * (1 - smoothstep(0.9, 1.5, off));
+  if (roadLevel && roadLevel(x, z, d, y) && d < 16.0) {
+    // (the valley under a bridge and a tunnel's mountain stay as they are; a hillside higher than the road is cut back
+    // to it, the more the higher it stands)
+    const double off = h - y, out = 9.0 + clamp((off - 0.6) * 1.6, 0, 7);
+    const double w = d >= out ? 0 : (1 - smoothstep(5.2, out, d)) * (off > 0 ? (off > 0.9 && overTunnel && overTunnel(x, z) ? 1 - smoothstep(0.9, 1.5, off) : 1) : 1 - smoothstep(0.9, 1.5, -off));
     if (w > 0) h += (y - 0.12 - h) * w;
   }
   return village_.roadCut(x, z, h);
@@ -749,6 +776,7 @@ void World::addSurface(SampledSurface s) {
 double World::groundHeight(double x, double z, double yHint) {
   double h = village_.yardFloor(x, z, meshHeight(x, z));
   if (roadSurface) { double r = roadSurface(x, z, h, yHint); if (!std::isnan(r)) h = r; }
+  if (bankOver) h += bankOver(x, z);
   for (auto& f : decks_) { double d = f(x, z); if (!std::isnan(d) && d > h && d <= yHint + 0.6) h = d; }
   if (!ramps_.empty()) {
     auto rt = rampGrid_.find((int64_t(std::floor(x / 64)) << 32) ^ (int64_t(std::floor(z / 64)) & 0xffffffff));
@@ -933,7 +961,7 @@ double World::forest(double x, double z, double h, double slope) const {
 // up to well above the free forest's tree line, so a run is a lane between trees and not a bare white field
 double World::groves(double x, double z, double h, double slope, const CorridorHit& c) const {
   if (c.island) return 0.98;
-  const double tl = 1280 + N_.noise(x * 0.002, z * 0.002) * 140, alt = 1 - 0.30 * smoothstep(tl - 480, tl - 220, h) - 0.70 * smoothstep(tl - 220, tl, h);
+  const double tl = 1280 + N_.noise(x * 0.002, z * 0.002) * 140 - 950 * smoothstep(6500, 9000, z), alt = 1 - 0.30 * smoothstep(tl - 480, tl - 220, h) - 0.70 * smoothstep(tl - 220, tl, h);
   const double steep = 1 - smoothstep(0.85, 1.35, slope), village = smoothstep(VILLAGE_R * 0.9, VILLAGE_R * 1.35, std::hypot(x, z));
   if (alt * steep * village <= 0) return 0;
   // the hillsides' own woods: whole flanks dark with spruce, broken by clearings and avalanche lanes, thinning towards

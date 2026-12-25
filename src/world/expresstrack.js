@@ -23,7 +23,7 @@
 //   dusk:        track.setNight(n) (0 day .. 1 night)  /  track.setDay(k) (1 day .. 0 night)
 import * as THREE from 'three';
 import { world } from './world.js';
-import { layout, PISTE_WIDTH, onPiste } from './layout.js';
+import { layout, PISTE_WIDTH, halfWidth, onPiste } from './layout.js';
 import { EXPRESS, LENGTH, expressAt, TRACK_OFF, TUBE_H, PORTAL_IN, ringDelta } from './expressroute.js';
 import { freeCourses } from '../modes/parkour/freeworld.js';
 import { RailBuilder, railMaterials, canvasTex, mouthFade } from './railtrack.js';
@@ -558,7 +558,7 @@ function keepOut() {
   for (const e of KEEP_COURSES) { const T = e.course?.track; if (!T) continue; for (let i = 0; i + 3 < T.n; i += 3) mark(T.X[i], T.Z[i], T.X[i + 3], T.Z[i + 3], 32); }
   for (const l of layout.lifts || []) mark(l.bottom.x, l.bottom.z, l.top.x, l.top.z, 14);
   // (a piste: its whole groomed width and a few metres beyond, Oct 30: no pier on the groomed snow)
-  for (const p of layout.pistes || []) for (let i = 0; i + 1 < p.pts.length; i++) mark(p.pts[i][0], p.pts[i][1], p.pts[i + 1][0], p.pts[i + 1][1], (PISTE_WIDTH[p.diff] ?? 14) + 4);
+  for (const p of layout.pistes || []) for (let i = 0; i + 1 < p.pts.length; i++) mark(p.pts[i][0], p.pts[i][1], p.pts[i + 1][0], p.pts[i + 1][1], halfWidth(p) + 4);
   KEEP = (x, z) => set.has(Math.floor(x / CELL) * 100000 + Math.floor(z / CELL));
   return KEEP;
 }

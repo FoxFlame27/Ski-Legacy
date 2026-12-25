@@ -71,6 +71,7 @@
 #include "core/hitch.h"
 #include "engine/ui.h"
 #include "world/scenery.h"
+#include "world/plough_banks.h"
 #include "world/snow_drifts.h"
 #include "world/snowtrails.h"
 #include "world/terrain.h"
@@ -523,6 +524,7 @@ int runGame(const GameOptions& opt) {
   memAt("transport data");
   if (transport.loaded()) world.roadSurface = [&](double x, double z, double mesh, double yHint) { return transport.roadSurface(world, x, z, mesh, yHint); };
   if (transport.loaded()) world.roadLevel = [&transport](double x, double z, double& d, double& y) { return transport.roadLevel(x, z, d, y); };
+  if (transport.loaded()) world.overTunnel = [&transport](double x, double z) { return transport.overTunnel(x, z); };
   if (transport.loaded()) { world.roadGap = [&transport](double x, double z) { double d = transport.laneDistance(x, z);
     if (d > 5 && transport.onTarmac(x, z)) return 5.0;
     if (d > 11 && transport.rail.ok) d = std::min(d, transport.rail.line.nearest(x, z, 12).d);
@@ -543,7 +545,7 @@ int runGame(const GameOptions& opt) {
         for (double o : {-3.0, -1.5, 0.0, 1.5, 3.0}) { const double g = world.meshHeight(r.X[i] - t.y * o, r.Z[i] + t.x * o); top = std::max(top, g - r.Y[i]); bot = std::min(bot, g - r.Y[i]); }
         if (top > worst) { worst = top; at = {r.X[i], r.Z[i]}; }
         if (bot < low) { low = bot; atLow = {r.X[i], r.Z[i]}; }
-        const bool cov = top > 0.06;
+        const bool cov = top > 0.06 && !transport.overTunnel(r.X[i], r.Z[i]);
         over += cov; under += bot < -0.5;
         if (cov && !in) from = i;
         if ((!cov || i + 1 == r.X.size()) && (in || cov) && runs.size() < 400) { if (!cov || i + 1 == r.X.size()) { char b[80]; std::snprintf(b, sizeof b, " [%.0f..%.0f m]", double(r.S[from]), double(r.S[i])); runs += b; } }
@@ -1058,6 +1060,7 @@ int runGame(const GameOptions& opt) {
   std::function<void(const Lifts::Station&, bool)> boardLiftFn;
   LiftBoarding boarding(player, world, lifts);   // (through the queue, onto the chair, off it again: game/lift_board.h)
   SnowDrifts drifts;                             // (the snow banked against the houses' walls, laid before the first frame)
+  PloughBanks banks;                             // (the snow ploughed aside along the roads and lanes)
   bool driftsLaid = false;
   LiftCrowd liftCrowd;                           // (the queues and riders of the chairlifts)
   int boardCar = -1;                              // (the car it picked for boardLift; -1: at once)
@@ -5975,8 +5978,57 @@ int runGame(const GameOptions& opt) {
         return transport.loaded() && (transport.laneDistance(x, z) < Transport::ROAD_HALF + 1.2 || transport.onTarmac(x, z));
       });
       SL_INFO("snow drifts along %zu walls", drifts.walls());
+      std::vector<PloughBanks::Line> lines;
+      std::vector<std::pair<dvec2, dvec2>> lanes;   // (the lanes' pieces with their widths' halves in `laneHalf`)
+      std::vector<double> laneHalf;
+      for (const Village::Street& s : world.village().streets()) {
+        lines.push_back({s.pts, s.w / 2 + 0.25, 0.18, 0.62});
+        for (size_t i = 1; i < s.pts.size(); i++) { lanes.push_back({s.pts[i - 1], s.pts[i]}); laneHalf.push_back(s.w / 2); }
+      }
+      if (transport.loaded())
+        for (const Road& r : transport.roads) {
+          PloughBanks::Line l; l.half = Transport::ROAD_HALF + 0.75; l.low = 0.42; l.high = 1.15;
+          for (size_t i = 0; i < r.X.size(); i++) l.pts.push_back(dvec2(r.X[i], r.Z[i]));
+          lines.push_back(std::move(l));
+        }
+      const std::vector<Collider>& cols = scenery.colliders();
+      std::unordered_map<int64_t, std::vector<size_t>> near;   // (the things standing there, by 16 m cells)
+      auto k16 = [](double x, double z) { return (int64_t(std::floor(x / 16)) << 32) ^ (int64_t(std::floor(z / 16)) & 0xffffffff); };
+      for (size_t i = 0; i < cols.size(); i++) {
+        const Collider& c = cols[i];
+        const double e = c.r >= 0 ? c.r : std::hypot(c.hw, c.hd);
+        if (e > 60) continue;
+        for (double x = std::floor((c.x - e) / 16) * 16; x <= c.x + e; x += 16) for (double z = std::floor((c.z - e) / 16) * 16; z <= c.z + e; z += 16) near[k16(x, z)].push_back(i);
+      }
+      banks.build(*dev, lines, [&](double x, double z) { return world.meshHeight(x, z); }, [&](double x, double z) {
+        for (const dvec3& q : doors) if (std::hypot(x - q.x, z - q.y) < q.z + 0.6) return true;
+        if (transport.loaded()) {
+          if (transport.laneDistance(x, z) < Transport::ROAD_HALF + 0.6 || transport.onTarmac(x, z)) return true;
+          // (a bridge or a tunnel: the road is not on the ground there)
+          double d = 0, y = 0;
+          if (world.roadLevel && world.roadLevel(x, z, d, y) && (y - world.meshHeight(x, z) > 1.1 || transport.overTunnel(x, z))) return true;
+        }
+        for (size_t i = 0; i < lanes.size(); i++) {
+          const dvec2 a = lanes[i].first, e = lanes[i].second - a, p(x, z);
+          const double t = glm::clamp(glm::dot(p - a, e) / std::max(1e-6, glm::dot(e, e)), 0.0, 1.0);
+          if (glm::length(a + e * t - p) < laneHalf[i] + 0.12) return true;
+        }
+        const CorridorHit h = world.corridorAt(x, z);
+        if (h.any && h.kind == CorridorKind::Piste && h.d < 2) return true;   // (a run crosses here)
+        auto it = near.find(k16(x, z));
+        if (it != near.end()) for (size_t i : it->second) {
+          const Collider& c = cols[i];
+          const double dx = x - c.x, dz = z - c.z;
+          if (c.r >= 0) { if (std::hypot(dx, dz) < c.r + 0.25) return true; continue; }
+          const double cs = std::cos(c.rot), sn = std::sin(c.rot);
+          if (std::fabs(dx * cs + dz * sn) < c.hw + 0.25 && std::fabs(-dx * sn + dz * cs) < c.hd + 0.25) return true;
+        }
+        return false;
+      });
+      world.bankOver = [&banks](double x, double z) { return banks.over(x, z); };
+      SL_INFO("ploughed banks along %.1f km", banks.metres() / 1000);
     }
-    if (drawVillage && !indoor) drifts.submit(renderer, viewCam.pos);
+    if (drawVillage && !indoor) { drifts.submit(renderer, viewCam.pos); banks.submit(renderer, viewCam.pos); }
     vmodels.setBusGlassInside(rideKind == Ride::Bus && seatView);   // (bus.js busGlass: you see out from inside)
     breakFx.update(paused ? 0 : frameDt, simTime, cam);
     for (const Player::TreeHit& h : player.treeHits) treeFx.hit(h.tree, h.at, h.v, h.trunk, simTime, trails, &audio);

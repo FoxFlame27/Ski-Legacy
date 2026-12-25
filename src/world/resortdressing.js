@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { world } from './world.js';
-import { layout, PISTE_WIDTH, cannonSpots, VILLAGE_BUILDINGS, groomedClearance } from './layout.js';
+import { layout, PISTE_WIDTH, halfWidth, cannonSpots, VILLAGE_BUILDINGS, groomedClearance } from './layout.js';
 import { fitModel, bakeGeometry } from '../core/assets.js';
 import { drawnHeight } from './settle.js';
 import { hash2 } from '../core/noise.js';
@@ -115,7 +115,7 @@ class PisteIndex {
   constructor(pistes) {
     this.cell = 48; this.map = new Map();
     for (const p of pistes) {
-      const w = PISTE_WIDTH[p.diff];
+      const w = halfWidth(p);
       for (let i = 1; i < p.pts.length; i++) {
         const seg = { p, w, ax: p.pts[i - 1][0], az: p.pts[i - 1][1], bx: p.pts[i][0], bz: p.pts[i][1] };
         const x0 = Math.floor((Math.min(seg.ax, seg.bx) - w - 30) / this.cell), x1 = Math.floor((Math.max(seg.ax, seg.bx) + w + 30) / this.cell);
@@ -778,7 +778,7 @@ export function pisteDest(p, depth = 0) {
   if (depth < 3) {
     for (const q of layout.pistes) {
       if (q === p || q.lane) continue;
-      for (const [qx, qz] of q.pts) if (Math.hypot(qx - x, qz - z) < PISTE_WIDTH[q.diff] + 12) return pisteDest(q, depth + 1);
+      for (const [qx, qz] of q.pts) if (Math.hypot(qx - x, qz - z) < halfWidth(q) + 12) return pisteDest(q, depth + 1);
     }
   }
   return null;
@@ -852,7 +852,7 @@ function buildSignposts(group, colliders, index, nets, models) {
       for (let s = 40; s < L - 150; s += 8) {
         const q = sampleAt(b.pts, accB, s);
         const d = index.distTo(q.x, q.z, a);
-        const close = d < (PISTE_WIDTH[a.diff] + PISTE_WIDTH[b.diff]) * 0.55;
+        const close = d < (halfWidth(a) + halfWidth(b)) * 0.55;
         if (together && !close && a.pts.length > 3) {
           // b leaves a here: post at the fork, boards for both lines
           const back = sampleAt(b.pts, accB, Math.max(0, s - 45));
@@ -862,7 +862,7 @@ function buildSignposts(group, colliders, index, nets, models) {
           const mx = (ax + bx) / 2, mz = (az + bz) / 2;
           // between the two branches, a few metres down from the fork
           let x = q.x + (mx - q.x) * 0.12, z = q.z + (mz - q.z) * 0.12;
-          if (index.clearance(x, z) < -6) { x = q.x - (fz / fl) * (PISTE_WIDTH[b.diff] + 2); z = q.z + (fx / fl) * (PISTE_WIDTH[b.diff] + 2); }
+          if (index.clearance(x, z) < -6) { x = q.x - (fz / fl) * (halfWidth(b) + 2); z = q.z + (fx / fl) * (halfWidth(b) + 2); }
           if (!sites.some((t) => Math.hypot(t.x - x, t.z - z) < 60)) {
             sites.push({ x, z, facing: Math.atan2(-fx / fl, -fz / fl), boards: [{ piste: a, toward: [ax, az] }, { piste: b, toward: [bx, bz] }] });
           }
@@ -881,13 +881,13 @@ function buildSignposts(group, colliders, index, nets, models) {
     if (liftEnds.some((st) => Math.hypot(st.x - ex, st.z - ez) < 90) || Math.hypot(ex, ez) < 330) continue;
     for (const a of layout.pistes) {
       if (a === b || a.lane) continue;
-      if (index.distTo(ex, ez, a) > PISTE_WIDTH[a.diff] + PISTE_WIDTH[b.diff] * 0.6) continue;
+      if (index.distTo(ex, ez, a) > halfWidth(a) + halfWidth(b) * 0.6) continue;
       const accA = arcLengths(a.pts), sa = nearestArc(a, ex, ez);
       if (accA.at(-1) - sa < 120) continue;
       const accB = arcLengths(b.pts), q = sampleAt(b.pts, accB, Math.max(0, accB.at(-1) - 50));
       const [ax, az] = ahead(a, sa, 70);
       // beside the run on the side the joined run continues to, just outside its groomed edge
-      const rx = -q.dz, rz = q.dx, side = (ax - q.x) * rx + (az - q.z) * rz >= 0 ? 1 : -1, off = PISTE_WIDTH[b.diff] + 2.5;
+      const rx = -q.dz, rz = q.dx, side = (ax - q.x) * rx + (az - q.z) * rz >= 0 ? 1 : -1, off = halfWidth(b) + 2.5;
       const x = q.x + rx * side * off, z = q.z + rz * side * off;
       if (!sites.some((t) => Math.hypot(t.x - x, t.z - z) < 50)) sites.push({ x, z, facing: Math.atan2(-q.dx, -q.dz), boards: [{ piste: a, toward: [ax, az] }], junction: true });
       break;
@@ -1011,7 +1011,7 @@ function buildMarkers(group, index, nets, nearCannon, nearStation, inVillage, co
   const spots = [];
   for (const p of layout.pistes) {
     if (p.lane) continue; // the nets mark a lane's edges
-    const acc = arcLengths(p.pts), L = acc.at(-1), w = PISTE_WIDTH[p.diff] + 0.6;
+    const acc = arcLengths(p.pts), L = acc.at(-1), w = halfWidth(p) + 0.6;
     // every ~25 m down both edges, just outside the groomed width and inside the fence line (Oct 29: the user couldn't
     // tell where the runs go; Oct 30: nothing stands on the groomed snow), Alpine style: the right-hand pole (looking
     // downhill) with an orange top, the left one all in the piste's colour

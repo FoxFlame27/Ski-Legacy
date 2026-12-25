@@ -1,0 +1,145 @@
+#include "world/plough_banks.h"
+#include "engine/mesh_kit.h"
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <utility>
+
+namespace sl {
+namespace {
+double h1(double x) { const double s = std::sin(x * 127.1 + 311.7) * 43758.5453; return s - std::floor(s); }
+double wave(double x, double z) {
+  const double i = std::floor(x), j = std::floor(z), f = x - i, g = z - j, u = f * f * f * (f * (f * 6 - 15) + 10), v = g * g * g * (g * (g * 6 - 15) + 10);
+  auto H = [&](double a, double b) { return h1(a + b * 57.31); };
+  return (H(i, j) * (1 - u) + H(i + 1, j) * u) * (1 - v) + (H(i, j + 1) * (1 - u) + H(i + 1, j + 1) * u) * v;
+}
+constexpr double CELL = 96, RASTER = 0.5;
+int64_t cell(double x, double z) { return (int64_t(std::floor(x / RASTER)) << 32) ^ (int64_t(std::floor(z / RASTER)) & 0xffffffff); }
+// across the bank, from its foot at the road's edge outwards (m for a bank 1 m high, share of its height)
+constexpr int R = 9;
+constexpr double OUT[R] = {0.0, 0.10, 0.26, 0.48, 0.80, 1.20, 1.70, 2.30, 3.00}, UP[R] = {0.0, 0.42, 0.80, 0.98, 1.0, 0.84, 0.50, 0.18, 0.0};
+}
+
+void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const std::function<double(double, double)>& ground,
+                        const std::function<bool(double, double)>& blocked) {
+  std::map<std::pair<int, int>, std::pair<dvec3, Geo>> geo;
+  for (const Line& ln : lines) {
+    // even steps along the middle
+    const double step = ln.half < 3 ? 0.8 : 1.3;
+    std::vector<dvec2> P;
+    double carry = 0;
+    for (size_t i = 0; i + 1 < ln.pts.size(); i++) {
+      const dvec2 a = ln.pts[i], b = ln.pts[i + 1];
+      const double l = glm::length(b - a);
+      double t = carry;
+      for (; t < l; t += step) P.push_back(a + (b - a) * (t / l));
+      carry = t - l;
+    }
+    const int n = int(P.size());
+    if (n < 6) continue;
+    for (int side = -1; side <= 1; side += 2) {
+      std::vector<double> H(static_cast<size_t>(n));
+      std::vector<dvec2> F(static_cast<size_t>(n)), D(static_cast<size_t>(n));
+      for (int i = 0; i < n; i++) {
+        const dvec2 t = glm::normalize(P[size_t(std::min(n - 1, i + 2))] - P[size_t(std::max(0, i - 2))]);
+        const dvec2 o = dvec2(-t.y, t.x) * double(side);
+        // the plough's edge is never a ruler's: it wanders a little
+        const double off = ln.half + 0.35 * wave(P[size_t(i)].x * 0.12 + 9 * side, P[size_t(i)].y * 0.12);
+        const dvec2 f = P[size_t(i)] + o * off;
+        D[size_t(i)] = o; F[size_t(i)] = f;
+        const double w = wave(f.x * 0.055, f.y * 0.055);
+        const bool no = blocked(f.x + o.x * 0.3, f.y + o.y * 0.3) || blocked(f.x + o.x * 1.4, f.y + o.y * 1.4);
+        H[size_t(i)] = no ? 0 : ln.low + (ln.high - ln.low) * smoothstep(0.15, 0.85, w);
+      }
+      // it slopes down to its openings
+      const double fall = 0.55 * step;
+      for (int i = 1; i < n; i++) H[size_t(i)] = std::min(H[size_t(i)], H[size_t(i - 1)] + fall);
+      for (int i = n - 2; i >= 0; i--) H[size_t(i)] = std::min(H[size_t(i)], H[size_t(i + 1)] + fall);
+      int row = -1;                          // (the first vertex of the row before, -1: none)
+      std::pair<int, int> in{1 << 30, 0};    // (the cell it went into)
+      std::pair<dvec3, Geo>* G = nullptr;
+      auto put = [&](int i) {
+        const dvec2 f = F[size_t(i)], o = D[size_t(i)];
+        const double h = H[size_t(i)];
+        const int base = int(G->second.pos.size());
+        for (int j = 0; j < R; j++) {
+          const double reach = OUT[j] * (0.35 + 0.75 * h);
+          const dvec2 p = f + o * reach;
+          // clods along the top and the cut side, long since smoothed on the back
+          const double lump = (wave(p.x * 1.5, p.y * 1.5) - 0.5) * 0.20 + (wave(p.x * 3.7 + 5, p.y * 3.7) - 0.5) * 0.09;
+          const double up = h < 0.02 ? -0.3 : UP[j] * h + (j > 0 && j < R - 1 ? lump * std::min(1.0, h * 1.3) * (j < 6 ? 1 : 0.4) : j == 0 ? -0.06 : -0.10);
+          const double g = ground(p.x, p.y);
+          G->second.pos.push_back(vec3(dvec3(p.x, g + up, p.y) - G->first));
+          G->second.nor.push_back(vec3(0, 1, 0));
+          G->second.uv.push_back(vec2(0));
+          // the road's grit in its foot
+          const float dirt = float(j < 3 ? (0.55 - 0.18 * j) * (0.4 + 0.6 * wave(p.x * 0.8, p.y * 0.8)) * std::min(1.0, ln.half / 3.4) : 0);
+          G->second.col.push_back(glm::mix(vec3(0.86f, 0.885f, 0.92f), vec3(0.50f, 0.48f, 0.46f), dirt * 0.75f));
+          if (up > 0.03 && j > 0) {
+            // (between this point and the one before it across the bank)
+            const double r0 = OUT[j - 1] * (0.35 + 0.75 * h);
+            for (double s = r0; s < reach + 1e-9; s += 0.2) {
+              const double k = reach > r0 ? (s - r0) / (reach - r0) : 1, y = (UP[j - 1] + (UP[j] - UP[j - 1]) * k) * h;
+              for (double a = -step * 0.5; a <= step * 0.5; a += 0.4) {
+                const dvec2 q = f + o * s + dvec2(o.y, -o.x) * a;
+                float& v = grid_[cell(q.x, q.y)];
+                v = std::max(v, float(y));
+              }
+            }
+          }
+        }
+        return base;
+      };
+      for (int i = 0; i < n; i++) {
+        const bool here = H[size_t(i)] > 0.02, next = i + 1 < n && H[size_t(i + 1)] > 0.02, was = i > 0 && H[size_t(i - 1)] > 0.02;
+        if (!here && !next && !was) { row = -1; continue; }
+        const std::pair<int, int> c{int(std::floor(F[size_t(i)].x / CELL)), int(std::floor(F[size_t(i)].y / CELL))};
+        if (c != in || !G) {
+          // (a row on the seam goes into both cells)
+          const bool join = row >= 0;
+          G = &geo[c]; in = c;
+          if (G->second.pos.empty()) G->first = dvec3(F[size_t(i)].x, ground(F[size_t(i)].x, F[size_t(i)].y), F[size_t(i)].y);
+          row = join ? put(i - 1) : -1;
+        }
+        const int now = put(i);
+        if (row >= 0) {
+          metres_ += step;
+          for (int j = 0; j + 1 < R; j++) {
+            const uint32_t p = uint32_t(row + j), q = uint32_t(now + j);
+            if (side > 0) for (uint32_t v : {p, q, p + 1, q, q + 1, p + 1}) G->second.idx.push_back(v);
+            else for (uint32_t v : {p, p + 1, q, q, p + 1, q + 1}) G->second.idx.push_back(v);
+          }
+        }
+        row = now;
+      }
+    }
+  }
+  Material m;
+  m.baseColor = vec4(1); m.vertexColor = true; m.roughness = 0.82f; m.metallic = 0; m.shading = 7; m.doubleSided = true;
+  for (auto& kv : geo) {
+    Geo& g = kv.second.second;
+    if (g.idx.empty()) continue;
+    g.smoothNormals();
+    for (vec3& v : g.nor) if (v.y < 0) v = -v;
+    Cell c;
+    c.at = kv.second.first;
+    for (const vec3& p : g.pos) { c.lo = glm::min(c.lo, c.at + dvec3(p)); c.hi = glm::max(c.hi, c.at + dvec3(p)); }
+    c.model = buildModel(dev, {{std::move(g), m}}, "plough_banks");
+    cells_.push_back(std::move(c));
+  }
+}
+
+double PloughBanks::over(double x, double z) const {
+  if (grid_.empty()) return 0;
+  const double fx = x / RASTER - 0.5, fz = z / RASTER - 0.5, i = std::floor(fx), j = std::floor(fz), u = fx - i, v = fz - j;
+  auto at = [&](double a, double b) { auto it = grid_.find(cell((a + 0.5) * RASTER, (b + 0.5) * RASTER)); return it == grid_.end() ? 0.0 : double(it->second); };
+  return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v;
+}
+
+void PloughBanks::submit(Renderer& r, const dvec3& cam) const {
+  for (const Cell& c : cells_) {
+    if (glm::length(glm::clamp(cam, c.lo, c.hi) - cam) > 420 || !r.visible(c.lo, c.hi)) continue;
+    r.submitModel(*c.model, c.at, mat4(1), nullptr, false);
+  }
+}
+} // namespace sl

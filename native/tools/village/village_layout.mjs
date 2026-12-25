@@ -78,6 +78,7 @@ for (const id of [...TRUE_SIZE]) {
   if (J.extensionsUsed?.includes('EXT_meshopt_compression')) { TRUE_SIZE.delete(id); continue; }   // (still the old model)
   const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
   for (const m of J.meshes) for (const p of m.primitives) { const a = J.accessors[p.attributes.POSITION]; for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], a.min[k]); hi[k] = Math.max(hi[k], a.max[k]); } }
+  if (!(hi[0] - lo[0] > 4 && hi[0] - lo[0] < 60)) { TRUE_SIZE.delete(id); continue; }   // (an old model: about 1.9 units wide)
   MODELS[id] = [0, 1, 2].map((k) => Math.round((hi[k] - lo[k]) * 1000) / 1000);
 }
 const OTHER = { lamp_post: [0.475, 1.899, 0.887], pine_tree: [1.060, 1.866, 1.015], pine_tree2: [0.801, 1.892, 0.857], wooden_bench: [1.95, 1.11, 0.72],
@@ -356,10 +357,7 @@ street('Postgasse', [[-71.5, 45.5], [-71, 22], [-64, 4], [-58, -6]], 2.6, { lamp
 // Busbahnhof's back, the Gemeindeamt, the Residenz Edelweiss)
 street('Lärchenweg', [[-12, 57], [-14, 90], [-15, 120], [-16, 146]], 2.6, { lamps: 26 });
 street('Rathausweg', [[8, 59], [5, 90], [34, 91], [34, 118]], 2.6, { lamps: 26 });
-// (Dec 25 2026) the lanes of the new quarters: the Unterdorf south of the Dorfstrasse, the Sonnenweg east of the square
-street('Unterdorfgasse', [[-70, 58], [-74, 78], [-92, 92], [-116, 98], [-142, 94]], 3.2, { lamps: 26 });
-street('Mühlgasse', [[-112, 58], [-114, 78], [-116, 98], [-108, 122]], 3, { lamps: 26 });
-street('Angerweg', [[-56, 82], [-74, 100], [-84, 122], [-82, 146]], 3, { lamps: 28 });
+// (Dec 25 2026) the Sonnenweg east of the square, the Kirchgasse round the church's knoll
 street('Sonnenweg', [[30, 22], [36, 40], [40, 58], [62, 66], [90, 64], [104, 52]], 3.2, { lamps: 26 });
 street('Kirchgasse', [[36, -8], [36, -24], [46, -43]], 3, { lamps: 24 });
 street('Werkstattgasse', [[-139, 45.5], [-142, 30], [-146, 14]], 2.6, { lamps: 26 });
@@ -373,6 +371,23 @@ street('Werkstattgasse', [[-139, 45.5], [-142, 30], [-146, 14]], 2.6, { lamps: 2
 // the chapel way down from the knoll: stairs from the square up to the church (relief: the stair's ramp)
 const STAIR_W = 5;
 street('Kirchstiege', [[36, -8, 0], [46, -8, KNOLL.level]], STAIR_W, { relief: true, pave: false, lamps: 0 });
+// (the user, Dec 25: "why are all the roads disconnected") every loose end is led on to the street or road next to it
+{
+  const near = (x, z, pts) => { let best = [1e9, x, z]; for (let i = 1; i < pts.length; i++) { const [ax, az] = pts[i - 1], ex = pts[i][0] - ax, ez = pts[i][1] - az, t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez || 1))), d = Math.hypot(ax + ex * t - x, az + ez * t - z); if (d < best[0]) best = [d, ax + ex * t, az + ez * t]; } return best; };
+  for (const q of streets) {
+    if (!q.walk || q.name === 'ring' || q.name.endsWith('stiege')) continue;
+    for (const end of [0, 1]) {
+      const p = end ? q.pts.at(-1) : q.pts[0];
+      let b = [1e9];
+      for (const o of streets) if (o !== q && o.walk && !o.name.endsWith('stiege')) { const n = near(p[0], p[1], o.pts); if (n[0] < b[0]) b = [...n, o.name, 0]; }
+      for (const R of VROADS) { const n = near(p[0], p[1], R.pts); if (n[0] - R.half < b[0]) b = [n[0] - R.half, n[1], n[2], R.name, R.half]; }
+      if (b[0] < 0.4 || b[0] > 21) { if (b[0] > 21) log(`street ${q.name}: its ${end ? 'far' : 'near'} end stays open (${b[0].toFixed(0)} m to ${b[3]})`); continue; }
+      const L = Math.hypot(b[1] - p[0], b[2] - p[1]) || 1, k = (L - b[4] + 0.4) / L, to = [r3(p[0] + (b[1] - p[0]) * k), r3(p[1] + (b[2] - p[1]) * k), ...(p.length > 2 ? [p[2]] : [])];
+      if (end) q.pts.push(to); else q.pts.unshift(to);
+      log(`street ${q.name}: joined to ${b[3]}, ${b[0].toFixed(1)} m on`);
+    }
+  }
+}
 
 // ---------------------------------------------------------------- the buildings
 const N = PI, S = 0, E = PI / 2, Wt = -PI / 2;
@@ -413,7 +428,7 @@ const SE = facing(0.6, 0.8);
 building('apartment_lodge', -62, -32, facing(0.8, 0.6), 16, { name: 'Haus Alpenblick', kind: 'hotel', weight: 0.6, snap: false });
 building('shop_pastel', -78, 0, facing(0.2, -1), 19, { name: 'Boutiquen Oberdorf', kind: 'shop' });
 building('chalet_modern', -62, -82, SE, 13, { name: 'Chalet Nova' });
-building('chalet_classic', -88, -66, SE, 13, { name: 'Chalet Heidi' });
+building('chalet_small', -88, -62, SE, 9, { name: 'Chalet Heidi' });
 building('hotel_valais', -110, -18, facing(1, -0.2), 13, { name: 'Pension Arvenstube', kind: 'hotel', weight: 0.6 });
 // (round 3: across the Dorfstrasse, facing the road; Nov 2026 audit: further east, out of the piste that comes down
 // to the Silberhorn Gondola south of the road west of x -110)
@@ -506,7 +521,7 @@ log(`buildings settled: ${nSettled} moved clear`);
   let sd = 20261225; const rnd = () => ((sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296);
   const SHOPS = [['shop_timber', 15], ['shop_townhouse', 7.5], ['hotel_tyrol', 21], ['shop_timber', 15], ['chalet_stone', 11]];
   const HOMES = [['chalet_classic', 14], ['chalet_small', 9], ['chalet_stone', 11], ['chalet_small', 9], ['chalet_classic', 14]];
-  const small = keptPts.filter((q) => q[2] < 9), VIEW = (x, z) => Math.hypot(x, z + 4) < 25 || (Math.abs(x) < 9 && z < 6 && z > -75);   // (the square and the sight of the gondola stay open)
+  const small = keptPts.filter((q) => q[2] < 9), VIEW = (x, z) => Math.hypot(x, z + 4) < 25 || (Math.abs(x) < 9 && z < 6 && z > -75) || (Math.abs(x - 3) < 19 && z > 6 && z < 82);   // (the square and the sight of the gondola stay open)
   const keptHit = (p, x, z) => { const b = { x, z, yaw: p.yaw, w: p.w, d: p.d }; return small.some(([a, c, r]) => Math.abs(a - x) < 24 && Math.abs(c - z) < 24 && inRect(b, a, c, Math.max(0, r - 3.5))); };
   const lines = [...streets.filter((q) => q.walk && q.name !== 'ring' && q.name !== 'Kirchstiege' && q.name !== 'Bahnhofstiege').map((q) => ({ pts: q.pts, off: q.w / 2 + 1.6, name: q.name })), ...VROADS.map((R) => ({ pts: R.pts, off: R.half + 5.0, name: R.name }))];
   let n = 0, turn = 0;
@@ -515,15 +530,16 @@ log(`buildings settled: ${nSettled} moved clear`);
   const badAt = (x, z) => { const i = Math.round(x), j = Math.round(z), key = i * 4096 + j; let v = memo.get(key); if (v === undefined) { v = railDist(i, j) < 6.9 || pisteDist(i, j) < 1.2 || roadDist(i, j) < 7.9 || inLot(i, j, 3) || !liftClear(i, j, 1.7); memo.set(key, v); } return v; };
   const corners = (p, x, z) => { const c = Math.cos(p.yaw), q = Math.sin(p.yaw), o = []; for (const a of [-0.5, -0.17, 0.17, 0.5]) for (const b of [-0.5, -0.17, 0.17, 0.5]) { const u = a * p.w, v = b * p.d; o.push([x + u * c + v * q, z - u * q + v * c]); } return o; };
   const plotBad = (p, x, z) => corners(p, x, z).some(([a, b]) => badAt(a, b) || streets.some((q) => q.walk && Math.abs(q.pts[0][0] - a) < 260 && sDist(a, b, q.pts) < q.w / 2 + 1.0));
-  for (const L of lines) for (const side of [1, -1]) {
+  // (the plots round the square go first, so the village grows outwards from it and stays compact)
+  for (const reach of [64, 86, 108]) for (const L of lines) for (const side of [1, -1]) {
     let next = 0, acc = 0;
     for (let q = 1; q < L.pts.length; q++) {
       const [ax, az] = L.pts[q - 1], [bx, bz] = L.pts[q], len = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / len, dz = (bz - az) / len, nx = -dz * side, nz = dx * side;
       for (let t = 0; t < len; t += 1.5) {
-        if (acc + t < next || n >= 90) continue;
+        if (acc + t < next || n >= 22) continue;   // (the user: "don't make the village too big")
         // (close together round the square, thinning out into single farms and open meadows at the edge)
         const far = Math.hypot(ax + dx * t, az + dz * t + 4);
-        if (far > 185) continue;
+        if (far > reach) continue;
         const px = ax + dx * t, pz = az + dz * t, centre = Math.hypot(px, pz + 4) < 95, list = centre ? SHOPS : HOMES;
         let placed = null;
         for (let k = 0; k < list.length && !placed; k++) {

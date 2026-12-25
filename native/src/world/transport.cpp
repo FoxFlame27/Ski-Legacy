@@ -499,6 +499,17 @@ bool Transport::roadLevel(double x, double z, double& d, double& y) const {
   }
   return d < 1e17;
 }
+bool Transport::overTunnel(double x, double z, double pad) const {
+  for (const RoadTunnel& t : tunnels) {
+    if (x < t.bmin.x - pad || x > t.bmax.x + pad || z < t.bmin.y - pad || z > t.bmax.y + pad) continue;
+    for (size_t i = 0; i + 1 < t.pts.size(); i++) {
+      const dvec3 &a = t.pts[i], &b = t.pts[i + 1];
+      const double ex = b.x - a.x, ez = b.z - a.z, l2 = std::max(1e-9, ex * ex + ez * ez), u = clamp(((x - a.x) * ex + (z - a.z) * ez) / l2, 0, 1);
+      if (std::hypot(a.x + ex * u - x, a.z + ez * u - z) < t.wi + pad) return true;
+    }
+  }
+  return false;
+}
 double Transport::roadSurface(const World& world, double x, double z, double mesh, double yHint) const {
   if (roads.empty()) return std::nan("");
   double exactHeight = std::nan("");

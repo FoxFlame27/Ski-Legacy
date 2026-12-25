@@ -86,6 +86,31 @@ function pyramid(dx, dz, h, face, ridge, n, turn, seed, spacing) {
   if (crest > 0.4) g += h * 0.055 * N.noise(r * 0.0045 + seed * 5, seed) * smoothstep(0.4, 0.85, crest) * smoothstep(0.05, 0.25, t) * (1 - t);
   return Math.max(0, g);
 }
+// The Hauptkamm: the long white range right across the valley's far end, its crest in teeth and saddles, spurs and gullies
+// running down from it, the dark wooded Vorberge in front of it (the user's video)
+function hauptkamm(x, z) {
+  const end = 1 - smoothstep(7800, 9800, Math.abs(x));
+  if (z < 6700 || z > 14200 || end <= 0) return 0;
+  let g = 0;
+  {
+const wx = x + N2.fbm(x * 0.0005, z * 0.0005 + 3, 3) * 420, wz = z + N.fbm(x * 0.0005 - 6, z * 0.0005, 3) * 420;
+    const dz = z - (10900 + N.fbm(x * 0.00021 + 3.1, 7.7, 3) * 1100 + N2.fbm(x * 0.0009, 1.9, 3) * 420), t = Math.abs(dz) / (dz < 0 ? 3500 : 3300);
+    if (t < 1) {
+      // the crest: broad massifs, on them summits and saddles; below it the spurs stand out from the gullies between them
+      const m = N.fbm(x * 0.00033 + 12.4, 3.3, 2), p = N2.fbm(x * 0.0011 - 4.2, 1.1, 4), top = 2850 + 900 * m + 620 * p;
+      const spur = N.ridged(wx * 0.00062 + 4.4, wz * 0.00030 - 2.9, 4, 2.0, 0.5, 4), rock = N2.ridged(wx * 0.0019 + 1.3, wz * 0.0019 + 8.1, 3, 2.0, 0.5, 3);
+      g = top * Math.pow(1 - t, 1.55 - 0.75 * spur) + (rock - 0.45) * 300 * smoothstep(0, 0.12, t) * (1 - t);
+    }
+  }
+  {
+    const dz = z - (8650 + N2.fbm(x * 0.0003 - 8, 2.4, 3) * 450), t = Math.abs(dz) / 1650;
+    if (t < 1) {
+      const top = 1080 + 620 * N.fbm(x * 0.00055 + 20, 5.5, 3), spur = 1 - Math.abs(N2.noise(x * 0.0013 + 3, z * 0.0003)), w = (1 - t * t) * (1 - t * t);
+      g = Math.max(g, top * w * (0.72 + 0.28 * spur));
+    }
+  }
+  return Math.max(0, g) * end;
+}
 function alpsHeight(x, z, spacing) {
   let top = 0;
   const wx = x + N.fbm(x * 0.0011 + 4.1, z * 0.0011 - 2.7, 2) * 70, wz = z + N.fbm(x * 0.0011 - 9.3, z * 0.0011 + 6.2, 2) * 70;
@@ -96,7 +121,7 @@ function alpsHeight(x, z, spacing) {
     if (g <= 0) continue;
     const k = Math.max(0, 60 - Math.abs(g - top)); top = Math.max(top, g) + (top > 0 ? k * k / 240 : 0);
   }
-  return top;
+  return Math.max(top, hauptkamm(x, z));
 }
 
 const Q_CUT = 4.6; // a massif's influence ends where its dome has fallen to 1% (exactly zero beyond)
@@ -274,7 +299,7 @@ class World {
     // a way further down. Inside it the big ranges are calmed to rolling slopes.
     // valley = 1 on the valley floor; vMouth = 1 south of the village, where the valley has begun
     const vcDist = Math.abs(x - valleyCenter(z)), vMouth = smoothstep(-150, 240, z);
-    const valley = (1 - smoothstep(450, 1100, vcDist)) * smoothstep(40, 240, z);
+    const valley = (1 - smoothstep(450, 1100, vcDist)) * smoothstep(40, 240, z) * (ALPS_ON ? 1 - smoothstep(8000, 9000, z) : 1);
 
     // Main ski mountain footprint (also keeps the resort peaks off its pistes)
     const mx = (x - MAIN_SUMMIT.x) * 1.15, mz = z - MAIN_SUMMIT.z;

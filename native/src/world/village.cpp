@@ -128,6 +128,10 @@ double Village::delta(double x, double z) const {
 }
 
 namespace {
+// the halls of the sites moved onto the Dorfstrasse, in the site's frame (carrental.js YARD.hall, prisonoutside.js HOUSE,
+// werkstatt.js SHOP): the site's exported floor level, the hall's middle along the way to the road, its half sizes
+struct SiteHall { const char* site; double y, back, hw, hd; };
+constexpr SiteHall HALLS[] = {{"Autohaus", 2.7516, -7.9, 16.46, 9.2}, {"Police / Prison", 3.5138, -5.8, 8.62, 5.12}, {"Werkstatt", 3.2992, 0, 7.05, 5.55}};
 constexpr double ROAD_FLAT = 2.6, ROAD_EASE = 5.0, ROAD_UNDER = 0.06, ROAD_JOIN = 24.0;
 }
 
@@ -203,21 +207,27 @@ void Village::prepareRoads(const std::function<double(double, double)>& ground) 
   }
   // (debug) SKI_LEGACY_SITES: the ground along the walls of the buildings moved onto the Dorfstrasse, against their floors
   if (std::getenv("SKI_LEGACY_SITES"))
-    for (const Hall& H : HALLS) {
-      std::string line;
-      for (int side = 0; side < 4; side++) {
-        double lo = 1e30, hi = -1e30;
-        for (int k = -8; k <= 8; k++) {
-          const double x = side < 2 ? H.x + k / 8.0 * H.hw : H.x + (side == 2 ? -H.hw : H.hw), z = side < 2 ? H.z + (side == 0 ? -H.hd : H.hd) : H.z + k / 8.0 * H.hd;
-          const double g = padLevel(x, z, ground(x, z)) - H.floor;
-          lo = std::min(lo, g); hi = std::max(hi, g);
+    for (const Move& m : moves_)
+      for (const SiteHall& H : HALLS) {
+        if (m.name != H.site) continue;
+        const double c = std::cos(m.rot), s = std::sin(m.rot);
+        const dvec2 dir(m.clipDir.x * c + m.clipDir.y * s, -m.clipDir.x * s + m.clipDir.y * c), side(dir.y, -dir.x), mid = m.to + dir * H.back;
+        const double floor = H.y + m.dy;
+        std::string line;
+        for (int k = 0; k < 4; k++) {
+          double lo = 1e30, hi = -1e30;
+          for (int q = -8; q <= 8; q++) {
+            const double u = q / 8.0, lx = k < 2 ? u * H.hw : k == 2 ? -H.hw : H.hw, lz = k < 2 ? (k == 0 ? -H.hd : H.hd) : u * H.hd;
+            const dvec2 p = mid + side * lx + dir * lz;
+            const double g = ground(p.x, p.y) - floor;
+            lo = std::min(lo, g); hi = std::max(hi, g);
+          }
+          char b[96];
+          std::snprintf(b, sizeof b, "  %s %.2f..%.2f", k == 0 ? "back" : k == 1 ? "front" : k == 2 ? "left" : "right", lo, hi);
+          line += b;
         }
-        char b[96];
-        std::snprintf(b, sizeof b, " %s %.2f..%.2f", side == 0 ? "back" : side == 1 ? "front" : side == 2 ? "west" : "east", lo, hi);
-        line += b;
+        SL_INFO("village: %s (floor %.2f), the ground against it:%s", H.site, floor, line.c_str());
       }
-      SL_INFO("village: %s, the ground against the floor:%s", H.name, line.c_str());
-    }
 }
 
 double Village::padLevel(double x, double z, double h) const {
@@ -256,10 +266,11 @@ double Village::roadCut(double x, double z, double h) const {
   return h;
 }
 
-void Village::liftSites(const std::function<double(double, double)>& cut) {
-  cutAt_ = cut;
+void Village::liftSites(const std::function<double(double, double)>& cut, const std::function<double(double, double)>& full) {
+  cutAt_ = cut; fullAt_ = full;
   for (Move& m : moves_) {
     if (m.clipMax > 1e29) continue;   // (roadside sites only: the heliport stands on the open meadow)
+    for (const SiteHall& H : HALLS) if (m.name == H.site) m.floor = H.y;
     const double c = std::cos(m.rot), s = std::sin(m.rot);
     const dvec2 dir(m.clipDir.x * c + m.clipDir.y * s, -m.clipDir.x * s + m.clipDir.y * c);   // (toward the road, turned)
     const dvec2 front = m.to + dir * (m.clipMax + 4.0);
@@ -291,14 +302,17 @@ double Village::siteGround(double x, double z, double cut) const {
     const double d = glm::length(dvec2(x, z) - m.to);
     if (d >= m.r + FADE) continue;
     const double w = std::exp(-(d - 0.75 * m.r - best));
-    // (lowered where the old site's ground was cut (the valley road's cut it stood in): its apron and ramp followed
-    // that ground; the Werkstatt's apron lay under the copied snow in front of the bay)
+    // The relief copied the old site's hillside, held down to 6 cm under its floor (village_layout.mjs), without the
+    // valley road's cuts and fills: corrected here to the ground the site really stood on (its yard, apron and ramp
+    // follow that). Lowered by the cuts only, a second time where the hillside was already held down and never raised
+    // where it had been filled, the Autohaus hung up to 1.2 m over the snow (Dec 25 2026, the user: "the dealership is
+    // floating")
     double old = 0;
-    if (cutAt_ && d < m.r) {
+    if (cutAt_ && fullAt_ && m.floor < 1e29) {
       const dvec2 q = dvec2(x, z) - m.to;
       const double c = std::cos(m.rot), s = std::sin(m.rot);
       const dvec2 o = m.from + dvec2(q.x * c - q.y * s, q.x * s + q.y * c);   // (movePoint's inverse)
-      if (glm::dot(o - m.from, m.clipDir) < m.clipMax) old = std::min(0.0, cutAt_(o.x, o.y));
+      if (glm::dot(o - m.from, m.clipDir) < m.clipMax) { const double g = fullAt_(o.x, o.y); old = g - std::min(g - cutAt_(o.x, o.y), m.floor - 0.06); }
     }
     ws += w; wl += w * (m.lift + old);
   }

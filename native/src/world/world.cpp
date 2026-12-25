@@ -372,7 +372,7 @@ bool World::load(platform::Platform& p, const AssetPaths& paths) {
   shoulderH_ = baseHeight(CROWN_X, CROWN_Z);
   shoulderLock_ = false;
   village_.load(p, paths);   // (the village's own relief: world/village.h)
-  village_.liftSites([this](double x, double z) { return cutDelta(x, z); });   // (the roadside sites up to the road)
+  village_.liftSites([this](double x, double z) { return cutDelta(x, z); }, [this](double x, double z) { return height(x, z); });   // (the roadside sites up to the road)
   village_.prepareRoads([this](double x, double z) { return height(x, z); });   // (its roads' levels: the ground cut to them)
   loaded_ = true;
   for (auto& v : vcache_) v.key = INT64_MIN;

@@ -64,16 +64,17 @@ public:
   /// lay on top of the copied ground, so the Werkstatt stood 3.3 m and the police yard 1.4 m under the Dorfstrasse in
   /// front (its yard, sign and floor buried): a roadside site is raised by the cut where the road passes it (liftSites,
   /// added to dy) and within it the cuts give way to its own level (siteGround, World::height)
-  struct Move { std::string name; dvec2 from{0}, to{0}; double r = 0, rot = 0, dy = 0; dvec2 clipDir{0}; double clipMax = 1e30; double lift = 0; };
+  struct Move { std::string name; dvec2 from{0}, to{0}; double r = 0, rot = 0, dy = 0; dvec2 clipDir{0}; double clipMax = 1e30; double lift = 0, floor = 1e30; };   // (floor: the old site's level)
   const std::vector<Move>& moves() const { return moves_; }
   /// (World::load, before the packs load and before prepareRoads) each roadside site's lift: `cut` (the exported
   /// cuts) at the road in front of it
-  void liftSites(const std::function<double(double, double)>& cut);
+  /// `full`: the ground as it is in the exported world (with its cuts), for the old sites' ground
+  void liftSites(const std::function<double(double, double)>& cut, const std::function<double(double, double)>& full);
   /// the ground of the raised sites: `cut` the exported cuts' delta here; returns what replaces it (the cut faded out
   /// into the sites' lift within them, over MOVE_FADE beyond their radius)
   double siteGround(double x, double z, double cut) const;
 private:
-  std::function<double(double, double)> cutAt_;   // (liftSites: the exported cuts, for the old sites' ground)
+  std::function<double(double, double)> cutAt_, fullAt_;   // (liftSites: the exported cuts and ground, for the old sites' ground)
 public:
   /// Roads of the village's own (village.json "roads", round 3: the Dorfstrasse through the village): appended to the
   /// transport pack's road network (traffic, police, the car's road surface and tarmac, speed limits) with their

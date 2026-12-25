@@ -3468,6 +3468,9 @@ int runGame(const GameOptions& opt) {
             if (g == 30) ward.debugFit();
             input.inject(Action::Interact, g == 60 || g == 120 || g == 170);
             if (g == 90) { dvec3 at; double yaw = 0; bool ok = ward.debugChair(at, yaw); check(ok && !ward.inBed(), "got up"); player.teleport(at.x, at.z, yaw); player.pos.y = at.y; player.prevPos = player.renderPos = player.pos; }
+            if (g > 90 && g < 113) player.debugLookPitch(-0.75);   // (on your feet, looking down: nothing of your own jacket in the way)
+            if (g == 110) shot("hc_down");
+            if (g == 113) player.debugLookPitch(0);
             if (g == 116) check(prompt == "Sit down", "at a visitor's chair ('" + prompt + "')");
             if (g == 150) { check(ward.seated() && player.mode == PlayerMode::Sit && prompt == "Stand up", "sitting by the bed ('" + ward.objective() + "')"); shot("hc_chair"); }
             if (g == 190) { check(!ward.seated() && player.mode == PlayerMode::Walk && ward.inside(), "stood up again"); rooms.leave(); next(); }

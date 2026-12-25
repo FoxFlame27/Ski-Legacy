@@ -270,15 +270,21 @@ void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double no
     if (!f.skiName.empty() && rest > 0.01f) inkLH(ui, right, base + 1 * s, 16 * s, 12 * s, UiFont::BodySemi, a(dim, rest), f.skiName, UiAlign::Right);
   }
 
-  // ---- bottom centre: the prompt, its key in a white cap
-  if (!f.prompt.empty() && !aside && !f.hidePrompt) {
-    const float kh = 25 * s, fs = 14.5f * s, kw = f.promptKey.empty() ? 0 : keyWidth(ui, kh, f.promptKey) + 11 * s;
-    const std::string t = ellipsis(ui, f.prompt, fs, UiFont::BodySemi, W * 0.62f);
+  // ---- bottom centre: the prompt, its key in a white cap; it comes and goes softly
+  const bool prompting = !f.prompt.empty() && !aside && !f.hidePrompt;
+  promptK_ += ((prompting ? 1.f : 0.f) - promptK_) * (1 - std::exp(-dt * (prompting ? 16.f : 22.f)));
+  if (prompting) { prompt_ = f.prompt; promptKey_ = f.promptKey; }
+  if (aside || f.hidePrompt) promptK_ = 0;
+  if (promptK_ > 0.02f && !prompt_.empty()) {
+    const float kh = 25 * s, fs = 14.5f * s, kw = promptKey_.empty() ? 0 : keyWidth(ui, kh, promptKey_) + 11 * s;
+    const std::string t = ellipsis(ui, prompt_, fs, UiFont::BodySemi, W * 0.62f);
     const float tw = ui.textWidth(t, fs, UiFont::BodySemi), pl = kw > 0 ? 9 * s : 18 * s;
-    const float w = pl + kw + tw + 18 * s, h = kh + 16 * s, x = W / 2 - w / 2, y = H - 88 * s - h;
+    const float w = pl + kw + tw + 18 * s, h = kh + 16 * s, x = W / 2 - w / 2, y = H - 88 * s - h + 6 * s * (1 - promptK_);
+    ui.pushAlpha(promptK_);
     glass(ui, x, y, w, h, 11 * s, s);
-    if (kw > 0) key(ui, x + pl, y + 7 * s, kh, f.promptKey);
+    if (kw > 0) key(ui, x + pl, y + 7 * s, kh, promptKey_);
     ui.textLH(x + pl + kw, y, h, fs, UiFont::BodySemi, white, t);
+    ui.popAlpha();
   }
 
   // ---- the ride hint (bottom centre, no box)

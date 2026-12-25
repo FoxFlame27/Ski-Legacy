@@ -1,5 +1,5 @@
 // The trail map: the resort as a piste map over the whole window, with the game's glass panels on it (ui_widgets.h):
-// the head (where you are, what is marked and how far it is), the layer switches (Pistes & lifts, Races, Roads & car
+// the head (where you are, what is marked and how far it is), the layer switches (Runs & lifts, Races, Roads & car
 // parks, Buses & train, Places, Jobs, Mine), the legend, the zoom, the scale, the hints and what the lines mean.
 // The relief underneath is shaded from the terrain itself like a painted piste map (buildTile) in tiles at three detail
 // levels, computed on the worker threads while the map is open (coarse ones first) and kept for the session. Over it:

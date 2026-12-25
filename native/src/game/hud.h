@@ -58,6 +58,8 @@ private:
   double objAt_ = -10;
   std::string place_;               // the place shown, and when it changed
   double placeAt_ = -10, last_ = -1, moving_ = 0;
+  std::string prompt_, promptKey_;  // the prompt on its way out keeps its words
+  float promptK_ = 0;
   float quiet_ = 0, navK_ = 0, navW_ = 0, flashY_ = -1;   // (eased: cleared for skiing, the guide's card and its width, the flash's place)
 };
 

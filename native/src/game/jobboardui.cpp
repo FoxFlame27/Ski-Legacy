@@ -36,11 +36,6 @@ void kindIcon(Ui& ui, const std::string& t, float x, float y, float s, const vec
     ui.circle(x + 7.5f * k, y + 17.5f * k, 2.4f * k, c); ui.circle(x + 16.5f * k, y + 17.5f * k, 2.4f * k, c);
   }
 }
-void clockIcon(Ui& ui, float x, float y, float s, const vec4& c) {
-  const float k = s / 24, lw = 2.4f * k;
-  ui.ring(x + 12 * k, y + 12 * k, 10.2f * k, lw, c);
-  ui.strokePath({vec2(x + 12 * k, y + 7 * k), vec2(x + 12 * k, y + 12 * k), vec2(x + 15 * k, y + 14 * k)}, lw, c);
-}
 /// three dots and the label; returns the width
 float diffRow(Ui& ui, float x, float y, float lh, int dlev, float u, bool draw, bool label = true) {
   dlev = std::clamp(dlev, 1, 3);

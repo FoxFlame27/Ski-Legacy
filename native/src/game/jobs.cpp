@@ -8,6 +8,7 @@
 #include "game/menus.h"
 #include "game/people.h"
 #include "game/shapes.h"
+#include "game/ui_widgets.h"
 #include "player/player.h"
 #include "world/transport.h"
 #include "world/world.h"
@@ -645,12 +646,18 @@ std::string Jobs::objective() const {
   return "";
 }
 
-void Jobs::hud(Ui& ui, float u) {
+void Jobs::hud(Ui& ui, float) {
   ui_ = &ui;
-  if (!say_.empty() && c_.now - sayT_ < 3.5) {
-    float W = float(ui.width()), H = float(ui.height());
-    ui.text(W / 2, H * 0.72f, 18 * u, UiFont::CondItalic, ui_color::white, "\xE2\x80\x9C" + say_ + "\xE2\x80\x9D", UiAlign::Center);
-  }
+  // (what the passenger says: a glass pill over the prompt's place)
+  const double t = c_.now - sayT_;
+  if (say_.empty() || t >= 3.5) return;
+  const float s = uiw::hudU(ui), W = float(ui.width()), H = float(ui.height()), fs = 16 * s, h = 36 * s;
+  const std::string line = uiw::ellipsis(ui, "\xE2\x80\x9C" + say_ + "\xE2\x80\x9D", fs, UiFont::BodySemi, W * 0.6f);
+  const float w = ui.textWidth(line, fs, UiFont::BodySemi) + 36 * s, y = H * 0.74f;
+  ui.pushAlpha(std::min(uiw::ease(t / 0.25), uiw::ease((3.5 - t) / 0.35)));
+  uiw::glass(ui, W / 2 - w / 2, y, w, h, h / 2, s);
+  ui.textLH(W / 2, y, h, fs, UiFont::BodySemi, ui_color::white, line, UiAlign::Center);
+  ui.popAlpha();
 }
 
 // ---------------------------------------------------------------- the taxi

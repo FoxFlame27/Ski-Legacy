@@ -87,7 +87,8 @@ bool frameShop(Ui& ui, const UiNav& nav, const Input& in, ShopView& v, double dt
   int n = int(v.rows.size());
   v.focus = n ? std::clamp(v.focus, 0, n - 1) : 0;
   // ---- layout: the pane 30u from the edges, never over the right half (the skier stands there)
-  const float px = 30 * u, py = 28 * u, pw = std::min(500 * u, W * 0.48f - px), ph = H - 58 * u - py, colX = px + 24 * u, colW = pw - 48 * u;
+  // (it slides in from its edge by moving, not by a transform: the lists' clips do not apply under one)
+  const float in0 = ease(age / 0.45), px = 30 * u - 36 * u * (1 - in0), py = 28 * u, pw = std::min(500 * u, W * 0.48f - 30 * u), ph = H - 58 * u - py, colX = px + 24 * u, colW = pw - 48 * u;
   const float tabsY = py + 82 * u, tabH = 34 * u, listY = tabsY + tabH + 12 * u;
   float tabFs = 13.5f * u, tabPad = 11 * u, tabsW = 0;
   for (int pass = 0; pass < 2; pass++) {
@@ -181,9 +182,7 @@ bool frameShop(Ui& ui, const UiNav& nav, const Input& in, ShopView& v, double dt
   // ---- draw: the pane sliding in from its edge
   ui.pushAlpha(float(std::clamp(age / 0.3, 0.0, 1.0)));
   scrim(ui, 0, W * 0.62f, 0.42f);
-  const float in0 = ease(age / 0.45);
   ui.pushAlpha(in0);
-  ui.pushTranslate(-36 * u * (1 - in0), 0);
   pane(ui, px, py, pw, ph, 16 * u, u);
   // the shop's name and its line, your money on the right
   {
@@ -254,7 +253,6 @@ bool frameShop(Ui& ui, const UiNav& nav, const Input& in, ShopView& v, double dt
     button(ui, bx, btnY, btnW, btnH, 16 * u, broke ? actLabel + " \xC2\xB7 not enough money" : actLabel, ready, Btn::Plain, ready ? prompts::K(in, "confirm") : "", ready ? (hoverBtn ? 1.f : 0.94f) : 0.6f);
     ui.popTransform();
   }
-  ui.popTransform();
   ui.popAlpha();
   // the hints
   {

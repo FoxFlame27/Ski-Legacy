@@ -32,7 +32,7 @@ const Level LEVELS[3] = {{2048, 0, 250}, {512, 0.1, 50}, {128, 0.42, 25}};
 constexpr int TPX = 64;
 constexpr size_t MAX_TILES = 1400;
 struct LayerDef { const char* id; const char* name; uint32_t col; };
-const LayerDef LAYERS[7] = {{"pistes", "Pistes & lifts", 0x2f7bff}, {"races", "Races", 0xe23b3b}, {"roads", "Roads & car parks", 0x6f7788},
+const LayerDef LAYERS[7] = {{"pistes", "Runs & lifts", 0x2f7bff}, {"races", "Races", 0xe23b3b}, {"roads", "Roads & car parks", 0x6f7788},
                             {"transit", "Buses & train", C_EXPRESS}, {"places", "Places", 0x1f5fd6}, {"jobs", "Jobs", 0x7a4a22}, {"mine", "Mine", C_GOLD}};
 enum { L_PISTES, L_RACES, L_ROADS, L_TRANSIT, L_PLACES, L_JOBS, L_MINE };
 
@@ -2259,6 +2259,7 @@ bool TrailMap::frame(Ui& ui, const UiNav& nav, const Input& in, double dt, const
     }
   }
   M.moveView(dt);
+  if (std::fabs(nav.stickR.y) > 0.2f) M.legendScroll += nav.stickR.y * float(dt) * 700 * u;
   M.legendScroll = std::clamp(M.legendScroll, 0.f, std::max(0.f, legContent - legH));
   M.mk = Live();
   if (live) live(M.mk);

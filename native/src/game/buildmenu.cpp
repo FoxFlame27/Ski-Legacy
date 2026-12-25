@@ -42,15 +42,15 @@ BuildMenuLayout drawBuildMenu(Ui& ui, const BuildMenuState& s, const Input& in) 
   BuildMenuLayout L;
   const float d = ui.dpr(), u = ui.cssU(), W = float(ui.width()), H = float(ui.height());
   Ui::Tabular tab(ui);
-  // the pane: right 26u, top 24u, bottom 24u, 420u wide (at most the window less 32 px)
-  const float pw = std::min(std::max(420 * u, 260 * d), W - 32 * d), px = W - 26 * u - pw, top = 24 * u, bottom = H - 24 * u;
-  const float x = px + 18 * u, w = pw - 36 * u;
+  // the pane: right 26u, top 24u, bottom 24u, 420u wide (at most the window less 32 px); it slides in from its edge (by
+  // moving, not by a transform: the list's clip does not apply under one)
   const float in0 = ease(s.shownFor / 0.35);
+  const float pw = std::min(std::max(420 * u, 260 * d), W - 32 * d), px = W - 26 * u - pw + 30 * u * (1 - in0), top = 24 * u, bottom = H - 24 * u;
+  const float x = px + 18 * u, w = pw - 36 * u;
   const vec2 p = s.pointer;
   auto inside = [&](float rx, float ry, float rw, float rh) { return p.x >= rx && p.x <= rx + rw && p.y >= ry && p.y <= ry + rh; };
   L.over = p.x >= 0 && inside(px - 8 * u, top, pw + 34 * u, bottom - top);
   ui.pushAlpha(in0);
-  ui.pushTranslate(30 * u * (1 - in0), 0);
   pane(ui, px, top, pw, bottom - top, 16 * u, u);
   float y = top + 14 * u;
   const float mw = ui.textLH(x + w, y, 36 * u, 25 * u, UiFont::CondSemiItalic, white, "$" + thousands(s.money), UiAlign::Right, 0.01f);
@@ -113,11 +113,6 @@ BuildMenuLayout drawBuildMenu(Ui& ui, const BuildMenuState& s, const Input& in) 
   }
   for (const Card& c : cards) {
     const auto& it = s.items[size_t(c.item)];
-    const float cx = x + c.cx, cy = listY + c.cy - scroll;
-    if (cy > listY + listH || cy + cardH < listY) continue;
-    const bool sel = it.id == s.hand, hv = L.over && p.y >= listY && p.y <= listY + listH && inside(cx, cy, cardW, cardH), shortM = s.money < it.price;
-    if (hv) L.card = c.item;
-    if (cy >= listY && cy + cardH <= listY + listH) L.cardCentre[size_t(c.item)] = vec2(cx + cardW / 2, cy + cardH / 2);
     float dx = 0, deny = 0;
     if (it.id == s.denyId && s.denyAge < 0.55) {
       // a shake (-6u, 6u, -3u), red for a moment
@@ -125,7 +120,11 @@ BuildMenuLayout drawBuildMenu(Ui& ui, const BuildMenuState& s, const Input& in) 
       dx = (q < 0.2f ? -6 * q / 0.2f : q < 0.45f ? -6 + 12 * (q - 0.2f) / 0.25f : q < 0.7f ? 6 - 9 * (q - 0.45f) / 0.25f : -3 * (1 - (q - 0.7f) / 0.3f)) * u;
       deny = std::clamp((0.6f - q) / 0.3f, 0.f, 1.f);
     }
-    ui.pushTranslate(dx, 0);
+    const float cx = x + c.cx + dx, cy = listY + c.cy - scroll;
+    if (cy > listY + listH || cy + cardH < listY) continue;
+    const bool sel = it.id == s.hand, hv = L.over && p.y >= listY && p.y <= listY + listH && inside(cx, cy, cardW, cardH), shortM = s.money < it.price;
+    if (hv) L.card = c.item;
+    if (cy >= listY && cy + cardH <= listY + listH) L.cardCentre[size_t(c.item)] = vec2(cx + cardW / 2, cy + cardH / 2);
     ui.roundRect(cx, cy, cardW, cardH, 11 * u, a(white, sel ? 0.17f : hv ? 0.13f : 0.07f));
     // the thumbnail on a light ground (the renders are lit for one), its lower corners square under the name
     ui.pushClip(cx, cy, cardW, thumbH);
@@ -146,7 +145,6 @@ BuildMenuLayout drawBuildMenu(Ui& ui, const BuildMenuState& s, const Input& in) 
     const float ny = cy + thumbH + 8 * u;
     ui.textLH(cx + 11 * u, ny, 19 * u, 13.5f * u, UiFont::BodyBold, white, ellipsis(ui, it.name, 13.5f * u, UiFont::BodyBold, cardW - 22 * u));
     ui.textLH(cx + 11 * u, ny + 19 * u, 19 * u, 13.5f * u, UiFont::BodySemi, shortM ? tone::accent : tone::amber, "$" + thousands(it.price));
-    ui.popTransform();
   }
   ui.popClip();
   if (L.maxScroll > 0) {
@@ -160,7 +158,6 @@ BuildMenuLayout drawBuildMenu(Ui& ui, const BuildMenuState& s, const Input& in) 
     float ty = sy + 9 * u;
     for (const std::string& l : stL) { ui.textLH(x + 14 * u, ty, 19 * u, 13.5f * u, UiFont::BodySemi, white, l); ty += 19 * u; }
   }
-  ui.popTransform();
   ui.popAlpha();
   // the mode chip and the key hints, between the money and the pane (wrapping upward)
   {

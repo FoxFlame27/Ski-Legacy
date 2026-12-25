@@ -96,7 +96,7 @@ private:
   std::unordered_map<std::string, std::shared_ptr<Model>> parts_;
   std::shared_ptr<Model> floor_, truck_;
   bool truckTried_ = false;
-  VehicleDraw vd_;
+  VehicleDraw vd_, vdMirror_;   // (the cars; their mirror images, drawn before the floor)
 };
 
 } // namespace sl

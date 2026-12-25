@@ -5922,11 +5922,10 @@ int runGame(const GameOptions& opt) {
     const Camera roomCam = cam;
     vec4 viewRect(-1, -1, 1, 1);
     cam.aspect = float(renderer.width()) / float(std::max(1, renderer.height()));
-    const bool viewOut = windows.live() && rooms.inside() && !renderer.holdFrame && !off("noportal") && !(winHold > winFrames / 2) && renderer.windowsSeen() != 0 && windows.inView(cam, rooms.toWorld(0, 0, 0), &viewRect) && windows.due(viewRect);
+    const bool viewOut = windows.live() && rooms.inside() && !renderer.holdFrame && !off("noportal") && !(winHold > winFrames / 2) && windows.wanted(renderer, cam, rooms.toWorld(0, 0, 0), viewRect);
     dev->resetFrameStats();
     if (windows.misty) windows.gain = 1.f / std::max(1e-3f, frameLight.exposure);   // (the misty glass: as bright in every room)
     for (int pass = viewOut ? 0 : 1; pass < 2; pass++) {
-    if (pass == 0 && showroom.inside()) viewRect = vec4(viewRect.x, std::min(viewRect.y, -viewRect.w), viewRect.z, std::max(viewRect.w, -viewRect.y));   // (and its mirror image in the floor)
     if (pass == 0) windows.drawnFor(cam);
     if (pass == 1 && windows.live() && rooms.inside()) windows.bindView(renderer, cam);
     if (pass == 0) { renderer.setPortalRect(viewRect); cam = viewCam; windows.gain = outLight.exposure / std::max(1e-3f, frameLight.exposure); windows.beginOutdoors(renderer); }

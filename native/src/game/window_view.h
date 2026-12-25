@@ -25,8 +25,10 @@ namespace sl {
 
 class WindowView {
 public:
-  /// a window plane in the room's frame (x across, y up, centred), its size
-  struct Pane { mat4 m{1}; float w = 1, h = 1; };
+  /// a window plane in the room's frame (x across, y up, centred; +z into the room), its size. deep > 0: the opening of
+  /// a shallow box instead (its back that far outside, its sides closed): the picture is looked up by direction, so
+  /// the frame in front stands clear of the glass and no edge of the wall shows a gap, however steeply you look up
+  struct Pane { mat4 m{1}; float w = 1, h = 1, deep = 0; };
   /// where the room stands outdoors: the room's frame in the world (rigid), how near the view out starts, and the box
   /// (the room's frame: centre, half extents; none: half.x = 0) the house fills, left out of the view
   struct Place { glm::dmat4 frame{1}; float nearZ = 0.1f; dvec3 boxC{0}; vec3 boxH{0}; };
@@ -52,20 +54,21 @@ public:
   /// is a window in this camera's view (the world is drawn a second time only then); rect: the part of the screen the
   /// windows in view cover (NDC x0, y0, x1, y1)
   bool inView(const Camera& cam, const dvec3& origin, vec4* rect = nullptr) const;
+  /// is the world to be drawn for the windows this frame: every few frames, and at once when what the glass shows now is
+  /// not all in the last picture (you turned, or it has just come into view); rect: the part of the picture to draw
+  bool wanted(const Renderer& r, const Camera& cam, const dvec3& origin, vec4& rect);
   /// the world's pass for the windows: begins (the house's box to the renderer) and ends; in between the game draws
   /// the world from camera()
   void beginOutdoors(Renderer& r);
   void endOutdoors(Renderer& r);
   bool outdoors() const { return outdoors_; }
-  /// is the world to be drawn for the windows this frame (every other frame; at once when the windows' part of the
-  /// screen, `rect`, has left the last picture's); rect: grown by a margin, the part to draw
-  bool due(vec4& rect);
   /// what the world's pass for the windows took this time (ms, the CPU's side of it): the slower, the rarer
   void took(double ms) { cost_ += (ms - cost_) * 0.2; }
   /// the room's camera the picture is drawn for (with the renderer's aspect), and the renderer told of it each frame
   void drawnFor(const Camera& roomCam);
   void bindView(Renderer& r, const Camera& roomCam) const;
-  /// the glass, in the room at `origin`; mirror: once more under the floor (the Autohaus's polished tiles)
+  /// the glass, in the room at `origin`; mirror: once more under the floor (the Autohaus's polished tiles), a plain
+  /// pale sky as in the web game: the picture is not drawn for the eye under the floor
   void draw(Renderer& r, const dvec3& origin, bool mirror = false);
   /// the world's pass every `rate`-th frame (begin: 3, as the web game's chalets, station and ward; the shop and the
   /// Autohaus, all glass at the front, 2); more while it is slow
@@ -75,6 +78,8 @@ public:
 
 private:
   void build();
+  bool covers(const Camera& cam, const vec4& screen) const;
+  void drawSky(Renderer& r, const std::shared_ptr<Model>& m, const dvec3& origin, const mat4& M) const;
   PlayCtx& c_;
   std::vector<Pane> panes_;
   Where where_;
@@ -82,11 +87,13 @@ private:
   vec3 tint_{1};
   dvec3 focus_{0};
   Camera out_;
-  std::shared_ptr<Model> mesh_, flip_;
+  std::shared_ptr<Model> mesh_, flip_, soft_;   // the live glass; its mirror image; the plain sky until there is a picture
+  gfx::Texture skyTex_;
   bool outdoors_ = false, has_ = false;
-  int tick_ = 0;
+  int tick_ = 0, shown_ = 0;   // frames since the last picture; frames the glass has been in view
   double cost_ = 0;
-  vec4 rect_{0};
+  float near_ = 1;             // from your eye to the nearest pane (m)
+  vec4 rect_{0};               // the part of the picture that was drawn (its NDC)
   mat4 vp_{1};
   dvec3 eye_{0};
 };

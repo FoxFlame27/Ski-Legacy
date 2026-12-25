@@ -56,7 +56,7 @@ void ShopRoom::enter() {
     WindowView::Place P;
     P.frame = frame;
     P.nearZ = float(std::max(0.1, std::max(0.0, D / 2 - eye.z) * 0.45));
-    P.boxC = dvec3(0, 4, 0.325); P.boxH = vec3(float(W / 2 + 1.0), 6.f, float(D / 2 + 1.325));
+    P.boxC = dvec3(0, 5.025, 0.325); P.boxH = vec3(float(W / 2 + 1.0), 4.975f, float(D / 2 + 1.325));   // (from just over the floor: the snow in front of the glass stays)
     return P;
   }, vec3(0.93f, 0.94f, 0.92f));
   win_.rate = 2;   // (its shop window: the web game draws it every frame)

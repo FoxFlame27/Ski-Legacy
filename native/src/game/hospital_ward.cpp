@@ -187,7 +187,7 @@ void HospitalWard::enterNow() {
     const double sy = std::sin(doorYaw_), cy = std::cos(doorYaw_), back = IN.z1 + 0.2 + 2.2;
     WindowView::Place P;
     P.frame = glm::translate(glm::dmat4(1), dvec3(door_.x - sy * back, c_.world->groundHeight(door_.x, door_.z), door_.z - cy * back)) * glm::rotate(glm::dmat4(1), doorYaw_, dvec3(0, 1, 0));
-    P.boxC = dvec3(0, 5, 0); P.boxH = vec3(float(IN.x1 + 0.2 + 1.4), 6.f, float(IN.z1 + 0.2 + 0.3));
+    P.boxC = dvec3(0, 5.525, 0); P.boxH = vec3(float(IN.x1 + 0.2 + 1.4), 5.475f, float(IN.z1 + 0.2 + 0.3));   // (from just over the floor: the ground at the doors stays)
     win_.begin(std::move(panes), [P](const dvec3&) { return P; }, vec3(0.922f, 0.896f, 0.855f));   // (tint 0xf6f3ee)
   }
   rooms_.enter(Interiors::Room::Hospital, [this]() { outside(); });

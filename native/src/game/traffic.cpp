@@ -123,7 +123,7 @@ bool Traffic::inSight(double x, double z, double d) const {
 // on a bus road somewhere around you (150-420 m away), out of sight, clear of the other cars (traffic.js recycle)
 bool Traffic::recycle(Car& c, const dvec3& player) {
   if (main_.empty()) return false;
-  for (int tries = 0; tries < 30; tries++) {
+  for (int tries = 0; tries < 90; tries++) {
     int ri = main_[size_t(rnd() * main_.size()) % main_.size()];
     const Road& r = t_.roads[size_t(ri)];
     if (r.length < 2 * END_KEEP + 30) continue;
@@ -251,7 +251,9 @@ void Traffic::update(double dt, const dvec3& player, const Drive* you, const std
       if (!inSight(c.x, c.z) && c.trip <= 0 && c.mode == Car::Mode::Road) despawn(c, 1 + rnd() * 4);
     }
     int near = 0;
-    for (auto& c : list) if (!c.scenic && c.mode != Car::Mode::Gone && std::hypot(c.x - me.x, c.z - me.z) < 420) near++;
+    // (cars on the road, and one about to pull out: those parked in the car parks round the village used to count as its
+    // traffic, and a single car drove through it)
+    for (auto& c : list) if (!c.scenic && (c.mode == Car::Mode::Road || (c.mode == Car::Mode::Parked && c.wait < 8)) && std::hypot(c.x - me.x, c.z - me.z) < 420) near++;
     int nearWant = std::max(2, int(std::lround(NEAR_WANT * density)));
     for (auto& c : list) {
       if (c.scenic) continue;

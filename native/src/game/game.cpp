@@ -2666,7 +2666,7 @@ int runGame(const GameOptions& opt) {
     // (Phase 4 autotest) the main menu -> PLAY -> SINGLEPLAYER -> CHOOSE YOUR SKIER -> START; pause -> SETTINGS -> a
     // value changed -> back; the ski shop: rent skis (money goes down); save, reload, compare
     if (opt.autotest && at == AT::Menu) {
-      if (menuStep == 0 && off("skipmenu")) menuStep = 7;   // (debug: straight into the world, for the fixed cameras)
+      if (menuStep == 0 && off("skipmenu")) { menuStep = 7; if (save.skis.empty()) save.skis = "rental"; player.hasSkis = true; }   // (debug: straight into the world, for the fixed cameras; with the skis the shop step rents)
       int f = phaseFrame;
       auto expect = [&](bool ok, const char* what) { if (!ok) { menuOk = false; SL_WARN("[autotest] menu: %s (screen %d, focus '%s')", what, int(menus.screen()), menus.focusedLabel().c_str()); } };
       auto next = [&]() { menuStep++; phaseFrame = -1; input.releaseInjected(); };
@@ -3124,7 +3124,7 @@ int runGame(const GameOptions& opt) {
           t5.course = nullptr;
           for (const Course& c : playData.courses) if (!t5.course || c.length < t5.course->length) t5.course = &c;
           if (const char* rid = std::getenv("SKI_LEGACY_RACE")) if (const Course* rc = races.courseById(rid)) t5.course = rc;   // (debug: that course)
-          if ((off("p5test") || off("racetest")) && save.skis.empty()) { save.skis = "rental"; player.hasSkis = true; }   // (debug: straight here, the ski shop skipped)
+          if (save.skis.empty()) { save.skis = "rental"; player.hasSkis = true; }   // (debug: straight here, the ski shop skipped)
           if (t5.course) {
             save.earn(2000);
             t5.money0 = save.money;

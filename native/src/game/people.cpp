@@ -569,7 +569,8 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
     logT_ = 0;
     double nearest = 1e9;
     for (auto& s : skiers_) nearest = std::min(nearest, glm::length(s.pos - playerPos));
-    SL_INFO("npcs: %zu skiers on the pistes (want %d, nearest %.0f m), %zu walkers, %zu drawn", skiers_.size(), want, skiers_.empty() ? 0.0 : nearest, walkers_.size(), drawn_);
+    SL_INFO("npcs: %zu skiers on the pistes (want %d, nearest %.0f m), %zu walkers, %zu drawn; hardest turn %.1f m/s2, %d fell, %d ran into you", skiers_.size(), want, skiers_.empty() ? 0.0 : nearest,
+            walkers_.size(), drawn_, worstLat, fallen, bumps);
   }
   spawnTimer_ -= dt;
   if (glm::length(playerPos - fillAt_) > 400 || (skiers_.empty() && spawnTimer_ <= 0)) {

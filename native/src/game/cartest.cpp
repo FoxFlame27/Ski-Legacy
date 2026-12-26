@@ -457,7 +457,7 @@ bool CarFlowTest::frame(CarFlowEnv& e) {
         for (const Seen& s : seen_) { moving += s.moved > 15; drawnEver += s.drawn; }
         parkedNear_ = 0;
         for (const auto& p : dr.parked) parkedNear_ += !p.owned && std::hypot(p.x - VILLAGE_X, p.z - VILLAGE_Z) < 300;
-        trafficOk = moving >= 3;
+        trafficOk = moving >= std::max(2, int(std::lround(3 * e.traffic->density)));   // (half the traffic on the lowest presets)
         SL_INFO("[autotest] cars: 30 s on the plaza: %d traffic cars drove 15+ m within 300 m of it (%d drawn), %d parked cars, %d buses there -> %s", moving, drawnEver, parkedNear_, busesNear_,
                 trafficOk ? "ok" : "FAILED");
         go(St::Shot);

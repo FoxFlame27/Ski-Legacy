@@ -20,7 +20,8 @@ constexpr float ROOM_SUN = 1.0f, ROOM_SKY = 1.4f, ROOM_LAMP = 2.6f;
 // (the ski shop, matched to the web game's shots from the same spots: its lanterns, its hemisphere light, its
 // RoomEnvironment's radiance (three's studio averages ~3 at intensity 1))
 constexpr float HALL_LAMP = 0.55f;
-constexpr float SHOP_LAMP = 0.85f, SHOP_SKY = 0.55f, SHOP_ENV = 3.0f;
+// (Dec 26 2026: brighter than those: its brown walls swallowed the light)
+constexpr float SHOP_LAMP = 1.35f, SHOP_SKY = 1.05f, SHOP_ENV = 5.0f;
 const vec4 BLOCK(0.55f, 0.56f, 0.55f, 1), OAK(0.50f, 0.33f, 0.17f, 1), LINO(0.62f, 0.66f, 0.63f, 1), WHITE(0.86f, 0.87f, 0.86f, 1), CEIL(0.80f, 0.78f, 0.72f, 1);
 } // namespace
 
@@ -217,7 +218,9 @@ bool Interiors::aimSpot(const std::string& kind, const std::string& id, dvec3& s
 
 void Interiors::addPeople(People& people) const {
   if (!def_ || !def_->hasClerk) return;
-  int k = people.kind(def_->clerkChar);
+  // (somebody with a face behind the counter, no helmet and goggles: the old hand of the ski shop, the car salesman)
+  int k = people.kind(c_.data && def_ == &c_.data->shop ? "fan_elder" : c_.data && def_ == &c_.data->autohaus ? "fan_man" : def_->clerkChar);
+  if (k < 0) k = people.kind(def_->clerkChar);
   if (k < 0 && !people.skierKinds.empty()) k = people.skierKinds[0];
   if (k < 0) return;
   Person q;
@@ -524,7 +527,7 @@ Lighting Interiors::lighting(const Lighting& outside) const {
     // beside the lanterns' warm one, the wood brown rather than orange, the jackets' and skis' colours true)
     if (D == &c_.data->shop) L.roomEnv = 0.22f * SHOP_ENV;
     // (the Autohaus on the lower presets: not all of its spots are lit at once, a brighter fill in their place)
-    if (D == &c_.data->autohaus) { const float k = 1 + 0.8f * (1 - lampK_); L.sky *= k; L.ground *= k; }
+    if (D == &c_.data->autohaus || D == &c_.data->shop) { const float k = 1 + 0.8f * (1 - lampK_); L.sky *= k; L.ground *= k; }
     return L;
   }
   if (decor && decor->sun) {

@@ -376,6 +376,8 @@ bool Races::start(const Course& co, int ai, bool forMoney, bool practice, bool t
   // field pays its prize like in single player; the server hears of it as a practice race (raceSolo: the others see
   // you on the course), the entry fee and the prize go through the server's money (spend / earn))
   if (c_.online && !noField_) { if (practice) ai = 0; if (c_.raceSolo) c_.raceSolo(co.id); }
+  // (no skis yet: the race used to start all the same, and you walked down the course)
+  if (!noField_ && !co.bus && c_.player && !c_.player->hasSkis) { c_.flash("You need skis to race \xC2\xB7 the ski shop in the village has them", 1); return false; }
   if (forMoney && !co.bus && co.entry > 0 && !c_.spend(co.entry)) return false;
   auto s = std::make_unique<Session>();
   s->c = &co;

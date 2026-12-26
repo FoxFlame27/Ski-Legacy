@@ -116,7 +116,7 @@ void Scenery::genCell(const World& wd, const RailBedFn& rb, int64_t cx, int64_t 
         const double s = (7 + r1 * 9 + f * 5) * (0.78 + 0.34 * r6) * lane, k = hash2(gx, gz, 8) + (h > 520 ? 0.14 : 0);
         const uint8_t type = k < 0.32 ? 0 : k < 0.56 ? 1 : k < 0.80 ? 2 : 3;
         out.trees.push_back({float(x), float(h - 0.05), float(z), float(s), float(r2 * 6.283), float(0.13 + s * 0.011), float(std::max(0.6, s * TREES[type].crown)), type});
-      } else if (r6 > 0.52 && c.any && c.kind != CorridorKind::Lift && c.d > 2 && c.d < 34 && r3 < 0.82 && slope < 1) {
+      } else if (wd.ownLayers && r6 > 0.52 && c.any && c.kind != CorridorKind::Lift && c.d > 2 && c.d < 34 && r3 < 0.82 && slope < 1) {
         // (the young ones at the wood's edge, half in the snow)
         const double g = std::max(f, wd.groves(x, z, h, slope, c));
         if (r6 > 1 - 0.48 * g && !wd.nearPad(x, z) && (!wd.groveFree || wd.groveFree(x, z))) {

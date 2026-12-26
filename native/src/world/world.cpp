@@ -631,6 +631,7 @@ bool World::inRegion(double x, double z) const {
 // with the snowcat's windrow at its foot; beyond, the deep snow lies in drifts. (0 on roads, pads, courses)
 static double islandDist(const RunIsland& i, double x, double z, double d, bool* in);
 double World::groomedRise(double x, double z) const {
+  if (!ownLayers) return 0;
   auto it = corridorGrid_.find(cellKey(fl(x / 64), fl(z / 64)));
   if (it == corridorGrid_.end()) return 0;
   double d = 1e9, W = 20;
@@ -683,7 +684,7 @@ double World::height(double x, double z, double spacing) const {
   if (spacing < 10) h += groomedRise(x, z);
   h = h + regionDelta(x, z) + village_.siteGround(x, z, cutDelta(x, z)) + village_.delta(x, z);
   double d = 0, y = 0;
-  if (roadLevel && roadLevel(x, z, d, y) && d < 16.0) {
+  if (ownLayers && roadLevel && roadLevel(x, z, d, y) && d < 16.0) {
     // (the valley under a bridge and a tunnel's mountain stay as they are; a hillside higher than the road is cut back
     // to it, the more the higher it stands)
     const double off = h - y, out = 9.0 + clamp((off - 0.6) * 1.6, 0, 7);
@@ -824,7 +825,7 @@ CorridorHit World::corridorAt(double x, double z) const {
       out.groomed = s.kind != CorridorKind::Lift;
     }
   }
-  if (auto is = islandGrid_.find(cellKey(fl(x / 64), fl(z / 64))); is != islandGrid_.end() && out.any && out.kind == CorridorKind::Piste)
+  if (auto is = islandGrid_.find(cellKey(fl(x / 64), fl(z / 64))); ownLayers && is != islandGrid_.end() && out.any && out.kind == CorridorKind::Piste)
     for (int id : is->second) out.d = islandDist(islands_[size_t(id)], x, z, out.d, &out.island);
   return out;
 }
@@ -949,14 +950,16 @@ double World::forest(double x, double z, double h, double slope) const {
   double tl = 520 + N_.noise(x * 0.001, z * 0.001) * 90;
   double alt = 1 - smoothstep(tl - 120, tl, h);
   // (as in the Alps: the valley floors are meadows, their steep sides are wooded, up to where only rock holds)
-  double steep = 1 - smoothstep(1.0, 1.45, slope);
+  // (--verify-heights, ownLayers off: world.js's sparser rule)
+  double steep = ownLayers ? 1 - smoothstep(1.0, 1.45, slope) : 1 - smoothstep(0.7, 1.1, slope);
   double nearVillage = smoothstep(VILLAGE_R * 0.9, VILLAGE_R * 1.6, std::hypot(x, z));
-  return thinned(x, z, clamp((n - 0.38 + 0.30 * smoothstep(0.26, 0.6, slope)) * 2.6, 0, 1) * alt * steep * nearVillage);
+  return thinned(x, z, clamp((n - 0.38 + (ownLayers ? 0.30 * smoothstep(0.26, 0.6, slope) : 0)) * 2.6, 0, 1) * alt * steep * nearVillage);
 }
 
 // the woods the pistes are cut through: a belt of spruces along both sides of a run, thick in places and open in others,
 // up to well above the free forest's tree line, so a run is a lane between trees and not a bare white field
 double World::groves(double x, double z, double h, double slope, const CorridorHit& c) const {
+  if (!ownLayers) return 0;
   if (c.island) return 0.98;
   const double tl = 1280 + N_.noise(x * 0.002, z * 0.002) * 140 - 950 * smoothstep(6500, 9000, z), alt = 1 - 0.30 * smoothstep(tl - 480, tl - 220, h) - 0.70 * smoothstep(tl - 220, tl, h);
   const double steep = 1 - smoothstep(0.85, 1.35, slope), village = smoothstep(VILLAGE_R * 0.9, VILLAGE_R * 1.35, std::hypot(x, z));

@@ -120,6 +120,10 @@ public:
   const Village& village() const { return village_; }
   /// the relief on / off (--verify-heights compares the JS terrain without it); drops the mesh height cache
   void setVillageRelief(bool on);
+  /// The C++ version's own additions to the ground and the woods (the snow's levels along the runs, the runs split round
+  /// trees, the ground met by the roads, the belts of trees along the lanes): off only while --verify-heights compares
+  /// the exported mountains with their source.
+  bool ownLayers = true;
 
   const std::vector<Massif>& massifs() const { return massifs_; }
   const std::vector<Pad>& pads() const { return pads_; }

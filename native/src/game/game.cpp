@@ -182,9 +182,10 @@ int verifyHeights(platform::Platform& p, const AssetPaths& paths, World& world) 
   // without it; the reference points it covers are counted)
   int nVillage = 0;
   for (auto& r : j["refs"]) if (world.village().inRelief(r[0].get<double>(), r[1].get<double>())) nVillage++;
+  world.ownLayers = false;   // (as the village's relief: the snow's levels, the split runs and the lanes' trees are this version's own)
   world.setVillageRelief(false);
   double e[6] = {0}, eReg[3] = {0}, sumReg = 0;
-  int nReg = 0;
+  int nReg = 0, nOff = 0;
   const char* names[6] = {"baseHeight(spacing 0)", "baseHeight(spacing 8)", "baseHeight(spacing 64)", "height", "meshHeight", "forest"};
   for (auto& r : j["refs"]) {
     double x = r[0], z = r[1];
@@ -193,52 +194,53 @@ int verifyHeights(platform::Platform& p, const AssetPaths& paths, World& world) 
     double v[6] = {world.baseHeight(x, z, 0), world.baseHeight(x, z, 8), world.baseHeight(x, z, 64), h, world.meshHeight(x, z), world.forest(x, z, h, slope)};
     // (Phase 3: points inside a World Racing course's region are compared on their own: the regions come as an 8 m grid)
     bool inReg = r.size() > 8 && r[8].get<int>() != 0;
+    if (std::getenv("SKI_LEGACY_REFLOG") && !inReg && (std::fabs(v[3] - r[5].get<double>()) > 0.02 || std::fabs(v[5] - r[7].get<double>()) > 0.05))   // (dev: the points that differ)
+      SL_INFO("    ref (%.2f, %.2f): height %.3f JS %.3f, mesh %.3f JS %.3f, forest %.3f JS %.3f, slope %.3f", x, z, v[3], r[5].get<double>(), v[4], r[6].get<double>(), v[5], r[7].get<double>(), slope);
     for (int k = 0; k < 6; k++) {
       double d = std::fabs(v[k] - r[2 + k].get<double>());
       if (inReg && k >= 3) { eReg[k - 3] = std::max(eReg[k - 3], d); if (k == 3) { sumReg += d; nReg++; } }
-      else e[k] = std::max(e[k], d);
+      else { e[k] = std::max(e[k], d); if (k == 5 && d > 0.05) nOff++; }
     }
   }
   SL_INFO("verify-heights: %zu reference points from the JavaScript world (%d in the courses' regions; %d under the native village's own relief, compared without it)", j["refs"].size(), nReg, nVillage);
   for (int k = 0; k < 6; k++) SL_INFO("  max |C++ - JS| %-24s %.4f %s", names[k], e[k], k == 5 ? "" : "m");
   if (nReg) SL_INFO("  in the regions (8 m grid): height max %.3f m, mean %.3f m; meshHeight max %.3f m; forest max %.3f", eReg[0], sumReg / nReg, eReg[1], eReg[2]);
-  bool ok = e[0] < 0.05 && e[3] < 0.25;
+  // (the ground on its 2 m grid, where the cuts were exported: to centimetres; between the grid's points the cuts are
+  // read across, on the steepest banks up to a hand or two off; the forest: all but a point or two)
+  bool ok = e[0] < 0.05 && e[1] < 0.05 && e[2] < 0.05 && e[4] < 0.05 && e[3] < 0.4 && nOff <= 3;
   // the rocks (vegetation.js genCell, ported in world/scenery.cpp): the reference cells' rocks placed again here and
-  // matched one by one: the same grid point (an elongated rock's extra colliders within 30 cm: their side follows the
-  // slope's contour), model and collision size. Their tops follow the terrain, so they differ as `height` does: checked
-  // to 0.3 m outside the courses' regions, only reported inside them: there the C++ terrain is the exported 8 m grid
-  // (metres off the JS in places), so slope bands and ridges decide differently. The decisions that read the terrain
-  // can flip for a rock right at a threshold: outside the regions 97 % must match.
+  // matched one by one: the same grid point and kind. The stones are this version's own scans, of other lengths and
+  // heights than the old models: the extra colliders along a long one (model -1) and the tops are not compared. The
+  // decisions that read the terrain can flip for a rock right at a threshold: outside the courses' regions (inside
+  // them the C++ terrain is the exported 8 m grid) 97 % must match.
   std::vector<uint8_t> rb;
   if (paths.readData(p, "rocks_ref.json", rb)) {
     auto rj = nlohmann::json::parse(rb.begin(), rb.end(), nullptr, false);
-    size_t nJs = 0, nCpp = 0, matched = 0, nTop = 0, topOk = 0, nOut = 0, matchedOut = 0, nCppOut = 0;
-    double eTop = 0, eTopReg = 0;
+    size_t nJs = 0, nCpp = 0, matched = 0, nOut = 0, matchedOut = 0, nCppOut = 0;
     int shown = 0;
     std::vector<Rock> mine;
     if (!rj.is_discarded())
       for (auto& c : rj["cells"]) {
         Scenery::cellRocks(world, nullptr, c[0].get<int64_t>(), c[1].get<int64_t>(), mine);
+        std::erase_if(mine, [](const Rock& k) { return k.v < 0; });
         nCpp += mine.size();
         for (const Rock& k : mine) if (!world.inRegion(k.x, k.z)) nCppOut++;
         std::vector<bool> used(mine.size(), false);
         for (auto& r : c[2]) {
+          const int v = r[2];
+          if (v < 0) continue;
           nJs++;
-          double x = r[0], z = r[1], s = r[3], top = r[4];
-          int v = r[2];
-          const double tol = v < 0 ? 0.3 : 1e-3;
+          double x = r[0], z = r[1], s = r[3];
+          const double tol = 1e-3;
           const bool reg = world.inRegion(x, z);
           if (!reg) nOut++;
           bool found = false;
           for (size_t i = 0; i < mine.size(); i++) {
             const Rock& k = mine[i];
-            if (used[i] || k.v != v || std::fabs(k.x - x) > tol || std::fabs(k.z - z) > tol || std::fabs(double(k.s) - s) > 1e-3) continue;
+            if (used[i] || k.v != v || std::fabs(k.x - x) > tol || std::fabs(k.z - z) > tol) continue;
             used[i] = found = true;
             matched++;
             if (!reg) matchedOut++;
-            double dt = std::fabs(double(k.y) + 0.75 * k.s - top);
-            if (reg) eTopReg = std::max(eTopReg, dt);
-            else { nTop++; eTop = std::max(eTop, dt); if (dt < 0.3) topOk++; }
             break;
           }
           if (!found && !reg && shown++ < 8) SL_INFO("    rock (%.2f, %.2f) model %d size %.2f: not placed by the C++", x, z, v, s);
@@ -246,12 +248,11 @@ int verifyHeights(platform::Platform& p, const AssetPaths& paths, World& world) 
         for (size_t i = 0; i < mine.size(); i++)
           if (!used[i] && !world.inRegion(mine[i].x, mine[i].z) && shown++ < 8) SL_INFO("    rock (%.2f, %.2f) model %d size %.2f: only in the C++", mine[i].x, mine[i].z, int(mine[i].v), double(mine[i].s));
       }
-    double share = nOut ? double(matchedOut) / double(nOut) : 0, topShare = nTop ? double(topOk) / double(nTop) : 0;
+    double share = nOut ? double(matchedOut) / double(nOut) : 0;
     SL_INFO("  rocks: %zu reference cells, %zu JS rocks, %zu C++ rocks, %zu matched (%.1f %%)", rj.is_discarded() ? size_t(0) : rj["cells"].size(),
             nJs, nCpp, matched, nJs ? 100.0 * double(matched) / double(nJs) : 0.0);
-    SL_INFO("  rocks outside the courses' regions: %zu JS, %zu C++, %zu matched (%.1f %%), top within 0.3 m %zu / %zu (max %.3f m); in the regions (8 m grid) top max %.3f m",
-            nOut, nCppOut, matchedOut, share * 100, topOk, nTop, eTop, eTopReg);
-    bool rocksOk = nOut > 0 && share >= 0.97 && nCppOut <= nOut + nOut / 30 && topShare >= 0.97;
+    SL_INFO("  rocks outside the courses' regions: %zu JS, %zu C++, %zu matched (%.1f %%)", nOut, nCppOut, matchedOut, share * 100);
+    bool rocksOk = nOut > 0 && share >= 0.97 && nCppOut <= nOut + nOut / 30;
     if (!rocksOk) SL_WARN("  rocks: the C++ placement does not match the JS");
     ok = ok && rocksOk;
   } else SL_INFO("  rocks: no data/rocks_ref.json (node native/tools/export_rocks.mjs): not compared");

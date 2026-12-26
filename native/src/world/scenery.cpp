@@ -562,8 +562,59 @@ void Scenery::submitView(Renderer& r) {
 // first two shadow cascades only the trees inside each one's box (the whole circle of trees out to the far LOD went to
 // the GPU every frame, behind the camera too, and every casting tree into both cascades: on High ~20 million of the
 // frame's ~26 million triangles while skiing). The same trees in the same LODs: the picture does not change.
+TreeHurt& Scenery::hurt(const Tree& t) {
+  for (TreeHurt& h : hurts_) if (std::fabs(h.tree.x - t.x) < 0.02f && std::fabs(h.tree.z - t.z) < 0.02f) return h;
+  if (hurts_.size() >= 160) hurts_.erase(hurts_.begin());
+  TreeHurt h;
+  h.tree = t; h.seed = float(hash2(int(t.x * 7), int(t.z * 7), 5));
+  h.freq = std::clamp(5.0f / std::sqrt(std::max(1.f, t.s)), 1.1f, 2.6f);
+  hurts_.push_back(std::move(h));
+  return hurts_.back();
+}
+
+bool Scenery::felled(const Tree& t) const {
+  for (const TreeHurt& h : hurts_) if (h.breakH > 0 && std::fabs(h.tree.x - t.x) < 0.02f && std::fabs(h.tree.z - t.z) < 0.02f) return true;
+  return false;
+}
+
+void Scenery::updateHurt(double dt) {
+  for (TreeHurt& h : hurts_) {
+    h.bendT = std::min(99.f, h.bendT + float(dt));
+    if (h.breakH > 0 && (h.fall < h.fallTo || std::fabs(h.fallV) > 0.02f)) {
+      // (the top tips over like a felled stem, held a little by its fibres, and settles into the snow)
+      h.fallV += float(dt) * (1.2f + 9.f * std::sin(std::min(1.5f, h.fall + 0.12f)) - 0.9f * h.fallV);
+      h.fall += h.fallV * float(dt);
+      if (h.fall > h.fallTo) { h.fall = h.fallTo; h.fallV = h.fallV > 0.8f ? -0.16f * h.fallV : 0.f; }
+    }
+  }
+}
+
 void Scenery::submitForest(Renderer& r) {
   const dvec3 eye = r.camera().pos;
+  // the broken ones round here
+  hurtNear_.clear();
+  {
+    std::vector<std::pair<double, int>> n;
+    for (size_t i = 0; i < hurts_.size(); i++) { const double d = std::hypot(hurts_[i].tree.x - eye.x, hurts_[i].tree.z - eye.z); if (d < 170) n.push_back({d, int(i)}); }
+    std::sort(n.begin(), n.end());
+    std::vector<mat4> H;
+    for (size_t i = 0; i < n.size() && i < 24; i++) {
+      const TreeHurt& h = hurts_[size_t(n[i].second)];
+      hurtNear_.push_back(n[i].second);
+      const float swing = h.bend * std::exp(-1.5f * h.bendT) * std::sin(6.2832f * h.freq * h.bendT + 0.35f) + h.lean * std::min(1.f, h.bendT * 4.f);
+      mat4 m(0);
+      m[0] = h.cut[0]; m[1] = h.cut[1];
+      m[2] = vec4(h.bendDir, swing, h.breakH, h.fall);
+      m[3] = vec4(h.fallDir, h.seed, 0.f, h.shaken);
+      H.push_back(m);
+    }
+    if (!H.empty()) r.setHurt(H);
+  }
+  static std::vector<InstanceBatch::Inst> hv, hs[4];
+  auto slot = [&](const InstanceBatch::Inst& i) {
+    for (size_t k = 0; k < hurtNear_.size(); k++) { const Tree& t = hurts_[size_t(hurtNear_[k])].tree; if (std::fabs(t.x - i.posScale.x) < 0.02f && std::fabs(t.z - i.posScale.z) < 0.02f) return int(k); }
+    return -1;
+  };
   const int nc = std::min(std::clamp(vs_.treeCascades, 1, 4), r.shadowCascades());
   static std::vector<InstanceBatch::Inst> vis, fade, sh[4];
   // (dev: SKI_LEGACY_GFX=nocull: the old way, every tree of the lists to the main pass and both cascades: A/B timings)
@@ -573,12 +624,23 @@ void Scenery::submitForest(Renderer& r) {
     for (int l = 0; l < TREE_LODS; l++) {
       const bool cast = l < vs_.shadowLods;
       if (noCull) { batches_[t][l].upload(dev_, treeList_[t][l]); r.submitInstances(batches_[t][l], treeFit_[t], l, cast); continue; }
-      vis.clear(); fade.clear();
+      vis.clear(); fade.clear(); hv.clear();
       for (auto& v : sh) v.clear();
+      for (auto& v : hs) v.clear();
+      const bool anyHurt = !hurtNear_.empty();
       for (const InstanceBatch::Inst& i : treeList_[t][l]) {
         // (unit height, base at y: the crown within 0.45 x its height round the trunk; +1 m for the sway)
         const float s = i.posScale.w, rad = s * 0.82f + 1.f;
         const vec3 c(float(double(i.posScale.x) - eye.x), float(double(i.posScale.y) - eye.y) + s * 0.5f, float(double(i.posScale.z) - eye.z));
+        if (anyHurt && c.x * c.x + c.z * c.z < 175.f * 175.f) {
+          if (const int k = slot(i); k >= 0) {
+            InstanceBatch::Inst q = i;
+            q.rot.y = float(k + 1);
+            if (r.sphereVisible(c, rad * 1.3f)) hv.push_back(q);
+            if (cast) for (int w = 0; w < nc; w++) if (r.sphereInCascade(c, rad * 1.3f, w)) hs[w].push_back(q);
+            continue;
+          }
+        }
         if (r.sphereVisible(c, rad)) {
           // (in a fade band, as the vertex shader's vLodFade: with the dither's discard; past them: solid)
           const double d = glm::length(dvec3(i.posScale.x, i.posScale.y, i.posScale.z) - eye);
@@ -594,6 +656,16 @@ void Scenery::submitForest(Renderer& r) {
       if (cast) for (int k = 0; k < nc; k++) {
         shadowBatch_[t][l][k].upload(dev_, sh[k]);
         r.submitInstances(shadowBatch_[t][l][k], treeFit_[t], l, true, false, k);
+      }
+      if (!hv.empty()) {
+        if (!hurtBatch_[t][l].model()) hurtBatch_[t][l].init(dev_, *treeModel_[t], 24);
+        hurtBatch_[t][l].upload(dev_, hv);
+        r.submitHurt(hurtBatch_[t][l], treeFit_[t], l, false, true, -1);
+      }
+      for (int k = 0; k < nc; k++) if (!hs[k].empty()) {
+        if (!hurtShadow_[t][l][k].model()) hurtShadow_[t][l][k].init(dev_, *treeModel_[t], 24);
+        hurtShadow_[t][l][k].upload(dev_, hs[k]);
+        r.submitHurt(hurtShadow_[t][l][k], treeFit_[t], l, true, false, k);
       }
     }
   }

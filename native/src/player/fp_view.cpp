@@ -45,6 +45,7 @@ void SkierRig::updateFpView(double dt, const V3& camPos, const Q& camQ, const Fp
   if (!S.built) { S.built = true; S.t = 0; }
   if (S.poles != ski) { S.poles = ski; S.init = false; S.raise = 0; }
   S.visible = true;
+  S.both = st.tow > 0.5;
   S.arms = armsLoaded;
   S.pos = camPos;
   S.quat = camQ;
@@ -118,11 +119,19 @@ void SkierRig::updateFpView(double dt, const V3& camPos, const Q& camQ, const Fp
     p.x *= s; e.x *= s; d.x *= s;
     p += S.lag * 0.55 + swing; e += S.lag * 0.3;
     p.y -= 0.34 * rise; e.y -= 0.3 * rise;
+    if (st.tow > 0) {   // on a button lift: the left hand holds its stick, the right one, low beside you, both poles
+      const V3 rt = normalize(glm::cross(st.fwd, UP)), body = camPos;
+      auto cam = [&](const V3& w) { return applyQ(w - camPos, conj(camQ)); };
+      const V3 hw = i ? body + rt * 0.30 - UP * 0.66 + st.fwd * 0.10 : st.stick - st.stickDown * 0.005, ew = i ? body + rt * 0.37 - UP * 0.42 - st.fwd * 0.12 : body - rt * 0.34 - UP * 0.50 + st.fwd * 0.02;
+      p = vlerp(p, cam(hw), st.tow); e = vlerp(e, cam(ew), st.tow);
+      d = vlerp(normalize(d), applyQ(i ? normalize(st.fwd * -0.80 - UP * 0.52 + rt * 0.10) : st.stickDown, conj(camQ)), st.tow);
+    }
     d = normalize(d);
     if (!H.init) { H.init = true; H.p = p; H.v = V3(0); H.e = e; H.ev = V3(0); H.d = d; H.dv = V3(0); }
     springTo(H.p, H.v, p, foot ? 40 : 17, h);
     springTo(H.e, H.ev, e, foot ? 32 : 12, h);
     springTo(H.d, H.dv, d, 15, h);
+    if (st.tow > 0) { H.p = vlerp(H.p, p, st.tow); H.e = vlerp(H.e, e, st.tow); H.d = vlerp(H.d, d, st.tow); }   // (it does not slip along the stick as you look about)
     V3 q = H.p;
     if (!foot) {   // the buzz up the poles: with the speed, more on rough snow and when skidding
       const double amp = st.air ? 0 : smoothT(st.speed, 2, 24) * (0.0010 + 0.0032 * st.rough) + 0.0022 * clamp(st.brake, 0, 1), tt = S.t + i * 0.37;

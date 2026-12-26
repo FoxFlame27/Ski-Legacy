@@ -91,9 +91,25 @@ float trailFade(vec2 xz) {
   vec2 d = abs(xz - uTrail.xy) * uTrail.z * 2.0;
   return 1.0 - smoothstep(0.82, 0.97, max(d.x, d.y));
 }
-vec4 trailTex(vec2 xz) { return texture(uTrailMap, xz * uTrail.z); }
 float trailH(vec4 t) { return t.g * 0.05 - t.r * 0.12; }
+#ifndef SL_LOW
+// (a second map a centimetre fine round you: the soles' tread, the crumbs of their rims; Renderer::trailFine)
+uniform sampler2D uTrailFine;
+uniform vec4 uTrailF;   // xy its centre, z 1 / size (0: none), w texel (m)
+float trailFineK(vec2 xz) { vec2 d = abs(xz - uTrailF.xy) * uTrailF.z * 2.0; return uTrailF.z > 0.0 ? 1.0 - smoothstep(0.84, 0.97, max(d.x, d.y)) : 0.0; }
+vec4 trailTex(vec2 xz) { return mix(texture(uTrailMap, xz * uTrail.z), texture(uTrailFine, (xz - uTrailF.xy) * uTrailF.z + 0.5), trailFineK(xz)); }
+float trailHAt(vec2 xz) {
+  float k = trailFineK(xz);
+  if (k >= 1.0) return trailH(textureLod(uTrailFine, (xz - uTrailF.xy) * uTrailF.z + 0.5, 0.0));
+  float c = trailH(textureLod(uTrailMap, xz * uTrail.z, 0.0));
+  return k <= 0.0 ? c : mix(c, trailH(textureLod(uTrailFine, (xz - uTrailF.xy) * uTrailF.z + 0.5, 0.0)), k);
+}
+#else
+vec4 trailTex(vec2 xz) { return texture(uTrailMap, xz * uTrail.z); }
 float trailHAt(vec2 xz) { return trailH(textureLod(uTrailMap, xz * uTrail.z, 0.0)); }
+float trailFineK(vec2 xz) { return 0.0; }
+const vec4 uTrailF = vec4(0.0);
+#endif
 
 // the ski tracks of the run at P: the tile laid in one of eight fixed directions, the nearest to the run's own, the two
 // neighbours cross-faded where it bends (turned smoothly with the run it would shear: P is kilometres from the origin)
@@ -536,13 +552,15 @@ void main() {
         trT = trailTex(pxz);
 #endif
         trHc = trailH(trT);
-        float e = uTrail.w;
+        float fineK = trailFineK(pxz), e = mix(uTrail.w, max(uTrailF.w, tFw * 0.35), fineK);   // (as fine as the map, never finer than the pixel)
         trG = vec2(trailHAt(pxz + vec2(e, 0.0)) - trailHAt(pxz - vec2(e, 0.0)), trailHAt(pxz + vec2(0.0, e)) - trailHAt(pxz - vec2(0.0, e))) / (2.0 * e);
         float groove = saturate(trT.r * 3.0) * trOn, berm = saturate(trT.g * 2.0) * trOn, packedS = saturate(trT.b) * trOn;
         alb *= mix(vec3(1.0), vec3(0.84, 0.88, 0.93), groove * (0.55 + 0.45 * trT.a));
         alb *= 1.0 - packedS * 0.05;
         alb = mix(alb, vec3(0.93, 0.95, 0.98), berm * 0.4);
         tCav *= 1.0 - groove * 0.4;
+        // (deep in a print the light has gone through the snow: blue)
+        alb *= mix(vec3(1.0), vec3(0.80, 0.88, 0.985), smoothstep(0.18, 0.7, trT.r) * trOn * fineK * 0.8);
       }
     }
   }
@@ -658,7 +676,7 @@ void main() {
     vec3 l = uSunDir.xyz;
     float occ = 0.0;
     for (int i = 1; i <= 4; i++) {
-      float t = float(i) * 0.05;
+      float t = float(i) * mix(0.05, 0.022, trailFineK(vWPos.xz));
       float h = trailHAt(vWPos.xz + l.xz * t / max(length(l.xz), 1e-3));
       occ = max(occ, saturate((h - (trHc + l.y / max(length(l.xz), 1e-3) * t)) * 40.0));
     }

@@ -540,8 +540,15 @@ void Drive::collide(double now) {
     if (const Tree* t = scenery_.treeAt(cx, cz, R, true)) {
       double dx = cx - t->x, dz = cz - t->z, l = std::hypot(dx, dz);
       if (l < 1e-6) l = 1;
-      double o = R + t->crown - l;
-      if (o > 0) { px += dx / l * o; pz += dz / l * o; n++; solid = true; }
+      // (Dec 26 2026: the boughs break and only slow it; the stem stops it. A young tree it runs over)
+      const double o = R * 0.8 + t->trunk - l;
+      if (!scenery_.felled(*t)) {
+        const double vin = -(d.vx * dx + d.vz * dz) / l;
+        const bool young = t->type == 4 && sp > 4.5;
+        if (sp > 1.5 && treeHits.size() < 8) treeHits.push_back({*t, dvec3(cx, d.y, cz), dvec3(d.vx, 0, d.vz), o > 0 && (vin > 1 || young)});
+        if (o > 0 && !young) { px += dx / l * o; pz += dz / l * o; n++; solid = true; }
+        else { const double k2 = o > 0 ? 0.94 : 0.9965; d.vx *= k2; d.vz *= k2; }
+      }
     } else if (const Rock* r = scenery_.rockAt(cx, cz, R, 0.6)) {   // (drive.js: a rock from 0.6 up, as solid as a tree)
       double dx = cx - r->x, dz = cz - r->z, l = std::hypot(dx, dz);
       if (l < 1e-6) l = 1;

@@ -45,7 +45,7 @@ public:
 
   /// a car's number plates only (the showroom's cars: no lamps, no distance cut)
   void plates(VehicleDraw& vd, const CarPose& c);
-  void addGun(const dvec3& pos, const dvec3& dir) { guns_.push_back({pos, dir}); }   // (the floodlit runs')
+  void addGun(const dvec3& pos, const dvec3& dir) { Gun g; g.pos = pos; g.dir = dir; guns_.push_back(std::move(g)); }   // (the floodlit runs')
   int sprays() const { return nSprays_; }
   int snowcats() const { return int(cats_.size()); }
   int flags() const { return int(masts_.size()); }
@@ -68,7 +68,9 @@ private:
   double hour_ = 10, t_ = 0, wind_ = 0;
   dvec3 cam_{0};
   std::vector<dvec3> lamps_;
-  struct Gun { dvec3 pos; dvec3 dir; };
+  struct Gun { dvec3 pos{0}, dir{0, 0, 1}; std::vector<float> ground; };   // (ground: the snow's height from the gun, every 2 m along its throw, in its line and 5 m to the left)
+  void plume(Gun& g, int id, SnowPlume& p);
+  double blow_ = 0, hourWas_ = -1;   // (how far the guns are up to pressure)
   std::vector<Gun> guns_;
   std::vector<int> running_;
   struct Seed { float a, b, c, d; };
@@ -78,7 +80,7 @@ private:
   std::shared_ptr<Model> segs_[4][8];   // the cloths: per design, 8 slices of one canvas texture
   struct Cat { std::vector<dvec2> path; double s = 0, dir = 1, len = 0; dvec3 pos{0}; double yaw = 0, pitch = 0; };
   std::vector<Cat> cats_;
-  std::shared_ptr<Model> catModel_, puff_;   // puff_: a soft round sprite (the spray's particles)
+  std::shared_ptr<Model> catModel_;
   mat4 catFit_{1};
   std::unordered_map<std::string, std::shared_ptr<Model>> plates_;
   // the cars' own lamps (cars.js / carlights.js, from the exported CarSpec): each part an emission-only overlay

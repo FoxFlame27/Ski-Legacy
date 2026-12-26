@@ -1,5 +1,6 @@
 // The player's body: player.js's feed of the skier rig (update(): the rig state from the controller, every frame),
 // the models (main.js makeRig: your character's _rigged / _anims, the equipped skis, the poles) and drawing.
+#include "world/snowtrails.h"
 #include "player/skier_rig.h"
 #include "player/fp_hands.h"
 #include "player/outfits.h"
@@ -141,6 +142,8 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
   st.grab = p.mode == PlayerMode::Ski ? grabVis_ : 0;
   st.spinVel = p.mode == PlayerMode::Ski ? spinVis_ : 0;
   st.charge = p.charging && !p.air ? p.charge : 0;
+  towW_ += std::clamp((p.towed ? 1.0 : 0.0) - towW_, -dt / 0.5, dt / 0.7);
+  st.tow = p.mode == PlayerMode::Ski && !p.air ? towW_ * towW_ * (3 - 2 * towW_) : 0;
   // first person (player.js: view first and not watching a crash): the head folded away, the eye the camera
   const bool fp = p.firstPerson() && !forceThird;
   st.lookYaw = fp ? p.lookYaw() * 0.5 : 0;
@@ -208,7 +211,39 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
   p.fpRig.plantT[0] = rig.plantT(0); p.fpRig.plantT[1] = rig.plantT(1);
   p.fpRig.hasFlipC = rig.hasFpFlipC;
   p.fpRig.flipCOff = dvec3(rig.fpFlipC - rig.rootPos);
+  if (!coatHeld) updateCoat(dt, p, world);
   rig.writePose(pose_);
+  fpTow_ = fp && st.tow > 0.02 && rig.firstPerson();
+  if (fpTow_) { fpPose_ = pose_; rig.foldUpper(fpPose_); }
+}
+
+// the snow on your clothes (player/snow_coat.h): what this frame put there and what fell off
+void PlayerSkier::updateCoat(double dt, Player& p, World& world) {
+  SnowCoat& c = rig.coat;
+  const bool warm = sheltered || car.on || bed.on;
+  const double v = p.speed();
+  c.melt(dt, v, warm, SnowCoat::falling > 0.05f);
+  if (warm || showcase) return;
+  c.sky(dt, SnowCoat::falling);
+  const bool onSnow = p.pos.y - world.height(p.pos.x, p.pos.z) < 0.6;
+  if (!onSnow) return;
+  const float soft = std::max(0.f, SnowTrails::softness(world, p.pos.x, p.pos.z));
+  if (p.mode == PlayerMode::Ski && !p.air && v > 1.5) c.ski(dt, v, soft, float(std::clamp(p.skidAmt(), 0.0, 1.0)));
+  else if (p.mode == PlayerMode::Walk && v > 0.3) c.walk(dt, v, soft);
+  else if (p.mode == PlayerMode::Fall) {
+    const RigModel& m = rig.model();
+    for (int b = 0; b < RigModel::NB; b++) if (m.b[b] >= 0) { const V3 q(rig.worldMatrix(m.b[b])[3]); c.lie(b, dt, q.y - world.height(q.x, q.z), v, 0.35f + 0.65f * soft); }
+    // (which side is down: the way to the ground in the chest's own frame)
+    if (m.b[RigModel::spine2] >= 0 && !pose_.joints.empty()) {
+      const Model& md = *m.body;
+      for (size_t j = 0; j < md.skins[0].joints.size() && j < pose_.joints.size(); j++) if (md.skins[0].joints[j] == m.b[RigModel::spine2]) {
+        const glm::dmat3 R = glm::dmat3(glm::mat3_cast(rig.rootQuat())) * glm::dmat3(glm::mat3(pose_.joints[j]));
+        const V3 dn = glm::transpose(R) * V3(0, -1, 0);
+        c.side(dt, dn.x, dn.z);
+        break;
+      }
+    }
+  }
 }
 
 void PlayerSkier::updateStanding(double dt, const dvec3& pos, double heading, World& world) {
@@ -243,6 +278,7 @@ void PlayerSkier::updateFpView(double dt, const Camera& cam, const Player& p, gf
   if (o.skiing) {
     o.speed = p.speed(); o.air = p.air; o.absorb = p.absorb; o.brake = p.skidAmt();
     o.rough = p.groomedAt(p.pos.x, p.pos.z) ? 0.25 : 1;   // (a groomed run is smooth; off it the snow is rough)
+    if (state.tow > 0) { o.tow = state.tow; o.fwd = V3(std::sin(state.heading), 0, std::cos(state.heading)); o.stick = rig.stickSpot(o.fwd, state.normal, 0.76, o.stickDown); }
     o.edge = p.edge; o.tuck = p.tuck ? 1 : 0; o.charge = p.charging ? p.charge : 0;
   } else if (p.view == Player::View::First && p.mode == PlayerMode::Walk && !car.on && !showcase && !cine.on && !forceThird) {
     o.foot = true; o.speed = p.speed(); o.air = state.airY > 0.02;
@@ -305,9 +341,10 @@ void PlayerSkier::submit(Renderer& r, bool hideBody) const {
   // pieces when you looked down. Dec 25 2026, the user's picture from the medical centre: "this is bad")
   // (at the wheel, seen from the seat: player/cabin_driver.h is the body you see)
   const bool driving = fpHands_ && fpHands_->driving && !hideBody;
-  const bool shadowOnly = fpBack_ > 0.14 || fpFoot_ || seatBodyHidden || driving;
+  const bool shadowOnly = fpBack_ > 0.14 || fpFoot_ || seatBodyHidden || driving || fpTow_;
   if (!hideBody && !(bed.on && bed.hideBody) && rig.bodyVisible && (!car.on || car.passenger || carFrames_ > 3)) r.submitModel(body, o, B, &pose_, true, 0, !shadowOnly);
   if (driving && carFrames_ > 3) fpHands_->driver.submit(r, true);
+  if (fpTow_ && !driving && !hideBody && fpBack_ < 0.14 && !seatBodyHidden) r.submitModel(body, o, B, &fpPose_, false);   // (looking down: your legs, the stick coming up between them)
   if (fpHands_ && !hideBody) fpHands_->submit(r, rig.fpView, gear_.get());
   if (!rig.gearVisible || seated) return;
   if (rig.hasSkis())

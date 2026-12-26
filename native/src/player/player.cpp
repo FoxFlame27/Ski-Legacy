@@ -834,7 +834,7 @@ void Player::collide(double speed, double feetY, double above) {
   }
   // trees: the trunk stops you; the boughs are a soft bump (player.js)
   if (above < 2.5) {
-    if (const Tree* t = scenery_->treeAt(p.x, p.z, R, false)) {
+    if (const Tree* t = scenery_->treeAt(p.x, p.z, R, false); t && !scenery_->felled(*t)) {
       double dx = p.x - t->x, dz = p.z - t->z, d = std::hypot(dx, dz);
       if (d == 0) d = 1;
       const double into = -(vel.x * dx + vel.z * dz) / d;
@@ -844,7 +844,7 @@ void Player::collide(double speed, double feetY, double above) {
         p.x = t->x + dx / d * (t->trunk + R + 0.01); p.z = t->z + dz / d * (t->trunk + R + 0.01);
         bounce(dx / d, dz / d, speed, false);
       }
-    } else if (const Tree* t2 = scenery_->treeAt(p.x, p.z, R, true)) {
+    } else if (const Tree* t2 = scenery_->treeAt(p.x, p.z, R, true); t2 && !scenery_->felled(*t2)) {
       double dx = p.x - t2->x, dz = p.z - t2->z, d = std::hypot(dx, dz);
       if (d == 0) d = 1;
       // (fast, or falling: the branches break and let you through, each step costs some speed; slow they hold you off)
@@ -1147,7 +1147,9 @@ void Player::updateFirstPerson(double dt, const PlayerFrameControls& f, double s
   const double yaw0 = heading + (skiing ? yawFx : 0);
   // looking down tips the head forward over the chest: the eyes come forward and down a little
   const double nod = sstep(0.45, 1.4, -(fpBase_ + lookPitch_));
-  if (nod > 0) { double yl = yaw0 + lookYaw_; eye.x += std::sin(yl) * 0.085 * nod; eye.z += std::cos(yl) * 0.085 * nod; eye.y -= 0.03 * nod; }
+  towEye_ += std::clamp((towed ? 1.0 : 0.0) - towEye_, -h / 0.5, h / 0.6);
+  const double ahead = 1 - towEye_;   // (pulled up a button lift there is no collar in the way: the eye stays over the boots)
+  if (nod > 0) { double yl = yaw0 + lookYaw_; eye.x += std::sin(yl) * 0.085 * nod * ahead; eye.z += std::cos(yl) * 0.085 * nod * ahead; eye.y -= 0.03 * nod; }
   const double leadT = skiing && !air ? clamp(turnRate_ * FP_LEAD, -FP_LEAD_MAX, FP_LEAD_MAX) * sstep(3, 9, sp) : 0;
   spring(S.lead, S.leadV, leadT, 6.5, h);
   // the pitch of the snow along the way you're going (look down a steep run), in the air the flight path
@@ -1171,12 +1173,12 @@ void Player::updateFirstPerson(double dt, const PlayerFrameControls& f, double s
   // looking down, the eye goes forward and a little down with the head, so the camera is never inside the collar
   if (pitch < -0.55) {
     double k = sstep(-0.55, -1.25, pitch), fy = yaw0 + S.lead + lookYaw_;
-    eye.x += std::sin(fy) * 0.16 * k; eye.z += std::cos(fy) * 0.16 * k; eye.y -= 0.05 * k;
+    eye.x += std::sin(fy) * 0.16 * k * ahead; eye.z += std::cos(fy) * 0.16 * k * ahead; eye.y -= 0.05 * k;
   }
   // (native) looking ahead on skis the eye sits back over the heels: the ski tips are in the picture, at work under your
   // hands; looking down it is over the boots again
   if (skiing) {
-    const double back = 0.85 * (1 - sstep(0.5, 1.15, -pitch + 0.6 * fpSlope_));
+    const double back = 0.85 * ahead * (1 - sstep(0.5, 1.15, -pitch + 0.6 * fpSlope_));
     eye.x -= std::sin(yaw0) * back; eye.z -= std::cos(yaw0) * back;
     fpBack = back;
   } else fpBack = 0;

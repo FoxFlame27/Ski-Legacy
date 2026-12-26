@@ -102,7 +102,7 @@ float slTuft(vec2 p) {
   return mix(mix(tHash(c), tHash(c + ivec2(1, 0)), f.x), mix(tHash(c + ivec2(0, 1)), tHash(c + ivec2(1, 1)), f.x), f.y);
 }
 bool slBoughGone(vec2 uv, float nd) {
-  if (nd >= 3.2) return false;
+  if (nd >= 3.2 || (uv.x > 0.5 && uv.x < 0.75 && uv.y > 0.75)) return false;   // (never the stem: the bark's corner of the trees' texture)
   float n = slTuft(uv * 120.0) * 0.62 + slTuft(uv * 410.0 + 17.0) * 0.38;
   return smoothstep(0.22, 0.78, n) >= smoothstep(1.3, 3.2, nd);
 }
@@ -375,6 +375,8 @@ layout(location = 2) in vec2 aUV;
 layout(location = 3) in vec4 aJoints;
 layout(location = 4) in vec4 aWeights;
 uniform mat4 uJoints[64];
+out vec4 vSnowOn;                      // the snow on the clothes (player/snow_coat.h): dust, clods, from the sky, the side lain on
+out vec3 vSnowP;                       // where on them, the bind pose in metres
 layout(location = 8) in float aFanMask;   // (fans.js crowd people) the jacket recolour mask
 #endif
 #ifdef INSTANCED
@@ -409,6 +411,27 @@ out float vScale;                      // world metres per model unit (detail la
 out vec3 vOX, vOY, vOZ;                // model axes in world space (detail layer)
 out float vRkHG;                       // (rocks, shading 4) height over the terrain plane under the instance
 #endif
+#ifdef SL_HURT
+// (a tree somebody went through: game/treefx, world/scenery TreeHurt) per tree: two cuts through the crown (the angle of
+// the way out of it, metres from the stem, half its width per metre out, its top), the stem bent (angle, metres at the tip) or broken
+// (height, how far over; to which side), a seed, the snow left on it and up to where it was shaken off
+uniform mat4 uHurt[24];
+out vec4 vHq;                          // from the tree's foot, world axes, metres; w its height
+flat out int vHi;
+void slHurtBend(mat4 H, float S, inout vec3 q, inout vec3 n) {
+  float up = clamp(q.y / S, 0.0, 1.2);
+  if (H[2].z > 0.0 && q.y > H[2].z) {
+    vec2 d = vec2(sin(H[3].x), cos(H[3].x));
+    float a = H[2].w, ca = cos(a), sa = sin(a), al = dot(q.xz, d), h = q.y - H[2].z, nl = dot(n.xz, d);
+    vec2 la = q.xz - d * al, nn = n.xz - d * nl;
+    q = vec3(la + d * (al * ca + h * sa), H[2].z + h * ca - al * sa).xzy;
+    n = vec3(nn + d * (nl * ca + n.y * sa), n.y * ca - nl * sa).xzy;
+  }
+  vec2 b = vec2(sin(H[2].x), cos(H[2].x)) * H[2].y * up * up;
+  q.y -= dot(b, b) * 0.6 / max(S, 1.0);
+  q.xz += b;
+}
+#endif
 out vec2 vLodFade;                     // the LOD cross-fade: a pixel is kept while its dither is < x and >= y
 // (the foliage's depth prepass and its shading pass test for the same depth (GL_EQUAL): the same position, bit for bit)
 invariant gl_Position;
@@ -425,7 +448,9 @@ void main() {
 #ifdef SKINNED
   mat4 sk = aWeights.x * uJoints[int(aJoints.x)] + aWeights.y * uJoints[int(aJoints.y)]
           + aWeights.z * uJoints[int(aJoints.z)] + aWeights.w * uJoints[int(aJoints.w)];
-  p = sk * p;
+  vSnowOn = vec4(sk[0].w, sk[1].w, sk[2].w, sk[3].w);   // (the row that is 0 0 0 1 in a matrix nobody wrote snow into)
+  vSnowP = aPos * length(uJoints[0][0].xyz);   // (one scale for the whole body: the hands' own would stretch the pattern)
+  p = vec4((sk * p).xyz, 1.0);
   n = mat3(sk) * n;
   vFanMask = aFanMask;
 #endif
@@ -458,11 +483,13 @@ void main() {
 #endif
     vObj = u0;   // (the needles' snow and shading stay put on the swaying tree, as the JS's vPineObj)
   }
+#ifndef SL_HURT
   if (aInst1.y != 0.0) {
     float cr = cos(aInst1.y), sr = sin(aInst1.y);
     p.xy = vec2(cr * p.x - sr * p.y, sr * p.x + cr * p.y);
     n.xy = vec2(cr * n.x - sr * n.y, sr * n.x + cr * n.y);
   }
+#endif
   float c = cos(aInst1.x), s = sin(aInst1.x);
   {
     // the dithered hand-over between two LODs (vegetation.js's fade bands): the outgoing one keeps the pixels the
@@ -471,8 +498,19 @@ void main() {
     if (aInst1.z > 0.0) vLodFade.x = clamp((dI - aInst1.z) / max(aInst1.z * 0.16, 4.0), 0.0, 1.0);
     if (aInst1.w > 0.0) vLodFade.y = clamp((dI - aInst1.w) / max(aInst1.w * 0.16, 4.0), 0.0, 1.0);
   }
+#ifdef SL_HURT
+  {
+    vec3 q = vec3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z) * aInst0.w;
+    n = vec3(c * n.x + s * n.z, n.y, -s * n.x + c * n.z);
+    vHi = clamp(int(aInst1.y + 0.5) - 1, 0, 23);
+    vHq = vec4(q, aInst0.w);
+    slHurtBend(uHurt[vHi], aInst0.w, q, n);
+    p.xyz = q + (aInst0.xyz - uCamPos.xyz);
+  }
+#else
   p.xyz = vec3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z) * aInst0.w + (aInst0.xyz - uCamPos.xyz);
   n = vec3(c * n.x + s * n.z, n.y, -s * n.x + c * n.z);
+#endif
   vScale *= aInst0.w;
   OW = mat3(vec3(c, 0.0, -s), vec3(0.0, 1.0, 0.0), vec3(s, 0.0, c)) * OW;
 #endif
@@ -501,6 +539,29 @@ void main() {
 }
 )GLSL";
 
+// (the boughs broken out of a tree somebody went through: SL_HURT, in the lit and the shadow program)
+inline const char* kHurtFS = R"GLSL(
+in vec4 vHq;
+flat in int vHi;
+uniform mat4 uHurt[24];
+bool slHurtGone() {
+  mat4 H = uHurt[vHi];
+  vec3 q = vHq.xyz;
+  if (length(q.xz) < max(0.06, vHq.w * 0.022) + 0.10 * exp(-q.y * 2.2)) return false;   // (the stem)
+  float az = atan(q.z, q.x);
+  float n1 = slTuft(vec2(az * 3.4 + H[3].y * 13.0, q.y * 3.3)), n2 = slTuft(vec2(az * 15.0, q.y * 14.0) + 5.0), n3 = slTuft(q.xz * 34.0 + q.y * 21.0);
+  for (int k = 0; k < 2; k++) {
+    vec4 s = H[k];
+    if (s.w <= 0.0) continue;
+    vec2 d = vec2(sin(s.x), cos(s.x));
+    float dn = dot(q.xz, d), dl = abs(q.x * d.y - q.z * d.x);
+    // (each bough broken where it was weakest; its needles fray out over the last hand's breadth)
+    float cut = s.y + (n1 - 0.42) * 0.55 + (n2 - 0.5) * 0.16 + (n3 - 0.5) * 0.12;
+    if (dn > cut && dl < dn * (s.z + (n1 - 0.5) * 0.30) && q.y < s.w + (n1 - 0.5) * 1.0 + (n2 - 0.5) * 0.3) return true;
+  }
+  return false;
+}
+)GLSL";
 inline const char* kMeshFS = R"GLSL(
 in vec3 vRel;
 in vec3 vNormal;
@@ -521,6 +582,10 @@ in vec3 vObjN;
 in float vScale;
 in vec3 vOX, vOY, vOZ;
 in float vRkHG;
+#endif
+#ifdef SKINNED
+in vec4 vSnowOn;
+in vec3 vSnowP;
 #endif
 out vec4 oColor;
 uniform sampler2D uBase;
@@ -699,8 +764,11 @@ void main() {
   if (slClipped(vRel)) discard;
   if (SHK > 0.5 && SHK < 1.5) {   // (boughs right at the lens dissolve, as in the prepass)
     float nd = length(vRel);
-    if (slBoughGone(vUV, nd)) discard;
+    if (vTint.a >= 0.0 && slBoughGone(vUV, nd)) discard;
   }
+#ifdef SL_HURT
+  if (slHurtGone()) discard;
+#endif
 #endif
   if (SHK > 4.5 && SHK < 5.5) {
     // a lamp's lit graphics (carlights.js lampsOn: the material's emissive x its map): only the emission, added
@@ -975,6 +1043,21 @@ void main() {
     base.rgb = pineNeedle(pineTex);
     // (the fine frosting only from afar, or while it snows: close by it lay over the needles as a flat grey film)
     snowA = clamp(pineSnowMask(pineTex, n, vObj, max(smoothstep(35.0, 120.0, dist), uMisc.y)) * (1.0 + uMisc.y) * (1.0 - 0.25 * smoothstep(60.0, 450.0, dist)), 0.0, 1.0);
+#ifdef SL_HURT
+    {   // (its snow shaken off: bare needles, a rest of it here and there)
+      mat4 H = uHurt[vHi];
+      float nh = slTuft(vHq.xz * 2.3 + vHq.y * 1.7 + H[3].y) * 0.6 + slTuft(vHq.xz * 7.1 - vHq.y * 5.3) * 0.4;
+      float left = mix(1.0, smoothstep(0.62, 0.74, nh + H[3].z * 0.5), 1.0 - smoothstep(H[3].w - 0.8, H[3].w + 0.6, vHq.y + (nh - 0.5) * 1.6));
+      base.rgb = mix(vec3(0.024, 0.040, 0.022) * (0.55 + 0.9 * nh), base.rgb, max(left, 1.0 - snowA));
+      snowA *= left;
+    }
+#else
+    if (vTint.a < 0.0) {   // (a bough broken off, game/treefx: it lost its snow as it snapped)
+      float nh = slTuft(vUV * 31.0 + vTint.rg * 9.0) * 0.6 + slTuft(vUV * 83.0) * 0.4, left = smoothstep(0.70, 0.80, nh);
+      base.rgb = mix(vec3(0.026, 0.044, 0.023) * (0.6 + 0.9 * nh), base.rgb, max(left, 1.0 - snowA));
+      snowA *= left;
+    }
+#endif
     vec3 pSnow = PINE_SNOW;
 #ifndef SL_LOW
     float pNr = snowA * (1.0 - smoothstep(14.0, 45.0, dist));
@@ -1043,6 +1126,55 @@ void main() {
     }
     metallic = smoothstep(0.2, 0.8, metallic);
     rough *= 0.92;
+  }
+#endif
+#if defined(SKINNED) && !defined(SL_LOW)
+  if (max(vSnowOn.x, max(vSnowOn.y, vSnowOn.z)) > 0.012 && dist < 70.0) {
+    // snow on the clothes: in the garment's own space, so it stays where it stuck. Fine dust in torn patches and single
+    // grains; what the sky dropped on the shoulders; clods and caked snow on the side you fell on
+    vec3 q = vSnowP, bn = normalize(vObjN);
+    float fw = dist * 0.0011, fine = 1.0 - smoothstep(0.004, 0.014, fw);   // (metres a pixel covers: no grain finer than that)
+    float n1 = rkN(q * 9.0), n2 = rkN(q * 31.0 + 3.0), n3 = mix(0.5, rkN(q * 97.0 + 7.0), 1.0 - smoothstep(0.010, 0.030, fw)), n4 = mix(0.5, rkN(q * 310.0), fine);
+    float patchN = n1 * 0.42 + n2 * 0.30 + n3 * 0.17 + n4 * 0.11, d = vSnowOn.x;
+    // the dust: settled where the cloth faces up and in its hollows, thinning out into single grains
+    float dt = mix(0.80, 0.45, d) - 0.09 * bn.y;
+    float dustA = smoothstep(dt - 0.05, dt + 0.17, patchN) * mix(0.45, 1.0, smoothstep(0.34, 0.66, n3 * 0.45 + n4 * 0.55)) * 0.94;
+    float grain = 0.0;
+    if (fine > 0.0 && d > 0.02) {
+      vec3 pg = q * 170.0, ig = floor(pg);
+      float hg = rkHash(ig), rg = 0.07 + 0.20 * rkHash(ig + 12.3) * rkHash(ig + 15.9);
+      if (hg < 0.42 * d * smoothstep(dt - 0.24, dt + 0.02, patchN + 0.10 * (n2 - 0.5))) grain = (1.0 - smoothstep(rg, rg + 0.16 + fw * 170.0, length(pg - ig - 0.30 - 0.4 * vec3(rkHash(ig + 3.1), rkHash(ig + 6.3), rkHash(ig + 9.7))))) * fine * 0.85;
+    }
+    // the side you lay on: snow pressed into the cloth in torn patches, crumbs and clods sticking to it
+    vec2 sd = vec2(sin(vSnowOn.w), cos(vSnowOn.w));
+    float nl = length(bn.xz), onSide = smoothstep(0.42, 0.88, mix(0.50, dot(bn.xz, sd) / max(nl, 0.02) * 0.5 + 0.5, nl));
+    float C = vSnowOn.y * (0.06 + 0.94 * onSide), lump = 0.0;
+    if (C > 0.04)
+      for (int o = 0; o < 2; o++) {   // (crumbs of 1 .. 4 cm, thrown about)
+        vec3 pc = q * (o == 0 ? 24.0 : 58.0) + float(o) * 5.0 + (vec3(n2, n3, n4) - 0.5) * 0.9, ic = floor(pc - 0.5);
+        for (int k = 0; k < 8; k++) {
+          vec3 c = ic + vec3(k & 1, (k >> 1) & 1, k >> 2);
+          float h = rkHash(c + 0.31), h2 = rkHash(c + 11.7);
+          if (h > C * (o == 0 ? 0.20 : 0.34)) continue;
+          vec3 at = c + 0.25 + 0.5 * vec3(h2, rkHash(c + 4.4), rkHash(c + 8.1));
+          lump = max(lump, (1.0 - length(pc - at) / (0.22 + 0.42 * h2 * h2)) * (o == 0 ? 1.0 : 0.45));
+        }
+      }
+    float ct = mix(0.92, 0.47, C), caked = smoothstep(ct - 0.02, ct + 0.09, patchN + 0.02) * step(0.02, C);
+    float T = vSnowOn.z, topA = T <= 0.01 ? 0.0 : smoothstep(0.30, 0.72, bn.y + (patchN - 0.5) * 1.5) * smoothstep(-0.03, 0.10, patchN - mix(0.80, 0.40, T));
+    float lumpA = smoothstep(0.02, 0.20, lump), sA = clamp(max(max(dustA, grain), max(max(caked * (0.80 + 0.20 * n4), lumpA), topA)), 0.0, 1.0);
+    // (its own relief: it lies on the cloth, a few millimetres to a clod's height)
+    float hh = sqrt(max(lump, 0.0)) * 0.010 + caked * (0.0030 + 0.0060 * n3 + 0.004 * n2) + topA * (0.0040 + 0.0050 * n3) + dustA * 0.0008 * (0.5 + n3);
+    vec3 dpx = dFdx(vRel), dpy = dFdy(vRel), r1 = cross(dpy, gn), r2 = cross(gn, dpx);
+    float det = dot(dpx, r1);
+    vec3 sn = normalize(abs(det) * normalize(mix(n, gn, 0.6)) - sign(det) * (dFdx(hh) * r1 + dFdy(hh) * r2) + gn * 1e-9);
+    base.rgb *= 1.0 - 0.25 * smoothstep(0.0, 0.4, sA) * (1.0 - sA);   // (the cloth damp round it)
+    base.rgb = mix(base.rgb, vec3(0.80, 0.835, 0.885) * (0.84 + 0.22 * n3), sA);
+    n = normalize(mix(n, sn, max(sA, 0.0)));
+    rough = mix(rough, 0.78, sA); metallic *= 1.0 - sA;
+    vec3 gc = floor(q * 420.0);
+    float gl = rkHash(gc + 2.2);
+    if (gl > 0.94 && sA > 0.5 && fine > 0.3) { n = normalize(n + (vec3(rkHash(gc + 1.0), rkHash(gc + 5.0), rkHash(gc + 9.0)) - 0.5) * 1.3); rough = 0.26; }   // (a crystal's face catching the light)
   }
 #endif
   float sh = shadowAt(vRel, gn);
@@ -1242,6 +1374,9 @@ uniform vec4 uFlags;
 uniform vec4 uBaseColor;
 out vec4 oColor;
 void main() {
+  #ifdef SL_HURT
+  if (slHurtGone()) discard;
+#endif
   // alpha-tested foliage casts its real shape (pines, fences)
   if (uMat.w >= 0.0 && uFlags.x > 0.5 && texture(uBase, vUV).a * uBaseColor.a < uMat.w) discard;
   oColor = vec4(1.0);

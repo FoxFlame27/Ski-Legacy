@@ -149,7 +149,14 @@ bool Snowmobiles::update(double dt, const In& in) {
       if (const Tree* t = c_.scenery->treeAt(cx, cz, PR, true)) {   // (the whole tree: its branches too)
         double dx = cx - t->x, dz = cz - t->z, l = std::hypot(dx, dz);
         if (l < 1e-6) { dx = 1; dz = 0; l = 1; }
-        hit(dx / l, dz / l, std::max(0.0, PR + double(t->crown) - l), false);
+        // (its boughs break and slow you a little, its stem stops you; a young one goes over)
+        const double o = PR * 0.8 + double(t->trunk) - l, vh = std::hypot(vx, vz);
+        if (!c_.scenery->felled(*t)) {
+          const bool young = t->type == 4 && vh > 4.5;
+          if (vh > 1.5 && treeHits.size() < 8) treeHits.push_back({*t, dvec3(cx, np.y, cz), dvec3(vx, 0, vz), o > 0 && (young || -(vx * dx + vz * dz) / l > 1)});
+          if (o > 0 && !young) hit(dx / l, dz / l, o, false);
+          else s.v *= o > 0 ? 0.94 : 0.9960;
+        }
       }
       if (const Rock* q = c_.scenery->rockAt(cx, cz, PR, 0)) {
         double dx = cx - q->x, dz = cz - q->z, l = std::hypot(dx, dz);

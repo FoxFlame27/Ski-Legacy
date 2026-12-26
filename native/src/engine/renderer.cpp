@@ -127,7 +127,7 @@ gfx::Program Renderer::build(const char* name, const char* defines, const char* 
     dev_->setInt("uTrailMap", U_TRAIL); dev_->setInt("uDetail", U_DETAIL); dev_->setInt("uTracks", U_MR); dev_->setInt("uSnowTex", U_SNOW); dev_->setInt("uRockTex", U_ROCK);
     dev_->setInt("uSkyNoise", U_SKYNOISE); dev_->setInt("uDepth", U_DEPTH); dev_->setInt("uBloom", U_BLOOM); dev_->setInt("uAO", U_AO);
     dev_->setInt("uHdr", 0); dev_->setInt("uSrc", 0);
-    dev_->setInt("uGround", U_GROUND);
+    dev_->setInt("uGround", U_GROUND); dev_->setInt("uTrailFine", U_BLOOM);
     dev_->setInt("uShadowRaw", U_GROUND);   // (PCSS, Ultra and up: no program reads both)
   }
   return p;
@@ -476,6 +476,8 @@ bool Renderer::init(gfx::Device& dev, const RenderSettings& s) {
   if (abOn_ && !abDefs_.empty()) terrainB_ = build("terrain_b", (dbgTerrainDefs_ + abDefs_).c_str(), shaders::kTerrainVS, shaders::kTerrainFS, true);
   depthMesh_ = build("depth_mesh", "", shaders::kMeshVS, shaders::kDepthFS, false);
   depthSkin_ = build("depth_skinned", "#define SKINNED 1", shaders::kMeshVS, shaders::kDepthFS, false);
+  pineHurt_ = build("mesh_pine_hurt", "#define INSTANCED 1\n#define SL_PINE 1\n#define SL_HURT 1", shaders::kMeshVS, shaders::kMeshFS, true, shaders::kHurtFS);
+  depthHurt_ = build("depth_pine_hurt", "#define INSTANCED 1\n#define SL_HURT 1", shaders::kMeshVS, shaders::kDepthFS, false, shaders::kHurtFS);
   depthInst_ = build("depth_instanced", "#define INSTANCED 1", shaders::kMeshVS, shaders::kDepthFS, false);
   depthTerrain_ = build("depth_terrain", "", shaders::kTerrainVS, shaders::kDepthTerrainFS, false);
   sky_ = build("sky", "", shaders::kFullscreenVS, shaders::kSkyFS, true, shaders::kSkyCommon);
@@ -500,9 +502,23 @@ bool Renderer::init(gfx::Device& dev, const RenderSettings& s) {
   glare_ = set_.fx >= 2 ? build("sun_glare", "", shaders::kGlareVS, shaders::kGlareFS, false) : gfx::Program{};
   if (set_.fx >= 1 && !set_.lowShaders && !noMist_) {
     mist_ = build("mist", "#define SL_NO_PCSS 1", shaders::kFullscreenVS, shaders::kMistFS, true);   // (its unit 15 is the ground map)
-    mistUp_ = build("mist_up", "", shaders::kFullscreenVS, shaders::kMistUpFS, false);
-    mistBlur_ = build("mist_blur", "", shaders::kFullscreenVS, shaders::kMistBlurFS, false);
-    if (!mistUp_ || !mistBlur_) mist_ = {};
+  }
+  mistUp_ = build("mist_up", "", shaders::kFullscreenVS, shaders::kMistUpFS, false);
+  mistBlur_ = build("mist_blur", "", shaders::kFullscreenVS, shaders::kMistBlurFS, false);
+  plume_ = build("snow_plume", "#define SL_NO_PCSS 1", shaders::kFullscreenVS, shaders::kPlumeFS, true);
+  if (!mistUp_ || !mistBlur_) mist_ = plume_ = {};
+  if (plume_ && !volNoise_) {
+    const int N = 256;
+    std::vector<uint8_t> v(size_t(N) * N * 2), px(size_t(N) * N * 4);
+    uint32_t x = 0x2545F491u;
+    for (auto& b : v) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; b = uint8_t(x >> 11); }
+    for (int j = 0; j < N; j++) for (int i = 0; i < N; i++) {
+      const size_t o = (size_t(j) * N + size_t(i)), m = (size_t((j + 17) % N) * N + size_t((i + 37) % N));
+      px[o * 4] = v[o * 2]; px[o * 4 + 1] = v[m * 2]; px[o * 4 + 2] = v[o * 2 + 1]; px[o * 4 + 3] = v[m * 2 + 1];
+    }
+    gfx::TextureDesc d;
+    d.width = d.height = N; d.filter = gfx::Filter::Linear; d.mipmaps = false; d.anisotropy = 1;
+    volNoise_ = dev_->createTexture(d, px.data());
   }
   {   // sunglare.js makeRays: 8 long primaries, 8 short secondaries, 16 fine streaks, jittered
     const float LEN[3][2] = {{0.12f, 0.2f}, {0.06f, 0.1f}, {0.08f, 0.18f}}, WID[3][2] = {{0.016f, 0.024f}, {0.013f, 0.018f}, {0.0045f, 0.0065f}};
@@ -565,6 +581,14 @@ bool Renderer::init(gfx::Device& dev, const RenderSettings& s) {
                                       {2, 1, 4, gfx::AttribType::Float, false, 16, 48, true}, {3, 1, 4, gfx::AttribType::Float, false, 32, 48, true}},
                                      {stampQuad_, stampVbo_}, stampIdx_);
   } else trail_ = {};
+  if (trail_ && !set_.lowShaders && set_.trailSize >= 1024) {
+    fineN_ = set_.trailSize >= 2048 ? 1536 : 1024; fineRange_ = set_.trailSize >= 2048 ? 16 : 12;
+    fine_ = dev.createRenderTarget(fineN_, fineN_, true, gfx::TexFormat::RGBA16F, false, gfx::TexFormat::Depth24);
+    dev.bindRenderTarget(fine_, fineN_, fineN_);
+    dev.clear(0, 0, 0, 0, true, false);
+    dev.generateMipmaps(dev.renderTargetColor(fine_));
+    dev.setSampling(dev.renderTargetColor(fine_), gfx::Filter::Trilinear, gfx::Wrap::Clamp, 4);
+  }
   {
     const float q[8] = {-1, -1, 1, -1, 1, 1, -1, 1};
     const uint16_t ix[6] = {0, 1, 2, 0, 2, 3};
@@ -619,7 +643,7 @@ void Renderer::resize(int w, int h) {
     bw /= 2; bh /= 2;
   }
   if (mistRT_) { dev_->destroy(mistRT_); dev_->destroy(mistRT2_); mistRT_ = mistRT2_ = {}; }
-  if (mist_) {
+  if (mist_ || plume_) {
     mw_ = std::max(1, rw_ / 2); mh_ = std::max(1, rh_ / 2);
     mistRT_ = dev_->createRenderTarget(mw_, mh_, true, gfx::TexFormat::RGBA16F, false, gfx::TexFormat::Depth24);
     mistRT2_ = dev_->createRenderTarget(mw_, mh_, true, gfx::TexFormat::RGBA16F, false, gfx::TexFormat::Depth24);
@@ -923,8 +947,9 @@ void Renderer::beginFrame(const Camera& cam, const Lighting& L, const dvec3& foc
   items_.clear();
   lights_.clear();
   hudVerts_.clear();
-  stamps_.clear();
+  if (stamps_.size() > 60000) stamps_.clear();   // (else kept till a trail pass took them: a held frame draws none)
   particles_.clear();
+  plumes_.clear();
   // the clock (clouds, wind, twinkle)
   {
     double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -1098,6 +1123,13 @@ void Renderer::submitModel(const Model& m, const dvec3& origin, const mat4& loca
   }
 }
 
+void Renderer::submitHurt(const InstanceBatch& b, const mat4& fit, int lod, bool castShadow, bool visible, int cascade) {
+  if (!pineHurt_ || !depthHurt_ || hurt_.empty()) return;
+  const size_t a = items_.size();
+  submitInstances(b, fit, lod, castShadow, visible, cascade);
+  for (size_t i = a; i < items_.size(); i++) items_[i].hurt = true;
+}
+
 void Renderer::submitInstances(const InstanceBatch& b, const mat4& fit, int lod, bool castShadow, bool visible, int cascade, bool solid) {
   if (!b.count() || !b.model()) return;
   const Model& m = *b.model();
@@ -1259,6 +1291,10 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
   if (it.kind == Item::Kind::Terrain) {
     const uint32_t was = cur.id;
     use(shadowPass ? depthTerrain_ : abB_ && terrainB_ ? terrainB_ : terrain_);
+    if (!shadowPass && was != cur.id) {
+      const vec4 tf(float(fineCenter_.x), float(fineCenter_.y), fine_ && !inPortal_ && fineCenter_.x < 1e17 ? float(1.0 / fineRange_) : 0.f, float(fineRange_ / std::max(1, fineN_)));
+      dev_->setVec4("uTrailF", glm::value_ptr(tf));
+    }
     if (!shadowPass && was != cur.id) dev_->bindTexture(U_MR, tracksTex_);   // (the meshes' slot: they bind their own again after a change of program)
     ps.cull = shadowPass ? gfx::Cull::None : gfx::Cull::Back;
     ps.alphaToCoverage = false;
@@ -1284,11 +1320,12 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
                    it.mat->fanBase.w >= -0.5f;
   // (a forest LOD whose instances are all past their fade bands, opaque (the clustered LODs: vertex colours, no alpha
   // map): the pine shading without any discard; the GPU removes the hidden pixels before shading them)
-  const bool pineOpq = pine && !shadowPass && !eq && it.solid && !inPortal_ && meshInstEq_ && it.mat->alpha == Material::Alpha::Opaque && !dbgNoSolid_ && !(abB_ && abNoSolid_);
-  gfx::Program p = it.kind == Item::Kind::Instanced ? (shadowPass ? depthInst_ : eq || pineOpq ? meshInstEq_ : pine ? meshPine_ : meshInst_)
+  const bool pineOpq = pine && !it.hurt && !shadowPass && !eq && it.solid && !inPortal_ && meshInstEq_ && it.mat->alpha == Material::Alpha::Opaque && !dbgNoSolid_ && !(abB_ && abNoSolid_);
+  gfx::Program p = it.hurt ? (shadowPass ? depthHurt_ : pineHurt_) : it.kind == Item::Kind::Instanced ? (shadowPass ? depthInst_ : eq || pineOpq ? meshInstEq_ : pine ? meshPine_ : meshInst_)
                  : it.kind == Item::Kind::InstMat ? (shadowPass ? depthInstM_ : opq ? meshInstMOpq_ : meshInstM_)
                  : it.skinned ? (shadowPass ? depthSkin_ : meshSkin_) : (shadowPass ? depthMesh_ : opq ? meshOpq_ : mesh_);
   use(p);
+  if (it.hurt) dev_->setMat4("uHurt[0]", glm::value_ptr(hurt_[0]), 24);
   // (the same material as the draw before, in the same program: its uniforms and textures are still set. A prop's
   // cells, a car's instances, a model's primitives sharing a material follow each other)
   const bool sameMat = it.mat == lastMat_ && pine == lastPine_ && it.height == lastHeight_;
@@ -1328,7 +1365,7 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
 
 bool Renderer::prezItem(const Item& it) const {
   // (only the near trees' alpha-tested crowns: the forest is vertex-bound, the clustered far LODs are not drawn twice)
-  return prez_ && it.kind == Item::Kind::Instanced && it.main && !it.occl && it.mat && it.mat->shading == 1 && it.mat->alpha == Material::Alpha::Mask;
+  return prez_ && !it.hurt && it.kind == Item::Kind::Instanced && it.main && !it.occl && it.mat && it.mat->shading == 1 && it.mat->alpha == Material::Alpha::Mask;
 }
 
 // depth only, the coverage of the lit pass (alpha to coverage under MSAA); the culling of the lit pass
@@ -1440,9 +1477,13 @@ void Renderer::trailPass() {
     inst.clear();
   }
   // fade: the snow settles and the wind fills the tracks over minutes (faster in a snowfall)
+  // (Dec 26 2026: they stay three times as long; a snowfall fills them in a few minutes)
+  const double halfLife = 600.0 * (1.0 - 0.8 * std::min(1.0, double(light_.snow)));
+  if (fadeWas_ >= 0) fadeClock_ += std::clamp(time_ - fadeWas_, 0.0, 1.0) / halfLife;
+  fadeWas_ = time_;
   trailFadeT_ += 1.0 / 60.0;
   if (trailFadeT_ > 0.5) {
-    float k = std::pow(0.5f, float(trailFadeT_) / (180.f * (1.f - 0.8f * std::min(1.f, light_.snow))));
+    float k = std::pow(0.5f, float(trailFadeT_ / halfLife));
     trailFadeT_ = 0;
     ps.blend = gfx::Blend::Multiply;
     dev_->setPipeline(ps);
@@ -1461,6 +1502,7 @@ void Renderer::trailPass() {
     ps.blend = gfx::Blend::Max;
     dev_->setPipeline(ps);
     dev_->useProgram(stamp_);
+    dev_->setFloat("uTexel", float(S / T));
     const size_t maxN = 48 * 1024 / sizeof(SI);
     for (size_t i = 0; i < inst.size(); i += maxN) {
       size_t n = std::min(maxN, inst.size() - i);
@@ -1468,6 +1510,60 @@ void Renderer::trailPass() {
       dev_->drawIndexed(stampVi_, gfx::IndexType::U16, 6, 0, uint32_t(n));
     }
   }
+  if (fine_) trailFine();
+  stamps_.clear();
+}
+
+// the centimetre-fine map round you: this frame's marks drawn in; where it moves on (and now and then, for the fading)
+// all of the marks within it again, from the list
+void Renderer::trailFine() {
+  struct SI { vec4 a, b, c; };
+  constexpr size_t KEEP = 7000;
+  const double S = fineRange_, step = S / 12;
+  // (ahead of the camera's foot: between the eye and you)
+  dvec2 f(trailFocus_.x, trailFocus_.z), e(cam_.pos.x, cam_.pos.z), off = (e - f) * 0.4;
+  const double ol = glm::length(off);
+  if (ol > S * 0.22) off *= S * 0.22 / ol;
+  const dvec2 c(std::floor((f.x + off.x) / step + 0.5) * step, std::floor((f.y + off.y) / step + 0.5) * step);
+  const size_t first = marks_.size();
+  std::vector<const FineMark*> put;
+  static std::vector<FineMark> fresh;
+  fresh.clear();
+  for (const TrailStamp& s : stamps_) fresh.push_back({s, fadeClock_});
+  const bool all = c != fineCenter_ || std::fabs(fadeClock_ - fineBuilt_) > 0.04;
+  if (fresh.empty() && !all) return;
+  (void)first;
+  for (const FineMark& m : fresh) { if (marks_.size() < KEEP) marks_.push_back(m); else { marks_[markAt_] = m; markAt_ = (markAt_ + 1) % KEEP; } }
+  fineCenter_ = c;
+  if (all) { fineBuilt_ = fadeClock_; for (const FineMark& m : marks_) put.push_back(&m); }
+  else for (const FineMark& m : fresh) put.push_back(&m);
+  std::vector<SI> inst;
+  for (const FineMark* m : put) {
+    const TrailStamp& s = m->s;
+    const double ext = double(std::max(s.halfAlong, s.halfAcross)) * 1.5;
+    const dvec2 d = s.pos - c;
+    if (std::fabs(d.x) > S / 2 + ext || std::fabs(d.y) > S / 2 + ext) continue;
+    const float k = s.strength * float(std::pow(0.5, fadeClock_ - m->t));
+    if (k < 0.01f) continue;
+    const vec2 dir = glm::length(s.dir) > 1e-4f ? glm::normalize(s.dir) : vec2(0, 1);
+    inst.push_back({vec4(float(d.x / S + 0.5), float(d.y / S + 0.5), s.halfAlong / float(S), s.halfAcross / float(S)), vec4(dir, float(s.kind), k), vec4(s.along, float(S), s.extra, s.seed)});
+  }
+  dev_->bindRenderTarget(fine_, fineN_, fineN_);
+  if (all) dev_->clear(0, 0, 0, 0, true, false);
+  if (!inst.empty()) {
+    gfx::PipelineState ps;
+    ps.depth = gfx::DepthTest::Off; ps.depthWrite = false; ps.cull = gfx::Cull::None; ps.blend = gfx::Blend::Max;
+    dev_->setPipeline(ps);
+    dev_->useProgram(stamp_);
+    dev_->setFloat("uTexel", float(S / fineN_));
+    const size_t maxN = 48 * 1024 / sizeof(SI);
+    for (size_t i = 0; i < inst.size(); i += maxN) {
+      const size_t n = std::min(maxN, inst.size() - i);
+      dev_->replaceBuffer(stampVbo_, inst.data() + i, n * sizeof(SI));
+      dev_->drawIndexed(stampVi_, gfx::IndexType::U16, 6, 0, uint32_t(n));
+    }
+  }
+  dev_->generateMipmaps(dev_->renderTargetColor(fine_));
 }
 
 void Renderer::envPass() {
@@ -1747,6 +1843,114 @@ void Renderer::mistPass() {
   dev_->draw(emptyVi_, 3);
 }
 
+// the snow guns' plumes (kPlumeFS), far to near into the half-resolution target, only where they show; blurred and
+// laid over the picture as the mist is
+void Renderer::plumePass() {
+  if (plumes_.empty() || !plume_ || !mistRT_ || light_.interior) return;
+  std::sort(plumes_.begin(), plumes_.end(), [&](const SnowPlume& a, const SnowPlume& b) { const dvec3 da = a.gun - cam_.pos, db = b.gun - cam_.pos; return glm::dot(da, da) > glm::dot(db, db); });
+  struct Draw { const SnowPlume* p; vec3 lo, hi; int x0, y0, x1, y1; vec4 key; float px; };
+  std::vector<Draw> list;
+  int X0 = mw_, Y0 = mh_, X1 = 0, Y1 = 0;
+  for (const SnowPlume& p : plumes_) {
+    Draw d;
+    d.p = &p;
+    const vec3 g = vec3(p.gun - cam_.pos);
+    vec3 lo(1e9f), hi(-1e9f);
+    for (int i = 0; i < 16; i++) {
+      const vec3 c(p.at[i]); const float r = p.at[i].w * 2.0f + 0.1f;
+      lo = glm::min(lo, c - vec3(r)); hi = glm::max(hi, c + vec3(r));
+      lo.y = std::min(lo.y, std::max(p.st[i].x - 0.4f, c.y - r - 1.4f * (0.25f + 1.05f * p.st[i].z)));
+    }
+    d.lo = lo + g; d.hi = hi + g;
+    // its place on the screen (all of it with the eye inside or a corner behind you)
+    vec2 a(1e9f), b(-1e9f);
+    bool all = false;
+    for (int k = 0; k < 8; k++) {
+      const vec4 q = viewProj_ * vec4(k & 1 ? d.hi.x : d.lo.x, k & 2 ? d.hi.y : d.lo.y, k & 4 ? d.hi.z : d.lo.z, 1.f);
+      if (q.w < 0.3f) { all = true; continue; }
+      const vec2 n = vec2(q) / q.w;
+      a = glm::min(a, n); b = glm::max(b, n);
+    }
+    if (all) { a = vec2(-1); b = vec2(1); }
+    a = glm::clamp(a, vec2(-1), vec2(1)); b = glm::clamp(b, vec2(-1), vec2(1));
+    if (all && !visible(cam_.pos + dvec3(d.lo), cam_.pos + dvec3(d.hi))) continue;
+    d.x0 = std::max(0, int((a.x * 0.5f + 0.5f) * float(mw_)) - 3); d.x1 = std::min(mw_, int((b.x * 0.5f + 0.5f) * float(mw_)) + 4);
+    d.y0 = std::max(0, int((a.y * 0.5f + 0.5f) * float(mh_)) - 3); d.y1 = std::min(mh_, int((b.y * 0.5f + 0.5f) * float(mh_)) + 4);
+    if (d.x1 - d.x0 < 2 || d.y1 - d.y0 < 2) continue;
+    // the strongest light round it shades it: the sun, or a lamp
+    const vec3 mid = g + vec3(p.at[8]);
+    const float sun = glm::dot(sunCol_, vec3(0.3f, 0.6f, 0.1f)) * 0.8f;
+    float best = 0;
+    d.key = vec4(light_.sunDir, 0);
+    for (const PointLight& l : lights_) {
+      const vec3 q = vec3(l.pos - cam_.pos) - mid;
+      const float r2 = glm::dot(q, q);
+      if (r2 > l.range * l.range) continue;
+      const float cs = glm::dot(-q, glm::normalize(l.dir + vec3(0, 1e-6f, 0))) / std::max(1e-3f, std::sqrt(r2));
+      const float cone = l.cosOuter < -1.5f ? 1.f : 0.25f + 0.75f * std::clamp((cs - l.cosOuter) / std::max(1e-3f, l.cosInner - l.cosOuter), 0.f, 1.f);
+      const float e = glm::dot(l.color, vec3(0.3f, 0.6f, 0.1f)) / (r2 + 1) * cone;
+      if (e > best) { best = e; if (e > sun) d.key = vec4(vec3(l.pos - cam_.pos), 1); }
+    }
+    d.px = float(std::max(d.x1 - d.x0, d.y1 - d.y0));
+    X0 = std::min(X0, d.x0); Y0 = std::min(Y0, d.y0); X1 = std::max(X1, d.x1); Y1 = std::max(Y1, d.y1);
+    list.push_back(d);
+  }
+  if (list.empty()) return;
+  gfx::PipelineState ps;
+  ps.depth = gfx::DepthTest::Off; ps.depthWrite = false; ps.cull = gfx::Cull::None; ps.blend = gfx::Blend::Premul;
+  dev_->bindRenderTarget(mistRT_, mw_, mh_);
+  dev_->setScissor(0, 0, 0, 0);
+  dev_->clear(0, 0, 0, 0, true, false);
+  dev_->setPipeline(ps);
+  dev_->useProgram(plume_);
+  const mat4 inv = glm::inverse(viewProj_);
+  const vec2 nf(cam_.nearZ, cam_.farZ);
+  dev_->bindTexture(0, volNoise_);
+  dev_->setMat4("uInvViewProj", glm::value_ptr(inv));
+  dev_->setVec2("uNearFar", glm::value_ptr(nf));
+  const float hi = set_.lowShaders ? 11.f : set_.fx >= 3 ? 34.f : 26.f;
+  for (const Draw& d : list) {
+    const SnowPlume& p = *d.p;
+    float m[8 * 16];
+    std::memcpy(m, p.at, 16 * sizeof(vec4)); std::memcpy(m + 64, p.st, 16 * sizeof(vec4));
+    dev_->setMat4("uPl", m, 8);
+    const vec4 o(vec3(p.gun - cam_.pos), float(std::fmod(p.time, 1024.0)));
+    const vec4 h(p.dir, 1.f / std::max(1.f, p.length), std::clamp(std::ceil(d.px * 0.16f), 8.f, hi));
+    const vec4 a(d.lo, p.seed), b(d.hi, 0);
+    dev_->setVec4("uPlO", glm::value_ptr(o)); dev_->setVec4("uPlH", glm::value_ptr(h));
+    dev_->setVec4("uPlA", glm::value_ptr(a)); dev_->setVec4("uPlB", glm::value_ptr(b));
+    // (its flanks and its top as straight lines over it: the march keeps to what lies between them)
+    vec4 fl(0.4f, 0, 0.4f, 0); vec2 tp(0.4f, 0);
+    for (int i = 0; i < 16; i++) {
+      const float u = glm::dot(vec2(p.at[i].x, p.at[i].z), p.dir) / std::max(1.f, p.length), s = p.at[i].z * p.dir.x - p.at[i].x * p.dir.y, w = p.at[i].w * 2.4f + 0.05f;
+      if (i == 0) { fl.x = fl.z = w; tp.x = w; continue; }
+      fl.y = std::max(fl.y, (s + w - fl.x) / std::max(1e-3f, u)); fl.w = std::max(fl.w, (-s + w - fl.z) / std::max(1e-3f, u)); tp.y = std::max(tp.y, (p.at[i].y + w - tp.x) / std::max(1e-3f, u));
+    }
+    dev_->setVec4("uPlW", glm::value_ptr(fl)); dev_->setVec2("uPlT", glm::value_ptr(tp));
+    dev_->setVec4("uPlKey", glm::value_ptr(d.key));
+    dev_->setScissor(d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0);
+    dev_->draw(emptyVi_, 3);
+  }
+  ps.blend = gfx::Blend::Opaque;
+  dev_->bindRenderTarget(mistRT2_, mw_, mh_);
+  dev_->setScissor(X0, Y0, X1 - X0, Y1 - Y0);
+  dev_->setPipeline(ps);
+  dev_->useProgram(mistBlur_);
+  dev_->bindTexture(0, dev_->renderTargetColor(mistRT_));
+  dev_->setVec2("uNearFar", glm::value_ptr(nf));
+  dev_->draw(emptyVi_, 3);
+  dev_->bindRenderTarget(hdr_, rw_, rh_);
+  const int x0 = X0 * rw_ / mw_, y0 = Y0 * rh_ / mh_, x1 = X1 * rw_ / mw_, y1 = Y1 * rh_ / mh_;
+  dev_->setScissor(x0, y0, std::max(1, x1 - x0), std::max(1, y1 - y0));
+  ps.blend = gfx::Blend::Premul;
+  dev_->setPipeline(ps);
+  dev_->useProgram(mistUp_);
+  dev_->bindTexture(0, dev_->renderTargetColor(mistRT2_));
+  dev_->setVec2("uNearFar", glm::value_ptr(nf));
+  dev_->draw(emptyVi_, 3);
+  dev_->setScissor(0, 0, 0, 0);
+}
+
 void Renderer::glarePass() {
   if (!glare_ || glm::length(glareCore_) < 1e-4f) return;
   gfx::PipelineState ps;
@@ -1875,6 +2079,7 @@ void Renderer::scenePasses(bool portal) {
   dev_->bindTexture(U_NOISE, noise_);
   dev_->bindTexture(U_ENV, dev_->renderTargetColor(light_.interior ? envRoom_ : env_));
   dev_->bindTexture(U_TRAIL, trail_ ? dev_->renderTargetColor(trail_) : blackTex_);
+  dev_->bindTexture(U_BLOOM, fine_ ? dev_->renderTargetColor(fine_) : blackTex_);   // (the terrain's uTrailFine; the bloom binds its own)
   dev_->bindTexture(U_DETAIL, detail_);
   dev_->bindTexture(U_SNOW, snowTex_);
   dev_->bindTexture(U_ROCK, rockTex_);
@@ -1925,6 +2130,7 @@ void Renderer::scenePasses(bool portal) {
   dev_->gpuPass(portal ? "window view: mist" : "mist");
   scissor();
   mistPass();
+  if (!plumes_.empty()) { dev_->gpuPass(portal ? "window view: snow guns" : "snow guns"); plumePass(); }
   scissor();
   dev_->gpuPass(portal ? "window view: particles + snow + glare" : "particles + snow + glare");
   particlePass();

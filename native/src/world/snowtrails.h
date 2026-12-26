@@ -21,6 +21,10 @@ public:
   void init(float sprayScale) { spray_ = sprayScale; }
   /// per frame, before Renderer::endFrame: you (skis, boots, falls)
   void player(const Player& p);
+  /// ... on foot: where your two boots are this frame (their ankles, player/skier_rig): each prints where it is set down
+  void feet(const dvec3& left, const dvec3& right, double yaw, double ankle, bool skiBoots) { feet_ = {true, {left, right}, yaw, ankle, skiBoots}; }
+  /// how soft the snow is at (x, z): 1 deep and loose, ~0.12 a groomed run, < 0 none there (a cleared road)
+  static float softness(const World& w, double x, double z);
   /// a vehicle on the snow this frame: kind 0 car / truck (four tyres), 1 snowmobile
   void vehicle(int id, const dvec3& pos, double yaw, int kind);
   /// another skier with a rig state of its own (a race's AI racers: snowfx.js skierFX for the nearest of the field):
@@ -52,7 +56,11 @@ private:
   void skiMarks(Mover& m, const SkiIn& P);
   struct Spark { dvec3 p, v; float life, age, size, rot, alpha; float kind = 0, seed = 0, grow = 2.2f; };   // kind 0: powder, 1: a thrown clump
   void groove(Track& t, const dvec2& p, float halfWidth, float strength, float widen, uint8_t kind, float segLen = 0.22f);
-  void footprint(const dvec2& p, double yaw, float strength, float scale = 1);
+  void footprint(const dvec2& p, double yaw, float soft, bool left, bool skiBoot, float scale = 1);
+  void kickUp(const dvec3& at, const dvec2& f, const dvec3& v, float soft, float k);   // (what a step throws: clods and glitter)
+  struct Feet { bool on = false; dvec3 p[2]; double yaw = 0, ankle = 0.1; bool skiBoots = false; } feet_;
+  struct FootOn { bool down = false; dvec3 at{0}, was{0}; double low = 1e9; } foot_[2];
+  const World* world_ = nullptr;
   /// the sheet of snow an edge throws: along the whole ski and the way covered since the last frame, out and up, with
   /// ice glittering in it. out: the side it flies to, k 0..1 how hard
   void curtain(const dvec3& from, const dvec3& to, const dvec3& vel, const dvec2& f, const dvec3& out, float k, bool far);

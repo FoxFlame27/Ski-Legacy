@@ -134,6 +134,7 @@ public:
   /// signs, lamps: game/breakfx.cpp hides the prop and throws a copy) and the guardrail sections broken through
   /// (Guardrail indices), each with the car's velocity then
   struct Knocked { int idx; bool rail; double vx, vz; };
+  std::vector<TreeBump> treeHits;   // (trees driven into: game/treefx breaks them; drained each frame)
   std::vector<Knocked> knocked;
 
   std::function<void(std::vector<OtherBody>&)> gatherOthers;

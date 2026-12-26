@@ -87,36 +87,6 @@ void Heli::load(AssetManager& assets, const HeliParts& parts) {
   // (the blur discs are MeshBasicMaterial 0x1d2025: the same dark grey whatever the light, their painted alpha)
   for (auto* m : {&parts_.disc, &parts_.tailDisc}) if (*m) for (Material& mt : (*m)->materials) { mt.emissive = vec3(mt.baseColor) * 0.9f; mt.baseColor = vec4(0, 0, 0, mt.baseColor.w); mt.roughness = 1; mt.doubleSided = true; }
   SL_INFO("heli: blur disc texture %s, tail %s", parts_.disc && parts_.disc->materials[0].baseTex ? "ok" : "MISSING", parts_.tailDisc && parts_.tailDisc->materials[0].baseTex ? "ok" : "MISSING");
-  // the downwash's puff: a soft round sprite (fx.js Puffs: opacity 0.62, lit white over a cool shade), four strengths
-  if (c_.dev) {
-    const int S = 64;
-    std::vector<uint8_t> px(size_t(S) * S * 4);
-    for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) {
-      float dx = (x + 0.5f) / S * 2 - 1, dy = (y + 0.5f) / S * 2 - 1, rr = std::sqrt(dx * dx + dy * dy);
-      float a = 1 - float(smooth(0.2, 1.0, rr));
-      float lit = float(smooth(-0.45, 0.35, -dy * 0.5));   // (lit from above, the cool shade below)
-      uint8_t* q = &px[(size_t(y) * S + x) * 4];
-      q[0] = uint8_t(201 + 54 * lit); q[1] = uint8_t(212 + 43 * lit); q[2] = uint8_t(230 + 25 * lit); q[3] = uint8_t(a * 255);
-    }
-    gfx::TextureDesc d;
-    d.width = d.height = S; d.wrap = gfx::Wrap::Clamp;
-    gfx::Texture tex = c_.dev->createTexture(d, px.data());
-    for (int i = 0; i < 4; i++) {
-      Material m;
-      m.baseTex = tex;
-      m.baseColor = vec4(1, 1, 1, 0.34f * (i + 0.6f) / 4.f);   // (lit by the sun here, so thinner than the web's unlit 0.62)
-      m.emissive = vec3(0.10f); m.roughness = 1; m.metallic = 0; m.doubleSided = true;
-      m.alpha = Material::Alpha::Blend;
-      Geo g = shapeGeo({vec2(-0.5f, -0.5f), vec2(0.5f, -0.5f), vec2(0.5f, 0.5f), vec2(-0.5f, 0.5f)});
-      g.uv = {vec2(0, 0), vec2(1, 0), vec2(1, 1), vec2(0, 1)};
-      puffModel_[i] = buildModel(*c_.dev, {{g, m}}, "heli_puff");
-      // (the flare's smoke: lit 0xf26a4b over 0xb4402e, opacity 0.42)
-      Material ms = m;
-      ms.baseColor = vec4(0.88f, 0.14f, 0.07f, 0.42f * (i + 0.6f) / 4.f);
-      ms.emissive = vec3(0.10f, 0.012f, 0.006f);
-      smokeModel_[i] = buildModel(*c_.dev, {{g, ms}}, "heli_smoke");
-    }
-  }
   ok_ = true;
   streamPos = dvec3(home.x, 0, home.z);
   place();
@@ -818,47 +788,28 @@ void Heli::updateWash(double dt) {
 void Heli::draw(Renderer& r, const Camera& camera) {
   if (!ok_) return;
   const dvec3 camP = camera.pos;
-  // the downwash's puffs: soft round sprites facing the camera, growing and thinning out
-  bool anyPuff = false;
-  puffDraw_.begin();
-  if (!puffs_.empty() && puffModel_[0] && c_.dev) {
-    bool any = false;
-    for (const Puff& p : puffs_) {
-      if (p.age > p.life) continue;
-      double fl = p.age / p.life, sz = p.s0 + (p.s1 - p.s0) * (1 - (1 - fl) * (1 - fl));
-      // (never a white wall right in front of the lens)
-      double al = std::min(1.0, p.age * 5) * (1 - fl) * (1 - fl) * smooth(2, 10, glm::length(p.p - camP));
-      int b = int(al * 4);
-      if (al < 0.04) continue;
-      glm::dmat4 M(1);
-      M[0] = glm::dvec4(dvec3(camera.basis[0]) * sz, 0);
-      M[1] = glm::dvec4(dvec3(camera.basis[1]) * sz, 0);
-      M[2] = glm::dvec4(dvec3(camera.basis[2]) * sz, 0);
-      M[3] = glm::dvec4(p.p, 1);
-      puffDraw_.add(puffModel_[std::clamp(b, 0, 3)].get(), M, 0);
-      any = true;
+  // the downwash: the renderer's snow dust (torn wisps, lit and shaded; it used to be flat round sprites), and crystals in it
+  int pi = 0;
+  auto dust = [&](const Puff& p, const vec3& col, double op) {
+    pi++;
+    if (p.age > p.life) return;
+    const double fl = p.age / p.life, sz = p.s0 + (p.s1 - p.s0) * (1 - (1 - fl) * (1 - fl));
+    // (never a white wall right in front of the lens)
+    const double al = std::min(1.0, p.age * 5) * (1 - fl) * (1 - fl) * smooth(2, 10, glm::length(p.p - camP));
+    if (al < 0.02) return;
+    const float h = float(std::fmod(pi * 0.61803, 1.0));
+    Particle q;
+    q.pos = p.p; q.size = float(sz * 0.62); q.color = vec4(col, float(al * op)); q.rot = h * 6.28f + float(p.age) * (h - 0.5f) * 0.5f; q.soft = 0.6f; q.kind = 0; q.seed = h + 0.001f;
+    r.addParticle(q);
+    if (op > 0.35 && fl < 0.7 && pi % 2 == 0) {
+      const double a = h * 40 + p.age * 1.7;
+      q.pos = p.p + dvec3(std::cos(a), 0.5 * std::sin(a * 1.7), std::sin(a)) * (sz * 0.45); q.size = 0.030f + 0.03f * h; q.color = vec4(1, 1, 1, float(1 - fl)); q.kind = 4;
+      r.addParticle(q);
     }
-    if (any) anyPuff = true;
-  }
-  // the drop zone's red smoke and the flare's flickering glow on the snow
-  if (!smoke_.empty() && smokeModel_[0] && c_.dev) {
-    bool any = false;
-    for (const Puff& p : smoke_) {
-      if (p.age > p.life) continue;
-      double fl = p.age / p.life, sz = p.s0 + (p.s1 - p.s0) * (1 - (1 - fl) * (1 - fl));
-      double al = std::min(1.0, p.age * 5) * (1 - fl) * (1 - fl) * smooth(2, 10, glm::length(p.p - camP));
-      if (al < 0.04) continue;
-      glm::dmat4 M(1);
-      M[0] = glm::dvec4(dvec3(camera.basis[0]) * sz, 0);
-      M[1] = glm::dvec4(dvec3(camera.basis[1]) * sz, 0);
-      M[2] = glm::dvec4(dvec3(camera.basis[2]) * sz, 0);
-      M[3] = glm::dvec4(p.p, 1);
-      puffDraw_.add(smokeModel_[std::clamp(int(al * 4), 0, 3)].get(), M, 0);
-      any = true;
-    }
-    if (any) anyPuff = true;
-  }
-  if (anyPuff) puffDraw_.submit(r, *c_.dev, camP);
+  };
+  for (const Puff& p : puffs_) dust(p, vec3(0.93f, 0.95f, 0.975f), 0.42);
+  // the drop zone's red smoke
+  for (const Puff& p : smoke_) dust(p, vec3(0.86f, 0.13f, 0.07f), 0.34);
   if (flareOn_ && c_.shapes) {
     double k = 5 + std::sin(time * 23) * 1.2 + std::sin(time * 37 + 1) * 0.8;
     c_.shapes->sphere(r, flareAt_ + dvec3(0, 0.25, 0), 0.22, vec4(1.0f, 0.32f, 0.12f, 1), float(std::round(k)));

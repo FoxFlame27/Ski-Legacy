@@ -18,18 +18,28 @@ const lin = (c) => c.map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055
 
 // ---- the materials: colour (sRGB), roughness, metallic, texture (its size in metres), light of its own
 const M = {
-  leather_black: { c: [0.150, 0.149, 0.152], r: 0.52, m: 0 },
-  leather_seat: { c: [0.142, 0.141, 0.144], r: 0.48, m: 0 },
+  leather_black: { c: [0.196, 0.196, 0.200], r: 0.56, m: 0 },
+  leather_seat: { c: [0.178, 0.178, 0.181], r: 0.50, m: 0 },
+  tartan: { c: [1, 1, 1], r: 0.92, m: 0, tex: 'tartan', size: [0.12, 0.12] },
+  piping: { c: [0.640, 0.632, 0.615], r: 0.60, m: 0 },
   leather_perforated: { c: [1, 1, 1], r: 0.55, m: 0, tex: 'perforated', size: [0.056, 0.056] },
-  leather_dash: { c: [0.135, 0.136, 0.140], r: 0.62, m: 0 },
-  leather_wheel: { c: [0.118, 0.117, 0.119], r: 0.46, m: 0 },
-  wood_walnut: { c: [1, 1, 1], r: 0.42, m: 0, tex: 'walnut', size: [0.60, 0.15] },
+  leather_dash: { c: [0.190, 0.192, 0.197], r: 0.64, m: 0 },
+  leather_wheel: { c: [0.150, 0.150, 0.152], r: 0.50, m: 0 },
+  wood_walnut: { c: [1, 1, 1], r: 0.56, m: 0, tex: 'walnut', size: [0.60, 0.15] },
   silver_satin: { c: [0.80, 0.805, 0.81], r: 0.27, m: 1 },
   silver_bright: { c: [0.88, 0.885, 0.89], r: 0.18, m: 1 },
-  alu_grille: { c: [1, 1, 1], r: 0.36, m: 1, tex: 'grille', size: [0.060, 0.060] },
+  speaker_plate: { c: [1, 1, 1], r: 0.50, m: 0, tex: 'grille', size: [0.060, 0.060] },
   black_gloss: { c: [0.075, 0.075, 0.080], r: 0.16, m: 0 },
   black_satin: { c: [0.095, 0.095, 0.098], r: 0.55, m: 0 },
   black_soft: { c: [0.120, 0.120, 0.124], r: 0.78, m: 0 },
+  wood_ash: { c: [1, 1, 1], r: 0.70, m: 0, tex: 'ash', size: [0.60, 0.15] },
+  fabric_light: { c: [0.640, 0.640, 0.635], r: 0.95, m: 0 },
+  honeycomb: { c: [1, 1, 1], r: 0.52, m: 0, tex: 'honeycomb', size: [0.12, 0.12] },
+  alcantara: { c: [1, 1, 1], r: 0.96, m: 0, tex: 'alcantara', size: [0.16, 0.16] },
+  alcantara_grey: { c: [1, 1, 1], r: 0.96, m: 0, tex: 'alcantara_grey', size: [0.16, 0.16] },
+  carbon: { c: [1, 1, 1], r: 0.22, m: 0, tex: 'carbon', size: [0.05, 0.05] },
+  alu_dark: { c: [0.40, 0.405, 0.415], r: 0.36, m: 1 },
+  alu_brushed: { c: [0.70, 0.705, 0.71], r: 0.40, m: 1 },
   alu_pedal: { c: [0.72, 0.72, 0.73], r: 0.34, m: 1 },
   fabric_roof: { c: [0.200, 0.200, 0.206], r: 0.95, m: 0 },
   fabric_belt: { c: [0.105, 0.105, 0.108], r: 0.85, m: 0 },
@@ -38,6 +48,59 @@ const M = {
 };
 // ---- which piece is what: (palette key "material.colour", its middle in the car: x to the left, y up, z ahead)
 const CARS = {
+  car_vw_golf_gti_full: (k, x, y, z, nx, tone) => {   // (named materials: by their number)
+    switch (k.split('.')[0]) {
+      case '1': return tone > 0.60 && Math.abs(x) < 0.90 && y > 0.25 && y < 1.32 && z > -0.9 && z < 1.05 ? 'silver_satin' : null;   // (the trims in the shared picture: were flat white)
+      case '0': return y > 0.80 && z > -1.5 && z < 1.25 && Math.abs(x) < 0.94 && nx * Math.sign(x) < -0.15 ? 'black_soft' : null;   // (the door frames' inner side: no paint in the cabin)
+      case '24': return 'tartan';                     // (the seats' middles)
+      case '21': return 'leather_seat';               // (their tops: were white)
+      case '19': return 'carpet_black';
+    }
+    return null;
+  },
+  car_audi_rs6_full: (k, x, y, z, nx) => {   // (Valcona leather with sewn honeycombs, an Alcantara wheel, dark aluminium, gloss black console)
+    const ax = Math.abs(x), cabin = ax < 0.86 && y > 0.25 && z > -2.2 && z < 1.05, wheel = Math.hypot(x - 0.3805, y - 0.9151, z - 0.4681) < 0.25;
+    if (!cabin) return null;
+    switch (k.split('.')[0]) {
+      case '18': return 'honeycomb';                  // (the seats' middles)
+      case '19': return wheel ? 'alcantara_grey' : 'black_satin';
+      case '13': return ax < 0.30 && y < 0.86 ? 'black_gloss' : wheel ? 'silver_satin' : 'alu_dark';   // (console; the wheel's spokes; dash and doors)
+      case '14': return 'silver_satin';               // (the sills)
+      case '21': return y > 1.12 ? 'alcantara' : 'leather_dash';   // (pillars and belt guides; doors and dash)
+      case '3': return wheel ? 'leather_wheel' : y < 0.42 ? 'carpet_black' : 'black_satin';
+    }
+    return null;
+  },
+  car_tesla_m3_full: (k, x, y, z, nx) => {   // (a bare black cabin, a strip of open-pored ash across the dash, a light headlining)
+    const wheel = Math.hypot(x - 0.47, y - 0.81, z - 0.61) < 0.25, ax = Math.abs(x);
+    if (ax > 0.92 || y < 0.15 || z > 1.35 || z < -2.2) return null;
+    switch (k.split('.')[0]) {
+      case '18': return 'wood_ash';
+      case '15': return 'fabric_light';               // (headlining and pillars)
+      case '14': return wheel ? 'leather_wheel' : ax < 0.13 && y < 0.72 && z > -0.35 ? 'black_gloss' : 'leather_black';
+      case '16': return 'black_satin';
+      case '17': return y < 0.42 ? 'carpet_black' : 'alcantara';
+    }
+    return null;
+  },
+  car_mercedes_sls: (k, x, y, z, nx) => {   // (named materials; black leather, a console of brushed aluminium)
+    switch (k.split('.')[0]) {
+      case '38': return 'alu_brushed';                // (the console from the radio down to the arm rest: was yellowish white)
+      case '18': return 'silver_satin';               // (the vents' rings, the wheel's lower spoke, the knobs)
+      case '21': return 'silver_bright';
+      case '20': return 'leather_wheel';
+      case '22': return 'leather_black';
+      case '23': return 'black_satin';
+      case '29': return 'fabric_roof';
+      case '35': return 'carpet_black';
+      case '34': return 'fabric_belt';
+      case '36': return 'black_satin';                // (round the reading lamps)
+      case '32': return 'black_satin';
+      case '39': return 'black_soft';                 // (the doors' seals)
+      case '26': return nx * Math.sign(x) < -0.05 && Math.abs(x) < 0.95 ? 'black_satin' : null;   // (the sills' and frames' inner faces)
+    }
+    return null;
+  },
   car_mercedes_gls: (k, x, y, z, nx) => {   // (nx: which way it faces, across)
     const ax = Math.abs(x), cabin = ax < 0.83 && y > 0.40 && z > -2.30 && z < 1.12;
     if (k === '3.0' && ax < 0.62 && y > 1.20 && y < 1.82 && z < 1.12) return 'black_satin';   // (the lamps' console, the sensors behind the mirror, the glass roof's frame)
@@ -54,7 +117,7 @@ const CARS = {
       case '3.9': return y > 1.45 ? 'black_satin' : 'silver_satin';
       case '5.11': case '4.11': return 'silver_bright';
       case '5.14': case '4.14': case '3.14': return 'light_strip';
-      case '4.15': return y > 1.06 && y < 1.22 ? 'alu_grille' : y >= 1.22 ? 'black_satin' : 'black_soft';
+      case '4.15': return y > 1.21 ? 'black_satin' : y > 1.06 ? (z > 0.6175 ? 'speaker_plate' : 'silver_satin') : y > 0.90 ? 'silver_satin' : 'black_soft';   // (tweeter; speaker and seat keys on the wood; window keys; the door's low speaker)
       case '4.4': return y < 1.09 ? 'black_gloss' : null;
       case '4.5': return 'alu_pedal';
       case '7.12': return 'leather_seat';
@@ -80,15 +143,35 @@ const CARS = {
   },
 };
 const rule = CARS[car];
+// the materials whose own picture says what a piece is: how light it is there (0..1; 0 if it has a hue of its own)
+const LOOK = { car_vw_golf_gti_full: [1] };
+const looks = new Map();
+for (const i of LOOK[car] || []) {
+  const { data, info } = await sharp(Buffer.from(root.listMaterials()[i].getBaseColorTexture().getImage())).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  looks.set(i, (u, v) => {
+    const x = Math.min(info.width - 1, Math.floor((u - Math.floor(u)) * info.width)), y = Math.min(info.height - 1, Math.floor((v - Math.floor(v)) * info.height)), o = (y * info.width + x) * info.channels;
+    const c = [data[o], data[o + 1], data[o + 2]], hi = Math.max(...c), lo = Math.min(...c);
+    return hi - lo > 40 ? 0 : (hi + lo) / 510;
+  });
+}
 // the direction a texture runs in: u, v (metres) from the place p and the way n the piece faces
 const lay = {
+  tartan: (p, n) => { const a = n.map(Math.abs); return a[0] > 0.75 ? [p[2], p[1]] : a[1] > a[2] ? [p[0], p[2]] : [p[0], p[1]]; },
   walnut: (p, n) => (Math.abs(n[0]) > 0.6 && Math.abs(p[0]) > 0.6 ? [p[2], p[1]] : p[1] < 1.0 ? [p[2], p[0]] : [p[0], p[1] - p[2] * 0.6]),
   perforated: (p, n) => { const a = n.map(Math.abs); return a[0] > a[1] && a[0] > a[2] ? [p[2], p[1]] : a[1] > a[2] ? [p[0], p[2]] : [p[0], p[1]]; },
   grille: (p, n) => { const a = n.map(Math.abs); return a[0] > a[1] && a[0] > a[2] ? [p[2], p[1]] : a[1] > a[2] ? [p[0], p[2]] : [p[0], p[1]]; },
 };
+for (const k of ['honeycomb', 'alcantara', 'alcantara_grey', 'carbon']) lay[k] = lay.perforated;
+lay.ash = (p) => [p[0], p[1]];
 const mul = (A, B) => { const o = new Array(16).fill(0); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += A[k * 4 + r] * B[c * 4 + k]; return o; };
 const at = (A, p, w = 1) => [0, 1, 2].map((r) => A[r] * p[0] + A[4 + r] * p[1] + A[8 + r] * p[2] + A[12 + r] * w);
 
+function invert(m) {   // (of an affine matrix, by columns)
+  const [a, b, c, , d, e, f, , g, h, i, , x, y, z] = m, A = e * i - f * h, B = f * g - d * i, C = d * h - e * g, D = 1 / (a * A + b * B + c * C);
+  const o = [A * D, (c * h - b * i) * D, (b * f - c * e) * D, 0, B * D, (a * i - c * g) * D, (c * d - a * f) * D, 0, C * D, (b * g - a * h) * D, (a * e - b * d) * D, 0, 0, 0, 0, 1];
+  for (let r = 0; r < 3; r++) o[12 + r] = -(o[r] * x + o[4 + r] * y + o[8 + r] * z);
+  return o;
+}
 const mats = root.listMaterials(), made = {}, count = {};
 async function material(name) {
   if (made[name]) return made[name];
@@ -118,7 +201,55 @@ function part(prim, idx, tris, uvOf) {
   return out;
 }
 
-let before = 0, after = 0;
+// the light welt sewn into a seat's seams: a thin cord along every edge where the plain leather meets the perforated
+const PIPING = { car_mercedes_gls: ['leather_seat', 'leather_perforated', 0.0022] };
+function welt(idx, pos, nor, A, B, r) {
+  const id = (i) => pos[i].map((v) => Math.round(v * 20000)).join(','), P = new Map(), edges = (tris) => {
+    const m = new Map();
+    for (const t of tris) for (let k = 0; k < 3; k++) {
+      const i = idx[t * 3 + k], j = idx[t * 3 + (k + 1) % 3], a = id(i), b = id(j);
+      if (a === b) continue;
+      P.set(a, i); P.set(b, j); m.set(a < b ? a + '|' + b : b + '|' + a, 1);
+    }
+    return m;
+  };
+  const ea = edges(A), eb = edges(B), next = new Map();
+  for (const e of ea.keys()) if (eb.has(e)) { const [a, b] = e.split('|'); for (const [p, q] of [[a, b], [b, a]]) { if (!next.has(p)) next.set(p, []); next.get(p).push(q); } }
+  const used = new Set(), chains = [], walk = (a, b) => {
+    const c = [a];
+    for (;;) {
+      const e = a < b ? a + '|' + b : b + '|' + a;
+      if (used.has(e)) break;
+      used.add(e); c.push(b);
+      const n = next.get(b);
+      if (n.length !== 2) break;
+      [a, b] = [b, n[0] === a ? n[1] : n[0]];
+    }
+    return c;
+  };
+  for (const [p, n] of next) if (n.length !== 2) for (const q of n) chains.push(walk(p, q));
+  for (const [p, n] of next) for (const q of n) chains.push(walk(p, q));
+  const V = [], N = [], I = [], sub = (a, b) => a.map((v, k) => v - b[k]), len = (a) => Math.hypot(...a), unit = (a) => { const l = len(a) || 1; return a.map((v) => v / l); };
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], K = 7;
+  let metres = 0;
+  for (const c of chains) {
+    if (c.length < 3) continue;
+    let p = c.map((k) => pos[P.get(k)]), n = c.map((k) => nor[P.get(k)]);
+    const L = p.slice(1).reduce((s, q, i) => s + len(sub(q, p[i])), 0), ring = c[0] === c[c.length - 1];
+    if (L < 0.12) continue;
+    metres += L;
+    for (let it = 0; it < 2; it++) p = p.map((q, i) => (i === 0 || i === p.length - 1 ? q : q.map((v, k) => v * 0.5 + (p[i - 1][k] + p[i + 1][k]) * 0.25)));
+    const base = V.length;
+    p.forEach((q, i) => {
+      const a = p[i ? i - 1 : ring ? p.length - 2 : 0], b = p[i < p.length - 1 ? i + 1 : ring ? 1 : i], t = unit(sub(b, a)), side = unit(cross(t, n[i])), up = cross(side, t);
+      for (let k = 0; k < K; k++) { const w = k / K * 2 * Math.PI, d = side.map((v, m) => v * Math.cos(w) + up[m] * Math.sin(w)); V.push(q.map((v, m) => v + d[m] * r + up[m] * r * 0.45)); N.push(d); }
+    });
+    for (let i = 0; i + 1 < p.length; i++) for (let k = 0; k < K; k++) { const a = base + i * K + k, b = base + i * K + (k + 1) % K; I.push(a, b, a + K, b, b + K, a + K); }
+  }
+  return { V, N, I, metres };
+}
+
+let before = 0, after = 0, cord = 0;
 for (const node of root.listNodes()) {
   const mesh = node.getMesh();
   if (!mesh) continue;
@@ -127,15 +258,20 @@ for (const node of root.listNodes()) {
     const mi = mats.indexOf(prim.getMaterial()), P = prim.getAttribute('POSITION'), U = prim.getAttribute('TEXCOORD_0'), N = prim.getAttribute('NORMAL');
     const idx = prim.getIndices() ? prim.getIndices().getArray() : Uint32Array.from({ length: P.getCount() }, (_, i) => i), nt = idx.length / 3;
     before += nt;
-    if (!U || mi < 0) { after += nt; continue; }
+    if (mi < 0) { after += nt; continue; }
     const pos = [], e = [];
     for (let i = 0; i < P.getCount(); i++) pos.push(at(G, P.getElement(i, e)));
     const groups = new Map(), rest = [];
     for (let t = 0; t < nt; t++) {
       const a = idx[t * 3], b = idx[t * 3 + 1], c = idx[t * 3 + 2];
-      const cell = Math.min(63, Math.floor((Math.min(255, Math.floor(U.getElement(a, e)[0] * 256))) / 4));
+      const cell = U ? Math.min(63, Math.max(0, Math.floor((Math.min(255, Math.floor(U.getElement(a, e)[0] * 256))) / 4))) : 0;
       const p = pos[a], q = pos[b], w = pos[c], cx = (q[1] - p[1]) * (w[2] - p[2]) - (q[2] - p[2]) * (w[1] - p[1]), cy = (q[2] - p[2]) * (w[0] - p[0]) - (q[0] - p[0]) * (w[2] - p[2]), cz = (q[0] - p[0]) * (w[1] - p[1]) - (q[1] - p[1]) * (w[0] - p[0]);
-      const m = rule(`${mi}.${cell}`, ...[0, 1, 2].map((k) => (p[k] + q[k] + w[k]) / 3), cx / (Math.hypot(cx, cy, cz) || 1));
+      let tone = 0;
+      if (looks.has(mi) && U) {   // (its darkest corner counts: a white letter on a black key is no trim)
+        const L = looks.get(mi), ab = [a, b, c].map((i) => [...U.getElement(i, [])]), mid = [0, 1].map((k) => (ab[0][k] + ab[1][k] + ab[2][k]) / 3);
+        tone = Math.min(L(...mid), ...ab.map((t) => L(t[0] * 0.8 + mid[0] * 0.2, t[1] * 0.8 + mid[1] * 0.2)));
+      }
+      const m = rule(`${mi}.${cell}`, ...[0, 1, 2].map((k) => (p[k] + q[k] + w[k]) / 3), cx / (Math.hypot(cx, cy, cz) || 1), tone);
       if (m) { if (!groups.has(m)) groups.set(m, []); groups.get(m).push(t); } else rest.push(t);
     }
     if (!groups.size) { after += nt; continue; }
@@ -151,10 +287,25 @@ for (const node of root.listNodes()) {
       const p = part(prim, idx, tris, uvOf).setMaterial(await material(name));
       mesh.addPrimitive(p); after += tris.length; count[name] = (count[name] || 0) + tris.length;
     }
+    const pip = PIPING[car];
+    if (pip && groups.has(pip[0]) && groups.has(pip[1])) {
+      // (back from the car's axes into the piece's own)
+      const inv = invert(G), Gt = [0, 1, 2].map((r) => [0, 1, 2].map((c) => G[r * 4 + c])), nor = [];
+      const IT = [0, 1, 2].map((r) => [0, 1, 2].map((c) => inv[r * 4 + c]));   // (inverse transposed: normals into the car's axes)
+      for (let i = 0; i < N.getCount(); i++) { const n = N.getElement(i, e), q = IT.map((v) => v[0] * n[0] + v[1] * n[1] + v[2] * n[2]), l = Math.hypot(...q) || 1; nor.push(q.map((v) => v / l)); }
+      const w = welt(idx, pos, nor, groups.get(pip[0]), groups.get(pip[1]), pip[2]);
+      if (w.I.length) {
+        const v = new Float32Array(w.V.flatMap((q) => at(inv, q))), n = new Float32Array(w.N.flatMap((q) => { const o = Gt.map((g) => g[0] * q[0] + g[1] * q[1] + g[2] * q[2]), l = Math.hypot(...o) || 1; return o.map((x) => x / l); }));
+        const acc = (type, a) => doc.createAccessor().setType(type).setArray(a).setBuffer(buffer);
+        mesh.addPrimitive(doc.createPrimitive().setAttribute('POSITION', acc('VEC3', v)).setAttribute('NORMAL', acc('VEC3', n)).setAttribute('TEXCOORD_0', acc('VEC2', new Float32Array(w.V.length * 2)))
+          .setIndices(acc('SCALAR', new Uint32Array(w.I))).setMaterial(await material('piping')));
+        cord += w.I.length / 3; console.log(`piping: ${w.metres.toFixed(1)} m, ${w.I.length / 3} triangles`);
+      }
+    }
     if (rest.length) { mesh.addPrimitive(part(prim, idx, rest, null).setMaterial(prim.getMaterial())); after += rest.length; }
     mesh.removePrimitive(prim); prim.dispose();
   }
 }
 await doc.transform(prune({ keepAttributes: true, keepLeaves: true, keepSolidTextures: true }));
 await io.write(dst, doc);
-console.log(`triangles ${before} -> ${after}`, count, `${(fs.statSync(dst).size / 1e6).toFixed(2)} MB (was ${(fs.statSync(src).size / 1e6).toFixed(2)})`);
+console.log(`triangles ${before} -> ${after} + ${cord}`, count, `${(fs.statSync(dst).size / 1e6).toFixed(2)} MB (was ${(fs.statSync(src).size / 1e6).toFixed(2)})`);

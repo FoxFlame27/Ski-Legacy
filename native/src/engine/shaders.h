@@ -1069,9 +1069,9 @@ void main() {
     // what lies outside the cabin (the bonnet through the windscreen, the mirrors' housings) is lit by the open sky
     float zf = uCabB.x + (uCabB.x - uCabB.y) / (uCabA.z - uCabA.y) * (uCabA.y - P.y);
     float zfc = P.y > uCabA.y ? zf : uCabB.x;
-    bool within = wheel || (abs(P.x) < uCabA.x + 0.10 && P.z < zfc + 0.03 && P.z > uCabB.w - 0.1 && P.y < uCabA.z + 0.12);
+    bool within = wheel || (abs(P.x) < uCabA.x + 0.10 && P.z < zfc + mix(0.03, 0.35, smoothstep(uCabA.y + 0.08, uCabA.y + 0.25, P.y)) && P.z > uCabB.w - 0.1 && P.y < uCabA.z + 0.12);
     int cls = int(uCabE.x + 0.5);
-    if (cls == 8) cls = metallic > 0.6 && rough < 0.45 ? 4 : 0;
+    if (cls == 8) cls = metallic > 0.6 && rough < 0.45 && (wheel || P.y < uCabA.z - 0.30) ? 4 : 0;   // (no chrome under the roof)
     if (cls == 9 && within) { cls = 0; base.rgb = mix(vec3(0.028, 0.0285, 0.030), uCabC.rgb, smoothstep(uCabA.y, uCabA.y + 0.12, P.y)); rough = 0.7; }
     if (within && cls < 6) {
       float metal = cls == 4 ? 1.0 : 0.0;
@@ -1095,7 +1095,7 @@ void main() {
         vec3 dV = normalize(vOX) * dO.x + normalize(vOY) * dO.y + normalize(vOZ) * dO.z;
         dV -= n * dot(dV, n);
         vec3 fw = fwidth(Q);   // (no finer than the picture can show: else its rows beat with the pixels')
-        float gs = mix(uCabE.z, 0.5, head) * (1.0 - smoothstep(1.2, 3.0, dist)) * (1.0 - smoothstep(0.22, 0.50, max(fw.x, max(fw.y, fw.z)) * 60.0));
+        float gs = mix(uCabE.z, 0.5, head) * (cls == 4 ? 0.0 : 1.0) * (1.0 - smoothstep(1.2, 3.0, dist)) * (1.0 - smoothstep(0.22, 0.50, max(fw.x, max(fw.y, fw.z)) * 60.0));
         n = normalize(n + dV * gs);
         alb *= 1.0 - 0.35 * gs * saturate(length(dO) * 1.2 - 0.15);   // (the grain's valleys a little darker)
       }
@@ -1110,7 +1110,7 @@ void main() {
       k *= vec4(0.62 / (1.0 + max(zf - P.z, 0.0) * 0.55), 0.50 / (1.0 + max(uCabA.x - P.x, 0.0) * 1.3), 0.50 / (1.0 + max(uCabA.x + P.x, 0.0) * 1.3), 0.30 / (1.0 + max(P.z - uCabB.w, 0.0) * 0.5));
       vec3 E = (Ef * k.x + El * k.y + Er * k.z + Eb * k.w) * hi;
       vec3 Em = (Ef + El + Er + Eb) * 0.25;
-      E += Em * (0.105 + 0.045 * uCabD.w * saturate(no.y));
+      E += Em * (0.15 + 0.045 * uCabD.w * saturate(no.y));
       E *= uCabA.w * selfAo;
       // the sun through the windows, its edge soft; what stands between the car and the sun from the shadow map above the car
       vec3 sl3 = vec3(dot(uSunDir.xyz, aX), dot(uSunDir.xyz, aY), dot(uSunDir.xyz, aZ));
@@ -1120,7 +1120,7 @@ void main() {
       // what the surfaces mirror: the bright windows and the dark cabin between them, as sharp as they are smooth
       vec3 rw = reflect(-v, n), rc = vec3(dot(rw, aX), dot(rw, aY), dot(rw, aZ));
       float op = cabOpen(P, rc, 0.05 + rough * 0.45);
-      vec3 dark = Em * uCabA.w * RECIPROCAL_PI * mix(0.05, 0.30, smoothstep(-0.2, 0.7, rc.y)) * mix(vec3(1.0), uCabC.rgb * 2.0, 0.6);
+      vec3 dark = Em * min(uCabA.w, 1.3) * RECIPROCAL_PI * mix(0.05, 0.30, smoothstep(-0.2, 0.7, rc.y)) * mix(vec3(1.0), uCabC.rgb * 2.0, 0.6);
       vec3 rad = mix(dark, envRadiance(rw, max(rough, 0.22)) * 0.62, op);
       float nv = saturate(dot(n, v));
       vec3 f0 = mix(vec3(0.04), max(alb, vec3(0.42)), metal);

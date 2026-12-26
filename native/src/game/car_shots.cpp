@@ -96,7 +96,7 @@ int carShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
         renderer.submitModel(*ground, dvec3(0), mat4(1), nullptr, false);
         const VehicleModel* dv = w.out || raw ? vm : models.cabinView(vm, s.name);
         draw.begin();
-        draw.addCar(*dv, G, 0, w.out == 1 ? paintColor("silver") : vec4(1, 1, 1, 0), 0, w.steer, turn);
+        draw.addCar(*dv, G, 0, w.out == 2 ? vec4(1, 1, 1, 0) : paintColor("silver"), 0, w.steer, turn);
         draw.submit(renderer, dev, cam.pos);
         cockpit.draw(renderer, G, turn);
         if (!raw) { driver.pose(1 / 30.0, G, T, turn, 0); driver.submit(renderer, w.out == 0); }

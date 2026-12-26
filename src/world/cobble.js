@@ -65,7 +65,8 @@ export function cobblePixels(S) {
       L *= 0.55 + 0.45 * Math.min(1, Math.max(0, A.d) / 0.13);
       let R = L * L * s.c[0], G = L * L * s.c[1], Bl = L * L * s.c[2];
       // snow: trodden grey into the joints, thin and broken over the stones in patches, more toward the sides
-      const side = Math.abs(u - 0.5) * 2, lie = big(u, v) * 0.65 + mid(u, v) * 0.35;
+      const side = Math.abs(u - 0.5) * 2, lie0 = big(u, v) * 0.65 + mid(u, v) * 0.35;
+      const lie = globalThis.SL_FOREST_RUNS ? 0.44 + (lie0 - 0.5) * 0.25 : lie0;   // (the C++ port lays the snow patches by the place in the world: shaders.h kind 11)
       const joint = 1 - Math.min(1, Math.max(0, A.d / 0.045));
       const cover = Math.max(0, lie - 0.5 + 0.55 * Math.max(0, side - 0.45)) * 2.6;
       const top = Math.min(1, Math.max(0, (cover - h * 0.72 + (g - 0.5) * 0.12 + (dust(u, v) - 0.5) * 0.3 + (fine(u, v) - 0.5) * 0.42) * 1.7));

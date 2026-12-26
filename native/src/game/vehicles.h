@@ -56,6 +56,7 @@ struct VehicleModel {
   // car you drive: drive.js updateBody), null where the model has none / the car is not split
   std::shared_ptr<Model> steer;
   vec3 steerC{0}, steerAxis{0, -0.37f, 0.93f};
+  std::vector<float> steerHub;   // the hub's face over the wheel's centre (m toward you), 17 x 17 over +-4.5 cm: a badge lies on it
   // the wheel as cars.js measured it on this model (t.steering: centre, rake, rim radius), whether or not it is split
   // off: where the driver's seat slides to and where the hands hold it (drive.js placeRig, carpeople.js)
   bool steerKnown = false;

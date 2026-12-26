@@ -435,12 +435,12 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
     if (name.rfind("trees/", 0) == 0) { ModelLoadOptions t; t.maxTextureSize = 2048; return t; }   // (as world/scenery loads them)
     if (name == "village/clinic") { o.lodRatios = {0.3f, 0.08f}; o.colorTextureSize = 4096; }   // (modelled, baked at 4096)
     for (const VillageBuilding& b : world_.village().buildings())
-      if (b.id == name) {
-        o.lodRatios = {0.4f}; o.lodSloppy = false;
+      if ("village/" + b.id == name) {   // (it compared without the folder: no house ever got these, all stood in 1024 px with a melted far copy)
+        o.lodRatios = {0.4f, 0.12f}; o.lodSloppy = false;
         // (Nov 19, the user: "big models from Meshy look not HD") their 2048 px maps were cut to 1024 px: a 20 m
         // house got 50 px a metre; full size now (under the preset's own cap)
         o.colorTextureSize = 2048;
-        if (name == "village/chalet_classic" || name == "village/skischool" || name == "village/fire_station" || name == "village/schirmbar") { o.lodRatios = {0.3f, 0.08f}; o.colorTextureSize = 4096; }   // (modelled, baked at 4096)
+        if (name == "village/chalet_classic" || name == "village/skischool" || name == "village/fire_station" || name == "village/schirmbar" || name == "village/hotel_tyrol" || name == "village/chalet_small" || name == "village/chalet_stone" || name == "village/shop_timber") { o.lodRatios = {0.3f, 0.08f}; o.colorTextureSize = 4096; }   // (modelled, baked at 4096)
         break;
       }
     return o;
@@ -643,6 +643,8 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
     M.glow = m.value("glow", 0.f);
     if (m.contains("tag") && m["tag"].is_string()) M.name = m["tag"].get<std::string>();   // (a material redrawn at run time: the Express's info screens)
     if (M.name.rfind("roadsnow-", 0) == 0) { M.shading = 8; M.roadSnow = M.name == "roadsnow-road" ? 1 : 2; }   // (bus.js snowCover: the snow on the roads)
+    // (the streets' cobbles, decor.js: a double-sided strip whose picture repeats along the way only)
+    if (m.value("transparent", false) && m.value("double", false) && m.contains("map") && m["map"].is_object() && m["map"].value("wrapT", false) && !m["map"].value("wrapS", false)) M.shading = 11;
     if (m.value("alphaTest", 0.f) > 0) { M.alpha = Material::Alpha::Mask; M.alphaCutoff = m["alphaTest"]; }
     else if (m.value("transparent", false)) M.alpha = Material::Alpha::Blend;
     if (m.value("basic", false)) { M.roughness = 1; M.metallic = 0; }
@@ -911,6 +913,13 @@ void Resort::rebuild(const dvec3& cam) {
   lastBuild_ = cam;
   for (PropSet& ps : props_) {
     double nearD = std::max(150.0, double(ps.radius) * 12) * lodScale, farD = std::max(900.0, double(ps.radius) * 120) * lodScale;
+    // (a house of a hundred thousand triangles: full detail while you stand before it, from some fifty metres its lighter
+    // copy; a village street of forty of them was several million triangles a frame, and again for each shadow map)
+    if (ps.model) {
+      size_t t0 = 0; bool lods = false;
+      for (const Mesh& m : ps.model->meshes) for (const Primitive& p : m.primitives) if (!p.lods.empty()) { t0 += p.lods[0].count / 3; lods |= p.lods.size() > 1; }
+      if (lods && t0 > 60000) nearD = std::min(nearD, std::max(45.0, double(ps.radius) * 2.5) * std::max(0.8, double(lodScale)));
+    }
     for (Cell& c : ps.cells) {
       // (a cell is uploaded again only when one of its props changed band: the camera moving 8 m used to re-send every
       // cell of the resort, a thousand buffers, in one frame)

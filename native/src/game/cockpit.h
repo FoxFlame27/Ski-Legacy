@@ -64,6 +64,7 @@ private:
   Look build(const std::string& car, const VehicleModel* vm);
   void tesla(Look& L) const;
   void rings(Look& L, const VehicleModel& vm) const;
+  void toyota(Look& L, const VehicleModel& vm) const;
   // drawing (metres on the screen's face from its middle: a to the right, b up)
   void on(const Screen& s, float proud = 0.0016f) { cur_ = s; proud_ = proud; }
   vec3 at(float a, float b, int layer) const { return cur_.o + cur_.R * a + cur_.U * b + cur_.N * (proud_ + 0.0004f * float(layer + 1)); }

@@ -321,7 +321,8 @@ bool CarFlowTest::frame(CarFlowEnv& e) {
       key(Key::KeyW, true);
       if (n_ % 10 == 0) SL_INFO("[autotest] cars: W held t=%4.1fs  %5.1f km/h  %s  at (%.1f, %.1f)", t_, dr.speed() * 3.6, dr.label().c_str(), p.x, p.z);
       if (!e.driving) { fail(driveOk, "thrown out of the car while driving"); break; }
-      if (t_ >= 10) {
+      // (done once it has got going: held for 10 s it ran into the bus at the stop and stood across the village's road)
+      if (t_ >= 10 || (top_ > 46 / 3.6 && dist_ > 46)) {
         key(Key::KeyW, false); key(Key::KeyA, false); key(Key::KeyD, false);
         bool ok = top_ > 40 / 3.6 && dist_ > 40;
         SL_INFO("[autotest] cars: W held 10 s: %.0f m, top %.1f km/h, damage %.0f%% -> %s", dist_, top_ * 3.6, dr.damage(), ok ? "ok" : "FAILED");

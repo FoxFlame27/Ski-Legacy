@@ -735,6 +735,18 @@ void main() {
     base.rgb = mix(base.rgb, vec3(0.80, 0.84, 0.89) * (0.88 + 0.16 * fine), snow * (0.7 + 0.3 * fine));
     rough *= 1.0 - 0.4 * slush;
   }
+  if (kind == 11) {
+    // the streets' granite setts: trodden snow in patches by the place in the world (the painted ones came back every 3 m),
+    // more towards the sides, its thin edge broken up by the stones' crowns
+    vec2 Wp = vRel.xz + uCamPos.xz;
+    float side = abs(vUV.x - 0.5) * 2.0, crown = dot(base.rgb, vec3(0.33));
+    float lie = rdF(Wp * 0.13 + 7.0) * 0.72 + rdF(Wp * 0.55 + 31.0) * 0.28, fine = rdF(Wp * 3.1);
+    float cover = (lie - 0.50 + 0.30 * max(0.0, side - 0.35)) * 4.2 + (fine - 0.5) * 1.1;
+    float snow = smoothstep(0.05, 0.75, cover) * 0.94, damp = smoothstep(0.62, 0.40, lie) * 0.30;
+    base.rgb *= 1.0 - damp;                                    // (wet stone where people keep it clear)
+    base.rgb = mix(base.rgb, vec3(0.70, 0.73, 0.77) * (0.86 + 0.20 * fine) * (0.90 + 0.22 * smoothstep(0.5, 1.6, cover)), snow);
+    rough = mix(rough * (1.0 - damp), 0.86, snow);
+  }
   if (kind == 10) {
     // heaped snow (a wall's drift, the plough's bank): the ground's own snow, grain and crumbs (shaders_terrain.h)
     vec3 wp = vRel + uCamPos.xyz;

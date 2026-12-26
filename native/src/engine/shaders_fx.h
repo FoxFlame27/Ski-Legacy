@@ -180,7 +180,12 @@ void main() {
     return;
   }
   if (vMisc.y > 0.5 && vMisc.y < 1.5) {
-    a = 1.0 - smoothstep(0.55, 1.0, r);          // a clump: a small soft-edged body
+    // a clump: a small body of snow with a crumbled edge (a clean disc when one flew past the lens); right before the
+    // eye it is gone: nobody sees a snowball in focus there
+    float cn = texture(uSkyNoise, vUV * 0.21 + vec2(vMisc.z * 3.7, vMisc.z * 9.1)).r * 0.6 + texture(uSkyNoise, vUV * 0.63 + vec2(vMisc.z * 5.3, vMisc.z * 2.9)).g * 0.4;
+    float ce = 0.42 + 0.75 * cn;
+    a = 1.0 - smoothstep(ce - 0.22, min(ce + 0.12, 1.0), r);
+    a *= 1.0 - smoothstep(0.045, 0.13, vMisc.w / max(dot(vRel, uCamFwd.xyz), 0.05));
   } else {
     vec2 q = vUV * (0.11 + 0.05 * fract(vMisc.z * 7.31)) + vec2(vMisc.z * 3.7, vMisc.z * 9.1) + uCamPos.w * vec2(0.013, 0.009);
     float n = texture(uSkyNoise, q).r * 0.6 + texture(uSkyNoise, q * 2.9 + 0.31).g * 0.4;

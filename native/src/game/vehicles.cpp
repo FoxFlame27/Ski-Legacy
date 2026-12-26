@@ -617,7 +617,29 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
   }
   vm.body = build(4);
   if (vm.body) vm.wheels = std::move(wheels);
-  if (vm.body && nSteer > 0) { vm.steer = build(5); vm.steerAxis = sp->steerAxis; }
+  if (vm.body && nSteer > 0) {
+    // the hub's face, felt from your side (Cockpit::toyota's badge lies on it)
+    const vec3 n = -glm::normalize(sp->steerAxis), ax = vec3(-1, 0, 0);
+    vec3 up = glm::cross(n, ax);
+    if (up.y < 0) up = -up;
+    vm.steerHub.assign(17 * 17, -1.f);
+    for (const Geo& g : parts[5])
+      for (size_t t = 0; t + 2 < g.idx.size(); t += 3) {
+        const vec3 A = g.pos[g.idx[t]], B = g.pos[g.idx[t + 1]], C = g.pos[g.idx[t + 2]];
+        const vec2 a(glm::dot(A, ax), glm::dot(A, up)), b(glm::dot(B, ax), glm::dot(B, up)), c(glm::dot(C, ax), glm::dot(C, up));
+        if (std::min({a.x, b.x, c.x}) > 0.046f || std::max({a.x, b.x, c.x}) < -0.046f || std::min({a.y, b.y, c.y}) > 0.046f || std::max({a.y, b.y, c.y}) < -0.046f) continue;
+        const float det = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+        if (std::fabs(det) < 1e-12f) continue;
+        for (int j = 0; j < 17; j++) for (int i = 0; i < 17; i++) {
+          const vec2 q((float(i) - 8) * 0.045f / 8, (float(j) - 8) * 0.045f / 8);
+          const float v = ((q.x - a.x) * (c.y - a.y) - (c.x - a.x) * (q.y - a.y)) / det, w = ((b.x - a.x) * (q.y - a.y) - (q.x - a.x) * (b.y - a.y)) / det;
+          if (v < -1e-4f || w < -1e-4f || v + w > 1.0002f) continue;
+          float& h = vm.steerHub[size_t(j * 17 + i)];
+          h = std::max(h, glm::dot(A, n) * (1 - v - w) + glm::dot(B, n) * v + glm::dot(C, n) * w);
+        }
+      }
+    vm.steer = build(5); vm.steerAxis = sp->steerAxis;
+  }
   if (sp && sp->hasSteer) SL_INFO("vehicles: %s steering wheel: %zu of %zu triangles found", m.name.c_str(), nSteer, sp->steerTris.size() / 3);
   // the lamps: at the nose / tail, at the wheels' track, a little above the axles
   float tx = (std::fabs(q[2].c.x) + std::fabs(q[3].c.x)) * 0.5f;

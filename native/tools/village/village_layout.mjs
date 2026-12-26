@@ -824,6 +824,32 @@ log(`${nWalls} retaining wall sections`);
       if (fixed[k]) relief[n] += m * 1.6; else if (fixed[n]) relief[k] -= m * 1.6; else { relief[k] -= m; relief[n] += m; }
     }
   }
+  // the slope alone was limited: its upper edge and corners stood as sharp as folded paper. Rounded, as wind leaves them
+  const near = new Uint8Array(NC);
+  for (let j = 1; j < G.nz - 1; j++) for (let i = 1; i < G.nx - 1; i++) {
+    const k = j * G.nx + i;
+    if (Math.abs(relief[k] - was[k]) > 0.05) for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) near[k + b * G.nx + a] = 1;
+  }
+  for (let it = 0; it < 10; it++) {
+    const h = Float32Array.from(relief, (r, k) => r + base[k]);
+    for (let j = 1; j < G.nz - 1; j++) for (let i = 1; i < G.nx - 1; i++) {
+      const k = j * G.nx + i;
+      if (!near[k] || fixed[k]) continue;
+      const m = (h[k - 1] + h[k + 1] + h[k - G.nx] + h[k + G.nx]) * 0.15 + (h[k - 1 - G.nx] + h[k + 1 - G.nx] + h[k - 1 + G.nx] + h[k + 1 + G.nx]) * 0.05 + h[k] * 0.2;
+      relief[k] = m - base[k];
+    }
+  }
+  // (a lone point left standing over everything round it, or a pit: a street's edge on a terrace's corner held it)
+  let lone = 0;
+  for (let it = 0; it < 3; it++) for (let j = 1; j < G.nz - 1; j++) for (let i = 1; i < G.nx - 1; i++) {
+    const k = j * G.nx + i, x = G.x0 + i * STEP, z = G.z0 + j * STEP, h = base[k] + relief[k], ring = [];
+    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) if (a || b) { const n = k + b * G.nx + a; ring.push(base[n] + relief[n]); }
+    ring.sort((p, q) => p - q);
+    if (h < ring[6] + 0.45 && h > ring[1] - 0.45) continue;
+    if (hard.some((p) => Math.hypot(p.x - x, p.z - z) < 4.2) || dist[k] < 1) continue;
+    relief[k] = ring.reduce((p, q) => p + q, 0) / 8 - base[k]; lone++;
+  }
+  log(`${lone} lone spikes or pits in the relief levelled`);
   for (let k = 0; k < NC; k++) if (Math.abs(relief[k] - was[k]) > 0.3) moved++;
   log(`${moved} cells of 2 m eased from steps without a wall into banks of snow`);
 }

@@ -90,6 +90,12 @@ def snow(T, rng, amount):
     load = cover + .30 * f(26) + .20 * f(11) + .06 * f(4) - (1.18 - .98 * amount); x = np.linspace(X0, X0 + SZ, G)[:, None]
     load -= .35 * np.clip((x - .84) / .16, 0, 1) + .3 * np.clip((.07 - x) / .07, 0, 1); load[cover < .10] = -1; load = nd.gaussian_filter(load, 3.4)
     k = nd.binary_closing(load > 0, iterations=7) & ~(load > 0); load[k] = .05; k = nd.binary_opening(load > 0, iterations=6); load[~k] = np.minimum(load[~k], -.05); load = nd.gaussian_filter(load, 2.6)
+    load += .055 * f(2.4) * np.exp(-(load / .16) ** 2)   # (its edge breaks up over the needles)
+    # (no eyelets: a gap the size of a coin is bridged, only the wide openings stay)
+    lab, cnt = nd.label(~(load > 0)); size = np.bincount(lab.ravel()); small = np.isin(lab, np.nonzero(size < 5200)[0]) & (lab > 0); load[small] = .10
+    if small.any():   # (and no ring where its rim was)
+        rim = nd.binary_dilation(small, iterations=16) & (load > 0); soft = nd.gaussian_filter(np.where(load > 0, np.maximum(load, .30), load), 7); load[rim] = np.maximum(soft[rim], .16)
+    lab, cnt = nd.label(load > 0); size = np.bincount(lab.ravel()); crumb = np.isin(lab, np.nonzero(size < 420)[0]) & (lab > 0); load[crumb] = -.05
     d = nd.distance_transform_edt(load > 0) / G; h = .040 * np.sqrt(1 - (1 - np.clip(d / .034, 0, 1)) ** 2) * (.75 + .35 * np.clip(load, 0, 1)) + .0045 * np.clip(f(5), -1, 1) * np.clip(load * 4, 0, 1) + .0009 * f(1.6) * np.clip(load * 4, 0, 1); keep = load > 0; idx = -np.ones((G, G), int); grow = nd.binary_dilation(keep); idx[grow] = np.arange(grow.sum())
     ii, jj = np.nonzero(grow); V = np.c_[X0 + ii / G * SZ, -.52 + jj / G * SZ, z[ii, jj] + .010 + np.where(keep[ii, jj], h[ii, jj], -.006)]
     a, b, c, d = idx[:-1, :-1], idx[1:, :-1], idx[1:, 1:], idx[:-1, 1:]; k = (a >= 0) & (b >= 0) & (c >= 0) & (d >= 0); print('snow', keep.mean()); return V, np.c_[a[k], b[k], c[k], d[k]]

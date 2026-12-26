@@ -3772,7 +3772,7 @@ int runGame(const GameOptions& opt) {
       // (debug: _CAMYAW=<rad> the camera round the skier; _TUCK=1 W held, no steering; _CRASHAT=<frame> knocked down there)
       if (const char* e = std::getenv("SKI_LEGACY_CAMYAW")) player.debugCamYaw(std::atof(e));
       if (std::getenv("SKI_LEGACY_TUCK")) { input.inject(Action::Forward, true); input.inject(Action::Back, false); input.inject(Action::Jump, false); input.injectMove(0.f, 1.f); }
-      if (const char* e = std::getenv("SKI_LEGACY_CRASHAT")) if (frame - skiFrame0 == std::atoi(e)) { if (off("recktest")) { SL_INFO("[recktest] wipeout at %.0f km/h", player.speed() * 3.6); player.debugWipeout(); } else player.knockDown(1, player.vel, 1, false); }
+      if (const char* e = std::getenv("SKI_LEGACY_CRASHAT")) if (frame - skiFrame0 == std::atoi(e)) { if (off("recktest")) { player.vel *= std::max(1.0, 35 / std::max(1.0, glm::length(player.vel)));   /* (126 km/h: fast enough for the ambulance) */ SL_INFO("[recktest] wipeout at %.0f km/h", player.speed() * 3.6); player.debugWipeout(); } else player.knockDown(1, player.vel, 1, false); }
       // (debug: _NPCCAM=gear|plain|ski|idx<n>: the camera beside the nearest walking / skiing person of that sort (the n-th
       // village walker); folk[:fan_kid]: a walking townsperson (of that character). _NPCVIEW=<degrees round the person, 0
       // in front, 90 beside>,<distance>,<height>[,<ski frame the camera stays put from: feet against the ground>])

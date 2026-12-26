@@ -107,7 +107,7 @@ BuildMenuLayout drawBuildMenu(Ui& ui, const BuildMenuState& s, const Input& in) 
   }
   // the line at the foot (what just happened; red when it was refused)
   std::vector<std::string> stL;
-  if (!s.status.empty()) stL = uiw::wrap(ui, s.status, 24 * k, UiFont::CondBold, w);
+  if (!s.status.empty()) stL = uiw::wrap(ui, kit::commas(s.status), 24 * k, UiFont::CondBold, w);
   const float stH = stL.empty() ? 0 : 22 * k + float(stL.size()) * 29 * k;
   const float listY = y, listH = std::max(40 * k, H - stH - listY);
   L.viewH = listH; L.maxScroll = std::max(0.f, contentH - listH);

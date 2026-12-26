@@ -126,11 +126,12 @@ std::shared_ptr<Maps> drawMaps() {
   paint(M, Surf::Lino, 512, 512, 0.5f, [](float u, float v, vec3& c, float& r) {
     // (marbled: streaks drawn out and folded into one another)
     const float a = fbm(u, v, 3, 3, 4, 50), b = fbm(u, v, 4, 4, 4, 61);
-    const float w1 = fbm(u + 0.35f * a, v + 0.22f * b, 7, 3, 4, 70), w2 = fbm(u + 0.2f * b, v - 0.3f * a, 16, 6, 3, 83), sp = hashf(int(u * 512), int(v * 512), 90);
+    // (fine and quiet: broad dark streaks read as camouflage from the bed)
+    const float w1 = fbm(u + 0.12f * a, v + 0.09f * b, 26, 14, 4, 70), w2 = fbm(u + 0.08f * b, v - 0.10f * a, 48, 22, 3, 83), sp = hashf(int(u * 512), int(v * 512), 90);
     c = vec3(0.86f, 0.845f, 0.80f);
-    c = glm::mix(c, vec3(0.945f, 0.935f, 0.90f), sstep(0.52f, 0.68f, w1));
-    c = glm::mix(c, vec3(0.735f, 0.715f, 0.665f), sstep(0.56f, 0.72f, w2) * 0.75f);
-    c *= 0.985f + 0.03f * sp;
+    c = glm::mix(c, vec3(0.905f, 0.893f, 0.855f), sstep(0.46f, 0.72f, w1));
+    c = glm::mix(c, vec3(0.80f, 0.785f, 0.74f), sstep(0.50f, 0.76f, w2) * 0.7f);
+    c *= 0.975f + 0.05f * sp;
     r = 0.5f + 0.25f * fbm(u, v, 40, 40, 2, 95);
   });
   paint(M, Surf::Cloth, 256, 256, 2.2f, [](float u, float v, vec3& c, float& r) {

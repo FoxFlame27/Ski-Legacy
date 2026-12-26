@@ -60,7 +60,9 @@ std::shared_ptr<Model> buildBlanket(gfx::Device& dev) {
     const double hips = 0.225 * std::pow(std::max(0.0, 1 - std::pow(std::fabs(x) / 0.27, 2.4)), 0.6) * bump(z, 0.0, 0.42);
     const double k = smoothstep(0.02, 0.35, z) * (1 - smoothstep(0.86, 1.02, z)), w = 0.115 - 0.02 * z;
     const double legs = (0.185 - 0.05 * z) * std::max(bump(x, 0.115, w), bump(x, -0.115, w)) * k;
-    const double feet = 0.27 * std::max(bump(x, 0.13, 0.085), bump(x, -0.13, 0.085)) * bump(z, 0.90, 0.10);
+    // (the cloth lies in one soft hump over both feet, only a little lower between them)
+    const double both = std::pow(std::max(0.0, 1 - std::pow(std::fabs(x) / 0.29, 4)), 0.7);
+    const double feet = 0.232 * both * (0.84 + 0.16 * std::max(bump(x, 0.12, 0.09), bump(x, -0.12, 0.09))) * bump(z, 0.88, 0.15);
     return std::max(std::max(chest, hips), std::max(legs, feet));
   };
   const double W = 0.46, Z0 = -0.44, Z1 = 1.16, DROP = 0.20;
@@ -96,7 +98,7 @@ std::shared_ptr<Model> buildBlanket(gfx::Device& dev) {
   };
   auto tint = [](Geo g, const vec3& c) { g.col.assign(g.pos.size(), c); return g; };
   Material wool, linen;
-  wool.roughness = 0.96f; wool.metallic = 0; wool.doubleSided = true;
+  wool.roughness = 0.96f; wool.metallic = 0; wool.doubleSided = true; wool.vertexColor = linen.vertexColor = true;
   linen.roughness = 0.88f; linen.metallic = 0; linen.doubleSided = true;
   return buildModel(dev, {{tint(cloth(0, 1, 64, 90, 0), hexColor("#7f9fa8")), wool}, {tint(cloth(0, 0.135, 64, 14, 0.018), hexColor("#f1efe9")), linen}}, "hospital-blanket");
 }

@@ -634,7 +634,7 @@ void Menus::controlsCapture(const UiNav& nav) {
       platform::Key old = input_.kb[size_t(a)];
       for (size_t i = 0; i < kActionCount; i++) if (int(i) != captureAction_ && input_.kb[i] == k) input_.kb[i] = old;   // (a key taken: swapped)
       input_.kb[size_t(a)] = k;
-      ctlStatus_ = std::string(actionInfo(a).label) + ": " + prompts::keyLabel(k);
+      ctlStatus_ = kit::commas(actionInfo(a).label) + ": " + prompts::keyLabel(k);
       ctlStatusBad_ = false;
       captureAction_ = -1;
       storeBinds();
@@ -646,7 +646,7 @@ void Menus::controlsCapture(const UiNav& nav) {
       int b = nav.padButton;
       if (b == 16) { ctlStatus_ = "The Home / guide button belongs to the system"; ctlStatusBad_ = true; return; }
       input_.pad[size_t(a)] = b;
-      ctlStatus_ = std::string(actionInfo(a).label) + ": " + prompts::padGlyph(b, ctlFamily_);
+      ctlStatus_ = kit::commas(actionInfo(a).label) + ": " + prompts::padGlyph(b, ctlFamily_);
       ctlStatusBad_ = false;
       captureAction_ = -1;
       storeBinds();
@@ -710,7 +710,8 @@ void Menus::scrControls() {
       const bool foc = idx == focus_;
       const float f = focusAmt(idx, foc, 0.14f);
       if (f > 0.01f) { ui_.roundRect(rx - 20 * k + 5 * k * f, ry + 5 * k * f, rw + 40 * k, ROW, 0, vec4(0.035f, 0.055f, 0.110f, 0.30f * f)); ui_.roundRect(rx - 20 * k, ry, rw + 40 * k, ROW, 0, mix(paper, blue, f)); }
-      std::string lab = ai.label;
+      std::string lab = kit::commas(ai.label);
+      for (size_t q; (q = lab.find(" / ")) != std::string::npos;) lab.replace(q, 3, " or ");
       if (const size_t p = lab.find(" ("); p != std::string::npos) lab = lab.substr(0, p);   // (the page says where)
       const float lf = fitSize(ui_, lab, 25 * k, 20 * k, UiFont::CondBold, colKb - rx - 16 * k);
       ui_.textLH(rx, ry, ROW, lf, UiFont::CondBold, mix(ink, white, f), lab);
@@ -837,7 +838,7 @@ void Menus::scrDialog() {
     size_t a = 0;
     while (a <= dialog_.say.size() && !dialog_.say.empty()) {
       const size_t e = std::min(dialog_.say.find('\n', a), dialog_.say.size());
-      for (std::string& l : uiw::wrap(ui_, dialog_.say.substr(a, e - a), sayF, UiFont::Cond, w - 2 * pad)) say.push_back(std::move(l));
+      for (std::string& l : uiw::wrap(ui_, commas(dialog_.say.substr(a, e - a)), sayF, UiFont::Cond, w - 2 * pad)) say.push_back(std::move(l));
       a = e + 1;
     }
   };
@@ -932,7 +933,7 @@ void Menus::scrDialog() {
       lx += s + 16 * k;
     }
     const float avail = tx + (right ? cut : w) - 18 * k - lx;
-    std::string lab = o.label, sub = shortMoney ? "You have " + dollars(save_.money) : o.sub;
+    std::string lab = commas(o.label), sub = shortMoney ? "You have " + dollars(save_.money) : commas(o.sub);
     if (!sub.empty()) sub[0] = char(std::toupper(static_cast<unsigned char>(sub[0])));
     const float lf = fitSize(ui_, lab, 34 * k, 25 * k, UiFont::CondHeavy, avail);
     if (sub.empty()) ui_.textLH(lx, ty0, h, lf, UiFont::CondHeavy, c1, lab);

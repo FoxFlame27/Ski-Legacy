@@ -132,6 +132,7 @@ bool Menus::focusLabel(const std::string& label) {
 }
 
 void Menus::back() {
+  const char* from = screen_ == Screen::Controls ? "CONTROLS" : screen_ == Screen::Stats ? "STATS" : screen_ == Screen::Settings ? "SETTINGS" : "";
   switch (screen_) {
     case Screen::PlayMode: open(Screen::Main, -1); break;
     case Screen::Showcase: open(inGame ? Screen::Settings : Screen::PlayMode, -1); break;
@@ -143,6 +144,7 @@ void Menus::back() {
     case Screen::Multiplayer: if (mp.closed) mp.closed(); open(Screen::PlayMode, -1); break;
     default: break;
   }
+  if (screen_ == Screen::Pause && *from) pendingLabel_ = from;   // (back on the signpost: at the sign you came from)
 }
 
 void Menus::handle(const UiNav& nav) {
@@ -402,7 +404,7 @@ void Menus::frame(const UiNav& navIn, double dt, double now) {
   if (screen_ == Screen::Custom) { items_.clear(); listH_ = 0; CustomFrame f = custom_; if (f) f(nav, dt, now); return; }
   if (!pendingLabel_.empty()) {   // (the page of a label asked for by name: laid out once before the input)
     items_.clear();
-    if (screen_ == Screen::Settings) scrSettings(); else if (screen_ == Screen::Controls) scrControls();
+    if (screen_ == Screen::Settings) scrSettings(); else if (screen_ == Screen::Controls) scrControls(); else if (screen_ == Screen::Pause) scrPause();
     for (size_t i = 0; i < items_.size(); i++) if (items_[i].label == pendingLabel_) { focus_ = int(i); focusScroll_ = true; }
     pendingLabel_.clear();
   }

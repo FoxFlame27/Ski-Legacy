@@ -121,11 +121,11 @@ bool frameJobBoard(Ui& ui, const UiNav& nav, const Input& in, JobBoardView& v, d
         const std::string pay = mine ? "Your job" : shut ? "Closed" : payOf(o);
         std::string pt = pay;
         const float pf = fitSize(ui, pt, (mine || shut ? 26 : 38) * k, 22 * k, UiFont::CondHeavy, lw * 0.5f), pw = ui.textWidth(pt, pf, UiFont::CondHeavy);
-        std::string tl = o.title;
+        std::string tl = commas(o.title);
         const float tf = fitSize(ui, tl, 27 * k, 23 * k, UiFont::CondBold, lw - 2 * pad - 14 * k);
         ui.textLH(tx, top1, 34 * k, tf, UiFont::CondBold, c1, tl);
         ui.textLH(right, top1 + 34 * k, 40 * k, pf, UiFont::CondHeavy, cp, pt, UiAlign::Right);
-        const std::string line = mine ? o.status : shut ? (o.lockText.empty() ? "Not available yet" : o.lockText) : std::string(kindName(o.type)) + ", " + o.minutes;
+        const std::string line = mine ? commas(o.status) : shut ? (o.lockText.empty() ? "Not available yet" : o.lockText) : std::string(kindName(o.type)) + ", " + o.minutes;
         ui.textLH(tx, top1 + 36 * k, 38 * k, 21 * k, UiFont::Cond, c2, uiw::ellipsis(ui, line, 21 * k, UiFont::Cond, right - pw - 16 * k - tx));
         if (f < 0.5f) picture(ui, "pin", x + lw * (0.47f + 0.05f * float(i % 3)), y - 9 * k, 26 * k, 26 * k);
       }
@@ -145,8 +145,8 @@ bool frameJobBoard(Ui& ui, const UiNav& nav, const Input& in, JobBoardView& v, d
     ui.textLH(tx, ty, 32 * k, 28 * k, UiFont::CondItalic, blue, mine ? "Your job" : kindName(o.type));
     ty += 36 * k;
     float tf = 52 * k;
-    std::vector<std::string> tl = uiw::wrap(ui, o.title, tf, UiFont::CondHeavy, textW);
-    if (tl.size() > 3) { tf = 42 * k; tl = uiw::wrap(ui, o.title, tf, UiFont::CondHeavy, textW); }
+    std::vector<std::string> tl = uiw::wrap(ui, commas(o.title), tf, UiFont::CondHeavy, textW);
+    if (tl.size() > 3) { tf = 42 * k; tl = uiw::wrap(ui, commas(o.title), tf, UiFont::CondHeavy, textW); }
     if (tl.size() > 3) { tl.resize(3); tl[2] = uiw::ellipsis(ui, tl[2] + " ...", tf, UiFont::CondHeavy, textW); }
     for (const auto& l : tl) { ui.textLH(tx, ty, tf * 0.98f, tf, UiFont::CondHeavy, ink, uiw::ellipsis(ui, l, tf, UiFont::CondHeavy, textW)); ty += tf * 0.98f; }
     ty += 12 * k;
@@ -155,10 +155,12 @@ bool frameJobBoard(Ui& ui, const UiNav& nav, const Input& in, JobBoardView& v, d
       if (o.type != "taxi") hardTag(ui, tx + mw + 18 * k, ty + 2 * k, 30 * k, o.diff, DIFF_LABEL[std::clamp(o.diff, 0, 3)]);
       ty += 46 * k;
     }
-    ty = std::max(ty, y + (tl.size() > 1 ? 0.f : 190 * k));
-    const float lh = 29 * k;
+    // (beside the picture; what does not fit there runs under it over the sheet's whole width)
+    const std::string say = mine ? commas(o.status) : o.brief;
+    const float lh = 28 * k, fs = 23 * k, under = y + 236 * k;
     const int room = std::max(1, int((tearY - 8 * k - ty) / lh));
-    para(ui, tx, ty, ty > y + 236 * k ? sw - 2 * pad : textW, 23 * k, lh, UiFont::Cond, ink, mine ? o.status : o.brief, room);
+    if (ty > under || int(uiw::wrap(ui, say, fs, UiFont::Cond, textW).size()) <= room) para(ui, tx, ty, ty > under ? sw - 2 * pad : textW, fs, lh, UiFont::Cond, ink, say, room);
+    else para(ui, tx, under + 2 * k, sw - 2 * pad, fs, lh, UiFont::Cond, ink, say, std::max(1, int((tearY - 8 * k - under - 2 * k) / lh)));
     // the part that is torn off: the pay and the one button
     perforation(ui, sx + 12 * k, sx + sw - 12 * k, tearY, k, alpha(ink, 0.45f));
     if (!mine) {
@@ -309,7 +311,7 @@ bool frameRaceStand(Ui& ui, const UiNav& nav, const Input& in, RaceStandView& v,
     if (tl.size() > 3) tl.resize(3);
     for (const auto& l : tl) { ui.textLH(tx, ty, tf * 0.97f, tf, UiFont::CondHeavy, ink, uiw::ellipsis(ui, l, tf, UiFont::CondHeavy, textW)); ty += tf * 0.97f; }
     ty += 12 * k;
-    ty += para(ui, tx, ty, textW, 23 * k, 29 * k, UiFont::Cond, quiet, c.tagline, std::max(1, int((y + 236 * k - ty) / (29 * k))));
+    ty += para(ui, tx, ty, textW, 23 * k, 28 * k, UiFont::Cond, quiet, c.tagline, std::max(2, int((tearY - 92 * k - ty) / (28 * k))));
     // what the course is, in large figures along the poster's foot
     const float fy = tearY - 86 * k;
     float fx = tx;

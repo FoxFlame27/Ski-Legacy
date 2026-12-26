@@ -123,22 +123,22 @@ bool frameCarConfig(Ui& ui, const UiNav& nav, const Input& in, CarCfgView& v, do
   float contentH = 0;
   int on = 0;
   if (v.step == 0) {
-    const float gap = 5 * k, tw = (cw - 6 * gap) / 7, th = 58 * k, hh = 32 * k;
-    float y = 62 * k;
+    const float gap = 5 * k, tw = (cw - 6 * gap) / 7, th = 52 * k, hh = 30 * k;
+    float y = 56 * k;
     int col = 0, lastF = -1;
     for (const CarPaint& p : PAINTS) {
       if (p.finish != lastF) {
         // (the two pearls and the four mattes share a row)
-        if (p.finish == 3) col = 3; else { if (lastF >= 0) y += th + 10 * k; col = 0; y += hh; }
+        if (p.finish == 3) col = 3; else { if (lastF >= 0) y += th + 6 * k; col = 0; y += hh; }
         lastF = p.finish;
         const float hx = cx + float(col) * (tw + gap);
-        heads.push_back({carFinishLabel(p.finish), carFinishCost(p.finish) ? "+" + money(carFinishCost(p.finish)) : "Included", hx, y - hh, p.finish == 2 ? 2 * tw + gap + 24 * k : p.finish == 3 ? cx + cw - hx : cw});
+        heads.push_back({carFinishLabel(p.finish), carFinishCost(p.finish) ? "+" + money(carFinishCost(p.finish)) : "Included", hx, y - hh - 2 * k, p.finish == 2 ? 2 * tw + gap + 24 * k : p.finish == 3 ? cx + cw - hx : cw});
       }
       if (v.cfg.paint == p.id) on = int(cells.size());
       cells.push_back({p.id, cx + float(col) * (tw + gap), y, tw, th});
       col++;
     }
-    contentH = y + th + 12 * k;
+    contentH = y + th + 8 * k;
   } else if (v.step == 1) {
     const float gap = 10 * k, tw = (cw - 2 * gap) / 3, th = std::min(tw + 6 * k, (listH - 62 * k - gap - 12 * k) / 2 > 90 * k ? (listH - 62 * k - gap - 12 * k) / 2 : tw);
     for (size_t i = 0; i < RIMS.size(); i++) {

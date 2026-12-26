@@ -20,9 +20,15 @@ void follow(float& v, float goal, double dt, float speed) {
 }
 std::string dollars(long long v) { return std::string(v < 0 ? "-$" : "$") + uiw::thousands(v < 0 ? -v : v); }
 std::string word(const std::string& s) {
+  if (s == "HUD") return s;
   std::string o = s;
   for (size_t i = 1; i < o.size(); i++) if (static_cast<unsigned char>(o[i]) < 128) o[i] = char(std::tolower(static_cast<unsigned char>(o[i])));
   return o;
+}
+
+std::string commas(std::string t) {
+  for (size_t q; (q = t.find(" \xC2\xB7 ")) != std::string::npos;) t.replace(q, 4, ", ");
+  return t;
 }
 
 // ---------------------------------------------------------------- the pictures
@@ -184,7 +190,7 @@ void action(Ui& ui, float x, float y, float w, float h, float fs, const std::str
   const float pad = h * 0.34f, ch = h * 0.50f;
   float right = x + w - pad;
   if (!key.empty()) { const float cw = capW(ui, ch, key); right -= cw; cap(ui, right, y + p * h * 0.04f + (h - ch) / 2, ch, key, off ? white : white, off ? quiet : c.x > c.z ? redDeep : blue); right -= h * 0.2f; }
-  else { chevron(ui, right - h * 0.10f + (hot ? h * 0.05f : 0), y + h / 2, h * 0.34f, h * 0.075f, off ? quiet : white); right -= h * 0.32f; }
+  else if (!off) { chevron(ui, right - h * 0.10f + (hot ? h * 0.05f : 0), y + h / 2, h * 0.34f, h * 0.075f, off ? quiet : white); right -= h * 0.32f; }
   std::string label = labelIn;
   const float f = fitSize(ui, label, fs, fs * 0.6f, UiFont::CondHeavy, right - x - pad);
   ui.textLH(x + pad, y + p * h * 0.04f - f * 0.02f, h, f, UiFont::CondHeavy, off ? quiet : white, label, UiAlign::Left);

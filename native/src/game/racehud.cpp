@@ -45,7 +45,7 @@ std::string kickerOf(const std::string& s) {
     size_t e = s.find(dot, p);
     if (e == std::string::npos) e = s.size();
     const std::string part = s.substr(p, e - p);
-    o += (p ? dot : "") + (isStrength(part) ? rivalsOf(part) : uiw::plain(part));
+    o += (p ? std::string(", ") : "") + (isStrength(part) ? rivalsOf(part) : uiw::plain(part));
     p = e + dot.size();
   }
   return o;
@@ -560,7 +560,7 @@ std::string frameRaceResults(Ui& ui, const UiNav& nav, const Input& in, RaceResu
     if (grade == 3) slab(ui, wx + lead, top, 3 * u, headH, live::white);   // (black on the dark head: a white edge)
     ui.pushClip(wx, top, hw, headH);
     const float lx = wx + lead + LEAN * headH + 10 * u, rx = wx + wrapW - 24 * u;
-    const std::string kind = r.trial ? "Practice" : r.difficulty.empty() ? "Results" : "Results \xC2\xB7 " + rivalsOf(r.difficulty);
+    const std::string kind = r.trial ? "Practice" : r.difficulty.empty() ? "Results" : "Results, " + uiw::lower(rivalsOf(r.difficulty));
     const float kw = ui.textWidth(kind, 24 * u, UiFont::CondBold);
     float cfs = 46 * u;
     const float room = rx - lx - kw - 24 * u, cw = ui.textWidth(r.courseName, cfs, UiFont::CondHeavy);

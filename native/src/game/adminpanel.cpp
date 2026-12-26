@@ -882,7 +882,7 @@ void AdminPanel::draw(double now) {
       return yy - y0 + 10 * u;
     });
   } else { boxH_[1] = boxH_[2] = 0; }
-  kit::keys(ui_, k, in_.usingGamepad() ? std::vector<kit::Key>{{{prompts::K(in_, "confirm")}, "Do it"}, {{prompts::K(in_, "cancel")}, "Close"}} : std::vector<kit::Key>{{{"\xE2\x86\x91", "\xE2\x86\x93", "\xE2\x86\x90", "\xE2\x86\x92"}, "Choose"}, {{"Enter"}, "Do it"}, {{"Esc", "F10"}, "Close"}});
+  kit::keys(ui_, k, in_.usingGamepad() ? std::vector<kit::Key>{{{prompts::K(in_, "confirm")}, "Do it"}, {{prompts::K(in_, "cancel")}, "Close"}} : std::vector<kit::Key>{{{"\xE2\x86\x91", "\xE2\x86\x93", "\xE2\x86\x90", "\xE2\x86\x92"}, "Choose"}, {{"ENTER"}, "Do it"}, {{"ESC", "F10"}, "Close"}});
   ui_.popAlpha();
 
   items_ = std::move(items);

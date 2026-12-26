@@ -12,7 +12,7 @@ void drawGarment(Ui& ui, const std::string& slot, const std::string& who, uint32
   const std::string n = slot == "jacket" || slot == "trousers" ? slot + "_" + who : slot;
   // (a dyed cloth is never quite black nor a pure white: the light needs something to play on)
   auto dye = [&](uint32_t v) { vec4 c = hex(v); for (int i = 0; i < 3; i++) (&c.x)[i] = 0.07f + 0.93f * (&c.x)[i]; c.w = alpha; return c; };
-  kit::product(ui, n, x, y, w, h, dye(colour), false, second >= 0 ? dye(uint32_t(second)) : vec4(0));
+  kit::product(ui, n, x, y, w, h, dye(colour), slot == "helmet" || slot == "goggles", second >= 0 ? dye(uint32_t(second)) : vec4(0));
 }
 
 namespace {
@@ -63,7 +63,7 @@ bool frameShop(Ui& ui, const UiNav& nav, const Input& in, ShopView& v, double dt
   const float listX = std::round(m - 320 * k * (1 - in0)), listY = std::round(116 * k), listW = 216 * k, listRow = 50 * k, listH = float(v.tabs.size()) * listRow + 16 * k;
   // the goods: a row along the foot of the picture (skis: the whole wall)
   const float keysH = 40 * k, cardH = (skis ? 38 : 64) * k, cardY = H - keysH - 16 * k - cardH;
-  const float slotW = (skis ? 78 : dept == Dept::Kit ? 150 : 134) * k, goodsH = skis ? std::max(300 * k, cardY - 8 * k - 292 * k) : (dept == Dept::Kit ? 200 : 172) * k;
+  const float slotW = skis ? std::clamp((W - m - listX - listW - 34 * k) / float(std::max(1, n)), 78 * k, 124 * k) : (dept == Dept::Kit ? 150 : 134) * k, goodsH = skis ? std::max(300 * k, cardY - 8 * k - 292 * k) : (dept == Dept::Kit ? 200 : 172) * k;
   const float goodsX0 = skis ? listX + listW + 34 * k : 0, goodsW = W - goodsX0;
   const float goodsY = cardY - 10 * k - goodsH;   // (the rail's height for what hangs, the top of what stands)
   const float total = float(n) * slotW, pad = skis ? 0 : m, avail = goodsW - 2 * pad - (skis ? m : 0), maxScroll = std::max(0.f, total - avail);
@@ -201,8 +201,8 @@ bool frameShop(Ui& ui, const UiNav& nav, const Input& in, ShopView& v, double dt
       const bool sel = i == v.focus;
       const std::string tag = r.worn ? word(r.wornLabel) : r.owned ? "Yours" : r.price ? dollars(r.price) : "Free";
       if (skis) {
-        const float gh = goodsH * (1 + 0.07f * f), gw = gh * aspect(r.pic.empty() ? "ski_rental" : r.pic), y = gy + goodsH - gh - 16 * k * f;
-        if (f > 0.02f) ui.rect(cx - slotW * 0.5f, gy - 34 * k, slotW, cy + cardH - gy + 34 * k, alpha(blue, f));
+        const float asp = aspect(r.pic.empty() ? "ski_rental" : r.pic), gh = std::min(goodsH, slotW * 0.93f / asp) * (1 + 0.07f * f), gw = gh * asp, y = gy + goodsH - gh - 16 * k * f;
+        if (f > 0.02f) ui.rect(cx - slotW * 0.56f, gy - 34 * k, slotW * 1.12f, cy + cardH - gy + 34 * k, alpha(blue, f));
         else ui.rect(cx - gw * 0.30f + 7 * k, y + gh * 0.03f, gw * 0.6f, gh * 0.95f, vec4(0.035f, 0.055f, 0.110f, 0.20f));
         picture(ui, r.pic.empty() ? "ski_rental" : r.pic, cx - gw / 2, y, gw, gh, vec4(1), true);
         const float cw = slotW - 8 * k;
@@ -213,8 +213,8 @@ bool frameShop(Ui& ui, const UiNav& nav, const Input& in, ShopView& v, double dt
         continue;
       }
       // the piece on its hanger (or on the shelf)
-      const float s = 1 + 0.17f * f, gh = goodsH * s, gw = gh, dip = shelf ? 0 : -9 * k * s;
-      const float y = shelf ? cy - 12 * k - gh * 0.90f : gy + dip;
+      const float s = 1 + 0.17f * f, gh = shelf ? slotW * 0.93f * s : goodsH * s, gw = gh, dip = shelf ? 0 : -9 * k * s;
+      const float y = shelf ? cy - 14 * k - gh : gy + dip;
       piece(ui, v, dept, r, cx - gw / 2, y, gw, gh);
       // its card
       const float cw = slotW - 8 * k, ch = cardH + 6 * k * f, y1 = cy - 0 * f;

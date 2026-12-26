@@ -351,6 +351,15 @@ std::vector<KeyRun> keyRuns(const std::string& s) {
     i = e;
   }
   if (!run.empty()) out.push_back({run, false});
+  // (the texts join their parts with a dot: on screen a comma, before or after a key nothing but room)
+  const std::string dot = " \xC2\xB7 ";
+  for (size_t r = 0; r < out.size(); r++) {
+    if (out[r].cap) continue;
+    std::string& t = out[r].t;
+    if (r == 0 && t.rfind("\xC2\xB7 ", 0) == 0) t.erase(0, 3);
+    if (r + 1 == out.size() && t.size() > 3 && t.compare(t.size() - 3, 3, " \xC2\xB7") == 0) t.replace(t.size() - 3, 3, ",");
+    for (size_t q; (q = t.find(dot)) != std::string::npos;) t.replace(q, 4, q == 0 || q + 4 == t.size() ? "   " : ", ");
+  }
   return out;
 }
 } // namespace

@@ -88,6 +88,8 @@ float para(Ui& ui, float x, float y, float w, float fs, float lh, UiFont f, cons
 float fitSize(const Ui& ui, std::string& s, float fs, float lo, UiFont f, float w);
 /// "JACKETS" -> "Jackets"
 std::string word(const std::string& s);
+/// "Forward · push" -> "Forward, push"
+std::string commas(std::string t);
 std::string dollars(long long v);
 
 /// everything drawn while it lives is turned about (cx, cy) by `deg`

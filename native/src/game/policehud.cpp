@@ -73,7 +73,7 @@ float drawPoliceHud(Ui& ui, const PoliceHudState& s) {
   std::vector<std::string> facts;
   auto add = [&](const std::string& t) {
     if (t.empty()) return;
-    const std::string both = facts.empty() ? t : facts.back() + " \xC2\xB7 " + t;
+    const std::string both = facts.empty() ? t : facts.back() + ", " + t;
     if (!facts.empty() && ui.textWidth(both, ts, UiFont::CondBold) <= room) facts.back() = both; else facts.push_back(t);
   };
   if (s.air) add(s.heliCls == "lost" ? "Helicopter lost you" : s.heliCls == "come" ? "Helicopter on its way" : "Helicopter sees you");

@@ -64,11 +64,12 @@ int runUiOnly(platform::Platform& plat, gfx::Device& dev, Ui& ui, Save& save, In
   };
   AdminPanel admin(menus, ui, plat, input, std::move(ah));
   const std::string keys = env("SKI_LEGACY_UIKEYS");
+  float mx = -1, my = -1;
+  if (std::sscanf(env("SKI_LEGACY_UIMOUSE").c_str(), "%f,%f", &mx, &my) != 2) mx = -1;
   double now = 100;
   int shots = 0;
   const double t0 = plat.timeSeconds();
   for (const auto& [w, h] : sizes) {
-    gfx::RenderTarget rt = dev.createRenderTarget(w, h, true, gfx::TexFormat::RGBA8, false, gfx::TexFormat::Depth24, false);
     std::vector<std::string> names = uiTestScreens();
     names.push_back("admin");
     for (const std::string& name : names) {
@@ -87,7 +88,8 @@ int runUiOnly(platform::Platform& plat, gfx::Device& dev, Ui& ui, Save& save, In
           const char c = keys[size_t((f - 12) / 3)];
           nav.up = c == 'u'; nav.down = c == 'd'; nav.left = c == 'l'; nav.right = c == 'r'; nav.confirm = c == 'c'; nav.cancel = c == 'x'; nav.tabPrev = c == 'q'; nav.tabNext = c == 'e';
         }
-        dev.bindRenderTarget(rt, w, h);
+        if (mx >= 0) { nav.mouse = vec2(mx, my) * (float(h) / 720.f); nav.mouseMoved = f == 12; nav.click = nav.mouseDown = f == 18; }   // SKI_LEGACY_UIMOUSE: the pointer goes there and clicks once
+        dev.bindRenderTarget({}, w, h);   // (in the window's lower left corner: it is as large as the largest size asked for)
         dev.clear(0.62f, 0.72f, 0.84f, 1, true, false);
         ui.begin(w, h);
         if (bg.tex) {   // (filling the picture, cut at the sides or the top)
@@ -107,7 +109,6 @@ int runUiOnly(platform::Platform& plat, gfx::Device& dev, Ui& ui, Save& save, In
       const std::string base = dot == std::string::npos ? png : png.substr(0, dot), file = base + "_" + name + (sizes.size() > 1 ? "_" + std::to_string(w) + "x" + std::to_string(h) : std::string()) + ".png";
       if (!png.empty() && stbi_write_png(file.c_str(), w, h, 4, out.data(), w * 4)) shots++;
     }
-    dev.destroy(rt);
   }
   SL_INFO("[uionly] %d photos in %.1f s", shots, plat.timeSeconds() - t0);
   return 0;

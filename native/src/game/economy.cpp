@@ -9,8 +9,8 @@ namespace sl {
 
 // economy.js SKIS
 const SkiDef kSkis[] = {
-  {"rental", "Rental Carver", "ski_rental", 50, true, 1.0, 1.0, "Basic rental skis. Forgiving and slow-ish. Returned at the end of your stay."},
-  {"cruiser", "Pistenfuchs 165", "ski_pistenfuchs", 300, false, 1.015, 1.05, "All-mountain carver with a slight rocker tip. Easy to turn, a touch quicker than the rentals."},
+  {"rental", "Village Carver", "ski_rental", 50, true, 1.0, 1.0, "A plain, forgiving first pair. A little slow."},
+  {"cruiser", "Pistenfuchs 165", "ski_pistenfuchs", 300, false, 1.015, 1.05, "All-mountain carver with a slight rocker tip. Easy to turn, a touch quicker than the Village Carver."},
   {"sport", "Sport All-Mountain 170", "ski_sport", 800, false, 1.03, 1.08, "Lively all-mountain ski. +3% glide speed, better edge hold."},
   {"park", "Twin Tip Park 168", "ski_park", 1000, false, 1.02, 1.1, "Twin-tip freestyle ski for the park. Pops off kickers, lands switch."},
   {"powder", "Powder Hound 184", "ski_powder", 1200, false, 1.03, 1.12, "Wide freeride ski. Floats off-piste and stays calm at speed."},

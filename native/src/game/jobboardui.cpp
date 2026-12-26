@@ -311,7 +311,7 @@ bool frameRaceStand(Ui& ui, const UiNav& nav, const Input& in, RaceStandView& v,
     if (tl.size() > 3) tl.resize(3);
     for (const auto& l : tl) { ui.textLH(tx, ty, tf * 0.97f, tf, UiFont::CondHeavy, ink, uiw::ellipsis(ui, l, tf, UiFont::CondHeavy, textW)); ty += tf * 0.97f; }
     ty += 12 * k;
-    ty += para(ui, tx, ty, textW, 23 * k, 28 * k, UiFont::Cond, quiet, c.tagline, std::max(2, int((tearY - 92 * k - ty) / (28 * k))));
+    ty += para(ui, tx, ty, textW, 23 * k, 28 * k, UiFont::Cond, quiet, c.tagline, std::max(3, int((tearY - 92 * k - ty) / (28 * k))));
     // what the course is, in large figures along the poster's foot
     const float fy = tearY - 86 * k;
     float fx = tx;

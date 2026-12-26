@@ -858,7 +858,6 @@ Cockpit::Look Cockpit::build(const std::string&, const VehicleModel* vm) {
       g.bg("#15181d", "#0b0d10"); g.rect(-0.0860f, -0.0490f, 0.0865f, 0.0540f, 0.001f, "#111820"); g.text("Map", -0.0845f, 0.0610f, 0.0075f, "#d9dee4", "left");
       put(L.s[1], box(-0.0890f, -0.0520f, 0.0895f, 0.0680f, 0.002f), g, 0.0012f);
       L.ambient = {0.9f, 0.2f, 0.16f};
-      toyota(L, *vm);
       break;
     }
     case Sls: {
@@ -983,46 +982,6 @@ void Cockpit::rings(Look& L, const VehicleModel& vm) const {
   Material m;
   m.baseColor = vec4(0.80f, 0.81f, 0.83f, 1); m.metallic = 1; m.roughness = 0.2f; m.shading = 7; m.doubleSided = true;
   L.wheelTrim = buildModel(*models_.device(), {{g, m}}, "cockpit_rings");
-}
-
-// the GR Yaris' badge on its wheel (the model has a bare hub): the three ovals in satin chrome, lying on the hub's face
-void Cockpit::toyota(Look& L, const VehicleModel& vm) const {
-  if (vm.steerHub.size() != 17 * 17) return;
-  const vec3 n = -glm::normalize(vm.steerAxis), a = vec3(-1, 0, 0);
-  vec3 u = glm::cross(n, a);
-  if (u.y < 0) u = -u;
-  auto face = [&](float x, float y) {
-    const float fx = std::clamp(x / 0.045f * 8 + 8, 0.f, 15.999f), fy = std::clamp(y / 0.045f * 8 + 8, 0.f, 15.999f);
-    const int i = int(fx), j = int(fy);
-    const float s = fx - float(i), t = fy - float(j);
-    auto h = [&](int p, int q) { return vm.steerHub[size_t(q * 17 + p)]; };
-    return (h(i, j) * (1 - s) + h(i + 1, j) * s) * (1 - t) + (h(i, j + 1) * (1 - s) + h(i + 1, j + 1) * s) * t;
-  };
-  Geo g;
-  // (half axes, the middle's height, the band's half width: the outer oval, the upright one, the wide one across its top)
-  constexpr float OV[3][4] = {{0.0225f, 0.0152f, 0, 0.0016f}, {0.0076f, 0.0142f, 0, 0.0014f}, {0.0150f, 0.0056f, 0.0084f, 0.0013f}};
-  for (const auto& o : OV) {
-    constexpr int N = 88, M = 10;
-    const uint32_t base = uint32_t(g.pos.size());
-    for (int i = 0; i <= N; i++) {
-      const float t = float(TAU) * float(i) / N, c = std::cos(t), s = std::sin(t);
-      const vec2 p(o[0] * c, o[1] * s + o[2]), out = glm::normalize(vec2(o[1] * c, o[0] * s));
-      for (int k = 0; k <= M; k++) {
-        const float b = float(PI) * float(k) / M, w = std::cos(b) * o[3], h = std::sin(b) * 0.0013f;
-        const vec2 q = p + out * w;
-        g.pos.push_back(a * q.x + u * q.y + n * (face(q.x, q.y) + 0.0002f + h));
-        g.nor.push_back(glm::normalize((a * out.x + u * out.y) * std::cos(b) + n * (std::sin(b) + 0.15f)));
-        g.uv.push_back(vec2(0)); g.col.push_back(vec3(1));
-      }
-    }
-    for (int i = 0; i < N; i++) for (int k = 0; k < M; k++) {
-      const uint32_t p = base + uint32_t(i * (M + 1) + k), q = p + 1, r = p + M + 1, s = r + 1;
-      for (uint32_t v : {p, r, q, q, r, s}) g.idx.push_back(v);
-    }
-  }
-  Material m;
-  m.baseColor = vec4(0.78f, 0.79f, 0.81f, 1); m.metallic = 1; m.roughness = 0.24f; m.shading = 7; m.doubleSided = true;
-  L.wheelTrim = buildModel(*models_.device(), {{g, m}}, "cockpit_ovals");
 }
 
 // the Model 3's bare dash: the air slot under the suede with its two vanes, the seam above it, a satin edge on the

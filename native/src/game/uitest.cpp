@@ -71,7 +71,7 @@ void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& na
     if (shown != name) { shown = name; hud = Hud(); sv = Save(); sv.tutorial = false; t = 0; }
     using Step = NavGuide::Step;
     HudFrame f;
-    f.location = "Panorama"; f.runDiff = 2; f.runNumber = 14; f.hour = 12.3; f.weather = "Clear"; f.skiName = "Rental Carver"; f.promptKey = "E";
+    f.location = "Panorama"; f.runDiff = 2; f.runNumber = 14; f.hour = 12.3; f.weather = "Clear"; f.skiName = "Village Carver"; f.promptKey = "E";
     sv.money = 2350;
     t += 0.05; sv.clock = t;
     if (name == "hud_free") {

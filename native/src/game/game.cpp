@@ -1372,7 +1372,7 @@ int runGame(const GameOptions& opt) {
         if (mp.profile.is_object()) mp.profile["owned"] = d.value("owned", nlohmann::json::array());
         equipSkis(id);
         const SkiDef* k2 = skiById(id);
-        flash(std::string(k2 ? k2->name : id.c_str()) + (k2 && k2->rent ? " rented" : " purchased"), Hud::Flash::Gold);
+        flash(std::string(k2 ? k2->name : id.c_str()) + " purchased", Hud::Flash::Gold);
         menus.refreshDialog();
       });
       return;
@@ -1380,7 +1380,7 @@ int runGame(const GameOptions& opt) {
     if (!spend(k->price)) return;
     save.owned.push_back(id);
     equipSkis(id);
-    flash(std::string(k->name) + (k->rent ? " rented" : " purchased"), Hud::Flash::Gold);
+    flash(std::string(k->name) + " purchased", Hud::Flash::Gold);
   };
   // (Nov 26) ski boots: the pairs whose model is in the assets are on sale; worn over the skier's own boots
   auto bootOnSale = [&](const BootDef& b) { return plat->fileExists(assets.modelPath(b.model)); };
@@ -1431,7 +1431,7 @@ int runGame(const GameOptions& opt) {
   auto openSkiShop = [&]() {
     Dialog d;
     d.tab = skiShopTab;
-    d.kicker = "Ski Rental & Shop \xC2\xB7 Legacy Village";
+    d.kicker = "Ski Shop \xC2\xB7 Legacy Village";
     d.title = "Ski Shop";
     // (the BOOTS tab is there once a pair's model is in the assets)
     const bool bootsTab = bootsOnSale();
@@ -1463,7 +1463,7 @@ int runGame(const GameOptions& opt) {
           D.options.push_back(o);
         }
       } else if (D.tab == 0) {
-        D.say = save.skis.empty() ? "Gr\xC3\xBC" "ezi! You have everything except skis: the rental pair, or something faster."
+        D.say = save.skis.empty() ? "Gr\xC3\xBC" "ezi! You have everything except skis: the Village Carver, or something faster."
                                   : "Back for an upgrade? Faster skis glide a little quicker and hold an edge better.";
         for (size_t i = 0; i < kSkiCount; i++) {
           const SkiDef& sk = kSkis[i];
@@ -2846,14 +2846,14 @@ int runGame(const GameOptions& opt) {
           if (f == 1) { player.setSkisOn(false); player.teleport(-32.6, -16.4, std::atan2(-8.5, -2.0)); }
           input.inject(Action::Interact, f == 3 || f == 12 || f == 22 || f == 76);   // (the door: once the view is back from the clerk, 0.65 s)
           if (!playData.shop.ok) {   // (no exported room: the card, as before)
-            if (f == 6) { expect(menus.dialogOpen(), "E at the ski shop opens it"); money0 = save.money; if (!menus.focusLabel("Rental Carver")) expect(false, "the rental skis in the shop"); }
+            if (f == 6) { expect(menus.dialogOpen(), "E at the ski shop opens it"); money0 = save.money; if (!menus.focusLabel("Village Carver")) expect(false, "the rental skis in the shop"); }
             if (f == 7) nav.confirm = true;
             if (f == 9) { buyOk = save.money == money0 - kSkis[0].price && save.skis == "rental" && save.ownsSki("rental"); if (!opt.png.empty()) pendingPng = pngVariant(opt.png, "shop"); }
             if (f == 10) nav.cancel = true;
             if (f == 12) { expect(!menus.isOpen(), "the shop closes"); next(); }
             break;
           }
-          // the walk-in shop: E at the door -> inside; in front of the rental pair on the ski wall, looking at it: E rents
+          // the walk-in shop: E at the door -> inside; in front of the Village Carver on the ski wall, looking at it: E rents
           // it; the clerk: E opens the shop's card; the door: E -> back outside
           if (f == 6) {
             expect(rooms.room() == Interiors::Room::Shop, "E at the ski shop's door -> inside the shop");
@@ -2866,7 +2866,7 @@ int runGame(const GameOptions& opt) {
             if (rooms.aimSpot(kind, f == 8 ? "rental" : "", st, yw)) { player.teleport(st.x, st.z, yw); player.pos.y = rooms.toWorld(0, 0, 0).y; }
             else expect(false, "the shop's ski wall / clerk / door");
           }
-          if (f == 11) { expect(prompt.find("Rental Carver") != std::string::npos, "looking at the rental pair: its prompt"); SL_INFO("[autotest] shop: inside, looking at the ski wall: '%s'", prompt.c_str()); if (!opt.png.empty()) pendingPng = pngVariant(opt.png, "shop"); }
+          if (f == 11) { expect(prompt.find("Village Carver") != std::string::npos, "looking at the Village Carver: its prompt"); SL_INFO("[autotest] shop: inside, looking at the ski wall: '%s'", prompt.c_str()); if (!opt.png.empty()) pendingPng = pngVariant(opt.png, "shop"); }
           if (f == 15) {
             buyOk = save.money == money0 - kSkis[0].price && save.skis == "rental" && save.ownsSki("rental");
             SL_INFO("[autotest] shop: rented the %s: $%lld -> $%lld, skis '%s' -> %s", kSkis[0].name, (long long)money0, (long long)save.money, save.skis.c_str(), buyOk ? "ok" : "FAILED");
@@ -3075,11 +3075,11 @@ int runGame(const GameOptions& opt) {
           if (mt.f == 1) { input.releaseInjected(); player.setSkisOn(false); player.teleport(-32.6, -16.4, std::atan2(-8.5, -2.0)); mt.m0 = save.money; }
           input.inject(Action::Interact, mt.f == 4);
           if (el > 1.0 && mt.f > 8 && !mt.waiting) {
-            // (the walk-in shop: inside, the rental pair on the ski wall, as E in front of it; without the room: the card)
+            // (the walk-in shop: inside, the Village Carver on the ski wall, as E in front of it; without the room: the card)
             if (rooms.room() == Interiors::Room::Shop) { skiAction(kSkis[0].id); mt.waiting = true; }
             else if (shopRoom.busy()) { if (el > 6) { fail("E at the ski shop's door goes in"); next(); break; } }
             else if (!menus.dialogOpen()) { fail("E at the ski shop opens it"); next(); break; }
-            else if (menus.focusLabel("Rental Carver")) { nav.confirm = true; mt.waiting = true; }
+            else if (menus.focusLabel("Village Carver")) { nav.confirm = true; mt.waiting = true; }
           }
           if (mt.waiting && save.skis == "rental" && !mt.got && el < 20) profile();
           if (mt.got) {
@@ -4441,7 +4441,7 @@ int runGame(const GameOptions& opt) {
         if (ph == per - 2) shot(std::string("in_") + L.name);
       }
       const int v = rf - t0 - NL * per;   // the views
-      if (v == 0) { shopRoom.debugLook(2.6, 1.4, PI / 2, -0.05); shopRoom.talk("Shop clerk", "Ski Rental & Shop", "Gr\xC3\xBC" "ezi! You have everything except skis. The rental pair is on the left; the race skis are further along the wall."); }
+      if (v == 0) { shopRoom.debugLook(2.6, 1.4, PI / 2, -0.05); shopRoom.talk("Shop clerk", "Ski Shop", "Gr\xC3\xBC" "ezi! You have everything except skis. The rental pair is on the left; the race skis are further along the wall."); }
       if (v == 20) shot("talk_0");
       if (v == 110) shot("talk");
       if (v == 112) nav.cancel = true;
@@ -4967,14 +4967,14 @@ int runGame(const GameOptions& opt) {
         if (h->kind == "door") { prompt = "Leave the shop"; if (interact) { interact = false; shopRoom.leave(); } }
         else if (h->kind == "clerk") {   // (main.js shopAction: the conversation look, the clerk's line)
           prompt = "Talk to the shop clerk";
-          if (interact) { interact = false; shopRoom.talk("Shop clerk", "Ski Rental & Shop", player.hasSkis ? "Back for an upgrade? Faster skis glide a little quicker and hold an edge better."
+          if (interact) { interact = false; shopRoom.talk("Shop clerk", "Ski Shop", player.hasSkis ? "Back for an upgrade? Faster skis glide a little quicker and hold an edge better."
                                                                                               : "Gr\xC3\xBC" "ezi! You have everything except skis. The rental pair is on the left; the race skis are further along the wall."); }
         }
         else if (h->kind == "outfits") { prompt = "Outfits \xC2\xB7 jackets, helmets, goggles"; if (interact) { interact = false; outfitShop.open(); } }
         else if (const SkiDef* sk = skiById(h->id)) {
           const bool owned = save.ownsSki(sk->id), eq = save.skis == sk->id, afford = save.money >= sk->price;
           prompt = eq ? std::string(sk->name) + " \xC2\xB7 equipped" : owned ? std::string("Equip ") + sk->name
-                 : std::string(sk->rent ? "Rent " : "Buy ") + sk->name + " \xC2\xB7 " + fmtM(sk->price) + (afford ? "" : " (not enough money)");
+                 : std::string("Buy ") + sk->name + " \xC2\xB7 " + fmtM(sk->price) + (afford ? "" : " (not enough money)");
           if (interact) { interact = false; if (!eq) skiAction(sk->id); }
         }
       }
@@ -6194,7 +6194,7 @@ int runGame(const GameOptions& opt) {
         else if (rooms.room() == Interiors::Room::Hospital) hf.location = "Medical centre";
         else if (rooms.room() == Interiors::Room::Chalet) hf.location = chalets.location();
         else if (rooms.room() == Interiors::Room::Autohaus) { hf.location = "Autohaus"; hf.objective = "Look at a car or the salesman and press " + pc.K(Action::Interact); }
-        else if (rooms.room() == Interiors::Room::Shop) { hf.location = "Ski Rental & Shop"; hf.objective = player.hasSkis ? "" : "Look at a pair of skis and press " + pc.K(Action::Interact); }
+        else if (rooms.room() == Interiors::Room::Shop) { hf.location = "Ski Shop"; hf.objective = player.hasSkis ? "" : "Look at a pair of skis and press " + pc.K(Action::Interact); }
         if (rooms.inside()) hf.runDiff = -1;
         if (races.active()) { hf.waypoint = false; hf.inRace = true; const std::string cs = races.cineStage(); hf.cinema = !cs.empty() && cs != "podium-hold"; }
         hf.hideHint = police.wanted() || menus.dialogOpen() || rooms.inside() || ward.inBed() || rideKind != Ride::None || player.mode == PlayerMode::Sit;   // (under a card dialog the controls card would show through its paper)

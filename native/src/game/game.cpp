@@ -5478,9 +5478,14 @@ int runGame(const GameOptions& opt) {
     viewCam = cam;
     if (windows.walked() && !rooms.inside()) windows.clear();   // (out of the room however you left it)
     if (windows.live() && rooms.inside()) { windows.carry(cam, rooms.toWorld(0, 0, 0)); viewCam = windows.camera(); }
+    static const bool streamLog = std::getenv("SKI_LEGACY_STREAMLOG") != nullptr;   // (dev: what the streaming step's time goes into)
+    const double st0 = streamLog ? perfMs() : 0;
     { HitchScope hs(hitch, "terrain"); terrain.update(viewCam.pos); }
+    const double st1 = streamLog ? perfMs() : 0;
     { HitchScope hs(hitch, "trees"); scenery.update(viewCam.pos); }
+    const double st2 = streamLog ? perfMs() : 0;
     { HitchScope hs(hitch, "resort"); resort.update(frameDt, viewCam.pos); }
+    if (streamLog) SL_INFO("[stream] terrain %.2f, trees %.2f, resort %.2f ms at (%.0f, %.0f)", st1 - st0, st2 - st1, perfMs() - st2, viewCam.pos.x, viewCam.pos.z);
     { HitchScope hs(hitch, "groundmap"); groundMap.update(world, renderer, viewCam.pos, opt.autotest && frame < 3); }   // (the valley mist's height map)
     {   // (atmosphere.js) the clouds round the camera
       HitchScope hs(hitch, "clouds");

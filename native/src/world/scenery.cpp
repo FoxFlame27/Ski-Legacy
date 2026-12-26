@@ -256,6 +256,10 @@ void Scenery::update(const dvec3& cam, bool force) {
   int R = int(std::ceil(vs_.farR / CELL));
   int64_t pcx = int64_t(std::floor(cam.x / CELL)), pcz = int64_t(std::floor(cam.z / CELL));
   std::vector<std::pair<int, int64_t>> want;
+  const bool moved = force || pcx != atX_ || pcz != atZ_;
+  atX_ = pcx; atZ_ = pcz;
+  if (moved || (more_ && int(queued_.size()) < jobs_.threads() * 4)) {
+  more_ = false;
   for (int i = -R; i <= R; i++)
     for (int j = -R; j <= R; j++) {
       if ((i * i + j * j) * CELL * CELL > (vs_.farR + CELL) * (vs_.farR + CELL)) continue;
@@ -265,7 +269,7 @@ void Scenery::update(const dvec3& cam, bool force) {
     }
   std::sort(want.begin(), want.end());
   for (auto& [d, k] : want) {
-    if (int(queued_.size()) >= jobs_.threads() * 8) break;
+    if (int(queued_.size()) >= jobs_.threads() * 8) { more_ = true; break; }
     queued_.insert(k);
     int64_t kx = k >> 32, kz = int64_t(int32_t(k & 0xffffffff));
     std::weak_ptr<int> alive = alive_;
@@ -277,19 +281,21 @@ void Scenery::update(const dvec3& cam, bool force) {
       done_.push_back({k, std::move(c)});
     });
   }
+  }
   {
     std::lock_guard<std::mutex> l(m_);
     for (auto& [k, c] : done_) { cells_[k] = std::move(*c); queued_.erase(k); dirty_ = true; }
     done_.clear();
   }
   // drop far cells
-  for (auto it = cells_.begin(); it != cells_.end();) {
+  if (moved) for (auto it = cells_.begin(); it != cells_.end();) {
     int64_t kx = it->first >> 32, kz = int64_t(int32_t(it->first & 0xffffffff));
     double dx = (kx + 0.5) * CELL - cam.x, dz = (kz + 0.5) * CELL - cam.z;
     if (dx * dx + dz * dz > (vs_.farR + 3 * CELL) * (vs_.farR + 3 * CELL)) it = cells_.erase(it);
     else ++it;
   }
-  if (force || dirty_ || std::hypot(cam.x - lastBuild_.x, cam.z - lastBuild_.z) > 8) rebuildInstances(cam);
+  const auto now = std::chrono::steady_clock::now();
+  if (force || (dirty_ && (queued_.empty() || std::chrono::duration<double>(now - builtAt_).count() > 0.12)) || std::hypot(cam.x - lastBuild_.x, cam.z - lastBuild_.z) > 8) { builtAt_ = now; rebuildInstances(cam); }
   if (vs_.impostorR > vs_.farR) updateFar(cam);
 }
 
@@ -299,6 +305,10 @@ void Scenery::updateFar(const dvec3& cam) {
   int n = int(std::ceil(R / CELL));
   int64_t pcx = int64_t(std::floor(cam.x / CELL)), pcz = int64_t(std::floor(cam.z / CELL));
   std::vector<std::pair<int, int64_t>> want;
+  const bool moved = pcx != farX_ || pcz != farZ_;
+  farX_ = pcx; farZ_ = pcz;
+  if (moved || (farMore_ && int(farQueued_.size()) < jobs_.threads() * 8)) {
+  farMore_ = false;
   for (int i = -n; i <= n; i++)
     for (int j = -n; j <= n; j++) {
       double d2 = double(i * i + j * j) * CELL * CELL;
@@ -309,7 +319,7 @@ void Scenery::updateFar(const dvec3& cam) {
     }
   std::sort(want.begin(), want.end());
   for (auto& [d, k] : want) {
-    if (int(farQueued_.size()) >= jobs_.threads() * 16) break;
+    if (int(farQueued_.size()) >= jobs_.threads() * 16) { farMore_ = true; break; }
     farQueued_.insert(k);
     int64_t kx = k >> 32, kz = int64_t(int32_t(k & 0xffffffff));
     std::weak_ptr<int> alive = alive_;
@@ -324,18 +334,20 @@ void Scenery::updateFar(const dvec3& cam) {
       farDone_.push_back({k, std::move(f)});
     });
   }
+  }
   {
     std::lock_guard<std::mutex> l(m_);
     for (auto& [k, c] : farDone_) { far_[k] = std::move(*c); farQueued_.erase(k); farDirty_ = true; }
     farDone_.clear();
   }
-  for (auto it = far_.begin(); it != far_.end();) {
+  if (moved) for (auto it = far_.begin(); it != far_.end();) {
     int64_t kx = it->first >> 32, kz = int64_t(int32_t(it->first & 0xffffffff));
     double dx = (kx + 0.5) * CELL - cam.x, dz = (kz + 0.5) * CELL - cam.z;
     if (dx * dx + dz * dz > (R + 3 * CELL) * (R + 3 * CELL)) it = far_.erase(it);
     else ++it;
   }
-  if (farDirty_ || std::hypot(cam.x - lastImp_.x, cam.z - lastImp_.z) > 24) rebuildImpostors(cam);
+  const auto now = std::chrono::steady_clock::now();
+  if ((farDirty_ && (farQueued_.empty() || std::chrono::duration<double>(now - farBuiltAt_).count() > 0.4)) || std::hypot(cam.x - lastImp_.x, cam.z - lastImp_.z) > 24) { farBuiltAt_ = now; rebuildImpostors(cam); }
 }
 
 void Scenery::rebuildImpostors(const dvec3& cam) {
@@ -388,7 +400,7 @@ void Scenery::finish(const dvec3& cam) {
   for (;;) {
     update(cam);
     bool busy, farBusy;
-    { std::lock_guard<std::mutex> l(m_); busy = !queued_.empty() || !done_.empty(); farBusy = !farQueued_.empty() || !farDone_.empty(); }
+    { std::lock_guard<std::mutex> l(m_); busy = more_ || !queued_.empty() || !done_.empty(); farBusy = farMore_ || !farQueued_.empty() || !farDone_.empty(); }
     double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     if (!busy && (!farBusy || el > 6)) break;
     std::this_thread::sleep_for(std::chrono::milliseconds(2));

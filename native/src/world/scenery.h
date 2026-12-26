@@ -8,6 +8,8 @@
 #pragma once
 #include "core/math.h"
 #include "engine/renderer.h"
+#include <chrono>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -113,6 +115,11 @@ private:
   ImpostorBatch impostors_;
   dvec3 lastImp_{1e18};
   bool farDirty_ = false;
+  // (the cells round you are gone through only when you enter another one or some are still to be planted; the lists are
+  // built again at most a few times a second while cells come in)
+  int64_t atX_ = INT64_MIN, atZ_ = INT64_MIN, farX_ = INT64_MIN, farZ_ = INT64_MIN;
+  bool more_ = true, farMore_ = true;
+  std::chrono::steady_clock::time_point builtAt_{}, farBuiltAt_{};
   static int64_t key(int64_t cx, int64_t cz) { return (cx << 32) ^ (cz & 0xffffffff); }
   static void genCell(const World& wd, const RailBedFn& rb, int64_t cx, int64_t cz, Cell& out, bool rocks);
   void rebuildInstances(const dvec3& cam);

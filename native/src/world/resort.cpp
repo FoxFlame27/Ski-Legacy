@@ -517,8 +517,14 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
         if (!flat[v]) continue;
         const dvec3 p = at(uint32_t(v)) + o;
         const double g = world_.meshHeight(p.x, p.z), gap = p.y - g;
-        if (gap > 0.75 || gap < -0.6 || (gap > 0.02 && gap < 0.08)) continue;
-        vs[v].p[1] = float(g + (gap >= 0.08 ? 0.06 + 0.06 * gap : 0.035 + 0.02 * gap) - o.y);
+        if (gap > 0.75 || gap < -0.6) continue;
+        // (over a hump the ground came through between two points: as much higher as it bulges there)
+        double bulge = 0;
+        for (const dvec2& d : {dvec2(0.65, 0), dvec2(0, 0.65), dvec2(0.46, 0.46), dvec2(0.46, -0.46)})
+          bulge = std::max(bulge, g - 0.5 * (world_.meshHeight(p.x + d.x, p.z + d.y) + world_.meshHeight(p.x - d.x, p.z - d.y)));
+        bulge = std::min(0.09, bulge);
+        if (gap > 0.02 + bulge && gap < 0.08) continue;
+        vs[v].p[1] = float(g + bulge + (gap >= 0.08 ? 0.06 + 0.06 * gap : 0.035 + 0.02 * gap) - o.y);
       }
       while (bin.size() % 4) bin.push_back(0);
       const size_t vo = bin.size(), io = vo + vs.size() * 28;
@@ -659,7 +665,7 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
       for (auto* mats : {&model->materials, &model->lodMaterials}) for (Material& m : *mats) { m.shading = 1; m.lumNorm = 1.f / 0.08f; m.emissive = vec3(0); m.emissiveTex = {}; m.metallic = 0; }
     // (the modelled houses' panes: see-through, with the sky in them; the lit rooms and curtains are behind)
     for (Material& q : model->materials) if (q.name.rfind("glass", 0) == 0) {
-      q.baseColor = vec4(0.30f, 0.38f, 0.42f, 0.34f); q.roughness = 0.05f; q.metallic = 0.05f; q.shading = 7; q.alpha = Material::Alpha::Blend; q.doubleSided = true;
+      q.baseColor = vec4(0.30f, 0.38f, 0.42f, 0.34f); q.roughness = 0.05f; q.metallic = 0.05f; q.shading = model->name.rfind("village/", 0) == 0 ? 12 : 7; q.alpha = Material::Alpha::Blend; q.doubleSided = true;
     }
     if (glow > 0) { auto m2 = std::make_shared<Model>(*model); for (auto& mt : m2->materials) mt.glow = glow; model = m2; }
     if (model->name == "lamp_post") {   // (Phase 7) the head: the top of the bounds, over the box's centre

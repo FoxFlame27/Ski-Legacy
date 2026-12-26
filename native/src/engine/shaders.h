@@ -850,6 +850,13 @@ void main() {
     float warm = smoothstep(0.35, 0.8, texel.r - texel.b * 0.8) * smoothstep(0.25, 0.6, texel.r);
     em += vec3(1.0, 0.62, 0.28) * warm * uMisc.x * uFlags2.z;
   }
+  if (kind == 12) {
+    // the modelled houses' windows at night (tools/props/lit_panes.py: u the window's own number, v 0 sill .. 1 head):
+    // about six in ten lit, each room a little warmer or dimmer than the next, brightest up by the lamp
+    float r = fract(vUV.x * 61.7), lit = step(vUV.x, 0.64) * smoothstep(0.02 + 0.5 * vUV.x, 0.35 + 0.8 * vUV.x, uMisc.x);
+    em += mix(vec3(1.0, 0.55, 0.21), vec3(1.0, 0.72, 0.43), r) * mix(0.34, 0.95, smoothstep(0.0, 1.0, vUV.y)) * (0.6 + 0.5 * fract(vUV.x * 23.1)) * lit;
+    base.a = mix(base.a, 0.80, lit);
+  }
   if (uFlags3.x > 2.5 && vTint.a > 0.0 && vTint.a < 0.75) rough = min(rough, 0.3);   // (carconfig.js: gloss black rims)
   rough = clamp(rough, 0.04, 1.0);
   Lit L = lightSurface(base.rgb, metallic, rough, n, v, sh, gn);

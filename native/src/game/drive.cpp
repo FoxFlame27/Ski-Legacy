@@ -914,7 +914,7 @@ void Drive::placeCamera(double dt, const DriveFrameInput& in) {
   double fx = std::sin(d.yaw), fz = std::cos(d.yaw);
   if (view_ == View::Cockpit) {
     lookYaw_ = clamp(lookYaw_ - in.lookX * sens, -2.09, 2.09);
-    lookPitch_ = clamp(lookPitch_ - in.lookY * sens, -1.05, 0.5);
+    lookPitch_ = clamp(lookPitch_ - in.lookY * sens, -0.98, 0.5);
     double ly = lookBackPrev_ ? PI : lookYaw_;
     // (drive.js) your own eyes (placeRig: d.eyeRig, in the car's frame), the head moving a little with the car; a little
     // over them (COCKPIT_RAISE: more road over the bonnet), never into the headlining; looking about in the car's frame
@@ -927,6 +927,10 @@ void Drive::placeCamera(double dt, const DriveFrameInput& in) {
     eyeL += dvec3(clamp(-d.lat * 0.002, -0.03, 0.03), 0, clamp(-d.la * 0.003, -0.03, 0.03));
     const double COCKPIT_RAISE = 0.1 - SEAT_LIFT;
     eyeL.y = std::min(eyeL.y + COCKPIT_RAISE, T.sizeY - 0.17);
+    // looking down, the head comes forward over the chest (it turned on the spot: the collar and the folded neck under it
+    // came into view)
+    const double nod = smoothstep(0.30, 0.90, -lookPitch_);
+    eyeL += dvec3(std::sin(ly) * 0.09, -0.015, std::max(0.0, std::cos(ly)) * 0.19) * nod;
     dvec3 eye = dvec3(G * glm::dvec4(eyeL, 1));
     dvec3 dir = glm::normalize(dvec3(G * glm::dvec4(std::sin(ly) * std::cos(lookPitch_), std::sin(lookPitch_), std::cos(ly) * std::cos(lookPitch_), 0)));
     camPos_ = eye; camLook_ = eye + dir;

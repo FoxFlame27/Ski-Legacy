@@ -21,6 +21,7 @@
 //                village's people: thrown along your line, they lie a while and get up; they call the police
 // The officers: game/officer (player/officer_pose); how the cars drive: game/patrol_drive; the car: game/patrol_car
 #pragma once
+#include "game/people.h"
 #include "game/interiors.h"
 #include "game/officer.h"
 #include "game/patrol_car.h"
@@ -116,6 +117,7 @@ public:
   }
   /// the patrol cars and the officers on foot as boxes: the traffic waits behind one that stands on the road
   void boxes(std::vector<Obb>& out) const;
+  void vehicles(std::vector<PeopleSim::Vehicle>& out) const;   // (people get out of the way of a patrol car)
   bool heliAt(dvec3& out) const { if (!heli_.on) return false; out = heli_.pos; return true; }
   void skipJail(double left) { if (jailLeft_ > left) jailLeft_ = left; }
 private:

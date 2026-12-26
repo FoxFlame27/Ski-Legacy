@@ -4128,7 +4128,21 @@ int runGame(const GameOptions& opt) {
     static std::vector<Obb> stopBoxes;
     stopBoxes = busBoxes;
     police.boxes(stopBoxes);   // (the traffic waits behind a patrol car, and for an officer on the road)
+    // (the villagers and the cars know of each other: a car brakes for somebody in its way, they step aside for it)
+    traffic.onFoot.clear();
+    for (size_t i = 0; i < folk.count(); i++) if (const dvec3& q = folk.pos(int(i)); q.x < 1e8) traffic.onFoot.push_back({q.x, q.z});
     traffic.update(vdt, worldPos, &drive, stopBoxes, viewCam);
+    folk.vehicles.clear();
+    if (std::hypot(viewCam.pos.x, viewCam.pos.z) < 520) {
+      for (const Traffic::Car& c : traffic.list) if (c.mode == Traffic::Car::Mode::Road && std::fabs(c.x) < 320 && std::fabs(c.z) < 320) folk.vehicles.push_back({c.x, c.z, c.yaw, c.w / 2, c.l / 2, c.v});
+      for (const Obb& b : busBoxes) if (std::fabs(b.x) < 320 && std::fabs(b.z) < 320) folk.vehicles.push_back({b.x, b.z, b.yaw, b.hw, b.hd, 0});
+      for (int k = 0; k < buses.fleetSize(); k++) if (buses.fleetDriving(k)) {
+        const dvec3 b = buses.fleetPos(k);
+        for (PeopleSim::Vehicle& q : folk.vehicles) if (q.v == 0 && std::hypot(q.x - b.x, q.z - b.z) < 7) { q.v = buses.fleetSpeed(k); q.yaw = buses.fleetYaw(k); }
+      }
+      police.vehicles(folk.vehicles);
+      if (drive.active()) { const dvec3 q = drive.pos(); folk.vehicles.push_back({q.x, q.z, drive.yaw(), drive.halfWidth(), drive.halfLen(), drive.speed(), 0.55}); }
+    }
     if (vdt > 0) breakFx.sweepTraffic(traffic, simTime, &audio, viewCam.pos);   // (breakables.js update: the traffic knocks poles too)
     if (opt.autotest && at == AT::Ski && off("werktest") && werk.available()) {
       // (debug: a damaged car of yours standing in the Werkstatt's box, you at the workbench: the prompt, E, the repair;
@@ -4168,6 +4182,7 @@ int runGame(const GameOptions& opt) {
       static int pf = 0, ci = -1, payF = -1, runF = -1, runK = 0;
       static double gap0 = 0;
       pf++;
+      cockpitHold = payF < 0 && runF < 0 ? 0 : -9;   // (parked: the driving phase's throttle is not for this car)
       auto log = [&](const char* what) { SL_INFO("[poltest] t=%5.1fs %s: %s, fine card %s, dialog %s, ride %s, prompt '%s', gap %.1f", pf * frameDt, what, police.status().c_str(), police.fineAsked() ? "asked" : "-", menus.dialogOpen() ? "open" : "-", rideKind == Ride::Car ? "car" : "foot", prompt.c_str(), police.footGap()); };
       if (pf == 5) {
         ci = drive.debugCar("car_vw_golf_gti");
@@ -4353,7 +4368,7 @@ int runGame(const GameOptions& opt) {
           }
         }
         struct V { int at; const char* name; double yaw, pitch; };
-        static const V VIEWS[] = {{60, "fwd", 0, -0.05}, {90, "down", 0, -0.7}, {120, "left", 1.3, -0.15}, {150, "right", -1.3, -0.15}, {180, "back", 2.09, -0.1}, {212, "steer", 0, -0.45}};
+        static const V VIEWS[] = {{30, "low", 0, -0.98}, {60, "fwd", 0, -0.05}, {90, "down", 0, -0.7}, {120, "left", 1.3, -0.15}, {150, "right", -1.3, -0.15}, {180, "back", 2.09, -0.1}, {212, "steer", 0, -0.45}};
         if (drive.active() && drive.cockpit()) for (const V& v : VIEWS) if (f > v.at - 30 && f <= v.at) drive.setLook(v.yaw, v.pitch);
         // (parked, as the reference shots: no throttle, the wheel turned to the left for the "steer" view)
         cockpitHold = f > 182 && f <= 212 ? 1 : 0;

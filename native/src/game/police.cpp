@@ -340,6 +340,13 @@ void Police::think(double dt) {
   if ((logT_ -= dt) <= 0) {   // (where the chase stands, every 5 s: the user saw no patrol car come)
     logT_ = 5;
     SL_INFO("police: %s %.0f s, %d of %d units out, nearest %.0f m, %s%s", status().c_str(), wantedT_, active, L.cars, nearest, seen ? "they see you" : "nobody sees you", heli_.on ? ", the helicopter up" : "");
+    for (Unit& u : units_) if (!u.patrol) {
+      PatrolCar::Doing& g = u.car.doing;
+      SL_INFO("police:   unit %d at (%.0f, %.0f), %.0f km/h of %.0f%s, %s", u.id, u.car.pos.x, u.car.pos.z, u.car.v * 3.6, g.want * 3.6, g.lane ? " in its lane" : "",
+              g.bumped ? ("up against something at (" + std::to_string(int(std::lround(g.hx))) + ", " + std::to_string(int(std::lround(g.hz))) + ")").c_str()
+              : g.gap < 60 ? (std::string(g.man ? "behind somebody on foot at (" : "behind a car at (") + std::to_string(int(std::lround(g.bx))) + ", " + std::to_string(int(std::lround(g.bz))) + "), " + std::to_string(int(g.gap)) + " m off").c_str() : "free road");
+      g.bumped = false;
+    }
   }
   if (seen) {
     if (searching_) { escT_ *= KEEP_ESC; searching_ = false; radio_ = "There they are!"; radioT_ = c_.now; }
@@ -426,6 +433,10 @@ void Police::others(std::vector<OtherBody>& out, const dvec3& near) const {
     o.mass = 1900; o.kind = 3; o.id = int(i);
     out.push_back(o);
   }
+}
+
+void Police::vehicles(std::vector<PeopleSim::Vehicle>& out) const {
+  for (const Unit& u : units_) out.push_back({u.car.pos.x, u.car.pos.z, u.car.yaw, PatrolCar::HALF_W, PatrolCar::HALF_L, u.car.v, 1.2, u.siren});
 }
 
 void Police::boxes(std::vector<Obb>& out) const {

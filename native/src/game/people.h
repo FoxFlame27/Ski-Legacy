@@ -230,6 +230,10 @@ public:
   void submit(Renderer& r, const dvec3& cam);
   /// walking people step round the player (peoplesim.js PeopleSim.player)
   void setPlayer(const dvec3& p) { player_ = dvec2(p.x, p.z); hasPlayer_ = true; }
+  /// what drives about in the village (the game fills it each frame): people step out of its way, and wait at the side
+  /// until it is past (late: how soon they see it coming, 1 the traffic, less for you; siren: from far off, standing too)
+  struct Vehicle { double x, z, yaw, hw, hl, v, late = 1; bool siren = false; };
+  std::vector<Vehicle> vehicles;
   /// people near a point (peoplehits.js: knocked down by your car): index list
   void near(const dvec3& p, double r, std::vector<int>& out) const;
   /// knock person i (thrown along v, tumbling, lying a while, then getting up)

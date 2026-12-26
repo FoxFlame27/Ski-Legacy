@@ -676,6 +676,12 @@ double Traffic::clearance(const Car& c, const dvec3& player, const Drive* you, c
       } else box({e.x, e.z, e.yaw, 0.97, e.length / 2}, 30, 2.5, 0);
     }
   for (const Obb& b : buses) box(b, gapW, 2.5, 0);
+  for (const dvec2& q : onFoot) {
+    const double dx = q.x - c.x, dz = q.y - c.z;
+    if (std::fabs(dx) > 34 || std::fabs(dz) > 34) continue;
+    const double ahead = dx * fx + dz * fz, side = std::fabs(dx * fz - dz * fx);
+    if (ahead > c.l / 2 && ahead < std::min(32.0, look + 6) && side < c.w / 2 + 0.55) lim = std::min(lim, followV(ahead - c.l / 2 - 2.2, 0));
+  }
   return lim;
 }
 

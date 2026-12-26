@@ -181,6 +181,7 @@ struct PeopleSim::Impl {
   bool gridBuilt = false;
   dvec2 player{1e9};
   bool hasPlayer = false;
+  const std::vector<PeopleSim::Vehicle>* vehicles = nullptr;
   // drawing
   struct Look { std::shared_ptr<Model> lod[3], skis; Pose pose; };
   std::vector<Look> looks;
@@ -368,7 +369,33 @@ struct PeopleSim::Impl {
       }
       if (p.down) { updateThrown(p, dt); continue; }
       double ax = 0, az = 0;   // avoidance
-      if (p.hasPath) {
+      // a car, a bus coming: out of its way to the nearer side, quickly; somebody about to step out lets it past first
+      int side = 0;   // (1 stepping aside, 2 waiting at the side)
+      if (vehicles && !p.down) {
+        double ox = 0, oz = 0;
+        for (const PeopleSim::Vehicle& c : *vehicles) {
+          const double dx = p.x - c.x, dz = p.z - c.z;
+          if (std::fabs(dx) > 48 || std::fabs(dz) > 48) continue;
+          const double fx = std::sin(c.yaw), fz = std::cos(c.yaw), lz = dx * fx + dz * fz, lx = dx * fz - dz * fx;
+          const bool moving = std::fabs(c.v) > 0.5;
+          if (!moving && !c.siren && p.hasPath) continue;   // (it stands: walk on)
+          const double reach = c.hl + (moving ? 3 : 2) + std::min(20.0, std::max(0.0, c.v) * 1.7 * c.late) + (c.siren ? 9 : 0);
+          if (lz < -c.hl || lz > reach) continue;
+          if (std::fabs(lx) < c.hw + 0.7) { const double s = lx >= 0 ? 1 : -1; ox += fz * s; oz -= fx * s; side = 1; }
+          else if (std::fabs(lx) < c.hw + 2.0 && p.hasPath && side == 0) side = 2;
+        }
+        const double l = std::hypot(ox, oz);
+        if (side == 1 && l > 0.2) {
+          ox /= l; oz /= l;
+          const double err = wrapA(std::atan2(ox, oz) - p.yaw);
+          p.yaw = wrapA(p.yaw + std::max(-dt * 8, std::min(dt * 8, err)));
+          p.v = std::min(2.5, p.v + dt * 7);
+          p.x += ox * p.v * dt; p.z += oz * p.v * dt;
+          p.hasFace = false;
+        } else if (side) p.v = std::max(0.0, p.v - dt * 5);
+        if (side) p.stuck = 0;
+      }
+      if (p.hasPath && !side) {
         // the people close in front (walking) push the heading aside; standing people are walked round
         for (int b = 0; b < n; b++) {
           if (b == a) continue;
@@ -419,7 +446,7 @@ struct PeopleSim::Impl {
           p.x += std::sin(p.yaw) * p.v * dt; p.z += std::cos(p.yaw) * p.v * dt;
         }
       }
-      if (!p.hasPath) {
+      if (!p.hasPath && !side) {
         p.v = std::max(0.0, p.v - dt * 3);
         if (p.v > 0) { p.x += std::sin(p.yaw) * p.v * dt; p.z += std::cos(p.yaw) * p.v * dt; }
         if (p.hasFace) { const double err = wrapA(p.face - p.yaw); p.yaw = wrapA(p.yaw + std::max(-dt * 1.9, std::min(dt * 1.9, err))); }
@@ -760,7 +787,7 @@ void PeopleSim::update(double dt, const dvec3& cam, double night, const Scenery*
         for (int64_t j = int64_t(std::floor((o.z - o.reach) / 8)); j <= int64_t(std::floor((o.z + o.reach) / 8)); j++) S.grid[i * 65536 + j].push_back(idx);
     }
   }
-  S.player = player_; S.hasPlayer = hasPlayer_;
+  S.player = player_; S.hasPlayer = hasPlayer_; S.vehicles = &vehicles;
   S.lastDt = dt;
   S.ttime = std::fmod(S.ttime + dt, 3600.0);
   const double nightK = clampd(night, 0, 1);

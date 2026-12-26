@@ -70,6 +70,7 @@ public:
     double fixX = 0, fixZ = 0, fixYaw = 0, fixT = 0;   // onto the road that runs on from this one: what the join's kink would jump, eased out
   };
   std::vector<Car> list;
+  std::vector<dvec2> onFoot;   // (the game fills it) the people out and about: a car brakes for one in its way
   int movingCount() const;
   /// (traffic.js hard) what a car may never move into at (x, z) with radius r: a guardrail, a building, a parked car, a
   /// rock, a tree trunk (the game sets it; unset: nothing)

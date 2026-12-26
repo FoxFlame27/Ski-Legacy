@@ -208,6 +208,7 @@ void PatrolCar::collide(const Scenery& S) {
     }
     const double l = std::hypot(px, pz);
     if (l < 1e-5) continue;
+    doing.bumped = true; doing.hx = cx - px / l * R; doing.hz = cz - pz / l * R;
     const double m = std::min(l, 0.6) / l;
     pos.x += px * m; pos.z += pz * m;
     const double into = -(px * sx + pz * sz) / l * (v >= 0 ? 1 : -1);
@@ -294,14 +295,16 @@ void PatrolCar::drive(double dtAll, const Order& o, const RoadNet& net, World& w
       const double bend = steer * lz * lz / (2 * WB) * (lz < 25 ? 1 : 0);   // (the way the wheels point)
       if (std::fabs(lx - bend) > HALF_W + hx + (b.person ? 0.7 : 0.25)) continue;
       const double gap = lz - hz - HALF_L;
-      if (gap < slowGap) { slowGap = gap; slowV = bv; slowX = lx; slowW = hx; slowMan = b.person; }
+      if (gap < slowGap) { slowGap = gap; slowV = bv; slowX = lx; slowW = hx; slowMan = doing.man = b.person; doing.bx = b.x; doing.bz = b.z; }
     }
     if (slowGap < 1e8) {
-      vt = std::min(vt, std::max(0.0, slowV) + std::sqrt(2 * (o.hot ? 6.5 : 4.0) * std::max(0.0, slowGap - (slowMan ? 2.5 : 1.6))));
+      vt = std::min(vt, std::max(0.0, slowV) + std::sqrt(2 * (o.hot ? 6.5 : 4.0) * std::max(0.0, slowGap - (slowMan ? 3.2 : 1.6))));
+      // (somebody on foot who does not move: past at a walking pace, once there is room for it)
+      manT_ = slowMan && std::fabs(v) < 0.6 ? manT_ + dt : slowMan ? manT_ : 0;
       // round it, if nobody comes the other way: on its left, else on its right
-      if (!o.stay && !slowMan && slowV < o.speed - 3 && slowGap < 40) {
+      if (!o.stay && (!slowMan || manT_ > 1.2) && slowV < o.speed - 3 && slowGap < 40) {
         for (int k = 0; k < 2; k++) {
-          const double side = k == 0 ? 1 : -1, off = side * (slowW + HALF_W + 0.55);
+          const double side = k == 0 ? 1 : -1, off = side * (slowW + HALF_W + (slowMan ? 0.85 : 0.55));
           bool clear = o.hot || k == 0;
           for (const Blocker& b : near) {
             double lx, lz, hx, hz, bv;
@@ -313,7 +316,8 @@ void PatrolCar::drive(double dtAll, const Order& o, const RoadNet& net, World& w
           sideWant_ = 0;
         }
       }
-    } else sideWant_ *= std::exp(-dt * 0.9);
+      if (slowMan && manT_ > 1.2 && slowGap < 3.4 && rev_ <= 0) { rev_ = 0.9; revSteer_ = 0; manT_ = 0.4; }   // (a little back, for the room to swing out)
+    } else { sideWant_ *= std::exp(-dt * 0.9); manT_ = 0; }
     side_ += std::clamp(sideWant_ - side_, -3.0 * dt, 3.0 * dt);
     if (std::fabs(side_) > 0.05) { at.x += sz * side_; at.z -= sx * side_; }
 
@@ -349,6 +353,7 @@ void PatrolCar::drive(double dtAll, const Order& o, const RoadNet& net, World& w
     pos.x += std::sin(yaw) * v * dt; pos.z += std::cos(yaw) * v * dt;
     collide(scenery);
     settle(dt, world, yr);
+    doing.want = vSigned; doing.gap = slowGap; doing.lane = lane; doing.turn = turn_;
     // ---- wanting to and not getting anywhere: back a little, the wheels the other way
     if (rev_ <= 0 && turn_ == 0 && std::fabs(vSigned) > 1.5 && std::fabs(v) < 0.8 && slowGap > 3) stuck_ += dt; else stuck_ = std::max(0.0, stuck_ - dt * 2);
     if (bumped_) stuck_ += dt * 1.5;

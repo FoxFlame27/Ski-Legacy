@@ -1207,6 +1207,7 @@ void Renderer::setMaterial(const Material& m, bool pine, float height) {
   else if (m.shading == 6) kind = 6;   // (the gondola cabin: its painted windows are glass)
   else if (m.shading == 9) kind = 9;   // (a room's window: the portal view by screen position)
   else if (m.shading == 10) kind = 10;   // (heaped snow: lit and grained as the ground's: world/plough_banks, snow_drifts)
+  else if (m.shading == 12) kind = 12;   // (a house's window panes: lit from inside at night, some of them)
   else if (m.shading == 11) kind = 11;   // (the streets' setts: the snow on them by the place in the world)
   else if (m.shading == 4) kind = 4;   // (the mountains' rocks: world/scenery)
   else if (m.shading == 8) kind = 8;   // (the snow on the roads and car parks: bus.js snowCover)

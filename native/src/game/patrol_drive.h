@@ -53,6 +53,8 @@ public:
   bool there() const { return there_; }
   bool stopped() const { return std::fabs(v) < 0.15; }
   double braking() const { return acc_ < -1.2 ? 1 : 0; }
+  /// (the log) what it is doing: the speed it wants, the gap to what stands before it and where that is, up against a wall
+  struct Doing { double want = 0, gap = 1e9, bx = 0, bz = 0, hx = 0, hz = 0; bool lane = false, bumped = false, man = false; int turn = 0; } doing;
 
   dvec3 pos{0};
   double yaw = 0, v = 0, steer = 0, spin = 0, pitch = 0, roll = 0;
@@ -66,7 +68,7 @@ private:
   std::vector<dvec3> route_;
   std::vector<double> vmax_;
   size_t seg_ = 0;
-  double routeT_ = 0, stuck_ = 0, rev_ = 0, revSteer_ = 0, turnT_ = 0, side_ = 0, sideWant_ = 0, acc_ = 0, dive_ = 0, lean_ = 0, kvx_ = 0, kvz_ = 0;
+  double routeT_ = 0, stuck_ = 0, rev_ = 0, revSteer_ = 0, turnT_ = 0, side_ = 0, sideWant_ = 0, acc_ = 0, dive_ = 0, lean_ = 0, kvx_ = 0, kvz_ = 0; double manT_ = 0;
   int turn_ = 0, turnSign_ = 1;
   bool there_ = false, hot_ = false, bumped_ = false, fresh_ = true, onRoad_ = false;
   dvec3 routeGoal_{0};

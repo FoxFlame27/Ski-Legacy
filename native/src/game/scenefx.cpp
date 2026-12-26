@@ -17,7 +17,7 @@ namespace sl {
 
 namespace {
 constexpr double MAST_H = 9, CLOTH_W = 2.6, CLOTH_H = 1.55;
-constexpr int SPRAY_N = 140, MAX_GUNS = 5;
+constexpr int SPRAY_N = 210, MAX_GUNS = 5;
 constexpr double SPRAY_RANGE = 330, LIFE = 3.6;
 // flags.js DESIGNS: background, lettering, bar
 struct Design { const char *bg, *fg, *text, *bar; };
@@ -481,13 +481,13 @@ void SceneFx::submit(Renderer& r, VehicleDraw& vd, Shapes& shapes, const Camera&
         dvec3 p = g.pos + v0 * ((1 - std::exp(-k * t)) / k) + dvec3(0, -0.45, 0) * (t * t) + windV * (t * t * 0.5 * 0.15) + wander * (t * 2.4);
         // (snowmaking.js: a point 0.55 -> 4.2 m across that fades in at once and out over the last 70 % of its life;
         // here a lit, noise-edged powder puff, soft against the snow it settles on)
-        double dia = 0.55 + (4.2 - 0.55) * smoothstep(0.0, 1.0, age);
+        double dia = 0.7 + (5.2 - 0.7) * std::sqrt(age);
         double al = smoothstep(0.0, 0.05, age) * (1 - smoothstep(0.3, 1.0, age)) * (1 - smoothstep(180.0, SPRAY_RANGE, glm::length(p - cp)));
         if (al < 0.01) continue;
         Particle q;
         q.pos = p;
         q.size = float(dia * 0.5);
-        q.color = vec4(0.93f, 0.95f, 0.98f, float(al * 0.3));
+        q.color = vec4(0.93f, 0.95f, 0.98f, float(al * 0.22));   // (many faint puffs: one plume, no single balls)
         q.rot = float(s.a * 6.28 + t * (s.b - 0.5) * 0.6);
         q.soft = 0.8f;
         q.seed = s.c + float(gi) * 0.17f;

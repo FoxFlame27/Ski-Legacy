@@ -641,7 +641,7 @@ export class ChaletRoom {
       this.loads.push(loadGLB(`bathroom/${id}`).then((gl) => {
         if (!gl) return;
         const m = gl.scene.clone(true);
-        m.traverse((o) => { if (o.isMesh) { o.material = o.material.clone(); interiorLit(o.material); o.castShadow = o.receiveShadow = false; if (id === 'shower') { o.material.transparent = true; o.material.opacity = 0.5; o.material.depthWrite = false; o.renderOrder = 2; /* (its glass walls: Meshy bakes them opaque) */ } } });
+        m.traverse((o) => { if (o.isMesh) { o.material = o.material.clone(); interiorLit(o.material); o.castShadow = o.receiveShadow = false; } });
         const b = new THREE.Box3().setFromObject(m), s = new THREE.Vector3(); b.getSize(s);
         const k = size / Math.max(1e-3, axis === 'h' ? s.y : axis === 'x' ? s.x : Math.max(s.x, s.z));
         m.scale.setScalar(k);
@@ -670,15 +670,10 @@ export class ChaletRoom {
     this.round.ground.push({ x: 1.5 + 0.4, z: 2.55, r: 0.3 });
     fixture('washbasin', 2.05, G, 4.5 - IT / 2 - 0.28, Math.PI, 0.65, 'x', basin);    // (a 65 cm vanity, ~0.9 m high)
     this.boxes.ground.push({ x: 2.05, z: 4.5 - 0.3, hw: 0.33, hd: 0.27, rot: 0 });
-    fixture('bath_mirror', 2.05, G + 1.25, 4.5 - IT / 2 - 0.02, Math.PI, 0.6, 'x');
+    this.buildMirror(2.05, G + 1.22, 4.5 - IT / 2, Math.PI);
     { // the glass shower (2.0 m tall, ~1.15 x 1.33 m) in the corner by the front wall
       const x1 = IX, x0 = x1 - 1.15, z1 = 4.5 - IT / 2, z0 = z1 - 1.33;
-      fixture('shower', (x0 + x1) / 2, G, (z0 + z1) / 2, -Math.PI / 2, 2.0, 'h', (g) => {
-        const s = new THREE.Group();
-        const tray = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.06, 0.95), M.ceramic); tray.position.y = 0.03; s.add(tray);
-        const gl1 = new THREE.Mesh(new THREE.BoxGeometry(0.012, 1.95, 0.5), M.glass); gl1.position.set(0.47, 1.0, 0.22); s.add(gl1);
-        g.add(s); return s;
-      });
+      this.buildShower((x0 + x1) / 2, G, (z0 + z1) / 2, z1 - z0, x1 - x0);
       this.solid.ground.push([x0, z0, x0, z1 - 0.5, 0.02], [x0, z0, x1, z0, 0.02]);
     }
     // the upper bathroom (x -IX..-1.83, z -2.8..2.8, the dormer at its back): the bath along the back wall, the
@@ -694,7 +689,76 @@ export class ChaletRoom {
     this.round.up.push({ x: -IX + 0.42, z: 0.7, r: 0.3 });
     fixture('washbasin', -1.83 - IT / 2 - 0.25, FL, -0.2, -Math.PI / 2, 0.65, 'x', basin);
     this.boxes.up.push({ x: -1.83 - 0.3, z: -0.2, hw: 0.24, hd: 0.33, rot: 0 });
-    fixture('bath_mirror', -1.83 - IT / 2 - 0.02, FL + 1.25, -0.2, -Math.PI / 2, 0.6, 'x');
+    this.buildMirror(-1.83 - IT / 2, FL + 1.22, -0.2, -Math.PI / 2);
+  }
+
+  // The mirror over a vanity: clear silvered glass with a bevelled edge in a larch frame, a shelf under it (modelled
+  // here: the bought one had cracks painted across its glass)
+  buildMirror(x, y, z, face) {
+    const M = this.M, g = new THREE.Group(), W = 0.6, H = 0.72, B = 0.045;
+    g.position.set(x, y, z); g.rotation.y = face; this.house.add(g);
+    const wood = new THREE.MeshStandardMaterial({ color: 0x7a4c2a, roughness: 0.6 });
+    const glass = new THREE.MeshStandardMaterial({ color: 0xc4d0d6, metalness: 0.9, roughness: 0.06 });
+    const bevel = new THREE.MeshStandardMaterial({ color: 0xe2e9ec, metalness: 0.7, roughness: 0.16 });
+    const put = (geo, mat, px, py, pz) => { const m = new THREE.Mesh(geo, mat); m.position.set(px, py, pz); g.add(m); return m; };
+    put(new THREE.BoxGeometry(W - 0.02, H - 0.02, 0.012), bevel, 0, H / 2, 0.012);
+    put(new THREE.BoxGeometry(W - B * 2 - 0.03, H - B * 2 - 0.03, 0.004), glass, 0, H / 2, 0.02);
+    for (const s of [-1, 1]) {
+      put(new THREE.BoxGeometry(B, H, 0.032), wood, s * (W - B) / 2, H / 2, 0.016);
+      put(new THREE.BoxGeometry(B * 0.35, H - B * 1.4, 0.038), wood, s * (W / 2 - B * 0.82), H / 2, 0.019);
+      put(new THREE.BoxGeometry(W - B * 2, B, 0.03), wood, 0, H / 2 + s * (H - B) / 2, 0.015);
+      put(new THREE.BoxGeometry(W - B * 1.6, B * 0.35, 0.038), wood, 0, H / 2 + s * (H / 2 - B * 0.82), 0.019);
+      put(new THREE.BoxGeometry(0.02, 0.05, 0.08), wood, s * 0.2, -0.045, 0.04);
+    }
+    put(new THREE.BoxGeometry(W + 0.02, 0.022, 0.12), wood, 0, -0.012, 0.06);
+    put(new THREE.CylinderGeometry(0.032, 0.028, 0.095, 24), M.ceramic, 0.19, 0.0465, 0.062);
+    put(new THREE.CylinderGeometry(0.004, 0.004, 0.17, 8), M.frame, 0.183, 0.085, 0.062).rotation.z = 0.16;
+  }
+
+  // The walk-in shower: a low tray with its drain, two panes of clear glass in chrome channels, a rain head and a hand
+  // shower on their rail, the mixer. (Its frame: +x to the wall with the fittings, -z to the house's front wall; you
+  // step in beside the pane at +z.) Modelled here: the bought model had its glass painted on as a picture.
+  buildShower(cx, cy, cz, w, d) {
+    const M = this.M, g = new THREE.Group();
+    g.position.set(cx, cy, cz); g.rotation.y = -Math.PI / 2; this.house.add(g);
+    const put = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, ry, rz); g.add(m); return m; };
+    const steel = new THREE.MeshStandardMaterial({ color: 0xc9ced3, metalness: 0.75, roughness: 0.24 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x4a4e52, metalness: 0.4, roughness: 0.45 });
+    const X = w / 2, Z = d / 2, H = 2.0, GAP = 0.5;
+    // the tray: its floor a little lower than the rim round it
+    put(new THREE.BoxGeometry(w - 0.02, 0.03, d - 0.02), M.ceramic, 0, 0.015, 0);
+    for (const [x, z, a, b] of [[0, Z - 0.03, w, 0.06], [0, -Z + 0.03, w, 0.06], [-X + 0.03, 0, 0.06, d], [X - 0.03, 0, 0.06, d]]) put(new THREE.BoxGeometry(a, 0.05, b), M.ceramic, x, 0.025, z);
+    put(new THREE.CylinderGeometry(0.055, 0.055, 0.006, 28), steel, 0.2, 0.033, 0);
+    for (let i = -2; i <= 2; i++) put(new THREE.BoxGeometry(0.07 - Math.abs(i) * 0.014, 0.002, 0.005), dark, 0.2, 0.037, i * 0.016);
+    // the panes in their channels: one beside the way in, one across the end
+    const paneW = w - GAP;
+    put(new THREE.BoxGeometry(paneW, H - 0.07, 0.008), M.glass, -X + paneW / 2, 0.05 + (H - 0.07) / 2, Z - 0.03);
+    put(new THREE.BoxGeometry(0.008, H - 0.07, d - 0.03), M.glass, -X + 0.03, 0.05 + (H - 0.07) / 2, -0.015);
+    for (const y of [0.06, H - 0.012]) {
+      put(new THREE.BoxGeometry(paneW, 0.022, 0.024), steel, -X + paneW / 2, y, Z - 0.03);
+      put(new THREE.BoxGeometry(0.024, 0.022, d - 0.03), steel, -X + 0.03, y, -0.015);
+    }
+    put(new THREE.BoxGeometry(0.026, H - 0.05, 0.026), steel, -X + 0.03, 0.05 + (H - 0.05) / 2, Z - 0.03);       // the corner post
+    put(new THREE.BoxGeometry(0.014, H - 0.05, 0.022), steel, -X + paneW, 0.05 + (H - 0.05) / 2, Z - 0.03);      // the free edge
+    put(new THREE.BoxGeometry(0.026, H - 0.05, 0.02), steel, -X + 0.03, 0.05 + (H - 0.05) / 2, -Z + 0.012);      // at the wall
+    put(new THREE.CylinderGeometry(0.009, 0.009, GAP, 14), steel, X - GAP / 2, H - 0.012, Z - 0.03, 0, 0, Math.PI / 2); // the stay over the way in
+    // the fittings on the wall at +x
+    const wx = X - 0.005, rx = wx - 0.055;
+    put(new THREE.CylinderGeometry(0.011, 0.011, 1.0, 18), steel, rx, 1.55, -0.02);
+    for (const y of [1.1, 1.98]) { put(new THREE.CylinderGeometry(0.009, 0.009, 0.055, 14), steel, wx - 0.027, y, -0.02, 0, 0, Math.PI / 2); put(new THREE.CylinderGeometry(0.02, 0.02, 0.008, 20), steel, wx - 0.004, y, -0.02, 0, 0, Math.PI / 2); }
+    const tube = (pts, r, n = 40) => put(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p))), n, r, 10), steel, 0, 0, 0);
+    tube([[rx, 2.0, -0.02], [rx, 2.12, -0.02], [rx - 0.06, 2.18, -0.02], [rx - 0.24, 2.185, -0.02], [rx - 0.33, 2.17, -0.02], [rx - 0.345, 2.12, -0.02]], 0.0105);
+    put(new THREE.CylinderGeometry(0.018, 0.105, 0.028, 40), steel, rx - 0.345, 2.105, -0.02);                      // the rain head
+    put(new THREE.CylinderGeometry(0.105, 0.105, 0.01, 40), steel, rx - 0.345, 2.086, -0.02);
+    put(new THREE.CylinderGeometry(0.092, 0.092, 0.003, 40), dark, rx - 0.345, 2.08, -0.02);
+    put(new THREE.BoxGeometry(0.036, 0.05, 0.036), steel, rx - 0.004, 1.62, -0.02);                                 // the slider and the hand shower in it
+    put(new THREE.CylinderGeometry(0.011, 0.013, 0.19, 16), steel, rx - 0.055, 1.625, -0.02, 0, 0, 0.42);
+    put(new THREE.CylinderGeometry(0.047, 0.034, 0.024, 30), steel, rx - 0.115, 1.715, -0.02, 0, 0, 1.15);
+    put(new THREE.CylinderGeometry(0.04, 0.04, 0.003, 30), dark, rx - 0.127, 1.709, -0.02, 0, 0, 1.15);
+    put(new THREE.CylinderGeometry(0.024, 0.024, 0.3, 24), steel, wx - 0.06, 1.05, -0.02, Math.PI / 2);             // the thermostat bar
+    for (const z of [-0.185, 0.145]) put(new THREE.CylinderGeometry(0.028, 0.028, 0.045, 24), steel, wx - 0.06, 1.05, z, Math.PI / 2);
+    for (const z of [-0.1, 0.06]) put(new THREE.CylinderGeometry(0.022, 0.022, 0.05, 20), steel, wx - 0.025, 1.05, z, 0, 0, Math.PI / 2);
+    tube([[wx - 0.06, 1.03, -0.02], [wx - 0.065, 0.86, -0.01], [wx - 0.1, 0.62, 0.05], [wx - 0.13, 0.62, 0.11], [wx - 0.12, 0.95, 0.1], [wx - 0.09, 1.35, 0.03], [rx - 0.018, 1.54, -0.018]], 0.0065, 64); // its hose
   }
 
   // ------------------------------------------------------------------ the built-in lamps (Meshy) and their light
@@ -733,12 +797,13 @@ export class ChaletRoom {
         lamp('pendant_drum', x + 1.9, y, z, 0, 0.7, 'ground', 0.8, 0.85);
       } else lamp('pendant_drum', x, y, z, 0, r.bath ? 0.5 : 0.7, r.level, r.bath ? 0.6 : 0.8, 0.85);
     }
+    // (on the bare wall beside the windows, never over one: they stand at z -3.2 and 3.8, a metre wide)
     // wall sconces: the living room's back wall, the hall, the snug, the landing; 1.75 m over the floor
     const sy = G + 1.75;
-    lamp('wall_lamp', -IX + 0.02, sy, -3.6, Math.PI / 2, 0.36, 'ground', 0.45, 0);
-    lamp('wall_lamp', -IX + 0.02, sy, -5.0 + 0.2, Math.PI / 2, 0.36, 'ground', 0.45, 0);
+    lamp('wall_lamp', -IX + 0.02, sy, -2.32, Math.PI / 2, 0.36, 'ground', 0.45, 0);
+    lamp('wall_lamp', -IX + 0.02, sy, -4.08, Math.PI / 2, 0.36, 'ground', 0.45, 0);
     lamp('wall_lamp', -0.78 + IT / 2 + 0.01, sy, 0.6, Math.PI / 2, 0.36, 'ground', 0.4, 0);
-    lamp('wall_lamp', -IX + 0.02, sy, 4.2, Math.PI / 2, 0.36, 'ground', 0.4, 0);
+    lamp('wall_lamp', -IX + 0.02, sy, 2.92, Math.PI / 2, 0.36, 'ground', 0.4, 0);
     lamp('wall_lamp', 0.65 - IT / 2 - 0.01, FL + 1.75, -1.4, -Math.PI / 2, 0.36, 'up', 0.35, 0);
   }
 

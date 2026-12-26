@@ -214,8 +214,22 @@ void main() {
   float sh = 0.45 + 0.55 * shadowAt(vCenter, vec3(0.0, 1.0, 0.0));
   vec3 sun = uSunColor.rgb * sh * (0.1 + 0.2 * wrap + 0.75 * back * (0.45 + 0.55 * r));
   vec3 amb = (envIrradiance(N) * 1.1 + hemiIrradiance(N)) * RECIPROCAL_PI * (0.8 + 0.2 * hgt);
-  vec3 col = vCol.rgb * (sun + amb) + localLights(vCol.rgb, mix(N, v, 0.5), vRel) * 1.6;
-  if (vMisc.y > 1.5) col += vCol.rgb * (0.02 + 0.05 * uMisc.x);   // (a snow gun's plume: pale in its own floodlight / the moonlight, snowmaking.js)
+  // the lamps and floodlights round it: snow dust scatters their light through and through (no dark side: with a
+  // surface's cosine the spray stood as black smoke before a floodlit run), and the lit snow under it shines up into it
+  vec3 col = vCol.rgb * (sun + amb);
+  int cnt = int(uLightCount.x);
+  for (int i = 0; i < SL_MAX_LIGHTS; i++) {
+    if (i >= cnt) break;
+    vec4 la = uLight[i * 3], lb = uLight[i * 3 + 1], lc = uLight[i * 3 + 2];
+    vec3 dl = la.xyz - vRel;
+    float dist = length(dl);
+    if (dist > la.w) continue;
+    vec3 l = dl / max(dist, 1e-3);
+    float win = clamp(1.0 - pow(dist / la.w, 4.0), 0.0, 1.0);
+    float cone = lb.w < -1.5 ? 1.0 : mix(0.22, 1.0, smoothstep(lb.w, lc.w, dot(-l, lc.xyz)));
+    col += vCol.rgb * lb.rgb * (win * win / (dist * dist + 1.0) * cone * (0.62 + 0.38 * dot(N, l)) * RECIPROCAL_PI * 1.6);
+  }
+  if (vMisc.y > 1.5) col += vCol.rgb * (0.02 + 0.13 * uMisc.x);   // (a snow gun's plume: pale in its own floodlight / the moonlight, snowmaking.js)
   col = applyFog(col, vRel);
   oColor = vec4(col * a, a);
 }

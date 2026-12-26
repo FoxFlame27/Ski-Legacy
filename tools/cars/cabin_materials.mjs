@@ -44,6 +44,7 @@ const M = {
   alu_pedal: { c: [0.72, 0.72, 0.73], r: 0.34, m: 1 },
   fabric_roof: { c: [0.200, 0.200, 0.206], r: 0.95, m: 0 },
   fabric_belt: { c: [0.135, 0.135, 0.139], r: 0.85, m: 0 },
+  leather_red: { c: [0.500, 0.045, 0.060], r: 0.52, m: 0 },
   carpet_black: { c: [0.160, 0.160, 0.164], r: 1, m: 0 },
   light_strip: { c: [0.62, 0.56, 0.52], r: 0.40, m: 0, e: [0.085, 0.048, 0.030] },
 };
@@ -51,11 +52,14 @@ const M = {
 const CARS = {
   car_vw_golf_gti_full: (k, x, y, z, nx, tone) => {   // (named materials: by their number)
     switch (k.split('.')[0]) {
-      case '1': return tone > 0.60 && Math.abs(x) < 0.90 && y > 0.25 && y < 1.32 && z > -0.9 && z < 1.05 ? 'silver_satin' : null;   // (the trims in the shared picture: were flat white)
+      case '1': if (z > 0.33 && z < 0.56 && (y > 1.18 || (Math.abs(x) > 0.84 && y > 0.92))) return null;   // (the mirrors' glasses keep their own)
+        return tone > 0.60 && Math.abs(x) < 0.90 && y > 0.25 && y < 1.32 && z > -0.9 && z < 1.05 ? 'silver_satin' : null;   // (the trims in the shared picture: were flat white)
       case '0': return y > 0.80 && z > -1.5 && z < 1.25 && Math.abs(x) < 0.94 && nx * Math.sign(x) < -0.15 ? 'black_soft' : null;   // (the door frames' inner side: no paint in the cabin)
       case '24': return 'tartan';                     // (the seats' middles)
       case '21': return 'leather_seat';               // (their tops: were white)
       case '19': return 'carpet_black';
+      case '23': return y < 0.62 && z > -0.30 ? 'alcantara' : 'alcantara_grey';   // (the cushions' sides; the shoulders' grey cloth)
+      case '12': return y > 0.86 && z < -0.32 ? 'leather_red' : null;             // (the panel on the backrests' outer edge; the piping stays bright)
     }
     return null;
   },

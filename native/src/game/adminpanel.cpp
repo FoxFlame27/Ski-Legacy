@@ -2,6 +2,7 @@
 #include "game/adminpanel.h"
 #include "core/log.h"
 #include "core/prompts.h"
+#include "game/uikit.h"
 #include "game/weather.h"
 #include <algorithm>
 #include <cctype>
@@ -325,36 +326,12 @@ void AdminPanel::camFrame(const UiNav& navIn) {
   if (off) { camOff("Free camera off"); return; }
   if (back || panel) { camOff(); open(); return; }
   // the hint strip at the bottom (admin.js flyHint): the device in use
-  const float W = float(ui_.width()), H = float(ui_.height()), d = ui_.dpr();
-  const float xs = std::max(11 * d, 11 * u_), sm = std::max(12 * d, 13 * u_);
-  struct Part { std::vector<std::string> caps; std::string text; };
-  std::vector<Part> parts;
-  if (nav.usingPad) {
-    parts = {{{prompts::K(in_, "move")}, "fly"}, {{prompts::K(in_, "jump"), prompts::K(in_, "pickup")}, "up \xC2\xB7 down"}, {{prompts::K(in_, "sprint")}, "fast"}, {{prompts::K(in_, "cancel")}, "back"}};
-  } else {
-    parts = {{{"W", "A", "S", "D"}, "fly"}, {{"SPACE", "C"}, "up \xC2\xB7 down"}, {{"SHIFT"}, "fast"}, {{"T"}, "drop here"}, {{"ESC"}, "back"}, {{"V"}, "off"}};
-  }
-  const float gap = 18 * u_, padX = 30 * u_, padY = 12 * u_, kh = ui_.kcHeight(u_);
-  float w = ui_.textWidth("FREE CAMERA", xs, UiFont::BodyHeavy, 0.18f);
-  for (const Part& p : parts) {
-    w += gap;
-    for (size_t i = 0; i < p.caps.size(); i++) w += ui_.kcWidth(u_, p.caps[i]) + 4 * u_ + (p.caps.size() == 2 && i == 0 ? ui_.textWidth(" / ", sm, UiFont::BodySemi) : 0);
-    w += ui_.textWidth(p.text, sm, UiFont::BodySemi);
-  }
-  w += padX * 2;
-  const float h = std::max(kh, sm) + padY * 2, x0 = (W - w) / 2, y0 = H - 34 * u_ - h;
-  Ui::Shadow sh{0, 6 * d, 14 * d, hex(0x00143c, 0.28f)};
-  ui_.brushClip(x0, y0, w, h, white, 77, 4, 3, u_, &sh);
-  float x = x0 + padX, cy = y0 + h / 2;
-  x += ui_.textLH(x, cy - xs / 2, xs, xs, UiFont::BodyHeavy, red, "FREE CAMERA", UiAlign::Left, 0.18f);
-  for (const Part& p : parts) {
-    x += gap;
-    for (size_t i = 0; i < p.caps.size(); i++) {
-      x += ui_.kc(x, cy - kh / 2, u_, p.caps[i], blue, ice, a(blue, 0.42f)) + 4 * u_;
-      if (p.caps.size() == 2 && i == 0) x += ui_.textLH(x, cy - sm / 2, sm, sm, UiFont::BodySemi, blue, " / ");
-    }
-    x += ui_.textLH(x, cy - sm / 2, sm, sm, UiFont::BodySemi, blue, p.text);
-  }
+  const float k = kit::unit(ui_), H = float(ui_.height());
+  std::vector<kit::Key> parts;
+  if (nav.usingPad) parts = {{{prompts::K(in_, "move")}, "Fly"}, {{prompts::K(in_, "jump")}, "Up"}, {{prompts::K(in_, "pickup")}, "Down"}, {{prompts::K(in_, "sprint")}, "Fast"}, {{prompts::K(in_, "cancel")}, "Back"}};
+  else parts = {{{"W", "A", "S", "D"}, "Fly"}, {{"SPACE"}, "Up"}, {{"C"}, "Down"}, {{"SHIFT"}, "Fast"}, {{"T"}, "Drop here"}, {{"ESC"}, "Back"}, {{"V"}, "Off"}};
+  kit::banner(ui_, 0, H - 44 * k - 40 * k, 40 * k, 28 * k, "Free camera", kit::blue, 24 * k);
+  kit::keys(ui_, k, parts);
 }
 
 void AdminPanel::camera(Camera& cam, const platform::Events& ev, double dt) {
@@ -563,66 +540,56 @@ void AdminPanel::frame(const UiNav& navIn, double dt, double now) {
 
 void AdminPanel::draw(double now) {
   const float W = float(ui_.width()), H = float(ui_.height()), d = ui_.dpr(), u = u_;
-  const float xs = std::max(11 * d, 11 * u), sm = std::max(12 * d, 13 * u), md = std::max(13 * d, 15 * u), px = d;
+  const float xs = std::max(11 * d, 11 * u), px = d;
   const bool mp = h_.online && h_.online();
   const float fade = float(std::min(1.0, openT_ / 0.25));
   ui_.pushAlpha(fade);
-  // .ad-shade: the dark-blue shade over the game, heavier on the left
-  ui_.gradientGrid(0, 0, W, H, 16, 1, [&](float fx, float) {
-    float al = fx < 0.48f ? 0.74f + (0.5f - 0.74f) * fx / 0.48f : 0.5f + (0.34f - 0.5f) * (fx - 0.48f) / 0.52f;
-    return vec4(vec3(shade), al);
-  });
+  const float k = u / 0.9f, this_k = k;   // (uikit.h: the page's unit)
+  auto low = [](const std::string& t) { return kit::word(uiw::upper(t)); };
   std::vector<Item> items;
   auto focused = [&](const std::string& k) { return k == focusKey_; };
-  const vec4 paperC(1, 1, 1, 0.95f), line = hex(0x1546c8, 0.12f);
-  Ui::Shadow panelSh{0, 10 * u, 24 * u, hex(0x000e2c, 0.3f)};
 
   // ---- controls (x = their left, y = their top; they return their width)
-  const float segH = sm + 12 * u + 4 * px;
-  auto segW = [&](const std::string& l) { return ui_.textWidth(l, sm, UiFont::BodyBold) + 22 * u + 4 * px; };
+  const float segH = 34 * k, segF = 21 * k;
+  auto segW = [&](const std::string& l) { return ui_.textWidth(l, segF, UiFont::CondBold) + 20 * k; };
   auto seg = [&](float x, float y, const std::string& label, bool on, const std::string& key, int col, std::function<void()> f) {
     const float w = segW(label);
     const bool foc = focused(key);
-    if (on) ui_.roundRect(x, y, w, segH, 5 * u, blue);
-    ui_.roundRectStroke(x, y, w, segH, 5 * u, 2 * px, foc ? red : blue);
-    if (foc && !on) ui_.roundRect(x + 2 * px, y + 2 * px, w - 4 * px, segH - 4 * px, 4 * u, hex(0x1546c8, 0.1f));
-    ui_.textLH(x + w / 2, y, segH, sm, UiFont::BodyBold, on ? white : blue, label, UiAlign::Center);
+    ui_.roundRect(x, y, w, segH, 0, on ? kit::blue : foc ? kit::ink : kit::rule);
+    if (foc && on) ui_.rect(x, y + segH + 2 * k, w, 3 * k, kit::ink);
+    ui_.textLH(x + w / 2, y, segH, segF, UiFont::CondBold, on || foc ? white : kit::ink, label, UiAlign::Center);
     Item it; it.key = key; it.x = x; it.y = y; it.w = w; it.h = segH; it.col = col; it.act = std::move(f);
     items.push_back(std::move(it));
     return w;
   };
-  // .ad-btn (blue), .an-alt (outlined), .an-danger (red); .an-sm the small ones of the player rows
+  // a button: 0 ink, 1 its quiet twin, 2 red (it takes something away for good); under the focus blue
   auto btnSize = [&](const std::string& l, bool small) {
-    const float fs = (small ? 15 : 20) * u;
-    return vec2(ui_.textWidth(l, fs, UiFont::CondItalic, 0.06f) + (small ? 20 : 32) * u + 4 * px, fs + (small ? 8 : 12) * u + 4 * px);
+    const float fs = (small ? 20 : 23) * k;
+    return vec2(ui_.textWidth(low(l), fs, UiFont::CondBold) + (small ? 18 : 28) * k, (small ? 30 : 36) * k);
   };
   auto btn = [&](float x, float y, const std::string& label, int style, bool small, const std::string& key, int col, std::function<void()> f) {
     const vec2 s = btnSize(label, small);
-    const float fs = (small ? 15 : 20) * u;
     const bool foc = focused(key);
-    const vec4 fill = style == 1 ? (foc ? hex(0x1546c8, 0.1f) : vec4(0)) : style == 2 ? red : (foc ? hex(0x0f3aa8) : blue);
-    const vec4 edge = style == 2 ? red : blue;
-    if (fill.w > 0) ui_.roundRect(x, y, s.x, s.y, 5 * u, fill);
-    ui_.roundRectStroke(x, y, s.x, s.y, 5 * u, 2 * px, edge);
-    if (foc) ui_.roundRectStroke(x - 3 * px, y - 3 * px, s.x + 6 * px, s.y + 6 * px, 7 * u, 2 * px, red);
-    ui_.textLH(x + s.x / 2, y, s.y, fs, UiFont::CondItalic, style == 1 ? blue : white, label, UiAlign::Center, 0.06f);
+    ui_.roundRect(x, y, s.x, s.y, 0, style == 2 ? (foc ? kit::redDeep : kit::red) : foc ? kit::blue : style == 1 ? kit::rule : kit::ink);
+    if (foc && style == 2) ui_.rect(x, y + s.y + 2 * k, s.x, 3 * k, kit::ink);
+    ui_.textLH(x + s.x / 2, y, s.y, (small ? 20 : 23) * k, UiFont::CondBold, style == 1 && !foc ? kit::ink : white, low(label), UiAlign::Center);
     Item it; it.key = key; it.x = x; it.y = y; it.w = s.x; it.h = s.y; it.col = col; it.act = std::move(f);
     items.push_back(std::move(it));
     return s.x;
   };
-  // .ad-amount: a text field (ice, a blue border when focused, the caret blinking)
+  // a line to write on (its rule blue while you do, the caret blinking)
   auto field = [&](float x, float y, float w, float fsU, int f, const std::string& placeholder, const std::string& key, int col, std::function<void(int)> adjust = {}) {
-    const float fs = fsU * u, h = fs + 10 * u + 4 * px;
+    const float fs = fsU * u * 1.08f, h = fsU * u + 10 * u + 4 * px;
     const bool foc = focused(key);
-    ui_.roundRect(x, y, w, h, 5 * u, foc ? white : ice);
-    ui_.roundRectStroke(x, y, w, h, 5 * u, 2 * px, foc ? blue : hex(0x1546c8, 0.5f));
+    ui_.roundRect(x, y, w, h, 0, white);
+    ui_.rect(x, y + h - 3 * k, w, 3 * k, foc ? kit::blue : kit::ink);
     ui_.pushClip(x + 2 * px, y, w - 4 * px, h);
     const std::string& s = fields_[f];
-    if (s.empty()) ui_.textLH(x + 10 * u, y, h, fs, UiFont::CondItalic, hex(0x1546c8, 0.35f), placeholder, UiAlign::Left, 0.02f);
-    float tw = s.empty() ? 0 : ui_.textWidth(s, fs, UiFont::CondItalic, 0.02f);
+    if (s.empty()) ui_.textLH(x + 9 * k, y, h - 3 * k, fs * 0.9f, UiFont::Cond, kit::quiet, placeholder);
+    float tw = s.empty() ? 0 : ui_.textWidth(s, fs, UiFont::CondBold);
     const float shift = std::max(0.f, tw - (w - 24 * u));
-    if (!s.empty()) ui_.textLH(x + 10 * u - shift, y, h, fs, UiFont::CondItalic, blue, s, UiAlign::Left, 0.02f);
-    if (foc && !in_.usingGamepad() && std::fmod(now, 1.0) < 0.55) ui_.rect(x + 10 * u + tw - shift + 2 * px, y + (h - fs) / 2, std::max(px, 2 * u), fs, blue);
+    if (!s.empty()) ui_.textLH(x + 9 * k - shift, y, h - 3 * k, fs, UiFont::CondBold, kit::ink, s);
+    if (foc && !in_.usingGamepad() && std::fmod(now, 1.0) < 0.55) ui_.rect(x + 9 * k + tw - shift + 2 * px, y + (h - fs) / 2, std::max(px, 2 * u), fs * 0.9f, kit::blue);
     ui_.popClip();
     Item it; it.key = key; it.x = x; it.y = y; it.w = w; it.h = h; it.col = col; it.field = f; it.adjust = std::move(adjust);
     items.push_back(std::move(it));
@@ -631,58 +598,37 @@ void AdminPanel::draw(double now) {
   auto amountAdjust = [&](int f) { return [this, f](int dd) { int64_t v = std::max<int64_t>(0, digitsOf(fields_[f]) + dd * 1000); fields_[f] = v > 0 ? std::to_string(v) : std::string(); }; };
 
   // ================================================================ the left column (scrolls)
-  const float colX = 64 * u, colW = 520 * u, top = 34 * u, bottom = H - 34 * u;
-  boxX_[0] = colX - 20 * u; boxW_[0] = colW + 40 * u; boxY_[0] = top; boxH_[0] = bottom - top;
-  ui_.pushClip(boxX_[0], top - 20 * u, boxW_[0], bottom - top + 40 * u);
-  float y = top - scroll_[0];
-  {   // .menu-head: the brush title "ADMIN · NEW" and the line under it
-    const float tw = std::round(330 * 0.9f) * u, th = 90 * u;
-    Ui::Shadow tsh{0, 6 * u, 14 * u, hex(0x000000, 0.25f)};
-    ui_.brushStroke(colX, y, tw, th, white, 2710, 330, 100, &tsh);
-    ui_.textLH(colX + 40 * u, y, th, 44 * u, UiFont::CondItalic, blue, "ADMIN \xC2\xB7 NEW", UiAlign::Left, 0.04f);
-    y += th + 6 * u;
-    float x = colX + 12 * u;
-    const vec4 wc = a(white, 0.92f);
-    auto sub = [&](const std::string& s) {
-      ui_.textShadow(x, y + md * 0.075f, md, UiFont::BodySemi, s, UiAlign::Left, 0.02f, 0, d, 8 * d, hex(0x000a1e, 0.6f));
-      x += ui_.textLH(x, y, md * 1.35f, md, UiFont::BodySemi, wc, s, UiAlign::Left, 0.02f);
-    };
-    auto dot = [&]() { x += 6 * u; ui_.circle(x + 2.5f * u, y + md * 0.675f, 2.5f * u, a(white, 0.6f)); x += 5 * u + 6 * u; };
-    sub(me()); dot();
-    sub(mp ? "World " + (h_.worldId ? std::to_string(h_.worldId()) : std::string("?")) + " \xC2\xB7 applied by the server" : "Single player \xC2\xB7 your own game");
-    dot();
-    const float kh = ui_.kcHeight(u), ky = y + (md * 1.35f - kh) / 2;
-    if (!in_.usingGamepad()) { x += ui_.kc(x, ky, u, "F10", white) + 4 * u; sub(" or "); x += 4 * u; }
-    x += ui_.kc(x, ky, u, prompts::K(in_, "cancel"), white) + 6 * u;
-    sub("to close");
-    y += md * 1.35f + 6 * u + 12 * u;
+  const float colX = 40 * k, colW = std::min(560 * k, W * 0.5f - 50 * k), headBar = 62 * k, sheetT = 34 * k, sheetB = H - 60 * k, top = sheetT + headBar, bottom = sheetB;
+  kit::sheet(ui_, colX, sheetT, colW, sheetB - sheetT, k, kit::paper, 1.4f);
+  ui_.roundRect(colX, sheetT, colW, headBar, 0, kit::blue);
+  {
+    const float tw = ui_.textLH(colX + 24 * k, sheetT, headBar, 46 * k, UiFont::CondHeavy, white, "Admin");
+    const std::string who = me() + (mp ? ", world " + (h_.worldId ? std::to_string(h_.worldId()) : std::string("?")) : std::string(", your own game"));
+    ui_.textLH(colX + colW - 24 * k, sheetT, headBar, 24 * k, UiFont::CondBold, white, uiw::ellipsis(ui_, who, 24 * k, UiFont::CondBold, colW - tw - 80 * k), UiAlign::Right);
   }
-  const float pIn = 28 * u, innerX = colX + pIn, innerR = colX + colW - pIn, rowGap = 12 * u;
+  boxX_[0] = colX; boxW_[0] = colW; boxY_[0] = top; boxH_[0] = bottom - top;
+  ui_.pushClip(boxX_[0], top, boxW_[0], bottom - top);
+  float y = top - scroll_[0] + 4 * k;
+  const float pIn = 24 * k, innerX = colX + pIn, innerR = colX + colW - pIn;
   // a panel: its rows are laid out first (heights), drawn after its paper
   struct Row { std::string label; float h; std::function<void(float y, float h)> draw; bool topAlign = false; std::string bold; };
-  auto panel = [&](int seed, const std::string& head, std::vector<Row>& rows) {
-    float h = 12 * u + xs + 4 * u;
-    for (const Row& r : rows) h += r.h;
-    h += 12 * u;
-    ui_.brushClip(colX, y, colW, h, paperC, seed, 5, 4, u, &panelSh);
-    float yy = y + 12 * u;
-    ui_.textLH(innerX, yy, xs, xs, UiFont::BodyHeavy, red, head, UiAlign::Left, 0.18f);
-    yy += xs + 4 * u;
-    for (size_t i = 0; i < rows.size(); i++) {
-      const Row& r = rows[i];
+  auto panel = [&](int, const std::string& head, std::vector<Row>& rows) {
+    float yy = y + 8 * k;
+    ui_.textLH(innerX, yy, 38 * k, 30 * k, UiFont::CondHeavy, kit::blue, low(head));
+    yy += 40 * k;
+    for (const Row& r : rows) {
       if (!r.label.empty() || !r.bold.empty()) {
         float lx = innerX;
-        const float ly = r.topAlign ? yy + 3 * u + 6 * u : yy + (r.h - sm * 1.25f) / 2;
-        if (!r.label.empty()) lx += ui_.textLH(lx, ly, sm * 1.25f, sm, UiFont::BodySemi, blue, r.label);
-        if (!r.bold.empty()) ui_.textLH(lx + 8 * u, ly + (sm * 1.25f - 24 * u) / 2, 24 * u, 24 * u, UiFont::CondItalic, blue, r.bold);
+        const float ly = r.topAlign ? yy + 3 * u : yy + (r.h - 34 * k) / 2;
+        if (!r.label.empty()) lx += ui_.textLH(lx, ly, 34 * k, 23 * k, UiFont::CondBold, kit::ink, r.label);
+        if (!r.bold.empty()) ui_.textLH(lx + 10 * k, ly, 34 * k, 32 * k, UiFont::CondHeavy, kit::ink, r.bold);
       }
       r.draw(yy, r.h);
-      if (i + 1 < rows.size()) ui_.rect(innerX, yy + r.h - px, innerR - innerX, px, line);
       yy += r.h;
     }
-    y += h + rowGap;
+    y = yy + 8 * k;
   };
-  auto rowH = [&](float ctrlH) { return std::max(36 * u, ctrlH + 6 * u); };
+  auto rowH = [&](float ctrlH) { return std::max(40 * k, ctrlH + 8 * k); };
   const float fldH = 22 * u + 10 * u + 4 * px, btnH = btnSize("X", false).y;
 
   // ---- PLAYER / YOU
@@ -701,7 +647,7 @@ void AdminPanel::draw(double now) {
       }});
     } else {
       rows.push_back({"Balance", rowH(26 * u), [&](float yy, float hh) {
-        ui_.textLH(innerR, yy + (hh - 26 * u) / 2, 26 * u, 26 * u, UiFont::CondItalic, blue, money(h_.money ? h_.money() : 0), UiAlign::Right);
+        ui_.textLH(innerR, yy, hh, 34 * k, UiFont::CondHeavy, kit::ink, money(h_.money ? h_.money() : 0), UiAlign::Right);
       }});
     }
     rows.push_back({"Money", rowH(std::max(fldH, btnH)), [&](float yy, float hh) {
@@ -723,12 +669,12 @@ void AdminPanel::draw(double now) {
       }});
       rows.push_back({"", std::max(24 * u, xs + 10 * u), [&](float yy, float hh) {   // .an-check: including offline players
         const std::string l = "including offline players";
-        const float bw = 14 * u, tw = ui_.textWidth(l, xs, UiFont::BodySemi), x = innerR - tw - bw - 6 * u, cy = yy + hh / 2;
+        const float bw = 20 * k, tw = ui_.textWidth(l, 21 * k, UiFont::Cond), x = innerR - tw - bw - 8 * k, cy = yy + hh / 2;
         const bool foc = focused("offline");
-        ui_.roundRect(x, cy - bw / 2, bw, bw, 3 * u, offline_ ? blue : white);
-        ui_.roundRectStroke(x, cy - bw / 2, bw, bw, 3 * u, 1.5f * px, foc ? red : blue);
-        if (offline_) { ui_.line(vec2(x + bw * 0.22f, cy), vec2(x + bw * 0.42f, cy + bw * 0.22f), 2 * px, white); ui_.line(vec2(x + bw * 0.42f, cy + bw * 0.22f), vec2(x + bw * 0.8f, cy - bw * 0.25f), 2 * px, white); }
-        ui_.textLH(x + bw + 6 * u, cy - xs / 2, xs, xs, UiFont::BodySemi, foc ? blue : blueDim, l);
+        ui_.roundRect(x, cy - bw / 2, bw, bw, 0, foc ? kit::blue : kit::ink);
+        if (!offline_) ui_.roundRect(x + 3 * k, cy - bw / 2 + 3 * k, bw - 6 * k, bw - 6 * k, 0, white);
+        else kit::tick(ui_, x + bw / 2, cy, 11 * k, 3 * k, white);
+        ui_.textLH(x + bw + 8 * k, cy - bw / 2, bw, 21 * k, UiFont::Cond, foc ? kit::blue : kit::ink, l);
         Item it; it.key = "offline"; it.x = x; it.y = cy - bw / 2 - 4 * u; it.w = bw + 6 * u + tw; it.h = bw + 8 * u; it.col = 0; it.act = [this] { act("offline"); };
         items.push_back(std::move(it));
       }});
@@ -756,24 +702,23 @@ void AdminPanel::draw(double now) {
       }});
     }
     {   // the free camera switch (.an-switch) and its V
-      const float swH = 26 * u + 8 * u + 4 * px;   // (the label: .mp-row b, italic 700 26u)
-      Row r{"Free camera", rowH(swH), [&](float yy, float hh) {
-        if (!in_.usingGamepad()) ui_.kc(innerX + ui_.textWidth("Free camera", sm, UiFont::BodySemi) + 8 * u, yy + (hh - ui_.kcHeight(u)) / 2, u, "V", blue);
-        const bool on = fly_.on, foc = focused("cam");
-        const float fs = 26 * u, tw = ui_.textWidth(on ? "ON" : "OFF", fs, UiFont::CondItalic, 0.14f), w = 4 * u + 18 * u + 8 * u + tw + 10 * u + 4 * px;
-        const float x = innerR - w, sy = yy + (hh - swH) / 2;
-        if (on) ui_.roundRect(x, sy, w, swH, swH / 2, blue);
-        ui_.roundRectStroke(x, sy, w, swH, swH / 2, 2 * px, foc ? red : blue);
-        ui_.circle(x + 2 * px + 4 * u + 9 * u + (on ? 2 * u : 0), sy + swH / 2, 9 * u, on ? white : hex(0x1546c8, 0.35f));
-        ui_.textLH(x + 2 * px + 4 * u + 18 * u + 8 * u, sy, swH, fs, UiFont::CondItalic, on ? white : blue, on ? "ON" : "OFF", UiAlign::Left, 0.14f);
-        Item it; it.key = "cam"; it.x = x; it.y = sy; it.w = w; it.h = swH; it.col = 0; it.act = [this] { act("cam"); };
+      Row r{"Free camera", rowH(segH), [&](float yy, float hh) {
+        float x = innerR - segW("On") - segW("Off") - 4 * k;
+        const float sy = yy + (hh - segH) / 2;
+        if (!in_.usingGamepad()) ui_.kc(innerX + ui_.textWidth("Free camera", 23 * k, UiFont::CondBold) + 10 * k, yy + (hh - ui_.kcHeight(u)) / 2, u, "V", white, kit::ink, vec4(0));
+        const float w = segW("Off") + segW("On") + 4 * k;
+        ui_.roundRect(x, sy, segW("Off"), segH, 0, !fly_.on ? kit::blue : kit::rule);
+        ui_.textLH(x + segW("Off") / 2, sy, segH, segF, UiFont::CondBold, !fly_.on ? white : kit::ink, "Off", UiAlign::Center);
+        ui_.roundRect(x + segW("Off") + 4 * k, sy, segW("On"), segH, 0, fly_.on ? kit::blue : kit::rule);
+        ui_.textLH(x + segW("Off") + 4 * k + segW("On") / 2, sy, segH, segF, UiFont::CondBold, fly_.on ? white : kit::ink, "On", UiAlign::Center);
+        if (focused("cam")) ui_.rect(x, sy + segH + 2 * k, w, 3 * k, kit::ink);
+        Item it; it.key = "cam"; it.x = x; it.y = sy; it.w = w; it.h = segH; it.col = 0; it.act = [this] { act("cam"); };
         items.push_back(std::move(it));
       }};
       rows.push_back(std::move(r));
     }
-    rows.push_back({"", std::max(26 * u, xs * 1.3f * 2 + 6 * u), [&](float yy, float hh) {   // .an-result
-      (void)hh;
-      ui_.textWrapped(innerX, yy + 6 * u, innerR - innerX, xs, UiFont::BodySemi, resultBad_ ? red : blue, result_, 1.3f);
+    rows.push_back({"", result_.empty() ? 6 * k : 58 * k, [&](float yy, float) {
+      if (!result_.empty()) kit::para(ui_, innerX, yy + 6 * k, innerR - innerX, 21 * k, 25 * k, UiFont::CondBold, resultBad_ ? kit::red : kit::green, result_, 2);
     }});
     panel(2711, mp ? "PLAYER" : "YOU", rows);
   }
@@ -785,10 +730,9 @@ void AdminPanel::draw(double now) {
       // .ad-hour: a range 0 .. 23.99 (250u): the track, the filled part, the thumb
       const float w = 250 * u, x = innerR - w, cy = yy + hh / 2, f = float(std::clamp(hr / 23.99, 0.0, 1.0));
       const bool foc = focused("hour");
-      ui_.roundRect(x, cy - 3 * px, w, 6 * px, 3 * px, hex(0xc9d6f5));
-      ui_.roundRect(x, cy - 3 * px, w * f, 6 * px, 3 * px, blue);
-      ui_.circle(x + w * f, cy, 8 * px, blue);
-      if (foc) ui_.ring(x + w * f, cy, 11 * px, 2 * px, red);
+      ui_.roundRect(x, cy - 5 * k, w, 10 * k, 0, kit::rule);
+      ui_.roundRect(x, cy - 5 * k, w * f, 10 * k, 0, kit::blue);
+      ui_.roundRect(x + w * f - 6 * k, cy - 15 * k, 12 * k, 30 * k, 0, foc ? kit::red : kit::ink);
       Item it; it.key = "hour"; it.x = x - 8 * px; it.y = cy - 12 * px; it.w = w + 16 * px; it.h = 24 * px; it.col = 0;
       it.drag = [this](float t) { setHour(double(t) * 23.99); };
       it.adjust = [this, hr](int dd) { setHour(std::round((hr + dd * 0.25) * 4) / 4); };
@@ -804,7 +748,7 @@ void AdminPanel::draw(double now) {
       for (auto& j : J) { const std::string k = j.second; x += seg(x, yy + (hh - segH) / 2, j.first, false, k, 0, [this, k] { act(k); }) + 4 * u; }
     }});
     {   // the weathers: a wrapping row of segments, right-aligned lines (.seg flex-wrap)
-      const float avail = innerR - innerX - ui_.textWidth("Weather", sm, UiFont::BodySemi) - 12 * u;
+      const float avail = innerR - innerX - ui_.textWidth("Weather", 23 * k, UiFont::CondBold) - 12 * u;
       std::vector<std::vector<int>> lines(1);
       float lw = 0;
       for (int w = 0; w < Weather::N; w++) {
@@ -837,65 +781,65 @@ void AdminPanel::draw(double now) {
     }
     panel(2712, mp ? "WORLD" : "TIME & WEATHER", rows);
   }
-  content_[0] = y + scroll_[0] - top;
+  content_[0] = y + scroll_[0] - top + 10 * k;
   ui_.popClip();
 
   // ================================================================ the right column: players, teleports
-  const float rx = colX + colW + 34 * u, rw = std::min(540 * u, W - 64 * u - rx), rTop = top + 132 * u, rH = bottom - rTop;
+  const float rx = colX + colW + 28 * k, rw = W - 40 * k - rx, rTop = sheetT, rH = sheetB - rTop;
   if (rw > 120 * u) {
-    const float headH = 12 * u + xs + 4 * u;
+    const float headH = 54 * k;
     // players: up to 46 % of the column
     float plH = mp ? 0.f : 60 * u;
-    if (mp) { plH = std::max(60 * u, float(players_.size()) * 58 * u); if (players_.empty()) plH = 60 * u; }
+    if (mp) { plH = std::max(60 * u, float(players_.size()) * 62 * k); if (players_.empty()) plH = 60 * u; }
     const float plPanel = std::min(rH * 0.46f, headH + plH + 16 * u);
-    const float tpPanel = std::max(200 * u, rH - plPanel - 12 * u);
+    const float tpPanel = std::max(200 * u, rH - plPanel - 18 * k);
     // a list box: paper, head, rows in a clip with the fade at the bottom
     auto listPanel = [&](int seed, float py, float ph, const std::string& head, int c, const std::function<float(float y)>& rowsFn) {
-      ui_.brushClip(rx, py, rw, ph, paperC, seed, 5, 4, u, &panelSh);
-      ui_.textLH(rx + pIn, py + 12 * u, xs, xs, UiFont::BodyHeavy, red, head, UiAlign::Left, 0.18f);
+      (void)seed;
+      kit::sheet(ui_, rx, py, rw, ph, k, kit::paper, 1.4f);
+      ui_.textLH(rx + pIn, py + 10 * k, 38 * k, 30 * k, UiFont::CondHeavy, kit::blue, low(head));
       boxX_[c] = rx + pIn - 10 * u; boxW_[c] = rw - 2 * pIn + 20 * u; boxY_[c] = py + headH; boxH_[c] = ph - headH - 16 * u;
       ui_.pushClip(boxX_[c], boxY_[c], boxW_[c], boxH_[c]);
       const float used = rowsFn(boxY_[c] - scroll_[c]);
       ui_.popClip();
       content_[c] = used;
-      if (used > boxH_[c]) ui_.rectGradient(boxX_[c], boxY_[c] + boxH_[c] - 26 * u, boxW_[c], 26 * u, vec4(1, 1, 1, 0), paperC, false);
+      if (used > boxH_[c]) { const float bh = std::max(26 * k, boxH_[c] * boxH_[c] / used); ui_.rect(rx + rw - 9 * k, boxY_[c] + (boxH_[c] - bh) * std::clamp(scroll_[c] / (used - boxH_[c]), 0.f, 1.f), 6 * k, bh, kit::ink); }
     };
     listPanel(2713, rTop, plPanel, "PLAYERS ONLINE", 1, [&](float y0) {
       float yy = y0;
       const float L = rx + pIn, R = rx + rw - pIn;
       if (!mp || players_.empty()) {
-        ui_.textLH(L + 8 * u, yy + 10 * u, xs * 1.3f, xs, UiFont::BodySemi, blueDim, mp ? "Nobody online in your world" : "Single player \xC2\xB7 your own game only");
+        ui_.textLH(L, yy, 30 * k, 22 * k, UiFont::Cond, kit::quiet, mp ? "Nobody else is on the mountain" : "You ski alone here");
         return xs * 1.3f + 20 * u;
       }
       const std::string meL = lower(me());
       for (size_t i = 0; i < players_.size(); i++) {
         const Player& p = players_[i];
         const bool self = lower(p.name) == meL;
-        const float rh = 23 * u * 1.15f + 3 * u + xs + 12 * u;
-        ui_.rect(L, yy, R - L, px, line);
+        const float rh = 60 * k;
         const std::string kp = "pick:" + p.name;
         const bool foc = focused(kp);
         float actW = 0;
         if (!self) actW = btnSize("GO TO", true).x + btnSize("BRING", true).x + 6 * u + 10 * u;
-        if (foc) { ui_.rectGradient(L, yy, R - L - actW, rh, hex(0x1546c8, 0.1f), hex(0x1546c8, 0), true); ui_.rect(L, yy, 4 * u, rh, red); }
+        if (foc) ui_.roundRect(L - 10 * u, yy, R - L - actW + 10 * u, rh, 0, kit::blue);
+        const vec4 c1 = foc ? white : kit::ink, c2 = foc ? white : kit::quiet;
         float nx = L + 8 * u;
-        nx += ui_.textLH(nx, yy + 6 * u, 23 * u * 1.15f, 23 * u, UiFont::CondItalic, blue, upper(p.name), UiAlign::Left, 0.02f);
-        if (self) ui_.textLH(nx + 5 * u, yy + 6 * u, 23 * u * 1.15f, xs, UiFont::BodySemi, blueDim, "(you)");
+        nx += ui_.textLH(nx, yy + 4 * k, 30 * k, 25 * k, UiFont::CondBold, c1, p.name);
+        if (self) ui_.textLH(nx + 8 * k, yy + 4 * k, 30 * k, 21 * k, UiFont::Cond, c2, "you");
         float mx = L + 8 * u;
-        const float my = yy + 6 * u + 23 * u * 1.15f + 3 * u;
+        const float my = yy + 33 * k;
         {
           Ui::Tabular tab(ui_);
-          mx += ui_.textLH(mx, my, xs, xs, UiFont::BodySemi, blueDim, money(p.money));
-          mx += 6 * u; ui_.circle(mx + 2 * u, my + xs / 2, 2 * u, hex(0x1546c8, 0.4f)); mx += 4 * u + 6 * u;
+          mx += ui_.textLH(mx, my, 22 * k, 20 * k, UiFont::Cond, c2, money(p.money)) + 14 * k;
           char pos[48];
           if (p.hasPos) std::snprintf(pos, sizeof pos, "%d, %d", int(std::lround(p.x)), int(std::lround(p.z))); else std::snprintf(pos, sizeof pos, "\xE2\x80\x94");
-          mx += ui_.textLH(mx, my, xs, xs, UiFont::BodySemi, blueDim, pos);
+          mx += ui_.textLH(mx, my, 22 * k, 20 * k, UiFont::Cond, c2, pos);
         }
         auto tag = [&](const char* t) {
-          const float fs = 11 * u, tw = ui_.textWidth(t, fs, UiFont::BodyHeavy, 0.12f) + 12 * u;
-          mx += 6 * u;
-          ui_.roundRect(mx, my - 2 * u, tw, fs + 4 * u, 3 * u, red);
-          ui_.textLH(mx + 6 * u, my - 2 * u, fs + 4 * u, fs, UiFont::BodyHeavy, white, t, UiAlign::Left, 0.12f);
+          const float fs = 18 * k, tw = ui_.textWidth(low(t), fs, UiFont::CondItalic) + 14 * k;
+          mx += 8 * k;
+          ui_.roundRect(mx, my, tw, 22 * k, 0, kit::red);
+          ui_.textLH(mx + 7 * k, my, 22 * k, fs, UiFont::CondItalic, white, low(t));
           mx += tw;
         };
         if (p.jailed) tag("PRISON");
@@ -916,21 +860,19 @@ void AdminPanel::draw(double now) {
       }
       return yy - y0;
     });
-    listPanel(2714, rTop + plPanel + 12 * u, tpPanel, "TELEPORT", 2, [&](float y0) {
+    listPanel(2714, rTop + plPanel + 18 * k, tpPanel, "TELEPORT", 2, [&](float y0) {
       float yy = y0;
       const float L = rx + pIn, R = rx + rw - pIn;
       for (size_t i = 0; i < places_.size(); i++) {
         const AdminHost::Place& p = places_[i];
         const std::string k = "tp:" + std::to_string(i);
         const bool foc = focused(k);
-        const float rh = 23 * u * 1.15f + 12 * u, sh = foc ? 4 * u : 0;
-        ui_.rect(L, yy, R - L, px, line);
-        if (foc) { ui_.rectGradient(L, yy, R - L, rh, hex(0x1546c8, 0.1f), hex(0x1546c8, 0), true); ui_.rect(L, yy, 4 * u, rh, red); }
-        const float subW = std::min(ui_.textWidth(p.sub, xs, UiFont::BodySemi), (R - L) * 0.52f);
-        ui_.pushClip(L, yy, R - L - subW - 14 * u, rh);
-        ui_.textLH(L + 10 * u + sh, yy + 6 * u, 23 * u * 1.15f, 23 * u, UiFont::CondItalic, blue, upper(p.label), UiAlign::Left, 0.02f);
-        ui_.popClip();
-        ui_.textLH(R - 10 * u + sh, yy + 6 * u + (23 * u * 1.15f - xs) * 0.75f, xs, xs, UiFont::BodySemi, blueDim, p.sub, UiAlign::Right);
+        const float rh = 40 * this_k;
+        if (foc) ui_.roundRect(L - 10 * u, yy, R - L + 20 * u, rh, 0, kit::blue);
+        const std::string sub = uiw::ellipsis(ui_, p.sub, 21 * this_k, UiFont::Cond, (R - L) * 0.52f);
+        const float subW = ui_.textWidth(sub, 21 * this_k, UiFont::Cond);
+        ui_.textLH(L, yy, rh, 25 * this_k, UiFont::CondBold, foc ? white : kit::ink, uiw::ellipsis(ui_, p.label, 25 * this_k, UiFont::CondBold, R - L - subW - 14 * u));
+        ui_.textLH(R, yy, rh, 21 * this_k, UiFont::Cond, foc ? white : kit::quiet, sub, UiAlign::Right);
         Item it; it.key = k; it.x = L; it.y = yy; it.w = R - L; it.h = rh; it.col = 2;
         const AdminHost::Place pl = p;
         it.act = [this, pl] { teleport(pl); };
@@ -940,6 +882,7 @@ void AdminPanel::draw(double now) {
       return yy - y0 + 10 * u;
     });
   } else { boxH_[1] = boxH_[2] = 0; }
+  kit::keys(ui_, k, in_.usingGamepad() ? std::vector<kit::Key>{{{prompts::K(in_, "confirm")}, "Do it"}, {{prompts::K(in_, "cancel")}, "Close"}} : std::vector<kit::Key>{{{"\xE2\x86\x91", "\xE2\x86\x93", "\xE2\x86\x90", "\xE2\x86\x92"}, "Choose"}, {{"ENTER"}, "Do it"}, {{"ESC", "F10"}, "Close"}});
   ui_.popAlpha();
 
   items_ = std::move(items);

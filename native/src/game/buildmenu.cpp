@@ -1,6 +1,7 @@
 #include "game/buildmenu.h"
 #include "core/prompts.h"
 #include "game/ui_widgets.h"
+#include "game/uikit.h"
 #include "core/assets_path.h"
 #include "core/log.h"
 #include "engine/asset_manager.h"
@@ -10,7 +11,6 @@
 #include <cmath>
 
 namespace sl {
-using namespace ui_color;
 
 const BuildThumbs* buildThumbs(gfx::Device* dev, platform::Platform* plat) {
   static BuildThumbs T;
@@ -37,168 +37,150 @@ const BuildThumbs* buildThumbs(gfx::Device* dev, platform::Platform* plat) {
   return state == 1 ? &T : nullptr;
 }
 
+// the furniture catalogue: a printed page the height of the picture's right side, the goods standing free on the paper,
+// each with its name and its price; the one in your hand comes forward, blue
 BuildMenuLayout drawBuildMenu(Ui& ui, const BuildMenuState& s, const Input& in) {
-  using namespace uiw;
+  using namespace kit;
   BuildMenuLayout L;
-  const float d = ui.dpr(), u = ui.cssU(), W = float(ui.width()), H = float(ui.height());
+  const float k = unit(ui), W = float(ui.width()), H = float(ui.height());
   Ui::Tabular tab(ui);
-  // the board: the full height of the picture's right side, 420u wide (at most the window less 32 px); it slides in from
-  // its edge (by moving, not by a transform: the list's clip does not apply under one)
-  const float in0 = ease(s.shownFor / 0.25);
-  const float pw = std::round(std::min(std::max(420 * u, 260 * d), W - 32 * d)), px = std::round(W - pw * in0), top = 0, bottom = H;
-  const float x = px + 18 * u, w = pw - 36 * u;
+  // (it slides in from its edge by moving, not by a transform: the list's clip does not apply under one)
+  const float in0 = settle(s.shownFor, 0.25), pw = std::round(std::min(444 * k, W * 0.5f)), px = std::round(W - pw * in0), pad = 24 * k;
+  const float x = px + pad, w = pw - 2 * pad, headH = 74 * k;
   const vec2 p = s.pointer;
   auto inside = [&](float rx, float ry, float rw, float rh) { return p.x >= rx && p.x <= rx + rw && p.y >= ry && p.y <= ry + rh; };
-  L.over = p.x >= 0 && inside(px - 8 * u, top, pw + 34 * u, bottom - top);
-  float y = std::round(board(ui, px, pw, u, "Furnish", "Your chalet", "$" + thousands(s.money)));
-  // the list's geometry first (the tab of the room at the top of the scrolled list is the lit one)
-  const float headFs = 16 * u, gridGap = 10 * u, cardW = (w - gridGap) / 2, thumbH = cardW * 0.7f, cardH = thumbH + 54 * u;
+  L.over = p.x >= 0 && inside(px - 8 * k, 0, pw + 34 * k, H);
+  ui.roundRect(px - 7 * k, 0, pw, H, 0, vec4(0.035f, 0.055f, 0.110f, 0.34f));
+  ui.roundRect(px, 0, pw, H, 0, paper);
+  ui.roundRect(px, 0, pw, headH, 0, blue);
+  ui.textLH(x, 0, headH, 50 * k, UiFont::CondHeavy, white, "Furnish");
+  {
+    std::string m = dollars(s.money);
+    const float mf = fitSize(ui, m, 38 * k, 26 * k, UiFont::CondHeavy, w * 0.5f);
+    ui.textLH(x + w, 0, headH, mf, UiFont::CondHeavy, white, m, UiAlign::Right);
+  }
+  // the list's geometry first (the room at the top of the scrolled list is the lit one)
+  const float roomH = 52 * k, gapX = 14 * k, gapY = 12 * k, cardW = (w - gapX) / 2, thumbH = cardW * 0.66f, cardH = thumbH + 66 * k;
   struct Card { int item; float cx, cy; };
   std::vector<Card> cards;
   L.itemSpan.assign(s.items.size(), {0.f, 0.f});
   L.cardCentre.assign(s.items.size(), vec2(-1));
-  float ly = 0;
+  float ly = 6 * k;
   for (size_t c = 0; c < s.categories.size(); c++) {
-    ly += 14 * u;
     L.catTop.push_back(ly);
-    ly += headFs + 12 * u;
-    int k = 0;
+    ly += roomH;
+    int q = 0;
     for (size_t i = 0; i < s.items.size(); i++) {
       if (s.items[i].category != s.categories[c].first) continue;
-      const float cy = ly + float(k / 2) * (cardH + gridGap);
-      cards.push_back({int(i), float(k % 2) * (cardW + gridGap), cy});
+      const float cy = ly + float(q / 2) * (cardH + gapY);
+      cards.push_back({int(i), float(q % 2) * (cardW + gapX), cy});
       L.itemSpan[i] = {cy, cy + cardH};
-      k++;
+      q++;
     }
-    if (k) ly += float((k + 1) / 2) * (cardH + gridGap) - gridGap;
+    if (q) ly += float((q + 1) / 2) * (cardH + gapY);
+    ly += 8 * k;
   }
-  const float contentH = ly + 16 * u;
+  const float contentH = ly + 10 * k;
   int curCat = 0;
-  for (size_t c = 0; c < L.catTop.size(); c++) if (L.catTop[c] - 14 * u <= s.scroll + 8 * u) curCat = int(c);
-  // the rooms' tabs, one row in the strip under the head
+  for (size_t c = 0; c < L.catTop.size(); c++) if (L.catTop[c] <= s.scroll + 14 * k) curCat = int(c);
+  // the rooms, as the catalogue's index under its title
+  float y = headH;
   {
-    const float th = std::round(40 * u);
-    float fs = 19 * u, tw0 = 0;
-    for (const auto& c : s.categories) tw0 += ui.textWidth(c.second, fs, UiFont::CondBold);
-    const float n = float(std::max<size_t>(1, s.categories.size())), room = pw - 10 * u * n;
+    const float th = 46 * k;
+    float fs = 23 * k, tw0 = 0;
+    for (const auto& c : s.categories) tw0 += ui.textWidth(c.second, fs, UiFont::CondItalic);
+    const float n = float(std::max<size_t>(1, s.categories.size())), room = pw - 12 * k - 12 * k * n;
     if (tw0 > room) { fs *= room / tw0; tw0 = room; }
-    const float pad = (pw - tw0) / n;
-    float tx = px;
-    ui.rect(px, y, pw, th, live::ink2);
+    const float gap = (pw - 12 * k - tw0) / n;
+    float tx = px + 6 * k;
+    ui.roundRect(px, y, pw, th, 0, white);
     for (size_t c = 0; c < s.categories.size(); c++) {
       const std::string& t = s.categories[c].second;
-      const float tw = ui.textWidth(t, fs, UiFont::CondBold) + pad;
-      const bool hv = inside(tx, y, tw, th);
-      if (hv) L.tab = int(c);
-      boardTab(ui, tx, y, tw, th, fs, t, int(c) == curCat, hv);
+      const float tw = ui.textWidth(t, fs, UiFont::CondItalic) + gap, hh = 34 * k, hy = y + (th - hh) / 2, l = hh * uiw::LEAN * 0.5f;
+      const bool on = int(c) == curCat;
+      if (inside(tx, y, tw, th)) L.tab = int(c);
+      if (on) ui.polyAA({vec2(tx + 2 * k + l, hy), vec2(tx + tw - 2 * k + l, hy), vec2(tx + tw - 2 * k - l, hy + hh), vec2(tx + 2 * k - l, hy + hh)}, blue);
+      ui.textLH(tx + tw / 2, y, th, fs, on ? UiFont::CondItalic : UiFont::CondBold, on ? white : L.tab == int(c) ? blue : ink, t, UiAlign::Center);
       tx += tw;
     }
     y += th;
   }
-  // the status strip's height (it sits under the list)
+  // the line at the foot (what just happened; red when it was refused)
   std::vector<std::string> stL;
-  if (!s.status.empty()) stL = wrap(ui, s.status, 20 * u, UiFont::CondBold, w);
-  const float stH = stL.empty() ? 0 : 22 * u + float(stL.size()) * 24 * u;
-  const float listY = y, listH = std::max(40 * u, bottom - stH - listY);
+  if (!s.status.empty()) stL = uiw::wrap(ui, s.status, 24 * k, UiFont::CondBold, w);
+  const float stH = stL.empty() ? 0 : 22 * k + float(stL.size()) * 29 * k;
+  const float listY = y, listH = std::max(40 * k, H - stH - listY);
   L.viewH = listH; L.maxScroll = std::max(0.f, contentH - listH);
   const float scroll = std::clamp(s.scroll, 0.f, L.maxScroll);
-  // the list
-  ui.pushClip(px, listY, pw, listH);
+  ui.pushClip(px - 10 * k, listY, pw + 10 * k, listH);
   for (size_t c = 0; c < s.categories.size(); c++) {
     const float hy = listY + L.catTop[c] - scroll;
-    if (hy > listY + listH || hy + 14 * u < listY) continue;
-    ui.textLH(x, hy, headFs * 1.2f, 21 * u, UiFont::CondBold, live::ink, s.categories[c].second);
+    if (hy > listY + listH || hy + roomH < listY) continue;
+    ui.textLH(x, hy, roomH, 36 * k, UiFont::CondHeavy, blue, s.categories[c].second);
   }
-  for (const Card& c : cards) {
-    const auto& it = s.items[size_t(c.item)];
-    float dx = 0, deny = 0;
-    if (it.id == s.denyId && s.denyAge < 0.55) {
-      // a shake (-6u, 6u, -3u), red for a moment
-      const float q = float(s.denyAge / 0.55);
-      dx = (q < 0.2f ? -6 * q / 0.2f : q < 0.45f ? -6 + 12 * (q - 0.2f) / 0.25f : q < 0.7f ? 6 - 9 * (q - 0.45f) / 0.25f : -3 * (1 - (q - 0.7f) / 0.3f)) * u;
-      deny = std::clamp((0.6f - q) / 0.3f, 0.f, 1.f);
-    }
-    const float cx = x + c.cx + dx, cy = listY + c.cy - scroll;
-    if (cy > listY + listH || cy + cardH < listY) continue;
-    const bool sel = it.id == s.hand, hv = L.over && p.y >= listY && p.y <= listY + listH && inside(cx, cy, cardW, cardH), shortM = s.money < it.price;
-    if (hv) L.card = c.item;
-    if (cy >= listY && cy + cardH <= listY + listH) L.cardCentre[size_t(c.item)] = vec2(cx + cardW / 2, cy + cardH / 2);
-    // the thumbnail on a light ground (the renders are lit for one), the name and the price under it
-    ui.rect(cx, cy, cardW, cardH, sel ? live::red : hv ? live::mist : live::snow);
-    ui.rect(cx, cy, cardW, thumbH, hex(0xdfe6ef));
-    if (const BuildThumbs* T = s.thumbs) {
-      int k = -1;
-      for (size_t i = 0; i < T->ids.size(); i++) if (T->ids[i] == it.id) { k = int(i); break; }
-      if (k >= 0 && T->texW > 0) {
-        const float x0 = float((k % T->cols) * T->w), y0 = float((k / T->cols) * T->h);
-        const float ih = thumbH - 6 * u, iw = ih * float(T->w) / float(T->h);   // (object-fit: contain)
-        ui.image(T->tex, cx + (cardW - iw) / 2, cy + 3 * u, iw, ih, vec2((x0 + 0.5f) / float(T->texW), (y0 + 0.5f) / float(T->texH)),
-                 vec2((x0 + float(T->w) - 0.5f) / float(T->texW), (y0 + float(T->h) - 0.5f) / float(T->texH)));
+  for (int pass = 0; pass < 2; pass++)
+    for (const Card& c : cards) {
+      const auto& it = s.items[size_t(c.item)];
+      const bool sel = it.id == s.hand;
+      if (sel != (pass == 1)) continue;
+      float dx = 0, deny = 0;
+      if (it.id == s.denyId && s.denyAge < 0.55) {   // a shake, red for a moment
+        const float q = float(s.denyAge / 0.55);
+        dx = 6 * k * std::sin(q * 4 * 3.14159265f) * (1 - q);
+        deny = std::clamp((0.6f - q) / 0.3f, 0.f, 1.f);
       }
+      const float cx = x + c.cx + dx, cy = listY + c.cy - scroll;
+      if (cy > listY + listH || cy + cardH < listY) continue;
+      const bool hv = L.over && p.y >= listY && p.y <= listY + listH && inside(cx, cy, cardW, cardH), shortM = s.money < it.price;
+      if (hv) L.card = c.item;
+      if (cy >= listY && cy + cardH <= listY + listH) L.cardCentre[size_t(c.item)] = vec2(cx + cardW / 2, cy + cardH / 2);
+      const float g = sel ? 5 * k : 0;
+      if (sel) sheet(ui, cx - g, cy - g, cardW + 2 * g, cardH + 2 * g, k, blue, 1.1f);
+      else if (deny > 0.01f) ui.roundRect(cx, cy, cardW, cardH, 0, mix(paper, red, 0.9f * deny));
+      else if (hv) sheet(ui, cx, cy, cardW, cardH, k, white, 0.8f);
+      if (sel) ui.roundRect(cx, cy, cardW, thumbH, 0, paper);
+      if (const BuildThumbs* T = s.thumbs) {
+        int q = -1;
+        for (size_t i = 0; i < T->ids.size(); i++) if (T->ids[i] == it.id) { q = int(i); break; }
+        if (q >= 0 && T->texW > 0) {
+          const float x0 = float((q % T->cols) * T->w), y0 = float((q / T->cols) * T->h);
+          const float ih = thumbH, iw = std::min(cardW, ih * float(T->w) / float(T->h));
+          ui.image(T->tex, cx + (cardW - iw) / 2, cy, iw, ih, vec2((x0 + 0.5f) / float(T->texW), (y0 + 0.5f) / float(T->texH)),
+                   vec2((x0 + float(T->w) - 0.5f) / float(T->texW), (y0 + float(T->h) - 0.5f) / float(T->texH)));
+        }
+      }
+      const float ny = cy + thumbH + 3 * k;
+      ui.textLH(cx + 10 * k, ny, 27 * k, 23 * k, UiFont::CondBold, sel ? white : ink, uiw::ellipsis(ui, it.name, 23 * k, UiFont::CondBold, cardW - 18 * k));
+      ui.textLH(cx + 10 * k, ny + 26 * k, 32 * k, 30 * k, UiFont::CondHeavy, sel ? white : shortM ? red : ink, dollars(it.price));
     }
-    if (sel) ui.roundRectStroke(cx, cy, cardW, cardH, 0, 3 * u, live::red);
-    else if (deny > 0.01f) ui.roundRectStroke(cx, cy, cardW, cardH, 0, 3 * u, a(live::red, deny));
-    const float ny = cy + thumbH + 5 * u;
-    ui.textLH(cx + 11 * u, ny, 23 * u, 19 * u, UiFont::CondBold, sel ? live::white : live::ink, ellipsis(ui, it.name, 19 * u, UiFont::CondBold, cardW - 22 * u));
-    ui.textLH(cx + 11 * u, ny + 22 * u, 22 * u, 20 * u, UiFont::CondItalic, sel ? live::white : shortM ? live::red : live::onWhite, "$" + thousands(it.price));
-  }
   ui.popClip();
   if (L.maxScroll > 0) {
-    const float sh = std::max(24 * u, listH * listH / contentH), sy = listY + (listH - sh) * scroll / L.maxScroll;
-    ui.rect(px + pw - 6 * u, sy, 4 * u, sh, live::onWhite);
+    const float bh = std::max(26 * k, listH * listH / contentH);
+    ui.rect(px + pw - 9 * k, listY + (listH - bh) * scroll / L.maxScroll, 6 * k, bh, ink);
   }
-  // the status strip
   if (!stL.empty()) {
     const float sy = listY + listH;
-    ui.rect(px, sy, pw, H - sy, s.statusBad ? live::red : live::ink);
-    float ty = sy + 11 * u;
-    for (const std::string& l : stL) { ui.textLH(x, ty, 24 * u, 20 * u, UiFont::CondBold, white, l); ty += 24 * u; }
+    ui.roundRect(px, sy, pw, H - sy, 0, s.statusBad ? red : ink);
+    float ty = sy + 11 * k;
+    for (const std::string& l : stL) { ui.textLH(x, ty, 29 * k, 24 * k, UiFont::CondBold, white, l); ty += 29 * k; }
   }
-  // the mode chip and the key hints, between the money and the pane (wrapping upward)
+  // what your hands can do, on the strip at the foot
   {
     auto K = [&](const char* id) { return prompts::K(in, id); };
-    const std::string mode = s.pad && s.vmouse ? "Mouse" : s.pad ? "Aim" : s.look ? "Look around" : "Cursor";
-    std::vector<Hint> hs;
-    if (s.pad && s.vmouse) hs = {{{K("vmouse")}, "Mouse off"}, {{K("move")}, "Point"}, {{K("confirm")}, "Click, buy and place"}, {{K("cancel")}, "Empty hand"}, {{K("look")}, "Look"}, {{K("view")}, "Rotate"},
-                                 {{K("pickup")}, "Move"}, {{K("alt")}, "Sell 50%"}, {{K("map")}, "Done"}};
+    std::vector<Key> ks;
+    if (s.pad && s.vmouse) ks = {{{K("confirm")}, "Buy and place"}, {{K("view")}, "Rotate"}, {{K("pickup")}, "Move"}, {{K("alt")}, "Sell for half"}, {{K("vmouse")}, "Pointer off"}, {{K("map")}, "Done"}};
     else {
-      if (s.pad) hs.push_back({{K("vmouse")}, "Mouse on"});
-      hs.push_back({{K("move")}, "Walk"});
-      hs.push_back({{K("prevItem"), K("nextItem")}, "Browse"});
-      hs.push_back({{s.pad ? K("jump") : std::string("Click")}, "Buy and place"});
-      hs.push_back({s.pad ? std::vector<std::string>{K("view")} : std::vector<std::string>{K("view"), "Wheel"}, "Rotate"});
-      hs.push_back({{K("pickup")}, "Move"});
-      hs.push_back({{K("alt")}, "Sell 50%"});
-      hs.push_back({{K("restart")}, "Empty hand"});
-      hs.push_back({{s.pad ? K("map") : K("furnish")}, "Done"});
+      ks.push_back({{K("prevItem"), K("nextItem")}, "Leaf"});
+      ks.push_back({{s.pad ? K("jump") : std::string("Click")}, "Buy and place"});
+      ks.push_back({{K("view")}, "Rotate"});
+      ks.push_back({{K("pickup")}, "Move"});
+      ks.push_back({{K("alt")}, "Sell for half"});
+      if (s.pad) ks.push_back({{K("vmouse")}, "Pointer"});
+      ks.push_back({{s.pad ? K("map") : K("furnish")}, "Done"});
     }
-    const float left = 250 * u, right = px - 24 * u, kh = ui.kcHeight(u), chipH = 24 * u, rowH = std::max(kh, chipH), fs = kh * 0.74f;
-    const float chipW = chipWidth(ui, chipH, mode);
-    auto hintW = [&](const Hint& h) { float hw = ui.textWidth(h.label, fs, UiFont::Cond) + 4 * u; for (const std::string& c : h.caps) hw += keyWidth(ui, kh, c) + 3 * u; return hw; };
-    // rows (flex-wrap), then drawn from the bottom row up
-    std::vector<std::vector<int>> rows(1);
-    float rx = left + chipW + 18 * u;
-    for (size_t i = 0; i < hs.size(); i++) {
-      const float hw = hintW(hs[i]);
-      if (rx + hw > std::max(right, left + chipW + 200 * u) && !rows.back().empty()) { rows.emplace_back(); rx = left; }
-      rows.back().push_back(int(i));
-      rx += hw + 22 * u;
-    }
-    float ry = H - 24 * u - float(rows.size()) * rowH - float(rows.size() - 1) * 10 * u;
-    for (size_t r = 0; r < rows.size(); r++) {
-      float hx = left;
-      if (r == 0) {
-        const float cy = ry + (rowH - chipH) / 2;
-        chip(ui, hx, cy, chipH, s.look && !s.pad ? live::yellow : white, mode);
-        hx += chipW + 18 * u;
-      }
-      std::vector<Hint> rowHs;
-      for (int i : rows[r]) rowHs.push_back(hs[size_t(i)]);
-      hints(ui, hx, ry + (rowH - kh) / 2, u, rowHs, a(white, 0.92f), a(white, 0.6f));
-      ry += rowH + 10 * u;
-    }
+    keys(ui, k, ks);
   }
-  // a red vignette for a refused purchase (0.4 s)
+  // a red rim for a refused purchase (0.4 s)
   if (s.denyAge < 0.4) {
     const float al = float(1 - s.denyAge / 0.4);
     ui.gradientGrid(0, 0, W, H, 16, 10, [&](float fx, float fy) {

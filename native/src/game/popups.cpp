@@ -1,5 +1,6 @@
 #include "game/popups.h"
 #include "game/economy.h"
+#include "game/uikit.h"
 #include "game/ui_widgets.h"
 #include <algorithm>
 #include <cmath>
@@ -105,7 +106,49 @@ void Popups::drawCard(Ui& ui, const Card& c, float top, double now) const {
   ui.popTransform();
 }
 
+void Popups::bill(const std::string& what, int fee, int next, long long left, double now) { bill_ = {what, fee, next, left, now}; }
+
+// (uikit.h: a printed sheet somebody has laid before you, a little askew; it comes up from below and goes the same way)
+void Popups::drawBill(Ui& ui, double now) const {
+  const double age = now - bill_.at, life = 11;
+  if (age < 0 || age > life + 0.25) return;
+  Ui::Tabular tab(ui);
+  const float k = kit::unit(ui), W = float(ui.width()), H = float(ui.height()), in = kit::settle(age, 0.25) * (1 - kit::settle(age - life, 0.25));
+  const float w = 372 * k, headH = 74 * k, pad = 24 * k, lh = 40 * k, footH = 66 * k;
+  struct Line { std::string a, b; };
+  std::vector<Line> ls;
+  if (bill_.fee > 0) { ls = {{"Rescue and treatment", kit::dollars(bill_.fee)}, {"The next time", kit::dollars(bill_.next)}, {"You have left", kit::dollars(bill_.left)}}; }
+  else ls = {{"Rescue and treatment", kit::dollars(0)}, {"It was not your fault", ""}};
+  const float h = headH + 16 * k + lh * float(ls.size()) + 10 * k + 96 * k + footH, x = W - w - 44 * k, y = std::max(24 * k, (H - h) * 0.42f) + (1 - in) * (H * 0.9f);
+  kit::Tilt tilt(ui, x + w / 2, y + h / 2, 1.6f);
+  kit::sheet(ui, x, y, w, h, k, kit::white, 2);
+  ui.rect(x, y, w, headH, kit::blue);
+  const float c = 40 * k, cx = x + pad, cy = y + (headH - c) / 2;   // the white cross
+  ui.rect(cx + c * 0.34f, cy, c * 0.32f, c, kit::white);
+  ui.rect(cx, cy + c * 0.34f, c, c * 0.32f, kit::white);
+  ui.textLH(cx + c + 14 * k, y, headH, 40 * k, UiFont::CondHeavy, kit::white, "Medical centre");
+  float ty = y + headH + 16 * k;
+  for (const Line& l : ls) {
+    ui.textLH(x + pad, ty, lh, 24 * k, UiFont::Cond, kit::ink, l.a);
+    ui.textLH(x + w - pad, ty, lh, 26 * k, UiFont::CondBold, kit::ink, l.b, UiAlign::Right);
+    ty += lh;
+  }
+  ty += 10 * k;
+  kit::perforation(ui, x, x + w, ty, k, kit::quiet);
+  ui.textLH(x + pad, ty, 96 * k, 34 * k, UiFont::CondHeavy, kit::ink, "Total");
+  ui.textLH(x + w - pad, ty, 96 * k, 72 * k, UiFont::CondHeavy, kit::ink, kit::dollars(bill_.fee), UiAlign::Right);
+  ty += 96 * k;
+  kit::barcode(ui, x + pad, ty + 6 * k, 190 * k, footH - 24 * k, kit::ink, 77);
+  if (age > 0.9) {   // (stamped once it lies there)
+    const float st = kit::settle(age - 0.9, 0.12);
+    ui.pushAlpha(st);
+    kit::stamp(ui, x + w - pad - 58 * k, ty + 14 * k, (46 + 20 * (1 - st)) * k, bill_.fee > 0 ? "Paid" : "Free", kit::green);
+    ui.popAlpha();
+  }
+}
+
 void Popups::draw(Ui& ui, bool inRace, double now) {
+  if (!inRace) drawBill(ui, now);
   if (!inRace) drawCard(ui, best_, float(ui.height()) * 0.5f, now);   // (between the police and the speed)
 }
 

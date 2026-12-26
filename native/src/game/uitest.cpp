@@ -9,13 +9,44 @@
 #include "game/buildmenu.h"
 #include "game/shopui.h"
 #include "game/jobboardui.h"
+#include "game/economy.h"
 #include <cmath>
 
 namespace sl {
 
 const std::vector<std::string>& uiTestScreens() {
-  static const std::vector<std::string> names = {"hud_free", "hud_ski", "hud_turn", "hud_lift", "hud_arrive", "hud_compass", "hud_drive", "hud_ride", "hud_controls", "hud_big", "hud_trick", "racehud", "race_start", "race_behind", "race_long", "race_trial", "race_count3", "race_go", "race_notice", "car_paint", "car_wheels", "car_plate", "car_sum", "car_full", "race_third", "race_podium", "race_sting", "race_replay", "race_trick", "race_trick_free", "race_results", "race_results15", "race_results_dnf", "police_pursuit", "police_watch", "police_pullover", "police_search", "police_slam", "police_busted", "police_ticket", "police_jail", "build", "build_deny", "shop", "shop_broke", "jobboard", "jobboard_detail", "jobboard_current", "racestand", "dialog", "dialog_long", "menu_pause", "menu_controls", "menu_stats", "menu_settings", "menu_play", "menu_mp"};
+  static const std::vector<std::string> names = {"hud_free", "hud_ski", "hud_turn", "hud_lift", "hud_arrive", "hud_compass", "hud_drive", "hud_ride", "hud_controls", "hud_big", "hud_small", "hud_trick", "bill", "bill_free", "racehud", "race_start", "race_behind", "race_long", "race_trial", "race_count3", "race_go", "race_notice", "car_paint", "car_wheels", "car_plate", "car_sum", "car_full", "race_third", "race_podium", "race_sting", "race_replay", "race_trick", "race_trick_free", "race_results", "race_results15", "race_results_dnf", "police_pursuit", "police_watch", "police_pullover", "police_search", "police_slam", "police_busted", "police_ticket", "police_jail", "build", "build_deny", "shop", "shop_broke", "shop_trousers", "shop_helmets", "shop_goggles", "shop_kits", "shop_man", "shop_skis", "shop_clerk", "jobboard", "jobboard_detail", "jobboard_current", "racestand", "dialog", "dialog_long", "dialog_garage", "menu_pause", "menu_controls", "menu_stats", "menu_settings", "menu_play", "menu_mp", "menu_main"};
   return names;
+}
+
+void uiTestOpen(Menus& menus, const std::string& nm) {
+  menus.inGame = true;
+  if (nm == "menu_main") { menus.inGame = false; menus.open(Menus::Screen::Main); }
+  else if (nm == "menu_pause") menus.open(Menus::Screen::Pause);
+  else if (nm == "menu_controls") menus.open(Menus::Screen::Controls);
+  else if (nm == "menu_stats") menus.open(Menus::Screen::Stats);
+  else if (nm == "menu_settings") menus.open(Menus::Screen::Settings);
+  else if (nm == "menu_play") { menus.inGame = false; menus.open(Menus::Screen::PlayMode); }
+  else if (nm == "menu_mp") { menus.inGame = false; menus.open(Menus::Screen::Multiplayer); }
+  else if (nm.rfind("dialog", 0) == 0) {
+    auto opt = [](const char* label, const char* sub, int price = -1, const char* state = "") { DialogOption o; o.label = label; o.sub = sub; o.price = price; o.state = state; return o; };
+    Dialog dd;
+    if (nm == "dialog_garage") {
+      dd.kicker = "Werkstatt"; dd.title = "Your Golf GTI"; dd.say = "A few dents, nothing we can't fix. It will be ready right away.";
+      dd.options = {opt("Repair it", "12 % damage", 60), opt("Wash", "free with every repair", 0), opt("Not now", "")};
+      dd.options.back().secondary = true;
+    } else {
+      dd.kicker = "Ticket office \xC2\xB7 Legacy Village"; dd.title = "Lift tickets"; dd.say = "Day pass: every lift, all day. Single rides are sold at the gate too.";
+      DialogOption o3 = opt(nm == "dialog" ? "Ten rides" : "Sonnenkopf H\xC3\xBCtte season ticket", "ten single rides, no expiry", nm == "dialog" ? 4000 : 4000000);
+      o3.disabled = true;
+      DialogOption o4 = opt("Not now", "");
+      o4.secondary = true;
+      dd.options = {opt("Day pass", "every lift until the lifts close", 120), opt("Single ride", "one ride on any lift", 50), o3, o4};
+      if (nm == "dialog_long") dd.options.insert(dd.options.begin() + 3, opt("Owned pass", "your pass is good until midnight, enjoy the mountain", -1, "Day pass active"));
+      if (nm == "dialog_long") for (int i = 0; i < 7; i++) dd.options.insert(dd.options.begin() + 4, opt("Another ticket with a name that is far too long for the ticket it is printed on", "and a line under it that goes on and on until nobody reads it any more", 1250 + i));
+    }
+    menus.openDialog(dd);
+  }
 }
 
 void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& name, double age, double now) {
@@ -56,7 +87,7 @@ void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& na
     else if (name == "hud_drive") { f.speed = 22.6; f.gear = "3"; f.limit = 50; f.damage = 12; f.skiName = "VW Golf GTI"; f.driving = true; f.waypoint = true; f.wpLabel = "Autohaus"; f.nav = {Step::Turn, -1.4, 80, "Panoramastrasse", "Dorfstrasse", 640}; f.location = "Dorfstrasse"; f.runDiff = -1; }
     else if (name == "hud_ride") { f.speedo = false; f.rideHint = "Next stop Gletscher   hold SPACE x8"; f.prompt = "Get off at Hochalm"; f.promptKey = "F"; f.location = "Hochalm Gondola"; f.runDiff = -1; }
     else if (name == "hud_controls") { hud.controlsHint(t - 2); f.objective = "Buy skis at the ski shop in Legacy Village"; f.location = "Legacy Village"; f.runDiff = -1; }
-    else if (name == "hud_big") { sv.set("hudScale", 1.3); f.waypoint = true; f.wpLabel = "Gletscherblick"; f.nav = {Step::Ahead, 0, 640, "Kaiserabfahrt", "Panorama", 2900}; f.ontoDiff = 3; f.ontoNumber = 1; f.objective = "Take the parcel to the Gletscherblick hut before 16:00"; f.prompt = "Open the locker"; sv.money = 1234567; }
+    else if (name == "hud_big" || name == "hud_small") { sv.set("hudScale", name == "hud_big" ? 1.3 : 0.8); f.waypoint = true; f.wpLabel = "Gletscherblick"; f.nav = {Step::Ahead, 0, 640, "Kaiserabfahrt", "Panorama", 2900}; f.ontoDiff = 3; f.ontoNumber = 1; f.objective = "Take the parcel to the Gletscherblick hut before 16:00"; f.prompt = "Open the locker"; sv.money = 1234567; }
     else if (name == "hud_trick") { f.skiing = true; f.speed = 12; hud.trick("Switch Double Backflip Japan Grab", t - 0.9); }
     hud.draw(ui, f, sv, in, t);
   } else if (name == "racehud") {
@@ -129,23 +160,28 @@ void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& na
     if (forName != name) {
       forName = name;
       cv = CarCfgView();
-      cv.carLabel = "VW Golf GTI"; cv.carPrice = 11250; cv.cfg.id = "car_golf"; cv.cfg.plate = "OW 57514"; cv.money = 500;
+      cv.carLabel = "VW Golf GTI"; cv.carPrice = 11250; cv.cfg.id = "car_vw_golf_gti"; cv.cfg.plate = "OW 57514"; cv.money = 500;
       cv.drag = [](float, float) {};
       if (name == "car_wheels") { cv.step = 1; cv.cfg.paint = "violet"; cv.cfg.rims = "gold"; cv.money = 1234567; }
       if (name == "car_plate") { cv.step = 2; cv.cfg.plate = "SKI-L3GY"; cv.cfg.custom = true; }
       if (name == "car_sum") { cv.step = 3; cv.cfg.paint = "sand"; cv.cfg.rims = "bronze"; cv.cfg.custom = true; cv.cfg.plate = "LEGACY 1"; cv.money = 250000; }
       if (name == "car_full") {
         cv.step = 3; cv.money = 90000; cv.owned = 1; cv.garageMax = 2;
-        cv.garage = {{"car_golf", "VS 482211", "VW Golf GTI", "red", 5600, true}, {"car_x", "ZH 90211", "Mercedes-Benz G 63 AMG Brabus 800 Widestar", "mgrey", 152500, false}};
+        cv.garage = {{"car_vw_golf_gti", "VS 482211", "VW Golf GTI", "red", 5600, true}, {"car_mercedes_gls", "ZH 90211", "Mercedes-Benz G 63 AMG Brabus 800 Widestar", "mgrey", 152500, false}};
         cv.sellArm = "ZH 90211";
       }
       cv.openedAt = now - 3; cv.swapAt = now - 3; cv.shownStep = cv.step; cv.frames = 5;
       if (name == "car_plate") { cv.typing = true; cv.selAll = false; }
     }
     UiNav nv = nav;
-    nv.confirm = nv.cancel = nv.menu = nv.click = nv.up = nv.down = nv.left = nv.right = nv.tabPrev = nv.tabNext = false; nv.keys.clear(); nv.text.clear();
+    if (!std::getenv("SKI_LEGACY_UIKEYS")) { nv.confirm = nv.cancel = nv.menu = nv.click = nv.up = nv.down = nv.left = nv.right = nv.tabPrev = nv.tabNext = false; }
+    nv.keys.clear(); nv.text.clear();
     if (name == "car_full") cv.scrollTarget = cv.scroll = 1e5f;
     frameCarConfig(ui, nv, in, cv, 0.016, now);
+  } else if (name.rfind("bill", 0) == 0) {
+    static Popups bp;
+    bp.bill("Brought to the medical centre", name == "bill" ? 1500 : 0, 2250, name == "bill" ? 850 : 2350, now - 3);
+    bp.draw(ui, false, now);
   } else if (name == "race_third") {
     RaceHudState h = hudState();
     h.time = 0; h.penalty = 0; h.standings.clear(); h.position = 0;
@@ -238,13 +274,25 @@ void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& na
       vFor = name;
       v = ShopView();
       v.title = "Outfits"; v.tabs = {{"JACKETS", "JACKET"}, {"TROUSERS", "TROUSERS"}, {"HELMETS", "HELMET"}, {"GOGGLES", "GOGGLE LENS"}, {"KITS", "FULL KIT"}};
-      v.money = 500;
-      v.rows = {{"", "Original", "The original piece, free", 0, true, true, 0, 0, 0, {}}, {"a", "Glacier Blue", "Two-tone", 400, false, false, 1, 0x1f6fd1, 0xf2f5f8, {}},
-                {"b", "Racing Red", "Two-tone", 400, false, false, 1, 0xd0202e, 0xf2f5f8, {}}, {"c", "Forest Green", "Two-tone", 350, false, false, 1, 0x2f6b3d, 0xe3b23c, {}},
-                {"d", "Lagoon Teal with a name far too long for its row", "Two-tone", 500, false, false, 1, 0x0f9aa0, 0xf2f5f8, {}}, {"e", "Sunset Orange", "Two-tone", 1450000, false, false, 1, 0xff6a1a, 0x1d2a44, {}},
-                {"f", "Arctic White", "Two-tone", 550, true, false, 1, 0xf1f4f7, 0x23303f, {}}, {"g", "Chrome Dome", "Chrome finish", 900, false, false, 2, 0xc0c8d0, 0, {}}, {"h", "Fire Mirror", "Mirror coating", 700, false, false, 3, 0xff6a1a, 0, {}}};
-      v.focus = name == "shop_broke" ? 5 : 2;
-      if (name == "shop_broke") v.rows[5].notes = {"This jacket has no second colour panel, so it takes the main colour only"};
+      v.money = name == "shop_broke" ? 500 : 2350;
+      v.who = name == "shop_man" ? "drip" : "blue";
+      if (name != "shop_clerk" && name != "shop_skis") { v.drag = [](float) {}; v.dragHint = "DRAG TO TURN"; }
+      const char* slot = name == "shop_trousers" ? "trousers" : name == "shop_helmets" ? "helmet" : name == "shop_goggles" ? "lens" : "jacket";
+      v.tab = name == "shop_trousers" ? 1 : name == "shop_helmets" ? 2 : name == "shop_goggles" ? 3 : name == "shop_kits" ? 4 : 0;
+      if (name == "shop_skis") {
+        v.title = "Ski Shop"; v.tabs = {{"SKIS", "SKIS"}, {"JACKETS", "JACKET"}, {"TROUSERS", "TROUSERS"}, {"HELMETS", "HELMET"}, {"GOGGLES", "GOGGLE LENS"}};
+        for (size_t i = 0; i < kSkiCount; i++) { ShopRow r; r.name = kSkis[i].name; r.sub = "All-round ski"; r.price = kSkis[i].price; r.swatch = 4; r.pic = kSkis[i].model; if (kSkis[i].desc) r.notes.push_back(kSkis[i].desc); r.owned = i < 2; r.worn = i == 0; v.rows.push_back(r); }
+        v.focus = 3; v.money = 12350;
+      } else if (name == "shop_kits") {
+        for (size_t i = 0; i < kOutfitKitCount; i++) { const OutfitKit& q = kOutfitKits[i]; ShopRow r; r.name = q.name; r.sub = q.desc; r.price = q.price; r.swatch = 5; r.stripes = {q.jBase, q.jAccent, q.tBase, q.helmet, q.lens}; v.rows.push_back(r); }
+        v.focus = 2;
+      } else {
+        ShopRow o; o.name = "Original"; o.sub = "The original piece, free"; o.owned = o.worn = true; v.rows.push_back(o);
+        for (size_t i = 0; i < kOutfitCount; i++) { const OutfitDef& q = kOutfits[i]; if (std::string(q.slot) != slot) continue; ShopRow r; r.name = q.name; r.sub = q.note; r.price = q.price; r.swatch = 1; r.a = q.base; r.b = q.accent; r.owned = v.rows.size() == 5; v.rows.push_back(r); }
+        v.focus = 2;
+        if (name == "shop_man") v.focus = 5;
+        if (name == "shop_broke") { v.focus = 6; v.rows[6].price = 1450000; v.rows[4].name = "Lagoon Teal with a name far too long for its card"; v.rows[6].name = "Midnight Expedition Anniversary Edition"; v.rows[6].notes = {"This jacket has no second colour panel, so it takes the main colour only"}; }
+      }
       v.openedAt = now - 3; v.swapAt = now - 3;
     }
     UiNav quiet;

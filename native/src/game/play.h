@@ -56,6 +56,7 @@ struct PlayCtx {
   std::function<bool(int64_t amount)> spend;                        // refused when short ("Not enough money")
   std::function<void(int64_t amount)> earn;
   std::function<void(int64_t amount)> charge;                       // a bill (even into the red)
+  std::function<void(const std::string& what, int fee, int next)> bill;   // the medical centre's bill, shown as one (popups.h); fee 0: free
   std::function<std::string(int64_t v)> money;                      // "$1,250"
   std::function<void(double x, double z, double heading, bool skis)> teleport;
   std::function<void(double x, double z, const std::string& label)> mark;   // the HUD's waypoint (trail map mark)

@@ -5,6 +5,7 @@
 #include "core/prompts.h"
 #include "game/play_data.h"
 #include "game/ui_widgets.h"
+#include "game/uikit.h"
 #include "platform/platform.h"
 #include "world/lifts.h"
 #include "world/transport.h"
@@ -2739,56 +2740,62 @@ void TrailMap::travelChoose() {
 bool TrailMap::frameTravel(Ui& ui, const UiNav& nav, const Input& in, double dt, const dvec3& you, double heading) {
   Impl& M = *m_;
   if (!M.tvOpen) return false;
-  namespace tone = uiw::tone;
   M.ui = &ui;
   M.now += dt;
   M.frameDt = float(dt);
   const float d = mapScale(ui), u = ui.cssU();
   M.d = d; M.u = u;
-  const float SW = float(ui.width()), SH = float(ui.height()), mg = 18 * u;
+  const float SW = float(ui.width()), SH = float(ui.height()), mg = 24 * u, k = kit::unit(ui);   // (the page's unit, uikit.h)
   Travel& T = M.tv;
   const int n = int(T.dests.size());
   M.ox = 0; M.oy = 0; M.W = std::max(10.f, SW / d); M.H = std::max(10.f, SH / d);
   // ---- layout: the map fills the window; the head at its top left, the list on the right, the keys at the foot
-  const float subFs = 14.5f * u, boldFs = 19 * u;
-  const float subW = ui.textWidth(T.subPre, subFs, UiFont::BodySemi) + ui.textWidth(T.subBold, boldFs, UiFont::CondItalic) + ui.textWidth(T.subPost, subFs, UiFont::BodySemi);
-  const float headW = 32 * u + std::max({ui.textWidth(T.title, 30 * u, UiFont::CondItalic), subW, ui.textWidth(T.kicker, std::max(10 * ui.dpr(), 10.5f * u), UiFont::BodyHeavy, 0.14f)});
-  const float headH = 13 * u + (T.kicker.empty() ? 0 : 19 * u) + 33 * u + 26 * u + 12 * u, fh = 40 * u;
-  const float sideW = std::min(380 * u, SW * 0.42f), sx = SW - mg - sideW, sy = mg, bh = SH - 2 * mg, inX = sx + 18 * u, inW = sideW - 36 * u;
-  std::vector<uiw::Hint> hs;
-  hs.push_back(nav.usingPad ? uiw::Hint{{prompts::K(in, "updown")}, "Choose"} : uiw::Hint{{"\xE2\x86\x91", "\xE2\x86\x93"}, "Choose"});
+  auto sent = [](std::string x) { x = uiw::lower(x); if (!x.empty()) x[0] = char(std::toupper(static_cast<unsigned char>(x[0]))); return x; };
+  auto dots = [](std::string x) { for (size_t q; (q = x.find(" \xC2\xB7 ")) != std::string::npos;) x.replace(q, 4, ", "); return x; };
+  const float headH = 66 * k, subH = 44 * k, subFs = 23 * k;
+  const std::string kick = dots(sent(T.kicker)), sub = T.subPre + T.subBold;   // ("From Dorfplatz")
+  const float kickW = kick.empty() ? 0 : ui.textWidth(kick, subFs, UiFont::Cond) + 26 * k;
+  const float headW = std::max(kit::bannerWidth(ui, 48 * k, T.title, 24 * k) + 20 * k, ui.textWidth(sub, subFs, UiFont::CondBold) + kickW + 60 * k), headAll = headH + subH;
+  const float sideW = std::min(420 * k, SW * 0.42f), sx = SW - mg - sideW, sy = mg, bh = SH - 2 * mg, inX = sx + 22 * k, inW = sideW - 44 * k, fh = 44 * k;
+  std::vector<kit::Key> hs;
+  hs.push_back(nav.usingPad ? kit::Key{{prompts::K(in, "updown")}, "Choose"} : kit::Key{{"\xE2\x86\x91", "\xE2\x86\x93"}, "Choose"});
   hs.push_back({{prompts::K(in, "confirm")}, T.go == "FLY" ? "Fly" : "Ride"});
-  if (!nav.usingPad) hs.push_back({{"CLICK"}, "A stop on the map"});
-  hs.push_back({{prompts::K(in, "cancel")}, "Cancel"});
-  ui.pushAlpha(0);
-  const float hintRight = sx - mg, hintW = uiw::hints(ui, 0, 0, u, hs, white, white, hintRight - mg - 14 * u) - 22 * u;
-  ui.popAlpha();
-  const float hx = mg, hy = SH - mg - fh, hw = hintW + 28 * u;
-  M.fitTo = {(mg + 8 * u) / d, (mg + headH + 6 * u) / d, (sx - 14 * u) / d, (hy - 40 * d) / d};
+  hs.push_back({{prompts::K(in, "cancel")}, "Not now"});
+  const float hy = SH - fh;
+  M.fitTo = {(mg + 8 * u) / d, (mg + headAll + 8 * k) / d, (sx - 14 * u) / d, (hy - 40 * d) / d};
   M.tvFit();
   // the list's rows, each as tall as its text
   struct Row { float y, h, prW; std::vector<std::string> meta; std::string pr; bool tag; };
   std::vector<Row> rows(static_cast<size_t>(n));
-  const float dotW = 18 * u, nameFs = 20 * u, metaFs = 13 * u, chipH = 21 * u;
+  const float dotW = 20 * k, nameFs = 27 * k, metaFs = 20 * k, metaL = 24 * k;
   float listH = 0;
   for (int i = 0; i < n; i++) {
     const TravelDest& q = T.dests[size_t(i)];
     Row& r = rows[size_t(i)];
     r.tag = !q.tag.empty();
-    r.pr = r.tag ? q.tag : q.price >= 0 ? "$" + fmtInt(q.price) : std::string();
-    r.prW = r.pr.empty() ? 0 : r.tag ? uiw::chipWidth(ui, chipH, r.pr) : ui.textWidth(r.pr, 18 * u, UiFont::CondSemiItalic);
-    const float textW = inW - 14 * u - dotW - 11 * u - (r.prW > 0 ? r.prW + 12 * u : 0) - 10 * u;
-    if (!q.meta.empty()) r.meta = uiw::wrap(ui, q.meta, metaFs, UiFont::BodySemi, textW);
-    r.h = 9 * u + 23 * u + float(r.meta.size()) * 18 * u + 9 * u;
+    r.pr = r.tag ? sent(q.tag) : q.price >= 0 ? "$" + fmtInt(q.price) : std::string();
+    r.prW = r.pr.empty() ? 0 : ui.textWidth(r.pr, r.tag ? 22 * k : 30 * k, r.tag ? UiFont::CondBold : UiFont::CondHeavy);
+    const float textW = inW - dotW - 12 * k - (r.prW > 0 ? r.prW + 14 * k : 0);
+    if (!q.meta.empty()) r.meta = uiw::wrap(ui, dots(q.meta), metaFs, UiFont::Cond, textW);
+    r.h = 8 * k + 30 * k + float(r.meta.size()) * metaL + 8 * k;
     r.y = listH;
-    listH += r.h + (i + 1 < n ? 4 * u : 0);
+    listH += r.h + (i + 1 < n ? 2 * k : 0);
   }
   const TravelDest* cur = M.tvFi >= 0 && M.tvFi < n ? &T.dests[size_t(M.tvFi)] : nullptr;
-  const float planH = cur && !cur->plan.empty() ? 14 * u + 1 * u + 14 * u + 26 * u + 10 * u + 14 * u + 4 * u + 26 * u : 0.f;
-  const float goH = 46 * u, cancelH = 34 * u, listTop = 16 * u + 14 * u + 11 * u;
-  const float fixedH = listTop + planH + 16 * u + goH + 9 * u + cancelH + 16 * u;
-  const float listVis = std::min(listH, std::max(60 * u, bh - fixedH)), sideH = fixedH + listVis, listY = sy + listTop, maxScroll = std::max(0.f, listH - listVis);
-  const float goY = listY + listVis + planH + 16 * u, cancelY = goY + goH + 9 * u;
+  // (the ride in one line: "6 min, 3 stops, 5 km")
+  auto planOf = [&](const TravelDest& q) {
+    std::string l;
+    for (const auto& c : q.plan) {
+      const std::string kk = uiw::lower(c.k), unit = uiw::lower(c.unit);
+      std::string w = !unit.empty() ? c.v + " " + unit : kk == "prize" ? "prize " + c.v : kk == "stops" ? c.v + (c.v == "1" ? " stop" : " stops") : c.v + " " + kk;
+      l += (l.empty() ? "" : ", ") + w;
+    }
+    return l;
+  };
+  const float planH = cur && !cur->plan.empty() ? 44 * k : 0.f, listTop = 60 * k + 10 * k, goH = 76 * k, cancelH = 0;
+  const float fixedH = listTop + 10 * k + planH + goH;
+  const float listVis = std::min(listH, std::max(60 * k, bh - fixedH)), sideH = fixedH + listVis, listY = sy + listTop, maxScroll = std::max(0.f, listH - listVis);
+  const float goY = sy + sideH - goH, cancelY = goY + goH;
   auto inRect = [&](vec2 p, float x, float y, float w, float h) { return p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h; };
   const bool mouseOk = nav.mouse.x >= 0 && !nav.usingPad;
 
@@ -2810,7 +2817,8 @@ bool TrailMap::frameTravel(Ui& ui, const UiNav& nav, const Input& in, double dt,
   if (std::fabs(nav.stickR.y) > 0.2f) M.tvScroll = std::clamp(M.tvScroll + nav.stickR.y * float(dt) * 700 * u, 0.f, maxScroll);
   const bool overSide = mouseOk && inRect(nav.mouse, sx, sy, sideW, sideH);
   int overRow = -1;
-  const bool overGo = mouseOk && inRect(nav.mouse, inX, goY, inW, goH), overCancel = mouseOk && inRect(nav.mouse, inX, cancelY, inW, cancelH);
+  const bool overGo = mouseOk && inRect(nav.mouse, sx, goY, sideW, goH), overCancel = false;
+  (void)cancelH; (void)cancelY;
   if (mouseOk && inRect(nav.mouse, sx, listY, sideW, listVis))
     for (int i = 0; i < n; i++) { float ry = listY + rows[size_t(i)].y - M.tvScroll; if (nav.mouse.y >= ry && nav.mouse.y <= ry + rows[size_t(i)].h) overRow = i; }
   int overSpot = -1;
@@ -2841,98 +2849,81 @@ bool TrailMap::frameTravel(Ui& ui, const UiNav& nav, const Input& in, double dt,
   ui.rect(0, 0, SW, SH, hex(0xe9eff8));
   M.panels.clear();
   auto keep = [&](float x, float y, float w, float h) { M.panels.push_back({x / d - 4, y / d - 4, (x + w) / d + 4, (y + h) / d + 4}); };
-  keep(mg, mg, headW, headH); keep(sx, sy, sideW, sideH); keep(hx, hy, hw, fh);
+  keep(mg, mg, headW, headAll); keep(sx, sy, sideW, sideH); keep(0, hy, sx - mg, fh);
   M.cover = M.panels;
   M.rim = {M.fitTo.x0 + 20, M.fitTo.y0 + 24, M.fitTo.x1 - 20, M.fitTo.y1};
   keep(mg, hy - 40 * d, 200 * d, 40 * d);
   M.tvDrawMap(you, heading);
   M.placeLabels();
   M.panels.clear();
-  // ---- the head
-  uiw::pane(ui, mg, mg, headW, headH, 13 * u, u);
+  // ---- the line's enamel sign: its name, under it where you stand and what it costs
   {
-    float x = mg + 16 * u, y = mg + 13 * u;
-    if (!T.kicker.empty()) { uiw::heading(ui, x, y, u, tone::amber, T.kicker); y += 19 * u; }
-    ui.textLH(x, y, 31 * u, 30 * u, UiFont::CondItalic, white, T.title);
-    y += 33 * u;
-    x += ui.textLH(x, y, 26 * u, subFs, UiFont::BodySemi, tone::dim, T.subPre);
-    x += ui.textLH(x, y, 26 * u, boldFs, UiFont::CondItalic, white, T.subBold);
-    ui.textLH(x, y, 26 * u, subFs, UiFont::BodySemi, tone::dim, T.subPost);
+    kit::shadow(ui, mg, mg + headH, headW, subH, k, 1);
+    kit::banner(ui, mg, mg, headH, 48 * k, T.title, kit::blue, 24 * k);
+    ui.rect(mg, mg + headH, headW, subH, kit::white);
+    const float w = ui.textLH(mg + 24 * k, mg + headH, subH, subFs, UiFont::CondBold, kit::ink, sub);
+    if (!kick.empty()) ui.textLH(mg + 24 * k + w + 26 * k, mg + headH, subH, subFs, UiFont::Cond, kit::quiet, kick);
   }
-  // ---- the list
-  uiw::pane(ui, sx, sy, sideW, sideH, 13 * u, u);
+  // ---- the timetable: the stops, the one you are on in blue, the ride and what it costs at its foot
+  kit::sheet(ui, sx, sy, sideW, sideH, k, kit::paper, 1.4f);
   {
-    uiw::heading(ui, inX, sy + 16 * u, u, tone::faint, !T.listHead.empty() ? upper(T.listHead) : "WHERE TO?");
+    ui.textLH(inX, sy, 62 * k, 40 * k, UiFont::CondHeavy, kit::ink, !T.listHead.empty() ? sent(T.listHead) : std::string("Where to?"));
     ui.pushClip(sx, listY, sideW, listVis);
     for (int i = 0; i < n; i++) {
       const TravelDest& q = T.dests[size_t(i)];
       const Row& r = rows[size_t(i)];
       const bool sel = i == M.tvFi;
-      const float rx = inX - 4 * u, rw = inW + 8 * u, ry = listY + r.y - M.tvScroll, cy = ry + r.h / 2;
+      const float ry = listY + r.y - M.tvScroll, cy = ry + 23 * k;
       if (ry + r.h < listY || ry > listY + listVis) continue;
-      uiw::rowBack(ui, rx, ry, rw, r.h, u, sel ? 1.f : 0.f, overRow == i && !sel);
-      ui.pushAlpha(q.disabled ? 0.5f : 1.f);
-      // the stop on its line, a race's pin in its colour
-      const float dx = inX + 14 * u, rr = dotW / 2;
-      if (q.color) {
-        const vec2 ctr(dx + rr, cy - rr * 0.25f);
-        auto pin = [&](float k, const vec4& c) {
+      if (sel) ui.rect(sx, ry, sideW, r.h, kit::blue); else if (overRow == i) ui.rect(sx, ry, sideW, r.h, kit::white);
+      const vec4 c1 = sel ? kit::white : q.disabled ? kit::quiet : kit::ink, c2 = sel ? kit::white : kit::quiet;
+      const float rr = dotW / 2, dx = inX;
+      if (q.color) {   // (a race's pin in its colour)
+        const vec2 ctr(dx + rr, cy - rr * 0.2f);
+        auto pin = [&](float g, const vec4& c) {
           std::vector<vec2> pts;
-          for (int a2 = 0; a2 <= 16; a2++) { const float t = PIf * (0.75f + 1.5f * float(a2) / 16); pts.push_back(ctr + vec2(std::cos(t), std::sin(t)) * (rr * 0.8f * k)); }
-          pts.push_back(ctr + vec2(0, rr * 1.2f * k));
+          for (int a2 = 0; a2 <= 16; a2++) { const float th = PIf * (0.75f + 1.5f * float(a2) / 16); pts.push_back(ctr + vec2(std::cos(th), std::sin(th)) * (rr * 0.8f * g)); }
+          pts.push_back(ctr + vec2(0, rr * 1.2f * g));
           ui.polyAA(pts, c);
         };
-        pin(1.24f, white);
+        pin(1.3f, kit::white);
         pin(1, hex(q.color == 0x141414 ? 0x161616 : q.color));
-        ui.circle(ctr.x, ctr.y, rr * 0.28f, white);
-      } else { ui.ring(dx + rr, cy, rr * 0.72f, 2.4f * u, sel ? tone::accent : a(white, 0.6f)); if (sel) ui.circle(dx + rr, cy, rr * 0.3f, white); }
-      const float tx = dx + dotW + 11 * u, textW = inW - 14 * u - dotW - 11 * u - (r.prW > 0 ? r.prW + 12 * u : 0) - 10 * u;
-      float ty = ry + 9 * u;
-      ui.textLH(tx, ty, 23 * u, nameFs, UiFont::CondItalic, white, uiw::ellipsis(ui, q.name, nameFs, UiFont::CondItalic, textW));
-      ty += 23 * u;
-      for (const std::string& ml : r.meta) { ui.textLH(tx, ty, 18 * u, metaFs, UiFont::BodySemi, sel ? tone::dim : tone::faint, ml); ty += 18 * u; }
-      if (!r.pr.empty()) {
-        const float px = inX + inW - 6 * u - r.prW;
-        if (r.tag) uiw::chip(ui, px, cy - chipH / 2, chipH, upper(r.pr).find("FREE") != std::string::npos ? tone::green : tone::sky, r.pr);
-        else ui.textLH(px, ry, r.h, 18 * u, UiFont::CondSemiItalic, q.shortMoney ? tone::accent : tone::amber, r.pr);
+        ui.circle(ctr.x, ctr.y, rr * 0.28f, kit::white);
+      } else {   // (the stops threaded on their line, as in the bus's own plan)
+        const vec4 lc = sel ? kit::white : kit::ink;
+        if (i > 0 && !T.dests[size_t(i - 1)].color) ui.rect(dx + rr - 1.5f * k, ry, 3 * k, cy - ry, lc);
+        if (i + 1 < n && !T.dests[size_t(i + 1)].color) ui.rect(dx + rr - 1.5f * k, cy, 3 * k, ry + r.h + 2 * k - cy, lc);
+        ui.circle(dx + rr, cy, rr * 0.78f, lc);
+        ui.circle(dx + rr, cy, rr * 0.42f, sel ? kit::red : kit::paper);
       }
-      ui.popAlpha();
+      const float tx = dx + dotW + 12 * k, textW = inW - dotW - 12 * k - (r.prW > 0 ? r.prW + 14 * k : 0);
+      float ty = ry + 8 * k;
+      ui.textLH(tx, ty, 30 * k, nameFs, UiFont::CondBold, c1, uiw::ellipsis(ui, q.name, nameFs, UiFont::CondBold, textW));
+      ty += 30 * k;
+      for (const std::string& ml : r.meta) { ui.textLH(tx, ty, metaL, metaFs, UiFont::Cond, c2, ml); ty += metaL; }
+      if (!r.pr.empty()) ui.textLH(inX + inW, ry + 8 * k, 30 * k, r.tag ? 22 * k : 30 * k, r.tag ? UiFont::CondBold : UiFont::CondHeavy, sel ? kit::white : r.tag ? kit::green : q.shortMoney ? kit::red : kit::ink, r.pr, UiAlign::Right);
     }
     ui.popClip();
     if (maxScroll > 1) {
-      const float th = std::max(24 * u, listVis * listVis / listH), ty = listY + (listVis - th) * (M.tvScroll / maxScroll);
-      ui.roundRect(sx + sideW - 7 * u, ty, 3 * u, th, 1.5f * u, a(white, 0.35f));
+      const float th = std::max(26 * k, listVis * listVis / listH);
+      ui.rect(sx + sideW - 8 * k, listY + (listVis - th) * (M.tvScroll / maxScroll), 6 * k, th, kit::ink);
     }
-    // the plan
     if (cur && planH > 0) {
-      float py = listY + listVis + 14 * u;
-      ui.rect(inX, py, inW, std::max(1.f, u), tone::line);
-      py += 15 * u;
-      float px = inX;
-      if (cur->planColor) { ui.circle(px + 7 * u, py + 13 * u, 7 * u, white); ui.circle(px + 7 * u, py + 13 * u, 5.6f * u, hex(cur->planColor == 0x141414 ? 0x161616 : cur->planColor)); px += 22 * u; }
-      ui.textLH(px, py, 26 * u, 22 * u, UiFont::CondItalic, white, uiw::ellipsis(ui, cur->planName, 22 * u, UiFont::CondItalic, inX + inW - px));
-      py += 36 * u;
-      const float cw = (inW - 20 * u) / 3;
-      for (size_t k = 0; k < cur->plan.size() && k < 3; k++) {
-        const float cx = inX + float(k) * (cw + 10 * u);
-        const auto& cell = cur->plan[k];
-        uiw::heading(ui, cx, py, u, tone::faint, cell.k);
-        const float uw = cell.unit.empty() ? 0 : ui.textWidth(cell.unit, 13 * u, UiFont::BodySemi) + 5 * u, fs = 23 * u;
-        const float vw = ui.textFit(cx, py + 18 * u + (26 * u - ui.lineHeight(fs, UiFont::CondSemiItalic)) / 2, cw - uw, fs, UiFont::CondSemiItalic, white, cell.v);
-        if (uw > 0) ui.textLH(cx + vw + 5 * u, py + 20 * u, 26 * u, 13 * u, UiFont::BodySemi, tone::dim, cell.unit);
-      }
+      kit::perforation(ui, sx, sx + sideW, goY - planH, k, kit::quiet);
+      std::string l = planOf(*cur);
+      const float fs = kit::fitSize(ui, l, 26 * k, 20 * k, UiFont::CondBold, inW);
+      ui.textLH(inX, goY - planH, planH, fs, UiFont::CondBold, kit::ink, l);
     }
     if (cur) {
-      auto cap1 = [](std::string s) { for (size_t i = 0; i < s.size(); i++) s[i] = char(i ? std::tolower(static_cast<unsigned char>(s[i])) : std::toupper(static_cast<unsigned char>(s[i]))); return s; };
-      const std::string gl = T.goLabel ? T.goLabel(*cur) : cap1(T.go) + DOT + cur->name;
-      uiw::button(ui, inX, goY, inW, goH, 17 * u, gl, !cur->disabled, uiw::Btn::Main, prompts::K(in, "confirm"), cur->disabled ? 0.5f : overGo ? 1.f : 0.96f);
+      std::string gl = dots(T.goLabel ? T.goLabel(*cur) : sent(T.go) + " to " + cur->name);
+      const std::string cap = prompts::K(in, "confirm");
+      const float fs = kit::fitSize(ui, gl, 36 * k, 22 * k, UiFont::CondHeavy, sideW - 60 * k - ui.kcWidth(k, cap));
+      kit::action(ui, sx, goY, sideW, goH, fs, gl, cap, overGo, cur->disabled);
     }
-    uiw::button(ui, inX, cancelY, inW, cancelH, 14 * u, "Cancel", overCancel, uiw::Btn::Plain, prompts::K(in, "cancel"));
   }
-  // ---- the scale, the hints
+  // ---- the scale, the keys
   M.drawScale(mg + 2 * u, hy - 12 * u);
-  uiw::pane(ui, hx, hy, hw, fh, 11 * u, u);
-  uiw::hints(ui, hx + 14 * u, hy + (fh - ui.kcHeight(u)) / 2, u, hs, a(white, 0.88f), a(white, 0.5f), hintRight);
+  kit::keys(ui, k, hs);
   ui.popAlpha();
   return true;
 }

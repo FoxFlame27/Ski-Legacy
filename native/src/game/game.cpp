@@ -581,28 +581,6 @@ int runGame(const GameOptions& opt) {
     }
     std::fflush(stdout); std::exit(0);
   }
-  if (const char* d = std::getenv("SKI_LEGACY_DEBUG"); d && std::strstr(d, "treeroad") && transport.loaded()) {
-    // (debug: the forest's trees standing on a road, its shoulder, a car park, a junction or a lay-by)
-    std::set<std::pair<int64_t, int64_t>> cells;
-    for (const Road& r : transport.roads)
-      for (size_t i = 0; i < r.X.size(); i++)
-        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++)
-          cells.insert({int64_t(std::floor(r.X[i] / Scenery::CELL)) + dx, int64_t(std::floor(r.Z[i] / Scenery::CELL)) + dz});
-    size_t hits = 0, n = 0;
-    std::vector<Tree> ts;
-    for (auto [cx, cz] : cells) {
-      Scenery::cellTrees(world, cx, cz, ts);
-      for (const Tree& t : ts) {
-        n++;
-        const double ld = transport.laneDistance(t.x, t.z);
-        if (ld < Transport::ROAD_HALF + 2.5 + t.trunk || transport.onTarmac(t.x, t.z)) {
-          if (hits < 40) SL_INFO("[treeroad] tree at (%.1f, %.1f) %.1f m from the lane's middle%s", double(t.x), double(t.z), ld, transport.onTarmac(t.x, t.z) ? " (on the tarmac)" : "");
-          hits++;
-        }
-      }
-    }
-    SL_INFO("[treeroad] %zu of %zu forest trees by the roads stand on a road / shoulder / car park", hits, n);
-  }
   if (transport.rail.ok) world.addDeck([&](double x, double z) { return transport.railDeckHeight(x, z); });
   if (transport.express.ok) world.addDeck([&](double x, double z) { return transport.expressDeckHeight(x, z); });
   // (Phase 7) the railways thin the forest (transport.js / expressground.js addCut forest): no trees on the formations
@@ -634,6 +612,47 @@ int runGame(const GameOptions& opt) {
       };
       world.forestCuts.push_back(c);
     }
+  }
+  if (const char* d = std::getenv("SKI_LEGACY_DEBUG"); d && std::strstr(d, "treeroad") && transport.loaded()) {
+    // (debug: the forest's trees standing on a road, its shoulder, a car park, a junction or a lay-by)
+    std::set<std::pair<int64_t, int64_t>> cells;
+    for (const Road& r : transport.roads)
+      for (size_t i = 0; i < r.X.size(); i++)
+        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++)
+          cells.insert({int64_t(std::floor(r.X[i] / Scenery::CELL)) + dx, int64_t(std::floor(r.Z[i] / Scenery::CELL)) + dz});
+    size_t hits = 0, n = 0;
+    std::vector<Tree> ts;
+    for (auto [cx, cz] : cells) {
+      Scenery::cellTrees(world, cx, cz, ts);
+      for (const Tree& t : ts) {
+        n++;
+        const double ld = transport.laneDistance(t.x, t.z);
+        if (ld < Transport::ROAD_HALF + 2.5 + t.trunk || transport.onTarmac(t.x, t.z)) {
+          if (hits < 40) SL_INFO("[treeroad] tree at (%.1f, %.1f) %.1f m from the lane's middle%s", double(t.x), double(t.z), ld, transport.onTarmac(t.x, t.z) ? " (on the tarmac)" : "");
+          hits++;
+        }
+      }
+    }
+    SL_INFO("[treeroad] %zu of %zu forest trees by the roads stand on a road / shoulder / car park", hits, n);
+    // (and by the railways: a trunk within 3.5 m of a track's middle, unless the track runs in a tunnel there)
+    std::set<std::pair<int64_t, int64_t>> rc;
+    size_t rh = 0, rn = 0;
+    auto along = [&](const auto& line, const auto& tunnels, const char* what) {
+      rc.clear(); rh = rn = 0;
+      for (size_t i = 0; i < line.X.size(); i++) rc.insert({int64_t(std::floor(line.X[i] / Scenery::CELL)), int64_t(std::floor(line.Z[i] / Scenery::CELL))});
+      for (auto [cx, cz] : rc) {
+        Scenery::cellTrees(world, cx, cz, ts);
+        for (const Tree& t : ts) {
+          rn++;
+          const Line::Near k = line.nearest(t.x, t.z, 12);
+          if (k.d > 3.5 || std::any_of(tunnels.begin(), tunnels.end(), [&](const Span& p) { return k.s > p.s0 && k.s < p.s1; })) continue;
+          if (rh++ < 10) SL_INFO("[treeroad] tree at (%.1f, %.1f) on the %s", double(t.x), double(t.z), what);
+        }
+      }
+      SL_INFO("[treeroad] %s: %zu of %zu trees on the track", what, rh, rn);
+    };
+    if (transport.rail.ok) along(transport.rail.line, transport.rail.tunnels, "railway");
+    if (transport.express.ok) along(transport.express.line, transport.express.tunnels, "express");
   }
   // (the rocks) vegetation.js onExpressBed / onRailBed: none on the railways' formations or the toes of their cuttings
   // (over a tunnel they may lie on its cover)
@@ -6397,6 +6416,10 @@ int runGame(const GameOptions& opt) {
         return roadTop(x, z);
       };
       rims.bare = [&](double x, double z) {
+        if (park) {   // (the car park's own mouth)
+          const double du = (x - park->x) * park->ux + (z - park->z) * park->uz, dv = (x - park->x) * park->vx + (z - park->z) * park->vz;
+          if (du > park->hw - 1 && du < park->hw + 5 && std::fabs(dv) < 5.6) return true;
+        }
         if (paving.depth(x, z) > -0.45 || onYard(x, z, 0)) return true;
         if (!transport.loaded()) return true;
         if (transport.laneDistance(x, z) < Transport::ROAD_HALF + 0.35) return true;   // (another road's: a junction)
@@ -6405,7 +6428,7 @@ int runGame(const GameOptions& opt) {
         if (atJ && transport.inMouth(x, z, Transport::ROAD_HALF + 3.0)) return true;
         const bool byYard = onYard(x, z, 1.4);   // (these halls' lots take in their forecourts' sides)
         for (const Lot& L : transport.lots) {
-          if (byYard && L.building) continue;
+          if ((byYard && L.building) || &L == park) continue;
           const double du = (x - L.x) * L.ux + (z - L.z) * L.uz, dv = (x - L.x) * L.vx + (z - L.z) * L.vz;
           if ((std::fabs(du) < L.hw + 0.3 && std::fabs(dv) < L.hd + 0.3) || std::hypot(x - L.ex, z - L.ez) < 6.5) return true;
         }

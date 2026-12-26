@@ -111,11 +111,12 @@ void Scenery::genCell(const World& wd, const RailBedFn& rb, int64_t cx, int64_t 
       if (!tree && r3 < 0.82) { const double g = wd.groves(x, z, h, slope, c); if (r3 < g * 0.85) { tree = !wd.groveFree || wd.groveFree(x, z); f = std::max(f, g * 0.6); } }
       if (tree) {
         double tallest = 1e9;
-        if (wd.ownLayers && c.kind == CorridorKind::Lift && c.any && c.d < 4) {   // (under the cabins: as tall as they leave room for)
-          tallest = wd.underLift ? wd.underLift(x, z) : c.d < 0.6 + r1 * 2 ? 0 : 1e9;
+        const double room = !wd.ownLayers || c.kind != CorridorKind::Lift || !c.any || c.d >= 4 ? std::nan("") : wd.underLift ? wd.underLift(x, z) : c.d < 0.6 + r1 * 2 ? 0 : 1e9;
+        if (!std::isnan(room)) {   // (under the cabins: as tall as they leave room for)
+          tallest = room;
           if (tallest < 1.6) continue;
-        } else if (c.d < 2.4 + r1 * 3) continue;   // (the wood stands right at the run's edge)
-        if (wd.nearPad(x, z)) continue;
+        } else if (c.d < 2.4 + r1 * 3) continue;   // (the wood stands right at the run's edge; a road, a car park, a plot: clear)
+        if (wd.nearPad(x, z) || (wd.ownLayers && wd.groveFree && !wd.groveFree(x, z))) continue;
         const double lane = c.any && c.kind == CorridorKind::Piste && c.w > 8 && c.w < 14 && c.d < 14 ? 1.18 : 1;   // (tall ones beside a lane)
         const double s = std::min((7 + r1 * 9 + f * 5) * (0.78 + 0.34 * r6) * lane, tallest * (0.72 + 0.28 * r6)), k = hash2(gx, gz, 8) + (h > 520 ? 0.14 : 0);
         if (s < 3.6) {   // (a young one: its own shape)
@@ -134,7 +135,7 @@ void Scenery::genCell(const World& wd, const RailBedFn& rb, int64_t cx, int64_t 
       } else if (wd.ownLayers && c.any && c.kind == CorridorKind::Lift && c.w > 6 && c.d > -c.w && c.d < 9 && r6 > 0.60 && slope < 1.1 && h < 1250) {
         // (under a lift the wood is kept short, not bare: knee- to man-high spruces, in clumps)
         const double clump = hash2(int(std::floor(x / 17)), int(std::floor(z / 17)), 21);
-        if (r6 > 1.12 - 0.42 * clump && !wd.nearPad(x, z) && std::hypot(x, z) > VILLAGE_CLEAR && (!wd.groveFree || wd.groveFree(x, z))) {
+        if (r6 > 1.12 - 0.42 * clump && !(wd.underLift && std::isnan(wd.underLift(x, z))) && !wd.nearPad(x, z) && std::hypot(x, z) > VILLAGE_CLEAR && (!wd.groveFree || wd.groveFree(x, z))) {
           const double s = 0.7 + (c.w > 8 ? 1.7 : 0.9) * hash2(gx, gz, 9);   // (lower under chairs: skis hang down there)
           out.trees.push_back({float(x), float(h - 0.06 * s), float(z), float(s), float(r2 * 6.283), 0.06f, float(s * TREES[4].crown), 4});
         }

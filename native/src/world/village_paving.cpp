@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <unordered_set>
@@ -86,9 +87,13 @@ void VillagePaving::plan(const Village& village, At road, std::vector<Stop> stop
     raw.push_back(std::move(r));
   }
   // what the layout leaves open: the lane along the shop row from the road to the square, and three ways that broke off in
-  // the snow led on, to the Silberhorn gondola, round behind the town hall and up to the way to the heliport
+  // the snow led on, to the Silberhorn gondola, round behind the town hall and up to the way to the heliport. The gondola
+  // halls are gone into at the side (gondola_station.cpp): the ways used to stop before their blank fronts
   raw.push_back({{{-9.2, 41.6}, {-8.2, 29}, {-7.8, 21}, {-6.6, 14.5}, {-5.0, 9}}, 3.4});
-  raw.push_back({{{-56, 82}, {-62.4, 82.8}}, 4.0, false, 0, 0, true});
+  raw.push_back({{{-56, 82}, {-59.6, 80.2}, {-62.3, 76.6}, {-64.3, 76.9}, {-64.5, 79.4}}, 3.2, false, 0, 0, true});
+  raw.push_back({{{2, -55}, {6.2, -55.0}, {10.6, -56.4}, {10.8, -59.6}, {8.6, -60.3}, {5.9, -60.2}}, 3.2, false, 0, 0, true});
+  raw.push_back({{{87.4, 12.2}, {90.4, 12.8}, {92.8, 11.6}, {92.0, 8.2}}, 3.2, false, 0, 0, true});
+  for (const dvec2& d : {dvec2(-64.4, 78.9), dvec2(6.45, -60.2), dvec2(92.1, 8.7)}) doors_.push_back(d);
   raw.push_back({{{34, 118}, {31, 122.5}, {20, 124}, {-2, 124}, {-15.2, 124}}, 3.0});
   raw.push_back({{{104, 52}, {113, 47.5}, {123, 38}, {129.5, 30.5}}, 3.2});
   // (where a road stops: room to turn round)
@@ -538,27 +543,28 @@ void VillagePaving::addCell(gfx::Device& dev, const Material& m, Cell c, const s
 
 // The forecourts of the halls along the Dorfstrasse: a sheet over each that draws only what the plough left on it, and the
 // asphalt that carries it on into the road over the road's snowy edge and line (shaders.h: vUV.y YARD; vColor the metres to
-// the road, across the yard, towards the road)
+// the road, across the yard, towards the road). The Autohaus car park the same way, but all of it is drawn anew: the drive
+// between its bays, the bays a car has left lately, its lines and the snow over the rest (vUV.y LOT plus where the bays begin)
 void VillagePaving::addYards(gfx::Device& dev, const Material& m, World& world, const At& roadTop) {
   constexpr double E = 0.5;
-  constexpr float YARD = 100;
-  for (const auto& y : world.village().yards()) {
+  constexpr float YARD = 100, LOT = 200;
+  auto sheet = [&](const dvec2& o, const dvec2& side, const dvec2& dir, double w, double z0, double z1, const std::function<Vert(double, double, const dvec2&, double)>& at) {
     Cell c;
-    const dvec2 o = y.m->to;
     c.at = dvec3(o.x, world.meshHeight(o.x, o.y), o.y);
-    const double z0 = y.hall + 0.2, z1 = y.z1 + ONTO + 0.3, w = y.hw;
     const int nx = int(std::ceil(2 * w / E)), nz = int(std::ceil((z1 - z0) / E));
     std::vector<Vert> v;
     std::vector<uint32_t> idx;
     for (int j = 0; j <= nz; j++) for (int i = 0; i <= nx; i++) {
       const double lx = -w + 2 * w * i / nx, lz = z0 + (z1 - z0) * j / nz;
-      const dvec2 q = o + y.side * lx + y.dir * lz;
-      const double rd = edge(q.x, q.y), g = world.village().yardFloor(q.x, q.y, world.meshHeight(q.x, q.y)), top = rd < 1.0 ? roadTop(q.x, q.y) : std::nan("");
-      const double h = (std::isnan(top) ? g : std::max(g, top - 0.008)) + 0.026 + 0.02 * (1 - smoothstep(-0.5, 0.2, rd));
-      v.push_back({vec3(dvec3(q.x, h, q.y) - c.at), vec3(0, 1, 0), vec2(float(std::min(w - std::fabs(lx), lz - z0 + 1.5)), YARD), vec3(float(clamp(rd, -4.0, 30.0)), float(lx), float(lz))});
-      if (i == nx || j == nz) continue;
+      const dvec2 q = o + side * lx + dir * lz;
+      Vert p = at(lx, lz, q, edge(q.x, q.y));
+      p.p.x = float(q.x - c.at.x); p.p.y -= float(c.at.y); p.p.z = float(q.y - c.at.z);
+      v.push_back(p);
+    }
+    const bool up = side.x * dir.y - side.y * dir.x > 0;   // (its front up)
+    for (int j = 0; j < nz; j++) for (int i = 0; i < nx; i++) {
       const uint32_t a = uint32_t(j * (nx + 1) + i), b = a + 1, d = a + uint32_t(nx) + 1, e = d + 1;
-      const bool up = y.side.x * y.dir.y - y.side.y * y.dir.x > 0;   // (its front up)
+      if (std::max({v[a].uv.x, v[b].uv.x, v[d].uv.x, v[e].uv.x}) < -0.6f) continue;
       for (uint32_t k : up ? std::array<uint32_t, 6>{a, d, b, b, d, e} : std::array<uint32_t, 6>{a, b, d, b, e, d}) idx.push_back(k);
     }
     for (int j = 0; j <= nz; j++) for (int i = 0; i <= nx; i++) {
@@ -567,6 +573,30 @@ void VillagePaving::addYards(gfx::Device& dev, const Material& m, World& world, 
       v[size_t(j * (nx + 1) + i)].n = glm::normalize(n.y < 0 ? -n : n);
     }
     addCell(dev, m, std::move(c), v, idx);
+  };
+  auto height = [&](const dvec2& q, double g, double rd) {
+    const double top = rd < 1.0 ? roadTop(q.x, q.y) : std::nan("");
+    return float((std::isnan(top) ? g : std::max(g, top - 0.008)) + 0.026 + 0.02 * (1 - smoothstep(-0.5, 0.2, rd)));
+  };
+  for (const auto& y : world.village().yards()) {
+    const double z0 = y.hall + 0.2, w = y.hw;
+    sheet(y.m->to, y.side, y.dir, w, z0, y.z1 + ONTO + 0.3, [&](double lx, double lz, const dvec2& q, double rd) {
+      const double g = world.village().yardFloor(q.x, q.y, world.meshHeight(q.x, q.y));
+      return Vert{vec3(0, height(q, g, rd), 0), vec3(0, 1, 0), vec2(float(std::min(w - std::fabs(lx), lz - z0 + 1.5)), YARD), vec3(float(clamp(rd, -4.0, 30.0)), float(lx), float(lz))};
+    });
+  }
+  const nlohmann::json* data = world.village().data();
+  if (data && data->contains("rentalPark")) {
+    const nlohmann::json& P = (*data)["rentalPark"];
+    const double hw = P["hw"], hd = P["hd"], mouth = P.value("mouthW", 8.0) / 2;
+    const dvec2 dir(P["ux"].get<double>(), P["uz"].get<double>()), side(P["vx"].get<double>(), P["vz"].get<double>());
+    sheet(dvec2(P["x"].get<double>(), P["z"].get<double>()), side, dir, hd, -hw, hw + 9, [&](double lx, double lz, const dvec2& q, double rd) {
+      // (its mouth opens towards the road in a quarter circle each side)
+      const double u = std::max(0.0, MOUTH - std::max(0.0, rd)), in = std::min(hd - std::fabs(lx), std::min(lz + hw, hw - lz));
+      const double out = std::min(mouth + MOUTH - std::sqrt(MOUTH * MOUTH - u * u) - std::fabs(lx), lz + hw);
+      const double g = std::max(world.height(q.x, q.y), world.meshHeight(q.x, q.y)) + 0.058;   // (over its asphalt and its painted lines: Village::addRentalPark)
+      return Vert{vec3(0, height(q, g, rd), 0), vec3(0, 1, 0), vec2(float(std::max(in, out)), LOT + float(hd - 5.75)), vec3(float(clamp(rd, -4.0, 30.0)), float(lx), float(lz + hw - 0.3))};
+    });
   }
 }
 

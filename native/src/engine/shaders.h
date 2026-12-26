@@ -781,7 +781,8 @@ void main() {
     // the asphalt goes on as the road has it, over the road's own snowy edge and line.
     // vUV: x metres inside the paving's edge, y half the way's width; vColor: x how much of it is kept clear, y metres to
     // the road's edge (< 0 on it), z metres along that edge (1000: a road's free end, no row there).
-    // A forecourt (vUV.y 100): only the snow on it; vColor: x metres to the road's edge, y across, z towards the road
+    // A forecourt (vUV.y 100): only the snow on it; vColor: x metres to the road's edge, y across, z towards the road. A car
+    // park (vUV.y 200 + where its bays begin, out from the middle): all of it, its lines too, a bay every 2.6 m of z
     vec2 Wp = vRel.xz + uCamPos.xz;
     float px = max(length(dFdx(Wp)), length(dFdy(Wp))), inside = vUV.x, broad = clamp(vUV.y, 0.6, 3.2);
     bool yard = vUV.y > 50.0, open = !yard && vColor.z > 500.0;
@@ -806,7 +807,19 @@ void main() {
     float near1 = 1.0 - smoothstep(18.0, 60.0, dist), near2 = 1.0 - smoothstep(6.0, 20.0, dist);
     vec2 tiltS = vec2(0.0);
     metallic = 0.0;
-    if (yard) {
+    if (vUV.y > 150.0) {
+      // (the drive between the bays kept open, and the bays that had a car in them while it snowed)
+      float bay = abs(vColor.y) - (vUV.y - 200.0), k = vColor.z / 2.6, bx = abs(fract(k) - 0.5) * 2.6;
+      float n1 = rdF(vColor.yz * vec2(0.42, 0.11) + 3.0), n2 = rdF(vColor.yz * vec2(1.1, 0.5) + 9.0);
+      float drive = max(1.0 - smoothstep(-0.6, 0.7, bay + (n2 - 0.47) * 2.8), 1.0 - smoothstep(1.2, 2.8, rd + wob * 0.5));
+      float stood = step(0.45, tHash(ivec2(int(floor(k)), vColor.y > 0.0 ? 5 : 11))) * (1.0 - smoothstep(0.72, 1.10, bx + (c.r - 0.5) * 0.6)) * (1.0 - smoothstep(4.4, 5.2, bay + (c.a - 0.5) * 0.9));
+      float left = smoothstep(0.50, 0.70, n1 * 0.76 + n2 * 0.34 + (c.r - 0.5) * 0.18 + 0.12 * uMisc.y);
+      lying = max(left * 0.75, smoothstep(0.15, 0.85, 1.0 - max(drive, stood) + (c.r - 0.5) * 0.5)) * (1.0 - tarred);
+      float line = (1.0 - smoothstep(0.05, 0.06 + px, 1.3 - bx)) * step(0.0, bay) * step(bay, 5.7);
+      packedS *= mix(vec3(0.70, 0.705, 0.72), vec3(1.0), smoothstep(0.1, 0.85, lying));
+      base = vec4(mix(mix(tar, vec3(0.60, 0.605, 0.59), 0.75 * line), packedS, lying), smoothstep(0.0, 0.9, inside + wob * 0.35) * onto);
+      rough = 0.74;
+    } else if (yard) {
       // (the plough went to and fro towards the road: what it left lies in long streaks that way)
       float n1 = rdF(vColor.yz * vec2(0.42, 0.10) + 3.0), n2 = rdF(vColor.yz * vec2(1.6, 0.55) + 9.0);
       float side = 1.0 - smoothstep(0.0, 1.5, inside + (n2 - 0.47) * 2.4), left = smoothstep(0.50, 0.70, n1 * 0.76 + n2 * 0.34 + (c.r - 0.5) * 0.18 + 0.12 * uMisc.y);
@@ -859,7 +872,7 @@ void main() {
       packedS = mix(packedS, vec3(0.50, 0.475, 0.445) * (0.80 + 0.40 * e.a), 0.60 * slush * (1.0 - smoothstep(0.55, 0.95, side)));
       base.rgb = mix(mix(stone, packedS, lying), tar, tarred);
       base.a = mix(mix(1.0, 0.82, lying), 1.0, tarred) * (1.0 - ground) * onto;
-      rough = mix(mix(mix(surf.b * 0.95, 0.30, damp), 0.74, lying), 0.72 * (1.0 - 0.4 * wetTar), tarred);
+      rough = mix(mix(mix(surf.b * 0.95, 0.46, damp), 0.74, lying), 0.72 * (1.0 - 0.4 * wetTar), tarred);
       tiltS = ((surf.rg * 2.0 - 1.0) * TURN) * 0.85 * (1.0 - lying) * seen * (1.0 - row) * (1.0 - tarred);
       lying *= 1.0 - tarred;
     }

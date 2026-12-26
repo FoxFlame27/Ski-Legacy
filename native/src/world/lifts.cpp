@@ -395,15 +395,17 @@ void Lifts::buildStations(gfx::Device& dev, World& world, const FontSet& fonts) 
 
 double Lifts::roomUnder(double x, double z, double ground) const {
   double room = 1e9;
+  bool any = false;
   for (const LiftLine& l : lines_) {
     const double dx = x - l.B.x, dz = z - l.B.z, u = dx * l.dir.x + dz * l.dir.y, lat = std::fabs(dx * l.sideV.x + dz * l.sideV.y);
     if (lat > 24 || u < -30 || u > l.L + 30) continue;
+    any = true;
     if (u < 48 || u > l.L - 48 || (l.hasMid && std::fabs(u - l.mid.u) < 48)) { if (lat < 20) return 0; continue; }
     for (const LiftLine::Tower& t : l.towers) if (std::hypot(x - t.x, z - t.z) < 5) return 0;
     if (lat > l.cfg.side + 5.5) continue;
     room = std::min(room, l.cableAt(u, 1).y - l.cfg.carH - (l.gondola ? 4.0 : 5.0) - ground);
   }
-  return room;
+  return any ? room : std::nan("");   // (no lift here: a road, a car park, a chalet's plot, cleared like a lift's strip)
 }
 
 Lifts::Station Lifts::nearestStation(const dvec3& p) {

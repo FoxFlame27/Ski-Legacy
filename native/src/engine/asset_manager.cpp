@@ -456,8 +456,10 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
       if (own.empty() && triRatio < 1 && !skinned && idx.size() > 300) {
         size_t target = std::max<size_t>(36, size_t(double(idx.size() / 3) * triRatio) * 3);
         std::vector<uint32_t> s(idx.size());
-        size_t cnt = meshopt_simplify(s.data(), idx.data(), idx.size(), P.data(), n, sizeof(float) * 3, target, 0.02f, 0, nullptr);
-        if (cnt > target * 3 / 2) cnt = meshopt_simplifySloppy(s.data(), idx.data(), idx.size(), P.data(), n, sizeof(float) * 3, target, 0.05f, nullptr);
+        // (the normals and the texture's coordinates steer the collapses: by the shape alone a baked facade smeared)
+        const float aw[5] = {0.15f, 0.15f, 0.15f, uv ? 1.5f : 0.f, uv ? 1.5f : 0.f};
+        size_t cnt = meshopt_simplifyWithAttributes(s.data(), idx.data(), idx.size(), P.data(), n, sizeof(float) * 3, &vb[3], sizeof(float) * size_t(stride), aw, uv ? 5 : 3, nullptr, target, 0.04f, 0, nullptr);
+        if (cnt > target * (uv ? 5 : 2)) cnt = meshopt_simplifySloppy(s.data(), idx.data(), idx.size(), P.data(), n, sizeof(float) * 3, target, 0.05f, nullptr);
         if (cnt > 0 && cnt < idx.size()) {
           s.resize(cnt);
           std::vector<uint32_t> remap(n);
@@ -546,6 +548,12 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
         if (hasCol) {   // (the colours steer the collapses: windows, stripes and trim keep their edges)
           const float cw[3] = {0.6f, 0.6f, 0.6f};
           cnt = meshopt_simplifyWithAttributes(lod.data(), idx.data(), idx.size(), P.data(), n, sizeof(float) * 3, &vb[8], sizeof(float) * size_t(stride), cw, 3, nullptr, target, 0.05f, 0, nullptr);
+        } else if (uv) {   // (the same for a texture: a far house keeps its windows where they are)
+          const float aw[5] = {0.1f, 0.1f, 0.1f, 1.0f, 1.0f};
+          cnt = meshopt_simplifyWithAttributes(lod.data(), idx.data(), idx.size(), P.data(), n, sizeof(float) * 3, &vb[3], sizeof(float) * size_t(stride), aw, 5, nullptr, target, 0.08f, 0, nullptr);
+          if (std::getenv("SKI_LEGACY_LODLOG") && idx.size() > 60000)
+            std::printf("[lod] %s: %zu triangles, ratio %.2f -> %zu (by the shape alone %zu)\n", path.c_str(), idx.size() / 3, double(ratio), cnt / 3,
+                        meshopt_simplify(std::vector<uint32_t>(idx.size()).data(), idx.data(), idx.size(), P.data(), n, sizeof(float) * 3, target, 0.05f, 0, nullptr) / 3);
         } else cnt = meshopt_simplify(lod.data(), idx.data(), idx.size(), P.data(), n, sizeof(float) * 3, target, 0.05f, 0, nullptr);
         if (cnt > target * 3 / 2 && opt.lodSloppy)
           cnt = meshopt_simplifySloppy(lod.data(), idx.data(), idx.size(), P.data(), n, sizeof(float) * 3, target, 1e-1f, nullptr);

@@ -385,15 +385,16 @@ V3 SkierRig::placeDriver(const glm::dmat4& g, const CarTemplate& t, double steer
   setRootQuat(gq);
   // your own arms (first person folds them away for the ski view model) and, inside, no head before the eye
   for (int a : {b[RigModel::lArm], b[RigModel::rArm]}) if (a >= 0 && s_[size_t(a)].x != 1) { s_[size_t(a)] = V3(1); touch(a); }
-  if (b[RigModel::head] >= 0) { s_[size_t(b[RigModel::head])] = V3(inside ? 0.001 : 1); touch(b[RigModel::head]); }
+  if (b[RigModel::head] >= 0) { s_[size_t(b[RigModel::head])] = V3(1); touch(b[RigModel::head]); }
   // leant back toward this car's backrest: the torso turned from how the rig sits to ~60 % of the backrest's lean, the
   // neck in line with it, the head level
   const CarSeats* seat = t.S;
   V3 tv = toLocal(&g, wpos(b[RigModel::neck] >= 0 ? b[RigModel::neck] : b[RigModel::head])) - toLocal(&g, wpos(b[RigModel::hips]));
   double want = 0.6 * std::atan(seat ? -seat->d[3] : 0.4), cur = std::atan2(-tv.z, tv.y), rec = clamp(want - cur, 0, 0.6);
   leanBack(applyQ(V3(-1, 0, 0), gq), rec, 0.25, -(rec + 0.25) * 0.85);
-  // (the chase view: the head top under this car's roof; inside the head is folded away)
-  if (!inside) underRoof(&g, &t, 0, true);
+  // the head top under this car's roof, from the inside too: somebody tall in a low car sat with the neck where the
+  // camera is (its height is held under the headlining), and saw nothing but the inside of the collar
+  underRoof(&g, &t, 0, true);
   V3 seatP = toLocal(&g, rootPos);
   V3 c = t.steering ? t.steerC : seatP + V3(0, SEAT_EYE_Y, SEAT_EYE_Z) + V3(0, -0.27, 0.6);
   double tilt = t.steering ? t.tilt : 0.38, ca = std::cos(tilt), sa = std::sin(tilt), rr = (t.steering ? t.rimR : 0.185) * 0.97;
@@ -418,7 +419,18 @@ V3 SkierRig::placeDriver(const glm::dmat4& g, const CarTemplate& t, double steer
   lo.driver = true; lo.roof = false;
   seatLegs(&g, &t, 0, lo);
   // your eyes (the camera inside), in the car's frame: ahead of and above the head joint
-  return toLocal(&g, wpos(b[RigModel::head]) + applyQ(V3(0, 0.09, 0.085), gq));
+  const V3 eye = toLocal(&g, wpos(b[RigModel::head]) + applyQ(V3(0, 0.09, 0.085), gq));
+  // inside: head and neck folded away down into the collar (the head alone left its torn-open neck in front of the lap
+  // when you looked down)
+  if (inside && b[RigModel::head] >= 0) {
+    const int nk = b[RigModel::neck];
+    s_[size_t(b[RigModel::head])] = V3(0.001); touch(b[RigModel::head]);
+    if (nk >= 0) {
+      setWorldPos(nk, wpos(nk) + applyQ(V3(0, -0.16, -0.03), gq));
+      s_[size_t(nk)] = V3(0.001); touch(nk);
+    }
+  }
+  return eye;
 }
 
 } // namespace sl

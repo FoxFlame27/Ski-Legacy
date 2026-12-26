@@ -783,7 +783,7 @@ void Player::collide(double speed, double feetY, double above) {
       // (the user, Dec 25: "the leaves should break when you crash into them and you only slow down a bit")
       if (mode != PlayerMode::Walk && speed > 2) {
         treeHits.push_back({*t2, p, vel, false});
-        vel.x *= 0.9935; vel.z *= 0.9935;
+        vel.x *= 0.9962; vel.z *= 0.9935;
         shake_ = std::max(shake_, std::min(0.35, speed / 40));
       } else {
         p.x = t2->x + dx / d * (t2->crown + R + 0.01); p.z = t2->z + dz / d * (t2->crown + R + 0.01);

@@ -94,6 +94,18 @@ float tHash(ivec2 c) {
 }
 // interleaved gradient noise (per-pixel dither / rotation)
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+// boughs right at the lens come apart in tufts, sprig by sprig, on the bough itself (uv: the spray's texture): a dither
+// over the picture's pixels stood there as a checkerboard
+float slTuft(vec2 p) {
+  vec2 i = floor(p), f = p - i; f = f * f * (3.0 - 2.0 * f);
+  ivec2 c = ivec2(i);
+  return mix(mix(tHash(c), tHash(c + ivec2(1, 0)), f.x), mix(tHash(c + ivec2(0, 1)), tHash(c + ivec2(1, 1)), f.x), f.y);
+}
+bool slBoughGone(vec2 uv, float nd) {
+  if (nd >= 3.2) return false;
+  float n = slTuft(uv * 120.0) * 0.62 + slTuft(uv * 410.0 + 17.0) * 0.38;
+  return smoothstep(0.22, 0.78, n) >= smoothstep(1.3, 3.2, nd);
+}
 )GLSL";
 
 inline const char* kLighting = R"GLSL(
@@ -599,7 +611,7 @@ void main() {
   if (slClipped(vRel)) discard;
   if (SHK > 0.5 && SHK < 1.5) {   // (boughs right at the lens dissolve, as in the prepass)
     float nd = length(vRel);
-    if (nd < 3.4 && ign(gl_FragCoord.xy + 31.0) > smoothstep(0.8, 3.4, nd)) discard;
+    if (slBoughGone(vUV, nd)) discard;
   }
 #endif
   if (SHK > 4.5 && SHK < 5.5) {
@@ -932,7 +944,7 @@ void main() {
   if (slClipped(vRel)) discard;
   // (boughs right at the lens dissolve: skiing through a tree they never fill the whole picture)
   float nd = length(vRel);
-  if (nd < 3.4 && ign(gl_FragCoord.xy + 31.0) > smoothstep(0.8, 3.4, nd)) discard;
+  if (slBoughGone(vUV, nd)) discard;
   float al = 1.0;
   if (uMat.w >= 0.0) {
     float ba = uBaseColor.a * (uFlags.x > 0.5 ? texture(uBase, vUV).a : 1.0);

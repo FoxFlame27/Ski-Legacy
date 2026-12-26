@@ -686,6 +686,7 @@ void SkierRig::update(double dt, const RigState& st) {
     std::fill(dirty_.begin(), dirty_.end(), uint8_t(1));
   }
   s_[size_t(R.b[RigModel::head])] = V3(headHidden_ ? 0.001 : 1);
+  if (R.b[RigModel::neck] >= 0) s_[size_t(R.b[RigModel::neck])] = V3(1);   // (placeDriver folds it away)
   // "first person with the pole view model: the body's own arms fold away (one pair of hands, and nothing to glitch);
   // on foot too (the walk / run clips pump the forearms right in front of the eye)"
   bool armsAway = fp_ && (fpView.visible || mode_ == Mode::Move || mode_ == Mode::Foot);

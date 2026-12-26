@@ -73,6 +73,7 @@ public:
   CarTemplate carTemplate() const;
   /// (drive.js d.eyeRig) your own eyes in the car's frame, from your seated pose (player_skier: placeRig); the cockpit
   /// camera sits there
+  static dvec3 eyeAt(const CarTemplate& T, double lookYaw, double lookPitch, double lat, double along);
   void setEyeRig(bool ok, const dvec3& local) { eyeRigOk_ = ok; eyeRig_ = local; }
   void cameraFor(Camera& cam) const { cam.lookAt(camPos_, camLook_); cam.fovY = float(camFov_); cam.nearZ = view_ == View::Cockpit ? 0.05f : 0.1f; }
   void addDraw(VehicleDraw& draw, const dvec3& cam) const;
@@ -99,7 +100,6 @@ public:
   double damage() const;
   std::string label() const;
   bool cockpit() const { return view_ == View::Cockpit; }
-  double lookDown() const { return -lookPitch_; }   // (inside: how far below the level you look, rad)
   void setCockpit(bool c) { view_ = c ? View::Cockpit : View::Chase; camReady_ = false; }   // (debug cockpittest)
   void setLook(double yaw, double pitch) { lookYaw_ = yaw; lookPitch_ = pitch; }             // (debug cockpittest: the mouse look)
   dvec3 debugEye() const { return eyeRigOk_ ? eyeRig_ : dvec3(0); }

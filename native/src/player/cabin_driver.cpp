@@ -1,0 +1,190 @@
+#include "player/cabin_driver.h"
+#include "core/log.h"
+#include "engine/asset_manager.h"
+#include "engine/mesh_kit.h"
+#include "engine/renderer.h"
+#include "game/cabin.h"
+#include <algorithm>
+#include <cmath>
+
+namespace sl {
+namespace {
+// tools/gear/driver_body.py: the joints at rest (from the middle of the hips: +x left, +y up, +z ahead), left first
+const dvec3 SH[2] = {{0.183, 0.425, -0.150}, {-0.183, 0.425, -0.150}}, WR[2] = {{0.196, 0.265, 0.270}, {-0.196, 0.265, 0.270}};
+const dvec3 HP[2] = {{0.088, 0, 0}, {-0.088, 0, 0}}, KN[2] = {{0.165, 0.115, 0.400}, {-0.150, 0.115, 0.400}}, AN[2] = {{0.150, -0.245, 0.620}, {-0.095, -0.245, 0.640}};
+constexpr double UA = 0.285, FA = 0.262;
+// tools/gear/fp_glove.py: the wrist in the glove's frame (the rim along +y, the back of the hand +x, ahead +z) and the
+// way the forearm leaves it
+const dvec3 G_WRIST(0.020, -0.010, -0.083), G_ARM = glm::normalize(dvec3(0.06, -0.42, -0.90));
+
+// the bend of a two-bone limb: the middle joint, towards `pole`
+dvec3 bend(const dvec3& a, const dvec3& c, double l1, double l2, const dvec3& pole) {
+  dvec3 d = c - a;
+  const double L = std::clamp(glm::length(d), std::fabs(l1 - l2) + 1e-3, l1 + l2 - 1e-3);
+  d = glm::normalize(d);
+  const double x = (l1 * l1 + L * L - l2 * l2) / (2 * l1 * L), h = std::sqrt(std::max(0.0, 1 - x * x));
+  dvec3 p = pole - d * glm::dot(pole, d);
+  p = glm::normalize(p);
+  return a + d * (l1 * x) + p * (l1 * h);
+}
+glm::dmat3 frame(const dvec3& along, const dvec3& side) {
+  const dvec3 y = glm::normalize(along), z = glm::normalize(side - y * glm::dot(side, y)), x = glm::cross(y, z);
+  return glm::dmat3(x, y, z);
+}
+// a joint carried from its rest place and direction to a new one
+glm::dmat4 carry(const dvec3& restAt, const glm::dmat3& rest, const dvec3& at, const glm::dmat3& now) {
+  return glm::translate(glm::dmat4(1), at) * glm::dmat4(now * glm::transpose(rest)) * glm::translate(glm::dmat4(1), -restAt);
+}
+std::shared_ptr<Model> gloveModel(gfx::Device& dev, const Model& src, int side) {
+  const float mx = side ? -1.f : 1.f;
+  std::vector<std::pair<Geo, Material>> parts;
+  for (const Mesh& me : src.meshes) for (const Primitive& P : me.primitives) {
+    if (!P.cpuVerts || !P.cpuIdx || P.material < 0) continue;
+    Geo g;
+    const std::vector<float>& V = *P.cpuVerts;
+    for (size_t i = 0, n = V.size() / 8; i < n; i++) {
+      const float* q = &V[i * 8];
+      const vec3 nn(q[3] * mx, q[4], q[5]);
+      const float ao = glm::length(nn);
+      g.pos.push_back(vec3(q[0] * mx, q[1], q[2])); g.nor.push_back(ao > 1e-4f ? nn / ao : vec3(0, 1, 0)); g.col.push_back(vec3(std::clamp(ao, 0.f, 1.f))); g.uv.push_back(vec2(q[6], q[7]));
+    }
+    g.idx.assign(P.cpuIdx->begin(), P.cpuIdx->end());
+    if (side) for (size_t i = 0; i + 2 < g.idx.size(); i += 3) std::swap(g.idx[i + 1], g.idx[i + 2]);
+    Material m = src.materials[size_t(P.material)];
+    m.vertexColor = true; m.metallic = 0; m.shading = 7;
+    parts.push_back({std::move(g), m});
+  }
+  return parts.empty() ? nullptr : buildModel(dev, parts, "drive_glove");
+}
+} // namespace
+
+bool CabinDriver::load(gfx::Device& dev, AssetManager& assets) {
+  tried_ = true;
+  ModelLoadOptions o;
+  o.keepCpu = true; o.whole = true; o.maxTextureSize = 512;
+  auto g = assets.loadFile(assets.modelPath("drive_glove"), "drive_glove#cab", o);
+  o.keepCpu = false;
+  auto b = assets.loadFile(assets.modelPath("drive_body"), "drive_body#cab", o);
+  if (!g || !b || b->skins.empty()) { SL_WARN("the driver's own body: drive_glove / drive_body missing"); return false; }
+  for (int s = 0; s < 2; s++) glove_[s] = gloveModel(dev, *g, s);
+  body_ = std::make_shared<Model>(*b);
+  for (Material& m : body_->materials) { m.metallic = 0; m.shading = 7; }
+  return ok();
+}
+
+void CabinDriver::setColours(const vec3& jacket, const vec3& trousers, const vec3& glove) {
+  if (!ok()) return;
+  auto lum = [](const vec3& c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; };
+  vec3 g = glove;
+  if (lum(g) > 0.03f) g *= 0.03f / lum(g);
+  g = glm::max(glm::mix(g, vec3(lum(g)), 0.5f), vec3(0.016f));
+  for (auto& h : glove_) for (Material& m : h->materials) if (m.name == "glove") m.baseColor = vec4(g, 1);
+  for (Material& m : body_->materials) {
+    if (m.name == "jacket") m.baseColor = vec4(glm::clamp(jacket, vec3(0.02f), vec3(0.72f)), 1);
+    else if (m.name == "trousers") m.baseColor = vec4(glm::clamp(trousers, vec3(0.022f), vec3(0.60f)), 1);
+  }
+}
+
+void CabinDriver::pose(double dt, const glm::dmat4& g, const CarTemplate& t, double turn, double lat) {
+  if (!ok() || !t.S || !t.steering) { shown_ = false; return; }
+  shown_ = true;
+  g_ = g;
+  const CarSeats& S = *t.S;
+  if (car_ != S.name) {
+    car_ = S.name; set_ = false;
+    // lit as the cabin round it (engine/shaders.h, kind 14)
+    if (const CabinSpec* c = cabinOf(car_)) {
+      auto dress = [&](Model& m, float mode) {
+        auto sh = std::make_shared<CabinShape>(c->shape);
+        m.materials.shrink_to_fit();
+        for (Material& q : m.materials) { q.shading = 14; q.cabin = sh; q.cab = vec4(float(q.name == "glove" ? CabClass::Leather : q.name == "zip" ? CabClass::Metal : CabClass::Fabric), 1, 0, mode); }
+        return sh;
+      };
+      shape_ = dress(*body_, 2);
+      for (auto& h : glove_) { auto sh = dress(*h, 3); for (Material& q : h->materials) q.cabin = shape_; (void)sh; }
+    }
+  }
+  three::V3 hip;
+  carSeatHip(t, 0.1, 0.42, hip);
+  const dvec3 H(hip.x + std::clamp(-lat * 0.0012, -0.02, 0.02), S.d[1] + 0.10, hip.z);
+  if (shape_) shape_->d = vec4(vec3(H), 0);
+
+  // ---- the hands: the rim runs through them at a quarter to three. They go round with the wheel as far as an arm
+  // likes to, then let the rim slide through the fingers
+  const dvec3 C(t.steerC), A = glm::normalize(dvec3(0, -std::sin(t.tilt), std::cos(t.tilt)));   // (A: the column, away from you)
+  const dvec3 Xw(1, 0, 0), Uw = glm::normalize(glm::cross(A, Xw));   // (to the left, up the wheel's face)
+  const double r = t.rimR;
+  std::vector<glm::dmat4> J(9, glm::translate(glm::dmat4(1), H));
+  const glm::dmat4 lean = glm::rotate(glm::dmat4(1), -0.12, Xw);   // (leant back into the backrest: the chest out of the picture)
+  J[0] = J[0] * lean;
+  for (int i = 0; i < 2; i++) {
+    const double side = i == 0 ? 1 : -1;
+    // the wheel turns about the column (as drawn: +turn is a turn to the left seen from the seat for +A pointing away)
+    const double want = std::clamp(turn, side > 0 ? -1.12 : -1.05, side > 0 ? 1.05 : 1.12);
+    phi_[i] = set_ ? phi_[i] + (want - phi_[i]) * (1 - std::exp(-dt * 14)) : want;
+    const glm::dmat4 Rw = glm::rotate(glm::dmat4(1), phi_[i], A);
+    const double at = 0.10;   // (a little above the middle: a quarter to three)
+    const dvec3 rad = dvec3(Rw * glm::dvec4(glm::normalize(Xw * (side * std::cos(at)) + Uw * std::sin(at)), 0));
+    const dvec3 tan = dvec3(Rw * glm::dvec4(glm::normalize(Uw * std::cos(at) - Xw * (side * std::sin(at))), 0));
+    const dvec3 grip = C + rad * r;
+    const dvec3 sh = H + dvec3(lean * glm::dvec4(SH[i], 0));
+    // the hand's own frame on the rim: y along it (the thumb's side up), x outward, z ahead; turned about the rim so the
+    // forearm runs to where the elbow hangs
+    glm::dmat3 B(rad * side, tan, glm::cross(rad * side, tan));
+    if (side < 0) B = glm::dmat3(-rad, tan, glm::cross(-rad, tan));
+    auto handAt = [&](double a) { return glm::dmat3(glm::rotate(glm::dmat4(1), a, tan)) * B; };
+    const dvec3 mir(side, 1, 1);   // (the right glove is the left one's mirror image: its own points mirrored in x)
+    const dvec3 pole = glm::normalize(dvec3(side * 0.55, -1.0, -0.15));
+    double best = 1e9, al = 0;
+    for (int k = -14; k <= 14; k++) {
+      const double a = k * 0.05;
+      const glm::dmat3 Q = handAt(a);
+      const dvec3 w = grip + Q * ((G_WRIST + G_ARM * 0.012) * mir), e = bend(sh, w, UA, FA, pole);
+      const double off = 1 - glm::dot(glm::normalize(e - w), Q * (G_ARM * mir)) + 0.10 * a * a;
+      if (off < best) { best = off; al = a; }
+    }
+    alpha_[i] = set_ ? alpha_[i] + (al - alpha_[i]) * (1 - std::exp(-dt * 12)) : al;
+    const glm::dmat3 Q = handAt(alpha_[i]);
+    gloveM_[i] = glm::translate(glm::dmat4(1), grip) * glm::dmat4(Q);
+    const dvec3 w = grip + Q * ((G_WRIST + G_ARM * 0.012) * mir);
+    // the shoulder comes forward for a far wheel and gives way for a near one
+    dvec3 s1 = sh;
+    const double L = glm::length(w - sh), Lmax = (UA + FA) * 0.965;
+    if (L > Lmax) s1 += glm::normalize(w - sh) * std::min(L - Lmax, 0.10);
+    const dvec3 e = bend(s1, w, UA, FA, pole);
+    const dvec3 e0 = bend(SH[i], WR[i], UA, FA, pole);
+    const dvec3 n0 = glm::cross(e0 - SH[i], WR[i] - e0), n1 = glm::cross(e - s1, w - e);
+    J[size_t(1 + 2 * i)] = carry(SH[i], frame(e0 - SH[i], n0), s1, frame(e - s1, n1));
+    J[size_t(2 + 2 * i)] = carry(e0, frame(WR[i] - e0, n0), e, frame(w - e, n1));
+  }
+  // ---- the legs: down into this car's footwell, the right foot at the pedals
+  for (int i = 0; i < 2; i++) {
+    const double l1 = glm::length(KN[i] - HP[i]), l2 = glm::length(AN[i] - KN[i]);
+    const dvec3 h = H + HP[i];
+    dvec3 an(H.x + AN[i].x, S.floor[0] + 0.095, std::max(H.z + 0.56, C.z + 0.24 + (i ? 0.03 : 0.0)));
+    const double reach = (l1 + l2) * 0.985, dy = an.y - h.y, dx = an.x - h.x;
+    an.z = std::min(an.z, h.z + std::sqrt(std::max(0.01, reach * reach - dy * dy - dx * dx)));
+    const dvec3 pole(i ? -0.20 : 0.24, 1.0, 0.12), rp = glm::normalize(KN[i] - (HP[i] + AN[i]) * 0.5);
+    const dvec3 k = bend(h, an, l1, l2, pole);
+    const dvec3 n0 = glm::cross(KN[i] - HP[i], AN[i] - KN[i]), n1 = glm::cross(k - h, an - k);
+    (void)rp;
+    J[size_t(5 + 2 * i)] = carry(HP[i], frame(KN[i] - HP[i], n0), h, frame(k - h, n1));
+    J[size_t(6 + 2 * i)] = carry(KN[i], frame(AN[i] - KN[i], n0), k, frame(an - k, n1));
+  }
+  pose_.joints.resize(9);
+  for (size_t k = 0; k < 9; k++) pose_.joints[k] = mat4(J[k]);
+  set_ = true;
+  const vec3 fw = glm::normalize(vec3(g[2]));
+  for (int i = 0; i < 2; i++) for (Material& q : glove_[i]->materials) q.fanBase = vec4(fw, 1);
+}
+
+void CabinDriver::submit(Renderer& r, bool inside) const {
+  if (!ok() || !shown_) return;
+  (void)inside;
+  const dvec3 o(g_[3]);
+  const glm::dmat4 L = glm::translate(glm::dmat4(1), -o) * g_;
+  r.submitModel(*body_, o, mat4(L), &pose_, false);
+  for (int i = 0; i < 2; i++) r.submitModel(*glove_[i], o, mat4(L * gloveM_[i]), nullptr, false);
+}
+
+} // namespace sl

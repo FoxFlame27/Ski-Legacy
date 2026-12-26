@@ -1,0 +1,36 @@
+// The inside of the car you drive, as you see it from its seat. The cars' models carry materials made for studio
+// pictures: leather that is seven tenths metal, trim marked as glass, mirrors that are plain grey. Under the open
+// alpine sky they turned into black-and-white stripes. Here the car you sit in gets a copy of its body whose materials
+// say what they are (leather, moulded plastic, cloth, carpet, metal, gloss, a pane, a mirror), with fine grain drawn by
+// procedure, and the shape of its cabin, by which the light falls in through the windows (engine/shaders.h, kind 14).
+#pragma once
+#include "core/math.h"
+#include "engine/model.h"
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace sl {
+namespace gfx { class Device; }
+
+enum class CabClass : uint8_t { Plastic, Leather, Fabric, Carpet, Metal, Gloss, Glass, Mirror, Auto, Paint };   // (Auto: metal or plastic, texel by texel as the model's own maps say; Paint: the body's paint where it shows inside)
+
+/// a mirror's glass on the model: the triangles of `mat` (-1: any) inside the box that face the driver
+struct CabinMirror { vec3 lo, hi; int mat = -1; };
+struct CabinSpec {
+  const char* car;
+  CabinShape shape;
+  std::vector<std::pair<int, CabClass>> mats;   // materials (by index) whose name does not tell
+  std::vector<CabinMirror> mirrors;
+  std::vector<std::pair<int, vec4>> colours = {};   // (a material whose own colour is wrong: linear rgb, a its roughness)
+};
+/// the cabin of a car model ("car_bmw_x3", "car_vw_golf_gti_full"), null when it has none described
+const CabinSpec* cabinOf(const std::string& car);
+/// what a material is, from the table or its name, its finish and colour
+CabClass cabinClass(const CabinSpec* spec, const Material& m, int index);
+/// the driver's eye in the car's frame (its seat, under its roof)
+vec3 cabinEye(const std::string& car, const vec3& steerC, bool steer);
+/// the copy of a car's body (or its steering wheel) to draw while you sit in it
+std::shared_ptr<Model> cabinModel(gfx::Device& dev, const Model& src, const std::string& car, bool wheel, const vec3& steerC);
+
+} // namespace sl

@@ -396,7 +396,7 @@ public:
   void submit(Renderer& r, bool hideBody) const;
   /// (drive.js placeRig) you at the wheel of your car: set by the game every frame while you drive (on = false when
   /// out); the rig is posed in the seat after its update, its eyes (in the car's frame) come back in eyeRig
-  struct CarSeat { bool on = false, inside = false, passenger = false; glm::dmat4 g{1}; CarTemplate t; double steer = 0; int seat = 1; double down = 0; } car;   // (down: how far you look below the level, rad)
+  struct CarSeat { bool on = false, inside = false, passenger = false; glm::dmat4 g{1}; CarTemplate t; double steer = 0; int seat = 1; } car;
   bool eyeRigOk = false;
   three::V3 eyeRig{0};
   bool loaded() const { return rig.ready(); }
@@ -441,7 +441,6 @@ private:
   int carFrames_ = 0;                  // (drive.js rigFrames: hidden until posed seated)
   OutfitLook look_;
   std::shared_ptr<class FpHands> fpHands_;
-  std::shared_ptr<struct DriverView> driver_;   // (from the driver's seat: the arms by themselves, the body when you look down)
   bool fpFoot_ = false;   // (first person on foot: only your shadow is drawn)
   double fpBack_ = 0;
   std::string fpColourKey_;

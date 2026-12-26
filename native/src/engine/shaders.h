@@ -539,6 +539,89 @@ uniform vec4 uFlags4;     // x clearcoat, y detail strength, z detail fade dista
 uniform vec4 uFanBase;   // (fans.js) the crowd people's jacket recolour key: I, Q, luma, cos threshold (z = 0: none)
 uniform vec4 uFanCol;    // rgb the person's jacket colour (r < 0: the model's own), a the screen-door fade (1 solid)
 
+#ifndef SL_PINE
+// ---- a car's inside, seen from its seats (kind 14; game/cabin.cpp). The light comes in through the windows only: where
+// a ray from P leaves the cabin tells what it meets (the open, or the dark trim), softly. The sun's patches, the light
+// of the sky and what chrome and gloss mirror all come from that one shape, so nothing shows the shadow map's texels
+// or the sky through the roof.
+uniform vec4 uCabA;      // half the width at the windows, the belt line, the roof, the light's strength
+uniform vec4 uCabB;      // z of the windscreen at the belt / roof, of the rear window at the roof / belt
+uniform vec4 uCabC;      // the headlining's colour, z of the pillar behind the front doors
+uniform vec4 uCabD;      // the steering wheel's middle, w: a glass roof
+uniform vec4 uCabE;      // class, grain repeats per m, grain strength, 1: the steering wheel
+float cabOpen(vec3 P, vec3 d, float s) {
+  float hy = uCabA.z - uCabA.y;
+  float kf = (uCabB.x - uCabB.y) / hy, kr = (uCabB.z - uCabB.w) / hy;
+  float ts = (d.x > 0.0 ? uCabA.x - P.x : uCabA.x + P.x) / max(abs(d.x), 1e-3);
+  float nf = d.z + kf * d.y, nr = -d.z + kr * d.y;
+  float tf = nf > 1e-3 ? (uCabB.x + kf * (uCabA.y - P.y) - P.z) / nf : 1e3;
+  float tr = nr > 1e-3 ? (P.z - uCabB.w - kr * (P.y - uCabA.y)) / nr : 1e3;
+  ts = max(ts, 0.0); tf = max(tf, 0.0); tr = max(tr, 0.0);
+  float tz = min(tf, tr), t = min(ts, tz);
+  vec3 X = P + d * t;
+  float o = smoothstep(uCabA.y - s, uCabA.y + s, X.y) * (1.0 - smoothstep(uCabA.z - 0.07 - s, uCabA.z - 0.07 + s, X.y));
+  // the pillars: where the sides and the screens meet, and behind the front doors
+  float corner = abs((d.x > 0.0 ? uCabA.x - P.x : uCabA.x + P.x) - tz * abs(d.x));
+  o *= smoothstep(0.05 - s * 0.5, 0.09 + s, corner);
+  float side = smoothstep(-0.05, 0.05, tz - ts);
+  o *= 1.0 - side * (1.0 - smoothstep(0.05, 0.07 + s, abs(X.z - uCabC.w))) * (1.0 - 0.6 * saturate(s * 3.0));
+  o = max(o, uCabD.w * smoothstep(uCabA.z - 0.07 - s, uCabA.z - 0.07 + s, X.y) * 0.25);
+  return o;
+}
+// what a car's mirror shows: the sky, the mountains and the wood along the horizon, the snowy road running away behind
+// the car (it moves with the world), the flank of the car in the outer ones, the rear window's frame in the inner one.
+// P: the place on the mirror in the car's frame, r: the mirrored ray in the world
+vec3 mirrorView(vec3 P, vec3 r, vec3 aX, vec3 aY, vec3 aZ) {
+  vec3 rc = vec3(dot(r, aX), dot(r, aY), dot(r, aZ));
+  vec3 hor = envIrradiance(normalize(vec3(r.x, 0.15, r.z))) * RECIPROCAL_PI, snow = uEnvGround.rgb * uHemiSky.w;
+  vec3 col = envRadiance(vec3(r.x, max(r.y, 0.004), r.z), 0.02);
+  vec2 az = normalize(r.xz);
+  float n1 = texture(uNoise, az * 0.21 + 0.37).r, n2 = texture(uNoise, az * 0.9 + 0.61).r, n3 = texture(uNoise, az * 5.5 + 0.13).r;
+  float hM = 0.035 + 0.16 * n1 + 0.035 * (n2 - 0.5), hT = 0.012 + 0.030 * n2 + 0.010 * n3;
+  float slope = texture(uNoise, az * 1.6 + vec2(0.0, r.y * 2.4)).r;
+  vec3 mount = mix(hor * vec3(0.42, 0.50, 0.66), snow * 0.72, smoothstep(0.38, 0.62, slope + (hM - r.y) * 0.4));
+  mount = mix(mount, hor, 0.38);
+  col = mix(col, mount, smoothstep(0.004, -0.004, r.y - hM));
+  col = mix(col, hor * mix(vec3(0.035, 0.050, 0.045), vec3(0.11, 0.13, 0.14), n3), smoothstep(0.003, -0.003, r.y - hT));
+  if (r.y < 0.0) {
+    float t = (P.y + 0.02) / max(-r.y, 1e-3);
+    vec2 w = uCamPos.xz + r.xz * t;
+    float lx = P.x + rc.x * t, fd = exp(-t * 0.02), fine = exp(-t * 0.12);
+    float g1 = texture(uNoise, w * 0.031).r, g2 = texture(uNoise, w * 0.23).r;
+    vec3 grd = snow * (0.80 + 0.20 * mix(0.5, g1, fd) + 0.12 * (g2 - 0.5) * fine);
+    float road = smoothstep(5.5, 5.1, lx + (g1 - 0.5) * 0.7) * smoothstep(-2.1, -1.7, lx + (g1 - 0.5) * 0.7);
+    float lane = abs(mod(lx + 1.75, 3.4) - 1.7);
+    float track = smoothstep(0.34, 0.12, abs(lane - 0.78) + (g2 - 0.5) * 0.18 * fine) * smoothstep(0.30, 0.52, g1 + 0.18);
+    vec3 rd = mix(snow * 0.60, hor * 0.17, track * 0.62);
+    grd = mix(grd, rd, road);
+    float bank = smoothstep(0.35, 0.0, abs(lx - 5.7) - 0.15) + smoothstep(0.35, 0.0, abs(lx + 2.3) - 0.15);
+    grd = mix(grd, snow * (0.98 + 0.1 * (g2 - 0.5)), saturate(bank) * 0.6);
+    col = mix(mix(col, hor * 0.9, 0.25), grd, smoothstep(0.0, -0.012, r.y));
+  }
+  float W = uCabA.x;
+  if (abs(P.x) < 0.32) {
+    // through the cabin and out of the rear window
+    float o = cabOpen(P, rc, 0.012);
+    float zh = max(uCabB.z - 0.05, -1.35), th = (zh - P.z) / min(rc.z, -1e-3);
+    vec2 h = P.xy + rc.xy * th;
+    float hr = length(max(abs(vec2(abs(h.x) - 0.37, h.y - (uCabA.y + 0.02))) - vec2(0.09, 0.05), 0.0));
+    if (uCabB.w < -1.3) o *= smoothstep(0.045, 0.060, hr);
+    vec3 dark = hor * uCabA.w * mix(0.018, 0.10, smoothstep(uCabA.z - 0.12, uCabA.z, P.y + rc.y * 1.6)) * mix(vec3(1.0), uCabC.rgb * 2.2, 0.7);
+    col = mix(dark, col * 0.72, o);
+  } else {
+    float sg = sign(P.x), F = W + 0.13;
+    float tb = (sg * F - P.x) / (rc.x * sg < 0.0 ? rc.x : -sg * 1e-3);
+    float zb = P.z + rc.z * tb, yb = P.y + rc.y * tb;
+    float flank = step(0.0, tb) * smoothstep(-2.35, -2.25, zb) * smoothstep(uCabA.y + 0.02, uCabA.y - 0.02, yb);
+    vec3 paint = (vTint.a > 0.0 ? vTint.rgb : vec3(0.12)) * hor * (0.55 + 0.5 * smoothstep(0.4, uCabA.y, yb));
+    col = mix(col, paint + hor * 0.05, flank);
+    float glassy = step(0.0, tb) * smoothstep(-2.0, -1.8, zb) * smoothstep(uCabA.y - 0.02, uCabA.y + 0.02, yb) * smoothstep(uCabA.z, uCabA.z - 0.06, yb);
+    col = mix(col, hor * 0.14, glassy * 0.9);
+  }
+  return col * vec3(0.90, 0.94, 0.95);
+}
+#endif
+
 // ---- boulders.js rockMaterial: the Meshy rocks' snow (the same value noise as the web game's ROCK_COMMON)
 const vec3 ROCK_SNOW = vec3(0.86, 0.875, 0.895);   // (the terrain's snow albedo)
 float rkHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
@@ -974,6 +1057,97 @@ void main() {
   }
   if (uFlags3.x > 2.5 && vTint.a > 0.0 && vTint.a < 0.75) rough = min(rough, 0.3);   // (carconfig.js: gloss black rims)
   rough = clamp(rough, 0.04, 1.0);
+#ifndef SL_PINE
+  if (kind == 14) {
+    // (uCabE.w: 1 the steering wheel, 2 the driver's body, 3 the driver's gloves)
+    bool wheel = uCabE.w > 0.5, own = uCabE.w > 1.5;
+    // the car's axes in the world (the steering wheel turns: its forward one comes with the instance; the gloves': fanBase)
+    bool ax = wheel && !(uCabE.w > 1.5 && uCabE.w < 2.5);
+    vec3 aZ = ax ? normalize(own ? uFanBase.xyz : vTint.xyz) : normalize(vOZ), aX = ax ? normalize(cross(vec3(0.0, 1.0, 0.0), aZ)) : normalize(vOX), aY = cross(aZ, aX);
+    vec3 P = ax ? uCabD.xyz + (own ? vec3(0.0, 0.25, 0.3) : vec3(0.0)) : wheel ? vObj + uCabD.xyz : vObj;
+    float selfAo = uCabE.w > 1.5 && uCabE.w < 2.5 ? clamp(length(vNormal), 0.2, 1.0) : 1.0;   // (the body's folds: tools/gear/driver_body.py)
+    // what lies outside the cabin (the bonnet through the windscreen, the mirrors' housings) is lit by the open sky
+    float zf = uCabB.x + (uCabB.x - uCabB.y) / (uCabA.z - uCabA.y) * (uCabA.y - P.y);
+    float zfc = P.y > uCabA.y ? zf : uCabB.x;
+    bool within = wheel || (abs(P.x) < uCabA.x + 0.10 && P.z < zfc + 0.03 && P.z > uCabB.w - 0.1 && P.y < uCabA.z + 0.12);
+    int cls = int(uCabE.x + 0.5);
+    if (cls == 8) cls = metallic > 0.6 && rough < 0.45 ? 4 : 0;
+    if (cls == 9 && within) { cls = 0; base.rgb = mix(vec3(0.028, 0.0285, 0.030), uCabC.rgb, smoothstep(uCabA.y, uCabA.y + 0.12, P.y)); rough = 0.7; }
+    if (within && cls < 6) {
+      float metal = cls == 4 ? 1.0 : 0.0;
+      vec3 alb = base.rgb;
+      vec3 no = wheel ? n : vec3(dot(n, aX), dot(n, aY), dot(n, aZ));   // (in the car's frame)
+      vec3 gno = vec3(dot(gn, aX), dot(gn, aY), dot(gn, aZ));
+      // the headlining and the pillars' upper trim: one soft knitted cloth
+      float head = wheel || cls == 4 ? 0.0 : smoothstep(uCabA.z - 0.24, uCabA.z - 0.17, P.y) * smoothstep(-0.25, -0.6, gno.y);
+      if (cls != 4 && !own) alb = max(alb, vec3(0.027, 0.0275, 0.0285));   // (nothing in a car is blacker than soft black plastic)
+      alb = mix(alb, uCabC.rgb, head);
+      rough = cls == 4 ? clamp(rough, 0.16, 0.5) : cls == 5 ? clamp(rough, 0.10, 0.35) : clamp(rough, cls == 1 ? 0.42 : 0.5, 1.0);
+      rough = mix(rough, 0.95, head);
+      if (uCabE.w > 2.5) rough = max(rough, 0.55);
+#ifndef SL_LOW
+      if (uCabE.z > 0.0) {
+        vec3 Q = (wheel ? vObj : P) * uCabE.y;
+        vec3 dW = abs(normalize(vObjN)); dW *= dW; dW *= dW; dW /= dot(dW, vec3(1.0));
+        vec4 gA = texture(uEmissiveMap, Q.yz) * 2.0 - 1.0, gB = texture(uEmissiveMap, Q.zx) * 2.0 - 1.0, gC = texture(uEmissiveMap, Q.xy) * 2.0 - 1.0;
+        vec2 a = mix(gA.rg, gA.ba, head), b = mix(gB.rg, gB.ba, head), c = mix(gC.rg, gC.ba, head);
+        vec3 dO = dW.x * vec3(0.0, a.x, a.y) + dW.y * vec3(b.y, 0.0, b.x) + dW.z * vec3(c.x, c.y, 0.0);
+        vec3 dV = normalize(vOX) * dO.x + normalize(vOY) * dO.y + normalize(vOZ) * dO.z;
+        dV -= n * dot(dV, n);
+        vec3 fw = fwidth(Q);   // (no finer than the picture can show: else its rows beat with the pixels')
+        float gs = mix(uCabE.z, 0.5, head) * (1.0 - smoothstep(1.2, 3.0, dist)) * (1.0 - smoothstep(0.22, 0.50, max(fw.x, max(fw.y, fw.z)) * 60.0));
+        n = normalize(n + dV * gs);
+        alb *= 1.0 - 0.35 * gs * saturate(length(dO) * 1.2 - 0.15);   // (the grain's valleys a little darker)
+      }
+#endif
+      // the light of the windows: ahead, left, right, behind, each by how near it is and which way the surface looks
+      vec3 Ef = envIrradiance(normalize(aZ + aY * 0.25)), El = envIrradiance(normalize(aX + aY * 0.2)), Er = envIrradiance(normalize(aY * 0.2 - aX)), Eb = envIrradiance(normalize(aY * 0.2 - aZ));
+      // (from the floor the windows stand above, from the headlining below: the snow outside lights it)
+      float wy = clamp((mix(uCabA.y, uCabA.z, 0.4) - P.y) * 1.4, -0.5, 0.35), wx = sqrt(1.0 - wy * wy);
+      vec4 k = vec4(no.z * wx, no.x * wx, -no.x * wx, -no.z * wx) * 0.5 + 0.5 + no.y * wy * 0.5;
+      k *= k;
+      float hi = mix(0.42, 1.0, smoothstep(0.12, uCabA.y + 0.05, P.y));
+      k *= vec4(0.62 / (1.0 + max(zf - P.z, 0.0) * 0.55), 0.50 / (1.0 + max(uCabA.x - P.x, 0.0) * 1.3), 0.50 / (1.0 + max(uCabA.x + P.x, 0.0) * 1.3), 0.30 / (1.0 + max(P.z - uCabB.w, 0.0) * 0.5));
+      vec3 E = (Ef * k.x + El * k.y + Er * k.z + Eb * k.w) * hi;
+      vec3 Em = (Ef + El + Er + Eb) * 0.25;
+      E += Em * (0.105 + 0.045 * uCabD.w * saturate(no.y));
+      E *= uCabA.w * selfAo;
+      // the sun through the windows, its edge soft; what stands between the car and the sun from the shadow map above the car
+      vec3 sl3 = vec3(dot(uSunDir.xyz, aX), dot(uSunDir.xyz, aY), dot(uSunDir.xyz, aZ));
+      float sunIn = saturate(dot(n, uSunDir.xyz)) * smoothstep(-0.02, 0.12, dot(gn, uSunDir.xyz));
+      if (sunIn > 0.0) sunIn *= cabOpen(P + sl3 * 0.02, sl3, 0.035) * shadowAt(vRel + uSunDir.xyz * 2.6, uSunDir.xyz);
+      vec3 Es = uSunColor.rgb * sunIn * 0.55;   // (tinted glass)
+      // what the surfaces mirror: the bright windows and the dark cabin between them, as sharp as they are smooth
+      vec3 rw = reflect(-v, n), rc = vec3(dot(rw, aX), dot(rw, aY), dot(rw, aZ));
+      float op = cabOpen(P, rc, 0.05 + rough * 0.45);
+      vec3 dark = Em * uCabA.w * RECIPROCAL_PI * mix(0.05, 0.30, smoothstep(-0.2, 0.7, rc.y)) * mix(vec3(1.0), uCabC.rgb * 2.0, 0.6);
+      vec3 rad = mix(dark, envRadiance(rw, max(rough, 0.22)) * 0.62, op);
+      float nv = saturate(dot(n, v));
+      vec3 f0 = mix(vec3(0.04), max(alb, vec3(0.42)), metal);
+      vec2 fab = DFGApprox(nv, rough);
+      vec3 spec = rad * (f0 * fab.x + fab.y * mix(0.6, 1.0, metal)) * (1.0 - 0.85 * head);
+      vec3 col14 = alb * (1.0 - metal) * (E + Es) * RECIPROCAL_PI + spec * mix(0.55, 1.0, metal);
+      if (sunIn > 0.0) col14 += uSunColor.rgb * sunIn * 0.55 * min(BRDF_GGX(uSunDir.xyz, v, n, f0, max(rough, 0.3)), vec3(2.0)) * (1.0 - head);
+      if (cls == 2 || head > 0.5) col14 += alb * E * RECIPROCAL_PI * 0.5 * pow(1.0 - nv, 3.0);   // (cloth: a soft bloom at a glance)
+      col14 += (uFlags2.y > 0.5 ? em : uEmissive) + localLights(alb * (1.0 - metal), n, vRel, v, rough, f0);
+      oColor = vec4(max(col14, vec3(0.0)), 1.0);
+      return;
+    }
+    if (cls == 7) {
+      vec3 nm = normalize(aX * uCabD.x + aY * uCabD.y + aZ * uCabD.z);
+      oColor = vec4(max(mirrorView(P, reflect(-v, nm), aX, aY, aZ), vec3(0.0)), 1.0);
+      return;
+    }
+    if (cls == 6) {   // the panes from inside: a clear pane that keeps a little of the light, no sky mirrored on it
+      float nvg = saturate(dot(n, v));
+      vec3 rg = reflect(-v, n);
+      vec3 hz = envIrradiance(vec3(rg.x, abs(rg.y), rg.z)) * RECIPROCAL_PI * 0.05;
+      float ag = clamp(base.a * 0.45 + 0.25 * pow(1.0 - nvg, 4.0), 0.0, 0.7);
+      oColor = vec4(base.rgb * hz + hz * 0.4, ag);
+      return;
+    }
+  }
+#endif
   Lit L = lightSurface(base.rgb, metallic, rough, n, v, sh, gn);
   if (kind == 10) {
     // lit as the ground's snow is (shaders_terrain.h): blue sky light in its shade, light wrapping round the lumps

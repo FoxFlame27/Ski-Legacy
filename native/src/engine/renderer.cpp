@@ -1202,7 +1202,7 @@ void Renderer::setMaterial(const Material& m, bool pine, float height) {
   dev_->setVec4("uFlags", glm::value_ptr(flags));
   vec3 em = m.emissive * (m.emissiveNight.x + m.emissiveNight.y * light_.night);
   dev_->setVec3("uEmissive", glm::value_ptr(em));
-  dev_->bindTexture(U_EMISSIVE, m.emissiveTex ? m.emissiveTex : white_);
+  dev_->bindTexture(U_EMISSIVE, m.shading == 14 && !m.emissiveTex && m.detailTex ? m.detailTex : m.emissiveTex ? m.emissiveTex : white_);
   vec4 f2(m.vertexColor ? 1.f : 0.f, m.emissiveTex ? 1.f : 0.f, m.glow, m.colorSqrt ? 1.f : 0.f);
   dev_->setVec4("uFlags2", glm::value_ptr(f2));
   // shading kind: pine (vegetation.js), Meshy detail (meshylook.js), glass
@@ -1212,6 +1212,13 @@ void Renderer::setMaterial(const Material& m, bool pine, float height) {
   else if (m.shading == 6) kind = 6;   // (the gondola cabin: its painted windows are glass)
   else if (m.shading == 9) kind = 9;   // (a room's window: the portal view by screen position)
   else if (m.shading == 10) kind = 10;   // (heaped snow: lit and grained as the ground's: world/plough_banks, snow_drifts)
+  else if (m.shading == 14 && m.cabin) {   // (a car's inside from its own seats: game/cabin)
+    kind = 14;
+    dev_->setVec4("uCabA", glm::value_ptr(m.cabin->a)); dev_->setVec4("uCabB", glm::value_ptr(m.cabin->b)); dev_->setVec4("uCabC", glm::value_ptr(m.cabin->c)); dev_->setVec4("uCabD", glm::value_ptr(m.cabin->d));
+    vec4 e = m.cab;
+    if (m.emissiveTex || !m.detailTex) e.z = 0;
+    dev_->setVec4("uCabE", glm::value_ptr(e));
+  }
   else if (m.shading == 12) kind = 12;   // (a house's window panes: lit from inside at night, some of them)
   else if (m.shading == 13) kind = 13;   // (the village's streets, their setts and the snow on them: world/village_paving)
   else if (m.shading == 11) kind = 11;   // (the streets' setts: the snow on them by the place in the world)

@@ -378,6 +378,7 @@ struct PanoCurve {
 };
 } // namespace
 
+int carShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, AssetManager& assets, const AssetPaths& paths, const std::string& png);   // (game/car_shots.cpp)
 int runGame(const GameOptions& opt) {
   auto plat = platform::createPlatform();
   AssetPaths paths;
@@ -390,7 +391,8 @@ int runGame(const GameOptions& opt) {
   if (!opt.autotest && !mptest && !opt.verifyHeights) save.load(*plat);
 
   World world;
-  if (opt.rigShots.empty()) world.load(*plat, paths);   // (the characters on their own need no world)
+  const bool carView = std::getenv("SKI_LEGACY_DEBUG") && std::strcmp(std::getenv("SKI_LEGACY_DEBUG"), "carview") == 0;   // (game/car_shots.cpp)
+  if (opt.rigShots.empty() && !carView) world.load(*plat, paths);   // (the characters on their own need no world)
   if (opt.verifyHeights) return verifyHeights(*plat, paths, world);
   if (opt.autotest) save.write(*plat);   // (a fresh autotest save on disk)
   if (mptest) { save.money = 1234; save.characterChosen = true; save.write(*plat); }   // (the single-player save the test checks comes back)
@@ -435,6 +437,7 @@ int runGame(const GameOptions& opt) {
   plat->drawableSize(dw, dh);
   renderer.resize(dw, dh);
   if (!opt.rigShots.empty()) return rigShots(*plat, *dev, renderer, assets, opt.rigShots);
+  if (carView) return carShots(*plat, *dev, renderer, assets, paths, opt.png);
 
   // (Phase 4) the 2D layer (menus, HUD, trail map) and a loading screen while the world builds
   Ui ui;
@@ -5578,7 +5581,7 @@ int runGame(const GameOptions& opt) {
     // (drive.js placeRig) you at the wheel: posed in the seat in the car's frame; your eyes are the cockpit camera's
     rig.car.on = rideKind == Ride::Car && drive.active();
     rig.car.passenger = false;
-    if (rig.car.on) { rig.car.g = drive.carMatrix(); rig.car.t = drive.carTemplate(); rig.car.steer = drive.steerAngle(); rig.car.inside = drive.cockpit(); rig.car.down = drive.lookDown(); }
+    if (rig.car.on) { rig.car.g = drive.carMatrix(); rig.car.t = drive.carTemplate(); rig.car.steer = drive.steerAngle(); rig.car.inside = drive.cockpit(); }
     else if (rideKind == Ride::Passenger && mp.active() && mp.ride.on) {   // (carride.js: your legs in the car's footwell)
       double roll = 0;
       rig.car.on = rig.car.passenger = mpCarFrame(mp, vmodels, mp.ride.owner, rig.car.g, rig.car.t, roll) && rig.car.t.S;

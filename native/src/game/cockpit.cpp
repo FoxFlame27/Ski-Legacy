@@ -288,6 +288,7 @@ std::string Cockpit::gearText() const {
 void Cockpit::gatherMap(double) {
   constexpr int N = 27;
   constexpr double SPAN = 1200, CELL = SPAN / (N - 1);
+  if (!world_.hasData()) return;   // (the car viewer: no world)
   const dvec2 me(s_.pos.x, s_.pos.z);
   if (gridAt_ < 0) {
     if (glm::length(me - mapC_) < 170) return;

@@ -1,6 +1,8 @@
 #include "world/plough_banks.h"
+#include "core/log.h"
 #include "engine/mesh_kit.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <map>
 #include <utility>
@@ -34,6 +36,7 @@ double clods(double x0, double z0) {
 
 void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const std::function<double(double, double)>& ground,
                         const std::function<bool(double, double)>& blocked, const std::function<double(double, double)>& room, const Rims& rims) {
+  const auto began = std::chrono::steady_clock::now();
   std::map<std::pair<int, int>, std::pair<dvec3, Geo>> geo;
   // even steps along a line's middle
   auto even = [](const Line& ln, double step) {
@@ -218,6 +221,7 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
     }
   }
   constexpr size_t FLOATS = 11;
+  size_t tris = 0;
   for (auto& kv : geo) {
     const dvec3 at = kv.second.first;
     Geo& g = kv.second.second;
@@ -246,8 +250,10 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
     c.vi = dev.createVertexInput({{0, 0, 3, gfx::AttribType::Float, false, 0, st}, {1, 0, 3, gfx::AttribType::Float, false, 12, st},
                                   {2, 0, 4, gfx::AttribType::Float, false, 24, st}, {3, 0, 1, gfx::AttribType::Float, false, 40, st}}, {vb}, ib);
     c.count = uint32_t(g.idx.size());
+    tris += g.idx.size() / 3;
     cells_.push_back(c);
   }
+  SL_INFO("ploughed snow: %zu triangles in %zu cells, over %.1f km of the asphalt's edge, %.1f s", tris, cells_.size(), rimmed / 1000, std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count());
 }
 
 double PloughBanks::over(double x, double z) const {

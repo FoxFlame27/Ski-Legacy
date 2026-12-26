@@ -6324,7 +6324,12 @@ int runGame(const GameOptions& opt) {
       paving.plan(world.village(), [&transport](double x, double z) {
         return !transport.loaded() || transport.overTunnel(x, z) ? 1e9 : transport.laneDistance(x, z) - Transport::ROAD_HALF;
       }, std::move(stops), spots);
-      paving.build(*dev, *plat, paths, world, [&](double x, double z) { return transport.loaded() ? transport.roadSurface(world, x, z, world.meshHeight(x, z), world.meshHeight(x, z)) : std::nan(""); });
+      // (the village's own road lies higher over the ground than the exported ones, which roadSurface goes by)
+      auto roadTop = [&](double x, double z) {
+        const double m = world.meshHeight(x, z), t = transport.loaded() ? transport.roadSurface(world, x, z, m, m) : std::nan(""), v = world.village().roadTop(x, z);
+        return std::isnan(v) || std::isnan(t) ? t : std::max(t, std::min(v, t + 0.12));
+      };
+      paving.build(*dev, *plat, paths, world, roadTop);
       drifts.build(*dev, scenery.colliders(), [&](double x, double z) { return world.groundHeight(x, z); }, [&](double x, double z) {
         for (const dvec3& q : doors) if (std::hypot(x - q.x, z - q.y) < q.z) return true;
         if (paving.depth(x, z) > -0.35) return true;   // (the streets are kept clear)
@@ -6388,7 +6393,7 @@ int runGame(const GameOptions& opt) {
         const double m = world.meshHeight(x, z);
         if (onYard(x, z, 0.6)) { const double y = vil.yardFloor(x, z, m); if (y > m + 0.01) return y; }
         if (park) { const dvec2 d(x - park->x, z - park->z); if (std::fabs(d.x * park->ux + d.y * park->uz) < park->hw && std::fabs(d.x * park->vx + d.y * park->vz) < park->hd) return m + 0.055; }
-        return transport.loaded() ? transport.roadSurface(world, x, z, m, m) : std::nan("");
+        return roadTop(x, z);
       };
       rims.bare = [&](double x, double z) {
         if (paving.depth(x, z) > -0.45 || onYard(x, z, 0)) return true;
@@ -6397,7 +6402,9 @@ int runGame(const GameOptions& opt) {
         bool atJ = false;
         for (const dvec2& j : transport.junctions) atJ |= std::fabs(j.x - x) < 10 && std::fabs(j.y - z) < 10;
         if (atJ && transport.inMouth(x, z, Transport::ROAD_HALF + 3.0)) return true;
+        const bool byYard = onYard(x, z, 1.4);   // (these halls' lots take in their forecourts' sides)
         for (const Lot& L : transport.lots) {
+          if (byYard && L.building) continue;
           const double du = (x - L.x) * L.ux + (z - L.z) * L.uz, dv = (x - L.x) * L.vx + (z - L.z) * L.vz;
           if ((std::fabs(du) < L.hw + 0.3 && std::fabs(dv) < L.hd + 0.3) || std::hypot(x - L.ex, z - L.ez) < 6.5) return true;
         }

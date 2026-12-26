@@ -250,12 +250,16 @@ export function buildLegacyPeak({ layout, addLift, addPiste, routePiste, BAND, V
 // and the car park keep their lines; its towers stand at fixed spots clear of them, checked in Node against the
 // planned roads; the bottom station has no groomed apron.)
 const HOCHALM_TOWERS = [50, 190, 420, 670, 760, 900, 1310]; // m along the line (25+ m off every road and lot; none on the Kamm's steep south face)
+// (the C++ version: its Hochalmstrasse keeps to the ground and ends further down the mountain, so the station stands beside
+// the car park there, on its level; its own towers, and strips that stay clear of the road, which passes under the line)
+const OWN_HOCHALM = globalThis.SL_FOREST_RUNS ? { x: 3462, z: 2232, h: 130, towers: [50, 160, 270, 520, 600, 700, 820, 900, 1150], strips: [[150, 290], [897, null]] } : null;
 export function buildHochalm({ layout, addLift, addPiste, routePiste, BAND }) {
-  const top = { x: 3300, z: 950 }, bottom = { x: 3462, z: 2396 };
+  const O = OWN_HOCHALM || { x: 3462, z: 2396, h: 122, towers: HOCHALM_TOWERS, strips: [[40, 250], [1060, null]] };
+  const top = { x: 3300, z: 950 }, bottom = { x: O.x, z: O.z };
   // the bottom station stands at the car park's west end, dug into the slope; its cut stays tight (20 m) so the road's
   // ground is untouched. The Hochalmstrasse's cutting, carved after the layout (roads.js), takes the ground there down
   // to the car park's level (~110 m): the station is set on that ground when the lifts are built (bottomOnRoad)
-  const pad = world.addPad({ x: bottom.x, z: bottom.z, r: 12, blend: 20, h: 122 });
+  const pad = world.addPad({ x: bottom.x, z: bottom.z, r: 12, blend: 20, h: O.h });
   pad.blend = 20; // (addPad widens a pad's blend on a slope: not here)
   const lift = addLift({ type: 'gondola', name: 'Hochalm Gondola', bottom, top, price: 30, noBus: true, noMid: true, noBottomPad: true, offRoad: true, bottomOnRoad: true,
     noCorridor: true, topName: 'the Kamm', bottomName: 'the Hochalm' });
@@ -265,11 +269,10 @@ export function buildHochalm({ layout, addLift, addPiste, routePiste, BAND }) {
   const tpad = world.pads.find((pd) => pd.x === top.x && pd.z === top.z);
   if (tpad) { tpad.h = 527; tpad.blend = 34; lift.top.y = world.height(top.x, top.z); }
   const at = (u) => [bottom.x + lift.dir[0] * u, bottom.z + lift.dir[1] * u];
-  lift.towers = HOCHALM_TOWERS.map((u) => { const [x, z] = at(u); return { u, x, z }; });
+  lift.towers = O.towers.map((u) => { const [x, z] = at(u); return { u, x, z }; });
   // the cleared strip under the line only where it runs clear of the roads (a road may not cross one): from the car
   // park's slope over the first ridge, and from the Passstrasse's valley up the Kamm's south face to the top
-  world.addCorridor([at(40), at(250)], 9, 'lift');
-  world.addCorridor([at(1060), [top.x, top.z]], 9, 'lift');
+  for (const [a, b] of O.strips) world.addCorridor([at(a), b == null ? [top.x, top.z] : at(b)], 9, 'lift');
   buildAdlerwald({ layout, addPiste, routePiste, BAND });
   return lift;
 }

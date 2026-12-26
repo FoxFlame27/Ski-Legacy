@@ -326,6 +326,19 @@ double Village::roadCut(double x, double z, double h) const {
   return h;
 }
 
+double Village::roadTop(double x, double z) const {
+  double best = 1e30, top = std::nan("");
+  for (const RoadLine& L : roadLines_) {
+    if (L.y.empty() || x < L.lo.x || z < L.lo.y || x > L.hi.x || z > L.hi.y) continue;
+    for (size_t q = 1; q < L.p.size(); q++) {
+      const dvec2 a = L.p[q - 1], e = L.p[q] - a;
+      const double t = std::clamp(glm::dot(dvec2(x, z) - a, e) / std::max(1e-9, glm::dot(e, e)), 0.0, 1.0), d = glm::length(a + e * t - dvec2(x, z));
+      if (d < best && d < L.half + 0.6) { best = d; top = L.y[q - 1] + (L.y[q] - L.y[q - 1]) * t + 0.035; }
+    }
+  }
+  return top;
+}
+
 double Village::yardGround(const Yard& y, double lx, double lz) const {
   if (y.flat || !fullAt_) return y.floor - 0.05;
   const dvec2 o = y.m->from + dvec2(y.m->clipDir.y, -y.m->clipDir.x) * lx + y.m->clipDir * lz;

@@ -100,6 +100,8 @@ public:
   /// of the three roadside sites: the paving, 4 cm over the ground `h` under it; the Werkstatt's slab and its ramp
   double yardFloor(double x, double z, double h) const;
   /// a road's level along its points (prepareRoads; empty before)
+  /// the drawn surface of its own roads at (x, z), NaN beside them (world/village_paving, world/plough_banks)
+  double roadTop(double x, double z) const;
   const std::vector<double>& roadLevel(size_t road) const { static const std::vector<double> none; return road < roadLines_.size() ? roadLines_[road].y : none; }
   /// the roadside sites' forecourts (world/village_paving: the snow on them, their way on to the road)
   const auto& yards() const { return yards_; }

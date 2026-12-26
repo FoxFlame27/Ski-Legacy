@@ -45,7 +45,7 @@ private:
   struct Hit { double d = 1e9, half = 1, stone = 1, road = 1e9, along = 0; };   // (along: metres along the road's edge from the mouth's middle, OPEN at a road's free end)
   struct Cell { std::shared_ptr<Model> model; gfx::VertexInput lip{}; uint32_t lipCount = 0; dvec3 at{0}, lo{1e30}, hi{-1e30}; };
   Hit field(double x, double z) const;
-  double edge(double x, double z, bool* open = nullptr) const;   // (road(), with the roads' free ends)
+  double edge(double x, double z, double* open = nullptr) const;   // (road(), with the roads' free ends)
   void addYards(gfx::Device& dev, const Material& m, World& world, const At& roadTop);
   struct Vert { vec3 p, n; vec2 uv; vec3 c; };   // (whole floats: the field's metres go below 0 and beyond 1)
   void addCell(gfx::Device& dev, const Material& m, Cell c, const std::vector<Vert>& v, const std::vector<uint32_t>& idx);

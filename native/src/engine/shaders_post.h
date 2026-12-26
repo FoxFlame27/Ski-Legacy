@@ -15,7 +15,8 @@ uniform sampler2D uSrc;
 uniform vec2 uTexel;       // source texel
 uniform float uFirst;      // 1: the first level (threshold, Karis average)
 uniform float uThreshold;
-vec3 safe(vec3 c) { return (any(isnan(c)) || any(isinf(c))) ? vec3(0.0) : min(c, vec3(64.0)); }
+// (no light is negative either: one such pixel came out of the average below as a green and magenta glow)
+vec3 safe(vec3 c) { return (any(isnan(c)) || any(isinf(c))) ? vec3(0.0) : clamp(c, vec3(0.0), vec3(64.0)); }
 vec3 tap(vec2 uv) { return safe(texture(uSrc, uv).rgb); }
 float karis(vec3 c) { return 1.0 / (1.0 + max(c.r, max(c.g, c.b))); }
 void main() {
@@ -246,7 +247,7 @@ void main() {
   vec2 uv = vNdc * 0.5 + 0.5;
   vec3 c = uUpscale > 0.5 ? upsampleCR(uv) : texture(uHdr, uv).rgb;
   if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0);
-  c = min(c, vec3(64.0));
+  c = clamp(c, vec3(0.0), vec3(64.0));
   // (native: no radial blur at speed — post.js smears the image's edges by up to 7 % of the screen there; the speed
   // reads from the streaks and the vignette below, the picture stays sharp)
   if (uPost2.z > 0.0 || uPost2.w > 0.0) {

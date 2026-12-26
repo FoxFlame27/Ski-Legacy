@@ -41,9 +41,9 @@ int64_t key(int64_t a, int64_t b) { return (a << 32) ^ (b & 0xffffffff); }
 int64_t bin(double v) { return int64_t(std::floor(v / BIN)); }
 }
 
-double VillagePaving::edge(double x, double z, bool* open) const {
+double VillagePaving::edge(double x, double z, double* open) const {
   double d = road_ ? road_(x, z) : 1e9;
-  if (open) *open = false;
+  if (open) *open = 0;
   // (a road's free end stops square there, not round; from it the paving runs on along the road and thins out)
   for (const Stop& s : stops_) {
     const dvec2 v = dvec2(x, z) - s.at;
@@ -51,7 +51,7 @@ double VillagePaving::edge(double x, double z, bool* open) const {
     if (l > 15) continue;
     if (o > 0 && std::fabs(l - ROAD - d) < 0.05) d = std::hypot(o, std::max(0.0, side));
     else if (o <= 0 && side < 0) d = std::max(d, o * 0.24);
-    if (open) *open = true;
+    if (open) *open = 1 - smoothstep(9.0, 15.0, l);
   }
   return d;
 }
@@ -222,8 +222,8 @@ void VillagePaving::plan(const Village& village, At road, std::vector<Stop> stop
     // where it runs into a road
     for (size_t i = 0; i + 1 < w.p.size(); i++) {
       dvec2 a = w.p[i], b = w.p[i + 1];
-      bool open = false;
-      if ((edge(a.x, a.y, &open) > 0) == (edge(b.x, b.y) > 0) || open) continue;
+      double open = 0;
+      if ((edge(a.x, a.y, &open) > 0) == (edge(b.x, b.y) > 0) || open > 0) continue;
       const bool in = edge(a.x, a.y) > 0;
       for (int s = 0; s < 14; s++) { const dvec2 m = (a + b) * 0.5; ((edge(m.x, m.y) > 0) == in ? a : b) = m; }
       const double h = 0.6;
@@ -278,13 +278,13 @@ VillagePaving::Hit VillagePaving::field(double x, double z) const {
   h.half = sh / sw; h.stone = ss / sw;
   // (the shovel's edge is never a ruler's)
   h.d += ((wave(x * 0.21 + 3, z * 0.21) - 0.5) * 0.62 + (wave(x * 0.63 - 7, z * 0.63 + 4) - 0.5) * 0.26) * std::min(1.0, h.half / 2.0);
-  bool open = false;
+  double open = 0;
   h.road = edge(x, z, &open);
-  if (open) h.along = OPEN;
+  if (open > 0) h.along = OPEN;
   if (h.road < 8.5) {
     // the mouth: wider towards the road in a quarter circle on both sides, over the road's edge and out on it. Anywhere
     // else along a road the paving keeps off its edge
-    double m = open ? 1 : 0, out = open ? -1e9 : 1e9, near = 14;
+    double m = open, out = open > 0 ? -1e9 : 1e9, near = 14;
     for (const Mouth& M : mouths_) {
       const dvec2 v = q - M.at;
       const double l = glm::length(v);
@@ -292,10 +292,10 @@ VillagePaving::Hit VillagePaving::field(double x, double z) const {
       const double s = v.y * M.n.x - v.x * M.n.y;
       m = std::max(m, 1 - smoothstep(M.half + 3.6, M.half + 6.4, l));
       out = std::min(out, std::max(-ONTO - 0.2 - glm::dot(v, M.n), std::fabs(s) - M.half - 5));
-      if (l < near && !open) { near = l; h.along = s; }
+      if (l < near && open <= 0) { near = l; h.along = s; }
     }
     const double u = std::max(0.0, MOUTH - std::max(0.0, h.road));
-    if (!open) h.d -= (MOUTH - std::sqrt(MOUTH * MOUTH - u * u)) * m;
+    if (open <= 0) h.d -= (MOUTH - std::sqrt(MOUTH * MOUTH - u * u)) * m;
     h.d = std::max(h.d, 0.5 - h.road - 9 * m);
     if (h.road < 0.1) h.d = std::max(h.d, out);
   }

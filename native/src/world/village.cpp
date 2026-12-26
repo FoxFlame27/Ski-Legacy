@@ -881,6 +881,10 @@ void Village::addRentalPark(nlohmann::json& j, std::vector<uint8_t>& bin, World&
   for (size_t k = 0; k < j["materials"].size(); k++)
     if (j["materials"][k].value("tag", std::string()) == "roadsnow-lot") { lotMat = int(k); break; }
   if (lotMat < 0) { SL_WARN("village: no car park material in the transport pack: the Autohaus car park is not drawn"); return; }
+  // (not see-through, as the junctions' surfaces are: world/village_paving lays its snow over it)
+  j["materials"].push_back(j["materials"][size_t(lotMat)]);
+  lotMat = int(j["materials"].size()) - 1;
+  j["materials"][size_t(lotMat)]["alphaTest"] = 0.5f;
   const int paintMat = int(j["materials"].size());
   j["materials"].push_back({{"color", {0.87, 0.875, 0.85}}, {"opacity", 1}, {"transparent", false}, {"double", false}, {"rough", 0.92}, {"metal", 0}, {"vc", false},
                             {"emissive", {0, 0, 0}}, {"map", nullptr}, {"emissiveMap", nullptr}, {"alphaTest", 0}, {"glow", 0}, {"glb", nullptr}, {"nightEmissive", 0},

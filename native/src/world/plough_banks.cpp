@@ -38,22 +38,25 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
                         const std::function<bool(double, double)>& blocked, const std::function<double(double, double)>& room, const Rims& rims) {
   const auto began = std::chrono::steady_clock::now();
   std::map<std::pair<int, int>, std::pair<dvec3, Geo>> geo;
-  // even steps along a line's middle
-  auto even = [](const Line& ln, double step) {
+  // even steps along a line's middle, S how far along it each is. Twice as long away from the village, where one drives past
+  // (75 km of road: finer, it was five million triangles)
+  auto even = [](const Line& ln, double step, std::vector<double>& S) {
     std::vector<dvec2> P;
-    double carry = 0;
+    S.clear();
+    double carry = 0, along = 0;
     for (size_t i = 0; i + 1 < ln.pts.size(); i++) {
       const dvec2 a = ln.pts[i], b = ln.pts[i + 1];
-      const double l = glm::length(b - a);
+      const double l = glm::length(b - a), k = glm::length(a) < 400 || ln.half < 3 ? 1 : 2;
       double t = carry;
-      for (; t < l; t += step) P.push_back(a + (b - a) * (t / l));
-      carry = t - l;
+      for (; t < l; t += step * k) { P.push_back(a + (b - a) * (t / l)); S.push_back(along + t); }
+      carry = t - l; along += l;
     }
     return P;
   };
+  std::vector<double> S;
   for (const Line& ln : lines) {
     const double step = ln.half < 3 ? 0.42 : 0.6;
-    const std::vector<dvec2> P = even(ln, step);
+    const std::vector<dvec2> P = even(ln, step, S);
     const int n = int(P.size());
     if (n < 6) continue;
     for (int side = -1; side <= 1; side += 2) {
@@ -74,15 +77,14 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
       }
       // it slopes down to its openings and to its own ends
       H[0] = H[size_t(n - 1)] = 0;
-      const double fall = 0.32 * step;
-      for (int i = 1; i < n; i++) H[size_t(i)] = std::min(H[size_t(i)], H[size_t(i - 1)] + fall);
-      for (int i = n - 2; i >= 0; i--) H[size_t(i)] = std::min(H[size_t(i)], H[size_t(i + 1)] + fall);
+      for (int i = 1; i < n; i++) H[size_t(i)] = std::min(H[size_t(i)], H[size_t(i - 1)] + 0.32 * (S[size_t(i)] - S[size_t(i - 1)]));
+      for (int i = n - 2; i >= 0; i--) H[size_t(i)] = std::min(H[size_t(i)], H[size_t(i + 1)] + 0.32 * (S[size_t(i + 1)] - S[size_t(i)]));
       // (a scrap left between two openings: the plough took that along)
       for (int i = 0; i < n;) {
         if (H[size_t(i)] <= 0.02) { i++; continue; }
         int e = i;
         while (e < n && H[size_t(e)] > 0.02) e++;
-        if ((e - i) * step < 5.0) for (int q = i; q < e; q++) H[size_t(q)] = 0;
+        if (S[size_t(e - 1)] - S[size_t(i)] < 5.0) for (int q = i; q < e; q++) H[size_t(q)] = 0;
         i = e;
       }
       int row = -1;                          // (the first vertex of the row before, -1: none)
@@ -94,7 +96,7 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
         const int base = int(G->second.pos.size());
         // (each push of the plough leaves it a little wider or narrower)
         const double wide = 0.30 + (0.62 + 0.70 * wave(f.x * 0.16 - 11, f.y * 0.16) + 0.35 * wave(f.x * 0.47 + 21, f.y * 0.47)) * h;
-        const double slid = smoothstep(0.30, 0.72, 0.65 * wave(f.x * 0.12 + 51, f.y * 0.12 - 8) + 0.35 * wave(f.x * 0.41 - 3, f.y * 0.41 + 29)), along = step * i;
+        const double slid = smoothstep(0.30, 0.72, 0.65 * wave(f.x * 0.12 + 51, f.y * 0.12 - 8) + 0.35 * wave(f.x * 0.41 - 3, f.y * 0.41 + 29)), along = S[size_t(i)], far = i ? S[size_t(i)] - S[size_t(i - 1)] : step;
         double prof[R], face = 0;
         for (int j = 0; j < R; j++) prof[j] = UP[0][j] + (UP[1][j] - UP[0][j]) * slid;
         for (int j = 0; j < R; j++) {
@@ -107,7 +109,7 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
           // never finer than the mesh's own steps: finer relief is the shader's)
           const double u = along + (side > 0 ? 0.0 : 377.0) + ln.pts[0].x, v = face + ln.pts[0].y;
           const double lump = ln.half < 3 ? (clods(u * 0.55, v * 0.72) - 0.55) * 0.34 + (wave(u * 1.0 + 5, v * 1.3) - 0.5) * 0.12
-                                          : (clods(u * 0.40, v * 0.52) - 0.55) * 0.46 + (wave(u * 0.72 + 5, v * 0.95) - 0.5) * 0.20;
+                                          : (clods(u * 0.40, v * 0.52) - 0.55) * (far > 1 ? 0.34 : 0.46) + (wave(u * 0.72 + 5, v * 0.95) - 0.5) * (far > 1 ? 0.08 : 0.20);
           const double may = room(p.x, p.y);
           const double up = h < 0.02 || may <= 0 ? -0.3 : (prof[j] * h + lump * rough * std::min(1.0, h * 1.25)) * may + (j == 0 ? -0.06 : j == R - 1 ? -0.12 : 0);
           const double g = ground(p.x, p.y);
@@ -121,7 +123,7 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
             const double r0 = OUT[j - 1] * wide;
             for (double s = r0; s < reach + 1e-9; s += 0.2) {
               const double k = reach > r0 ? (s - r0) / (reach - r0) : 1, y = (prof[j - 1] + (prof[j] - prof[j - 1]) * k) * h * may;
-              for (double a = -step * 0.5; a <= step * 0.5; a += 0.4) {
+              for (double a = -far * 0.5; a <= far * 0.5; a += 0.4) {
                 const dvec2 q = f + o * s + dvec2(o.y, -o.x) * a;
                 float& v = grid_[cell(q.x, q.y)];
                 v = std::max(v, float(y));
@@ -144,7 +146,7 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
         }
         const int now = put(i);
         if (row >= 0) {
-          metres_ += step;
+          metres_ += S[size_t(i)] - S[size_t(i - 1)];
           for (int j = 0; j + 1 < R; j++) {
             const uint32_t p = uint32_t(row + j), q = uint32_t(now + j);
             // (its front up: the ground is drawn from that side only)
@@ -160,7 +162,7 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
   double rimmed = 0;
   for (const Line& ln : rims.lines) {
     const double step = 0.75;
-    const std::vector<dvec2> P = even(ln, step);
+    const std::vector<dvec2> P = even(ln, step, S);
     const int n = int(P.size());
     if (n < 4) continue;
     for (int side = -1; side <= 1; side += 2) {
@@ -175,8 +177,8 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
         K[size_t(i)] = rims.bare(q.x, q.y) ? 0 : 1;
       }
       K[0] = K[size_t(n - 1)] = 0;
-      for (int i = 1; i < n; i++) K[size_t(i)] = std::min(K[size_t(i)], K[size_t(i - 1)] + 0.45);
-      for (int i = n - 2; i >= 0; i--) K[size_t(i)] = std::min(K[size_t(i)], K[size_t(i + 1)] + 0.45);
+      for (int i = 1; i < n; i++) K[size_t(i)] = std::min(K[size_t(i)], K[size_t(i - 1)] + 0.6 * (S[size_t(i)] - S[size_t(i - 1)]));
+      for (int i = n - 2; i >= 0; i--) K[size_t(i)] = std::min(K[size_t(i)], K[size_t(i + 1)] + 0.6 * (S[size_t(i + 1)] - S[size_t(i)]));
       int row = -1;
       std::pair<int, int> in{1 << 30, 0};
       std::pair<dvec3, Geo>* G = nullptr;
@@ -209,7 +211,7 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
         }
         const int now = put(i);
         if (row >= 0) {
-          rimmed += step;
+          rimmed += S[size_t(i)] - S[size_t(i - 1)];
           for (int j = 0; j + 1 < RIM; j++) {
             const uint32_t p = uint32_t(row + j), q = uint32_t(now + j);
             if (side > 0) for (uint32_t v : {p, p + 1, q, q, p + 1, q + 1}) G->second.idx.push_back(v);

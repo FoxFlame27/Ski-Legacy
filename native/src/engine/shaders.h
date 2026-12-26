@@ -796,6 +796,7 @@ void main() {
     if (yard || rd < 0.5) {
       float fine = rdF(Wp * 0.9), P = rdF(Wp * 0.03 + 4.0), bare = smoothstep(0.6, 0.78, P);
       float snow = smoothstep(0.22, 0.55, P + 0.3 * fine - 0.1) * (1.0 - bare * 0.9) * 0.7 * (1.0 - 0.5 * core * smoothstep(-2.4, -0.3, rd));
+      if (vUV.y > 150.0) snow *= mix(1.0, 0.45, smoothstep(0.0, 3.0, rd));
       wetTar = (1.0 - snow) * smoothstep(0.35, 0.7, rdF(Wp * 0.06 + 11.0)) * (1.0 - bare) * 0.7;
       tar = mix(vec3(0.145, 0.147, 0.153) * (0.90 + 0.20 * e.r), vec3(0.30, 0.29, 0.28) * (0.85 + 0.3 * fine), wetTar * 0.75);
       tar = mix(tar, vec3(0.80, 0.84, 0.89) * (0.88 + 0.16 * fine), snow * (0.7 + 0.3 * fine));
@@ -1048,7 +1049,7 @@ void main() {
     base.a = mix(base.a, 1.0, F);
   }
   col += em + localLights(base.rgb * (1.0 - metallic), n, vRel, v, rough, mix(vec3(0.04), base.rgb, metallic));
-  oColor = vec4(applyFog(col, vRel), base.a);
+  oColor = vec4(max(applyFog(col, vRel), vec3(0.0)), base.a);
 }
 )GLSL";
 

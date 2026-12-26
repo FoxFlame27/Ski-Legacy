@@ -245,6 +245,13 @@ void VillagePaving::plan(const Village& village, At road, std::vector<Stop> stop
   SL_INFO("village paving: %zu ways, about %zu m; %zu ends carried on to the road (%zu mouths), %zu ends in the snow, %zu doors", ways_.size(), metres, toRoad, mouths_.size(), dead, doors_.size());
 }
 
+// how far the snow has crept in over the side of a paved place, metres
+double VillagePaving::drifted(double x, double z) const {
+  double k = 2.3 * smoothstep(0.38, 0.86, wave(x * 0.155 + 21, z * 0.155 - 13)) + 1.5 * (wave(x * 0.37 - 5, z * 0.37 + 31) - 0.42) + 0.5 * (wave(x * 0.9, z * 0.9 + 3) - 0.5);
+  for (const dvec2& d : doors_) if (std::fabs(d.x - x) < 6 && std::fabs(d.y - z) < 6) k *= smoothstep(2.0, 6.0, std::hypot(d.x - x, d.y - z));
+  return k;
+}
+
 VillagePaving::Hit VillagePaving::field(double x, double z) const {
   Hit h;
   if (ways_.empty()) return h;
@@ -280,6 +287,9 @@ VillagePaving::Hit VillagePaving::field(double x, double z) const {
   h.d += ((wave(x * 0.21 + 3, z * 0.21) - 0.5) * 0.62 + (wave(x * 0.63 - 7, z * 0.63 + 4) - 0.5) * 0.26) * std::min(1.0, h.half / 2.0);
   double open = 0;
   h.road = edge(x, z, &open);
+  // (and a broad forecourt has no outline at all: the snow has drifted in over its sides in tongues, metres here, nothing
+  // there; before a door and where it opens on to a road it is kept clear)
+  if (const double broad = smoothstep(1.7, 4.2, h.half); broad > 0 && h.d > -5) h.d += drifted(x, z) * broad * smoothstep(0.6, 4.5, h.road);
   if (open > 0) h.along = OPEN;
   if (h.road < 8.5) {
     // the mouth: wider towards the road in a quarter circle on both sides, over the road's edge and out on it. Anywhere
@@ -582,7 +592,7 @@ void VillagePaving::addYards(gfx::Device& dev, const Material& m, World& world, 
     const double z0 = y.hall + 0.2, w = y.hw;
     sheet(y.m->to, y.side, y.dir, w, z0, y.z1 + ONTO + 0.3, [&](double lx, double lz, const dvec2& q, double rd) {
       const double g = world.village().yardFloor(q.x, q.y, world.meshHeight(q.x, q.y));
-      return Vert{vec3(0, height(q, g, rd), 0), vec3(0, 1, 0), vec2(float(std::min(w - std::fabs(lx), lz - z0 + 1.5)), YARD), vec3(float(clamp(rd, -4.0, 30.0)), float(lx), float(lz))};
+      return Vert{vec3(0, height(q, g, rd), 0), vec3(0, 1, 0), vec2(float(std::min(w - std::fabs(lx) - drifted(q.x, q.y) * smoothstep(-1.0, 3.5, rd) * smoothstep(1.0, 5.0, lz - z0), lz - z0 + 1.5)), YARD), vec3(float(clamp(rd, -4.0, 30.0)), float(lx), float(lz))};
     });
   }
   const nlohmann::json* data = world.village().data();
@@ -595,7 +605,7 @@ void VillagePaving::addYards(gfx::Device& dev, const Material& m, World& world, 
       const double u = std::max(0.0, MOUTH - std::max(0.0, rd)), in = std::min(hd - std::fabs(lx), std::min(lz + hw, hw - lz));
       const double out = std::min(mouth + MOUTH - std::sqrt(MOUTH * MOUTH - u * u) - std::fabs(lx), lz + hw);
       const double g = std::max(world.height(q.x, q.y), world.meshHeight(q.x, q.y)) + 0.058;   // (over its asphalt and its painted lines: Village::addRentalPark)
-      return Vert{vec3(0, height(q, g, rd), 0), vec3(0, 1, 0), vec2(float(std::max(in, out)), LOT + float(hd - 5.75)), vec3(float(clamp(rd, -4.0, 30.0)), float(lx), float(lz + hw - 0.3))};
+      return Vert{vec3(0, height(q, g, rd), 0), vec3(0, 1, 0), vec2(float(std::max(in - 0.7 * drifted(q.x, q.y) * smoothstep(1.0, 4.0, rd), out)), LOT + float(hd - 5.75)), vec3(float(clamp(rd, -4.0, 30.0)), float(lx), float(lz + hw - 0.3))};
     });
   }
 }

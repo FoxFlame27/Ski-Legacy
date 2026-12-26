@@ -39,6 +39,7 @@ struct Lot {
   std::string name;
   double x = 0, z = 0, y = 0, ux = 1, uz = 0, vx = 0, vz = 1, hw = 0, hd = 0, ex = 0, ez = 0;
   bool building = false, impound = false, scenic = false, hospital = false, depot = false;
+  bool paved = false;   // (the native village's own: its paving draws it, world/village_paving.h)
   std::vector<Bay> bays;
 };
 struct Guardrail { double ax, az, bx, bz; bool tunnel = false; double offUntil = -1; int seg = -1; };   // (seg: its drawn section in railSegs)
@@ -228,7 +229,27 @@ public:
   /// the level of the nearest exported road's middle at (x, z), d its distance; false: none within its grid's reach
   bool roadLevel(double x, double z, double& d, double& y) const;
 
+  // ---- the roads as one surface: where one runs into another (or into a car park) their edges meet in a rounded kerb,
+  // and the one that joins takes on the other's level and slope before it gets there
+  struct Joint { int side = -1, host = -1; dvec2 at{0}, in{0}; double lean = 1, turn = 1; bool butt = false; };   // (in: the way the side road leads off; lean: sine of the angle they meet at; turn: which side of the host it comes from; butt: end to end)
+  struct LotGate { int lot = -1, road = -1; dvec2 at{0}; };
+  std::vector<Joint> joints;
+  std::vector<LotGate> gates;
+  static constexpr double KERB = 6.0;   // (the corners' radius)
+  /// a point of road `ri` nearest to (x, z): d away, its level, arc length and direction, lat metres to its right
+  struct OnRoad { double d = 1e18, y = 0, s = 0, lat = 0; dvec2 t{0, 1}; };
+  OnRoad onRoad(int ri, double x, double z) const;
+  /// that road's own surface at (x, z), o the nearest point of it there
+  double levelOn(int ri, const OnRoad& o, double x, double z) const;
+  /// metres inside the edge of roads and car parks taken as one surface (< 0: beside it; -1e9 far away); single: the same with
+  /// every road and car park for itself (less, where a corner is rounded or one runs over another's edge)
+  double inside(double x, double z, double* single = nullptr) const;
+  /// how far (0..1) a lane of road `ri` is its own at o: 0 where it runs into another road
+  double ownLane(int ri, double x, double z) const;
+  double lotInside(const Lot& L, double x, double z) const;
+
 private:
+  void findJoints();
   struct Seg { float ax, az, bx, bz; int ri; float s; };
   std::unordered_map<int64_t, std::vector<Seg>> laneGrid_;     // 16 m cells
   std::unordered_map<int64_t, std::vector<int>> railGrid_;     // 16 m cells -> rails

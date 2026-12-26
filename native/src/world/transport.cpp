@@ -355,6 +355,7 @@ bool Transport::load(const nlohmann::json& net, const std::vector<uint8_t>& bin)
     }
     for (int i = 0; i < r.n; i++) limitGrid_[gkey(int64_t(std::floor(r.X[size_t(i)] / 24)), int64_t(std::floor(r.Z[size_t(i)] / 24)))].push_back({int(ri), i});
   }
+  findJoints();
   for (size_t k = 0; k < rails.size(); k++) {
     const Guardrail& g = rails[k];
     for (int64_t gx = int64_t(std::floor(std::min(g.ax, g.bx) / 16)); gx <= int64_t(std::floor(std::max(g.ax, g.bx) / 16)); gx++)
@@ -485,6 +486,7 @@ bool Transport::roadLevel(double x, double z, double& d, double& y) const {
   const auto it = laneGrid_.find(gkey(int64_t(std::floor(x / 16)), int64_t(std::floor(z / 16))));
   if (it == laneGrid_.end()) return false;
   d = 1e18;
+  int road = -1; double s = 0;
   for (const Seg& g : it->second) {
     const Road& r = roads[size_t(g.ri)];
     if (r.village) continue;   // (the village's own: world/village.cpp roadCut)
@@ -496,8 +498,207 @@ bool Transport::roadLevel(double x, double z, double& d, double& y) const {
     const auto up = std::upper_bound(r.S.begin(), r.S.end(), float(g.s) + 1e-3f);
     const size_t i = size_t(std::clamp<int64_t>(int64_t(up - r.S.begin()) - 1, 0, int64_t(r.Y.size()) - 2));
     y = r.Y[i] + (r.Y[i + 1] - r.Y[i]) * t;
+    road = g.ri; s = double(g.s) + std::sqrt(l2) * t;
   }
+  if (road >= 0) y = levelOn(road, onRoad(road, x, z), x, z);
   return d < 1e17;
+}
+static double arriving(const Transport& T, int ri, const Transport::OnRoad& o, double x, double z);
+void Transport::findJoints() {
+  joints.clear(); gates.clear();
+  for (Lot& L : lots) L.paved = !L.building && L.name == "Autohaus car park";
+  for (size_t ri = 0; ri < roads.size(); ri++) {
+    const Road& r = roads[ri];
+    if (r.n < 6) continue;
+    const bool closed = std::hypot(r.X.front() - r.X.back(), r.Z.front() - r.Z.back()) < 1.0f;
+    for (int e = 0; e < 2; e++) {
+      const size_t i = e ? size_t(r.n - 1) : 0, k = e ? size_t(r.n - 4) : 3;
+      const dvec2 at(r.X[i], r.Z[i]);
+      if (!closed) {
+        int host = -1; double best = ROAD_HALF; OnRoad on;
+        for (size_t q = 0; q < roads.size(); q++) if (q != ri) { const OnRoad o = onRoad(int(q), at.x, at.y); if (o.d < best) { best = o.d; host = int(q); on = o; } }
+        if (host >= 0) {
+          Joint j; j.side = int(ri); j.host = host; j.at = at; j.in = glm::normalize(dvec2(r.X[k], r.Z[k]) - at);
+          const double c = on.t.x * j.in.y - on.t.y * j.in.x;
+          j.lean = std::max(0.35, std::fabs(c)); j.turn = c > 0 ? 1 : -1;
+          const Road& h = roads[size_t(host)];
+          const bool ring = std::hypot(h.X.front() - h.X.back(), h.Z.front() - h.Z.back()) < 1.0f;
+          j.butt = !ring && std::min(on.s, h.length - on.s) < 4;
+          joints.push_back(j);
+        }
+      }
+      for (size_t l = 0; l < lots.size(); l++) if (!lots[l].building && !lots[l].paved && lotInside(lots[l], at.x, at.y) > 0) gates.push_back({int(l), int(ri), at});
+    }
+  }
+  // the roads' own levels there: whoever drives along their middle is on the surface as it is laid (Transport::levelOn)
+  // two joined end to end in a sharp bend: the bend itself nearly flat, or its inside would be as steep as a stair
+  std::vector<std::vector<float>> was(roads.size()), to(roads.size());
+  for (size_t ri = 0; ri < roads.size(); ri++) was[ri] = to[ri] = roads[ri].Y;
+  for (const Joint& j : joints) if (j.butt && j.lean > 0.4) {
+    Road& r = roads[size_t(j.side)];
+    const bool first = std::hypot(r.X.front() - j.at.x, r.Z.front() - j.at.y) < 0.1;
+    const float end = first ? r.Y.front() : r.Y.back();
+    for (int i = 0; i < r.n; i++) { const double t = first ? r.S[size_t(i)] : r.length - r.S[size_t(i)]; if (t < 18) r.Y[size_t(i)] = float(end + (was[size_t(j.side)][size_t(i)] - end) * smoothstep(0, 18, t)); }
+    to[size_t(j.side)] = r.Y;
+  }
+  for (size_t ri = 0; ri < roads.size(); ri++) for (int i = 0; i < roads[ri].n; i++) {
+    const double x = roads[ri].X[size_t(i)], z = roads[ri].Z[size_t(i)];
+    bool by = false;
+    for (const Joint& j : joints) by |= j.side == int(ri) && !j.butt && std::fabs(j.at.x - x) < 34 && std::fabs(j.at.y - z) < 34;
+    for (const LotGate& g : gates) by |= g.road == int(ri) && std::fabs(g.at.x - x) < 34 && std::fabs(g.at.y - z) < 34;
+    if (by) { OnRoad o = onRoad(int(ri), x, z); to[ri][size_t(i)] = float(arriving(*this, int(ri), o, x, z)); }
+  }
+  double most = 0;
+  for (size_t ri = 0; ri < roads.size(); ri++) { roads[ri].Y = to[ri]; for (size_t i = 0; i < to[ri].size(); i++) most = std::max(most, double(std::fabs(to[ri][i] - was[ri][i]))); }
+  for (Road& l : legs) for (int i = 0; i < l.n; i++) {   // (and the buses' ways over them)
+    const double x = l.X[size_t(i)], z = l.Z[size_t(i)];
+    double best = 1.5, up = 0;
+    for (const Joint& j : joints) if (std::fabs(j.at.x - x) < 34 && std::fabs(j.at.y - z) < 34) for (int q : {j.side, j.host}) {
+      const OnRoad o = onRoad(q, x, z);
+      if (o.d >= best) continue;
+      const Road& r = roads[size_t(q)];
+      const size_t k = size_t(std::clamp<int64_t>(int64_t(std::upper_bound(r.S.begin(), r.S.end(), float(o.s) + 1e-3f) - r.S.begin()) - 1, 0, int64_t(r.Y.size()) - 2));
+      const double f = clamp((o.s - r.S[k]) / std::max(1e-3, double(r.S[k + 1] - r.S[k])), 0, 1);
+      best = o.d; up = (to[size_t(q)][k] - was[size_t(q)][k]) * (1 - f) + (to[size_t(q)][k + 1] - was[size_t(q)][k + 1]) * f;
+    }
+    l.Y[size_t(i)] += float(up);
+  }
+  SL_INFO("transport: %zu places where one road runs into another, %zu into a car park (levelled there by up to %.2f m)", joints.size(), gates.size(), most);
+}
+Transport::OnRoad Transport::onRoad(int ri, double x, double z) const {
+  OnRoad o;
+  const auto it = laneGrid_.find(gkey(int64_t(std::floor(x / 16)), int64_t(std::floor(z / 16))));
+  if (it == laneGrid_.end()) return o;
+  const Road& r = roads[size_t(ri)];
+  const Seg* at = nullptr; double u = 0, len = 1;
+  for (const Seg& g : it->second) {
+    if (g.ri != ri) continue;
+    const double ex = g.bx - g.ax, ez = g.bz - g.az, l2 = std::max(1e-9, ex * ex + ez * ez), t = clamp(((x - g.ax) * ex + (z - g.az) * ez) / l2, 0, 1), q = std::hypot(g.ax + ex * t - x, g.az + ez * t - z);
+    if (q < o.d) { o.d = q; at = &g; u = t; len = std::sqrt(l2); }
+  }
+  if (!at) return o;
+  o.t = dvec2(at->bx - at->ax, at->bz - at->az) / len;
+  o.s = double(at->s) + len * u;
+  o.lat = (o.t.x * (z - at->az) - o.t.y * (x - at->ax));
+  const size_t i = size_t(std::clamp<int64_t>(int64_t(std::upper_bound(r.S.begin(), r.S.end(), at->s + 1e-3f) - r.S.begin()) - 1, 0, int64_t(r.Y.size()) - 2));
+  o.y = r.Y[i] + (r.Y[i + 1] - r.Y[i]) * u;
+  // (on the inside of a bend the nearest point jumps from one of the road's pieces to the next: beside the middle its level
+  // is that of the pieces round it, the more the nearer they are)
+  if (o.d > 0.3) {
+    double w = 1, sum = o.y;
+    for (const Seg& g : it->second) {
+      if (g.ri != ri || &g == at || std::fabs(double(g.s) - o.s) > 14) continue;
+      const double ex = g.bx - g.ax, ez = g.bz - g.az, l2 = std::max(1e-9, ex * ex + ez * ez), l = std::sqrt(l2), t = ((x - g.ax) * ex + (z - g.az) * ez) / l2, c = clamp(t, 0, 1);
+      const double off = (std::hypot(g.ax + ex * c - x, g.az + ez * c - z) - o.d) / (0.12 * o.d);
+      if (off > 5) continue;
+      const size_t k = size_t(std::clamp<int64_t>(int64_t(std::upper_bound(r.S.begin(), r.S.end(), g.s + 1e-3f) - r.S.begin()) - 1, 0, int64_t(r.Y.size()) - 2));
+      const double v = std::exp(-off);
+      sum += (r.Y[k] + (r.Y[k + 1] - r.Y[k]) * clamp(t, -4 / l, 1 + 4 / l)) * v; w += v;
+    }
+    o.y = sum / w;
+  }
+  return o;
+}
+// road `ri` by itself, made to arrive at the level of the road (or the car park) it runs into: what it is off there, it
+// makes good over a few metres
+static double arriving(const Transport& T, int ri, const Transport::OnRoad& o, double x, double z) {
+  constexpr double HALF = Transport::ROAD_HALF;
+  const Road& r = T.roads[size_t(ri)];
+  auto level = [&](double s) {
+    s = clamp(s, 0, r.length);
+    const size_t i = size_t(std::clamp<int64_t>(int64_t(std::upper_bound(r.S.begin(), r.S.end(), float(s)) - r.S.begin()) - 1, 0, int64_t(r.Y.size()) - 2));
+    return r.Y[i] + (r.Y[i + 1] - r.Y[i]) * clamp((s - r.S[i]) / std::max(1e-3, double(r.S[i + 1] - r.S[i])), 0, 1);
+  };
+  auto first = [&](const dvec2& at) { return std::hypot(r.X.front() - at.x, r.Z.front() - at.y) < 0.1; };
+  double y = o.y;
+  for (const Transport::Joint& j : T.joints) {
+    if (j.side != ri || j.butt || std::fabs(j.at.x - x) > 34 || std::fabs(j.at.y - z) > 34) continue;
+    const Transport::OnRoad h = T.onRoad(j.host, x, z);
+    if (h.d > 17) continue;
+    if (h.d <= HALF) return h.y;
+    const double back = (h.d - HALF) / j.lean;   // (to where this line of it comes to the other's edge)
+    // (at a sharp angle the two lie close beside each other for long: on one level as far as that)
+    y += (h.y - level(o.s + (first(j.at) ? -back : back))) * (1 - smoothstep(HALF + 5.5 * clamp((0.8 - j.lean) / 0.35, 0, 1), 17, h.d));
+  }
+  for (const Transport::LotGate& g : T.gates) {
+    if (g.road != ri || std::fabs(g.at.x - x) > 34 || std::fabs(g.at.y - z) > 34) continue;
+    const Lot& L = T.lots[size_t(g.lot)];
+    const double out = -T.lotInside(L, x, z);
+    if (out > 16) continue;
+    if (out <= 0) return L.y;
+    y += (L.y - level(o.s + (first(g.at) ? -out : out))) * (1 - smoothstep(0, 16, out));
+  }
+  return y;
+}
+double Transport::levelOn(int ri, const OnRoad& o, double x, double z) const {
+  // (each road and car park by its own up to its edges, in the corners between them the more the nearer it is. On the
+  // inside of a sharp bend where two are joined end to end, one runs over into the other from middle to middle)
+  int near[10], n = 1; bool bend = false;
+  near[0] = ri;
+  auto add = [&](int q) { if (n < 10 && std::find(near, near + n, q) == near + n) near[n++] = q; };
+  for (const Joint& j : joints) if (std::fabs(j.at.x - x) < 34 && std::fabs(j.at.y - z) < 34) { add(j.side); add(j.host); bend |= j.butt && j.lean > 0.4; }
+  double w = 0, sum = 0;
+  for (int k = 0; k < n; k++) {
+    const OnRoad q = k ? onRoad(near[k], x, z) : o;
+    if (k && q.d > 16) continue;
+    const double a = bend ? q.d : std::max(0.0, q.d - ROAD_HALF), v = 1 / (0.01 + a * a * a * a);
+    sum += arriving(*this, near[k], q, x, z) * v; w += v;
+  }
+  for (const LotGate& g : gates) if (std::find(near, near + n, g.road) != near + n && std::fabs(g.at.x - x) < 34 && std::fabs(g.at.y - z) < 34) {
+    const Lot& L = lots[size_t(g.lot)];
+    const double a = std::max(0.0, -lotInside(L, x, z)), v = 1 / (0.01 + a * a * a * a);
+    if (a < 16) { sum += L.y * v; w += v; }
+  }
+  return sum / w;
+}
+double Transport::lotInside(const Lot& L, double x, double z) const {
+  const double u = std::fabs((x - L.x) * L.ux + (z - L.z) * L.uz) - L.hw, v = std::fabs((x - L.x) * L.vx + (z - L.z) * L.vz) - L.hd, R = 2.5;   // (its corners ploughed round)
+  double in = R - std::hypot(std::max(0.0, u + R), std::max(0.0, v + R)) - std::min(0.0, std::max(u + R, v + R));
+  if (in < -6) return in;
+  // (a road that passes below or above it: the slope down to that one begins 14 m from its middle, so the corner of the car
+  // park that hangs over it lies under the snow)
+  if (const auto it = laneGrid_.find(gkey(int64_t(std::floor(x / 16)), int64_t(std::floor(z / 16)))); it != laneGrid_.end())
+    for (const Seg& g : it->second) {
+      const double ex = g.bx - g.ax, ez = g.bz - g.az, t = clamp(((x - g.ax) * ex + (z - g.az) * ez) / std::max(1e-9, ex * ex + ez * ez), 0, 1), d = std::hypot(g.ax + ex * t - x, g.az + ez * t - z);
+      if (d - 14 >= in) continue;
+      const Road& r = roads[size_t(g.ri)];
+      if (std::fabs(r.Y[size_t(std::clamp(r.indexAt(g.s + 0.01), 0, r.n - 1))] - L.y) < 1.2) continue;
+      bool own = false;
+      for (const LotGate& q : gates) own |= q.road == g.ri && &lots[size_t(q.lot)] == &L;
+      if (!own) in = d - 14;
+    }
+  return in;
+}
+double Transport::inside(double x, double z, double* single) const {
+  double one = ROAD_HALF - laneDistance(x, z);
+  // a corner's rounding between two edges a and b metres away (outside them)
+  auto round = [](double a, double b) { return -(std::max(KERB, std::min(a, b)) - std::hypot(std::max(0.0, KERB - a), std::max(0.0, KERB - b))); };
+  auto arm = [&](const Joint& j) { const Road& h = roads[size_t(j.host)]; const bool first = std::hypot(h.X.front() - j.at.x, h.Z.front() - j.at.y) < std::hypot(h.X.back() - j.at.x, h.Z.back() - j.at.y);
+    return glm::normalize(first ? dvec2(h.X[3], h.Z[3]) - j.at : dvec2(h.X[size_t(h.n - 4)], h.Z[size_t(h.n - 4)]) - j.at); };   // (the way the host leads off from a joint end to end)
+  double e = one;
+  for (const Joint& j : joints) {
+    if (std::fabs(j.at.x - x) > 34 || std::fabs(j.at.y - z) > 34 || (j.butt && j.lean < 0.4)) continue;
+    const OnRoad h = onRoad(j.host, x, z), s = onRoad(j.side, x, z);
+    if (h.d > ROAD_HALF + KERB || s.d > ROAD_HALF + KERB || h.lat * j.turn < 0 || (j.butt && s.lat * onRoad(j.side, j.at.x + arm(j).x * 6, j.at.y + arm(j).y * 6).lat < 0)) continue;   // (end to end: the inside of the bend alone)
+    e = std::max(e, round(h.d - ROAD_HALF, s.d - ROAD_HALF));
+  }
+  for (size_t l = 0; l < lots.size(); l++) {
+    const Lot& L = lots[l];
+    if (L.building || L.paved || std::fabs(L.x - x) > L.hw + L.hd + 12 || std::fabs(L.z - z) > L.hw + L.hd + 12) continue;
+    const double in = lotInside(L, x, z);
+    one = std::max(one, in); e = std::max(e, in);
+    if (in > -KERB) for (const LotGate& g : gates) if (g.lot == int(l)) { const OnRoad s = onRoad(g.road, x, z); if (s.d < ROAD_HALF + KERB) e = std::max(e, round(-in, s.d - ROAD_HALF)); }
+  }
+  if (single) *single = one;
+  return e;
+}
+double Transport::ownLane(int ri, double x, double z) const {
+  double k = 1;
+  for (const Joint& j : joints) {
+    if (j.side != ri || j.butt || std::fabs(j.at.x - x) > 34 || std::fabs(j.at.y - z) > 34) continue;
+    k = std::min(k, smoothstep(9.0, 15.0, onRoad(j.host, x, z).d));
+  }
+  return k;
 }
 bool Transport::overTunnel(double x, double z, double pad) const {
   for (const RoadTunnel& t : tunnels) {
@@ -529,11 +730,13 @@ double Transport::roadSurface(const World& world, double x, double z, double mes
     }
   }
   double d = laneDistance(x, z);
+  if (d > ROAD_HALF && d < ROAD_HALF + KERB)   // (the rounded corners of a junction)
+    for (const Joint& j : joints) if (std::fabs(j.at.x - x) < 30 && std::fabs(j.at.y - z) < 30) { d = std::min(d, std::max(ROAD_HALF, ROAD_HALF - inside(x, z))); break; }
   if (d > ROAD_HALF + 2) return std::nan("");
   double r = exact() + 0.035;
   {   // (the ground is held 12 cm under the road: World::height)
     double ld = 0, ly = 0;
-    if (roadLevel(x, z, ld, ly) && ld <= ROAD_HALF + 2 && std::fabs(ly - 0.12 - exact()) < 0.35) r = ly + 0.04;
+    if (roadLevel(x, z, ld, ly) && std::min(ld, d) <= ROAD_HALF + 2 && std::fabs(ly - 0.12 - exact()) < 0.35) r = ly + 0.04;
   }
   if (d > ROAD_HALF + 0.5) r += (mesh - r) * clamp((d - ROAD_HALF - 0.5) / 1.5, 0, 1);
   // (over a tunnel's mouth the ground falls to the road like a cliff and the drawn snow, 2 m a triangle, spans it: who

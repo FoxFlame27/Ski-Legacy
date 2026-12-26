@@ -19,18 +19,18 @@ constexpr double CELL = 96, RASTER = 0.5;
 int64_t cell(double x, double z) { return (int64_t(std::floor(x / RASTER)) << 32) ^ (int64_t(std::floor(z / RASTER)) & 0xffffffff); }
 // across the bank, from its foot at the road's edge outwards (m for a bank 1 m high, share of its height)
 constexpr int R = 14;
-// (two shapes, the bank goes from one to the other along its way: cut steep and high, and slumped, its crest far back.
-// Neither so steep that the ground's shader, which lays its snow on from above, draws it out into streaks)
-constexpr double OUT[R] = {0.0, 0.12, 0.27, 0.43, 0.60, 0.78, 0.98, 1.22, 1.50, 1.82, 2.18, 2.62, 3.15, 3.90};
-constexpr double UP[2][R] = {{0.0, 0.20, 0.46, 0.72, 0.92, 1.0, 0.97, 0.85, 0.68, 0.50, 0.33, 0.18, 0.07, 0.0},
-                             {0.0, 0.13, 0.27, 0.40, 0.50, 0.60, 0.72, 0.80, 0.78, 0.62, 0.42, 0.23, 0.09, 0.0}};
+// (two shapes, the bank goes from one to the other along its way: pushed up high, and slumped, its crest far back. Both round
+// on top with a soft foot, and never so steep that the ground's shader, which lays its snow on from above, draws it out
+// into streaks)
+constexpr double OUT[R] = {0.0, 0.16, 0.34, 0.54, 0.75, 0.97, 1.20, 1.45, 1.72, 2.02, 2.36, 2.76, 3.26, 3.95};
+constexpr double UP[2][R] = {{0.0, 0.09, 0.27, 0.50, 0.71, 0.87, 0.97, 1.0, 0.95, 0.82, 0.62, 0.38, 0.15, 0.0},
+                             {0.0, 0.05, 0.15, 0.28, 0.43, 0.58, 0.72, 0.83, 0.88, 0.84, 0.70, 0.46, 0.19, 0.0}};
 constexpr int RIM = 7;
-// broken snow: lumps with creases between them (0 in a crease, 1 on a lump's top)
+// lumps of shovelled snow, long since rounded: 0..1, about 0.5 on the whole
 double clods(double x0, double z0) {
   // (turned and bent, so the lumps never line up with a wall or a street)
   const double x = x0 * 0.79 - z0 * 0.61 + 0.8 * wave(x0 * 0.45 + 3, z0 * 0.45), z = x0 * 0.61 + z0 * 0.79 + 0.8 * wave(x0 * 0.45 - 9, z0 * 0.45 + 5);
-  const double a = std::fabs(wave(x, z) * 2 - 1), b = std::fabs(wave(x * 2.3 + 7.7, z * 2.3 - 3.1) * 2 - 1);
-  return clamp(std::sqrt(a) * 0.62 + std::sqrt(b) * 0.38, 0, 1);
+  return clamp(wave(x, z) * 0.72 + wave(x * 2.1 + 7.7, z * 2.1 - 3.1) * 0.28, 0, 1);
 }
 }
 
@@ -75,27 +75,36 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
         const bool no = blocked(f.x + o.x * 0.3, f.y + o.y * 0.3) || blocked(f.x + o.x * 1.4, f.y + o.y * 1.4);
         H[size_t(i)] = no ? 0 : ln.low + (ln.high - ln.low) * smoothstep(0.15, 0.85, w);
       }
-      // it slopes down to its openings and to its own ends
+      // it runs down to its openings and to its own ends, round like a heap, not in a straight ramp
       H[0] = H[size_t(n - 1)] = 0;
-      for (int i = 1; i < n; i++) H[size_t(i)] = std::min(H[size_t(i)], H[size_t(i - 1)] + 0.32 * (S[size_t(i)] - S[size_t(i - 1)]));
-      for (int i = n - 2; i >= 0; i--) H[size_t(i)] = std::min(H[size_t(i)], H[size_t(i + 1)] + 0.32 * (S[size_t(i + 1)] - S[size_t(i)]));
+      std::vector<double> gap(static_cast<size_t>(n), 1e9), tip(static_cast<size_t>(n), 0.0);   // (tip: how wide it is there, round in plan at its ends)
+      for (int i = 0; i < n; i++) gap[size_t(i)] = H[size_t(i)] <= 0 ? 0 : i ? gap[size_t(i - 1)] + S[size_t(i)] - S[size_t(i - 1)] : 0;
+      for (int i = n - 2; i >= 0; i--) gap[size_t(i)] = std::min(gap[size_t(i)], gap[size_t(i + 1)] + S[size_t(i + 1)] - S[size_t(i)]);
+      for (int i = 0; i < n; i++) if (H[size_t(i)] > 0) {
+        const double run = (2.4 + 2.6 * H[size_t(i)]) * (0.8 + 0.5 * wave(F[size_t(i)].x * 0.11, F[size_t(i)].y * 0.11 + 70)), k = std::min(1.0, gap[size_t(i)] / run);
+        tip[size_t(i)] = std::sqrt(std::max(0.0, 1 - (1 - k) * (1 - k)));
+        H[size_t(i)] *= 0.55 * k * k * (3 - 2 * k) + 0.45 * std::sin(k * 1.5707963);
+      }
+      for (int pass = 0; pass < 3; pass++) for (int i = 1; i + 1 < n; i++) if (H[size_t(i)] > 0) H[size_t(i)] = 0.25 * H[size_t(i - 1)] + 0.5 * H[size_t(i)] + 0.25 * H[size_t(i + 1)];
       // (a scrap left between two openings: the plough took that along)
       for (int i = 0; i < n;) {
         if (H[size_t(i)] <= 0.02) { i++; continue; }
         int e = i;
         while (e < n && H[size_t(e)] > 0.02) e++;
-        if (S[size_t(e - 1)] - S[size_t(i)] < 5.0) for (int q = i; q < e; q++) H[size_t(q)] = 0;
+        if (S[size_t(e - 1)] - S[size_t(i)] < 7.0) for (int q = i; q < e; q++) H[size_t(q)] = 0;
         i = e;
       }
       int row = -1;                          // (the first vertex of the row before, -1: none)
       std::pair<int, int> in{1 << 30, 0};    // (the cell it went into)
       std::pair<dvec3, Geo>* G = nullptr;
       auto put = [&](int i) {
-        const dvec2 f = F[size_t(i)], o = D[size_t(i)];
-        const double h = H[size_t(i)];
+        dvec2 f = F[size_t(i)];
+        const dvec2 o = D[size_t(i)];
+        const double h = H[size_t(i)], w0 = tip[size_t(i)];
         const int base = int(G->second.pos.size());
         // (each push of the plough leaves it a little wider or narrower)
-        const double wide = 0.30 + (0.62 + 0.70 * wave(f.x * 0.16 - 11, f.y * 0.16) + 0.35 * wave(f.x * 0.47 + 21, f.y * 0.47)) * h;
+        const double full = 0.30 + (0.62 + 0.70 * wave(f.x * 0.16 - 11, f.y * 0.16) + 0.35 * wave(f.x * 0.47 + 21, f.y * 0.47)) * h, wide = std::max(0.02, full * w0);
+        f += o * ((full - wide) * OUT[R - 1] * 0.42);
         const double slid = smoothstep(0.30, 0.72, 0.65 * wave(f.x * 0.12 + 51, f.y * 0.12 - 8) + 0.35 * wave(f.x * 0.41 - 3, f.y * 0.41 + 29)), along = S[size_t(i)], far = i ? S[size_t(i)] - S[size_t(i - 1)] : step;
         double prof[R], face = 0;
         for (int j = 0; j < R; j++) prof[j] = UP[0][j] + (UP[1][j] - UP[0][j]) * slid;
@@ -108,8 +117,8 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
           // (measured along the bank and up its face: by the place on the map they ran down the steep side as folds;
           // never finer than the mesh's own steps: finer relief is the shader's)
           const double u = along + (side > 0 ? 0.0 : 377.0) + ln.pts[0].x, v = face + ln.pts[0].y;
-          const double lump = ln.half < 3 ? (clods(u * 0.55, v * 0.72) - 0.55) * 0.34 + (wave(u * 1.0 + 5, v * 1.3) - 0.5) * 0.12
-                                          : (clods(u * 0.40, v * 0.52) - 0.55) * (far > 1 ? 0.34 : 0.46) + (wave(u * 0.72 + 5, v * 0.95) - 0.5) * (far > 1 ? 0.08 : 0.20);
+          const double lump = ln.half < 3 ? (clods(u * 0.62, v * 0.80) - 0.5) * 0.36
+                            : far > 1 ? (wave(u * 0.27, v * 0.40) - 0.5) * 0.34 : (clods(u * 0.42, v * 0.55) - 0.5) * 0.44;
           const double may = room(p.x, p.y);
           const double up = h < 0.02 || may <= 0 ? -0.3 : (prof[j] * h + lump * rough * std::min(1.0, h * 1.25)) * may + (j == 0 ? -0.06 : j == R - 1 ? -0.12 : 0);
           const double g = ground(p.x, p.y);
@@ -186,7 +195,7 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
         const dvec2 e = E[size_t(i)], o = D[size_t(i)];
         const double k = K[size_t(i)];
         // (it has crept in over the edge here more, there less, and is thicker where the plough let it lie)
-        const double onto = (0.14 + 0.42 * wave(e.x * 0.33 + 5, e.y * 0.33) + 0.20 * (wave(e.x * 1.1 - 9, e.y * 1.1) - 0.5)) * k, thick = 0.030 + 0.075 * wave(e.x * 0.5 + 13, e.y * 0.5 - 4);
+        const double onto = (0.06 + 0.40 * smoothstep(0.35, 1.0, wave(e.x * 0.23 + 5, e.y * 0.23)) + 0.12 * (wave(e.x * 1.1 - 9, e.y * 1.1) - 0.5)) * k, thick = 0.030 + 0.075 * wave(e.x * 0.5 + 13, e.y * 0.5 - 4);
         const double at[RIM] = {-onto - 0.10, -onto * 0.6, -0.03, 0.22, 0.52, 0.95, 1.55}, up[RIM] = {-0.03, 0.55, 1.0, 1.05, 0.85, 0.5, -0.05};
         const int base = int(G->second.pos.size());
         for (int j = 0; j < RIM; j++) {
@@ -240,7 +249,8 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
         n = glm::normalize(glm::mix(n, gn, g.uv[k].y));
       }
       // (never as steep as it stands: from 55 degrees the ground's shader shows bare rock)
-      if (const float a = std::hypot(n.x, n.z), most = n.y * 0.80f; a > most) { n.x *= most / a; n.z *= most / a; n = glm::normalize(n); }
+      // (eased, not cut off: a cut gives whole flanks one and the same light, as if they were flat boards)
+      { const float a = std::hypot(n.x, n.z) / std::max(1e-3f, n.y * 1.15f), k = 1.f / std::sqrt(1.f + a * a); n.x *= k; n.z *= k; n = glm::normalize(n); }
       float* o = &v[k * FLOATS];
       o[0] = g.pos[k].x; o[1] = float(p.y); o[2] = g.pos[k].z;
       o[3] = n.x; o[4] = n.y; o[5] = n.z;

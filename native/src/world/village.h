@@ -14,6 +14,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <nlohmann/json_fwd.hpp>
 
@@ -96,6 +97,9 @@ public:
   /// surface). Off with the relief (--verify-heights). Thread safe once prepared.
   void prepareRoads(const std::function<double(double, double)>& ground);
   double roadCut(double x, double z, double h) const;
+  /// the ground's points that stick out by themselves (a corner of the 2 m grid between a path, a pad and a wall: drawn, a
+  /// pyramid) taken down to a round hump, over the village and the chalet village; once, when the roads are cut in
+  void roundPeaks(const World& world);
   /// (Dec 25 2026, the user: "the floor is hovering", "i am sinking into the floor") what you stand on in the forecourts
   /// of the three roadside sites: the paving, 4 cm over the ground `h` under it; the Werkstatt's slab and its ramp
   double yardFloor(double x, double z, double h) const;
@@ -127,6 +131,8 @@ private:
   std::vector<int16_t> relief_;
   struct RoadLine { std::vector<dvec2> p; std::vector<double> y, s; double half = 3.4; dvec2 lo{0}, hi{0}; };
   std::vector<RoadLine> roadLines_;
+  std::unordered_map<int64_t, float> peaks_;   // (roundPeaks: what is taken off, by the ground's 2 m corners)
+  double peak(double x, double z) const;
   struct BuildingPad { double x = 0, z = 0, yaw = 0, hw = 0, hd = 0, fade = 4, level = 0; dvec2 lo{0}, hi{0}; };
   std::vector<BuildingPad> pads_;
   /// a roadside site's forecourt and hall: the ground is put back exactly as it lay under them at the old site (`flat`:

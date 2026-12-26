@@ -4,6 +4,7 @@
 #include "platform/platform.h"
 
 #include <nlohmann/json.hpp>
+#include <stb_image.h>
 #include <array>
 #include <cstring>
 #include <limits>
@@ -19,6 +20,7 @@ static inline int fl(double v) { return int(std::floor(v)); }
 static const double MAIN_SUMMIT_X = 0, MAIN_SUMMIT_Z = -2350;
 static const double CROWN_X = 10, CROWN_Z = -2120;   // world.js CROWN_CLEAR
 static const double Q_CUT = 4.6;
+static const double RANGE_NEAR = 8192, RANGE_FAR = 16384;   // the massifs' two grids: +- metres (rangeHeight)
 
 static inline double valleyCenter(double z) {
   return (280 * std::sin(z / 2600) + 120 * std::sin(z / 900)) * smoothstep(0, 1500, z);
@@ -394,6 +396,7 @@ bool World::load(platform::Platform& p, const AssetPaths& paths) {
   shoulderLock_ = true;
   shoulderH_ = baseHeight(CROWN_X, CROWN_Z);
   shoulderLock_ = false;
+  if (!loadRange(p, paths, "massif_near.png", -RANGE_NEAR, 16, rangeNear_) || !loadRange(p, paths, "massif_far.png", -RANGE_FAR, 32, rangeFar_)) rangeNear_.n = rangeFar_.n = 0;
   village_.load(p, paths);   // (the village's own relief: world/village.h)
   planIslands();
   village_.liftSites([this](double x, double z) { return cutDelta(x, z); }, [this](double x, double z) { return height(x, z); });   // (the roadside sites up to the road)
@@ -497,6 +500,65 @@ double World::reliefHeight(double x, double z, double spacing) const {
   const int16_t* o = &R.v[size_t(j) * size_t(R.n) + size_t(i)];
   const double steep = std::hypot(q[2] - q[1], double(o[1]) - double(o[0])) * 0.1 / R.cell;
   return h + (N_.ridged(x * 0.0052 + 1.7, z * 0.0052 - 8.3, std::max(1.0, oct(190, 4, spacing)), 2.1, 0.5, 4) - 0.55) * 20 * smoothstep(0.55, 1.05, steep);
+}
+
+// ---------------------------------------------------------------- the massifs (tools/massif)
+namespace {
+// (beyond the grid its mirror image: the ranges go on to the horizon)
+inline double folded(double v) { return v > RANGE_FAR ? 2 * RANGE_FAR - v : v < -RANGE_FAR ? -2 * RANGE_FAR - v : v; }
+}
+bool World::loadRange(platform::Platform& p, const AssetPaths& paths, const char* file, double x0, double cell, Range& out) {
+  std::vector<uint8_t> b;
+  int w = 0, h = 0, c = 0;
+  stbi_us* px = paths.readData(p, file, b) ? stbi_load_16_from_memory(b.data(), int(b.size()), &w, &h, &c, 2) : nullptr;
+  if (!px || w != h || w < 8) { if (px) stbi_image_free(px); SL_WARN("the massifs are missing: %s", file); return false; }
+  out.x0 = x0; out.cell = cell; out.n = w;
+  out.v.assign(px, px + size_t(w) * size_t(w) * 2);
+  stbi_image_free(px);
+  return true;
+}
+double World::rangeWeight(double x, double z) const {
+  if (rangeFar_.n < 8 || rangeNear_.n < 8) return 0;
+  x = folded(x); z = folded(z);
+  const Range& R = std::max(std::fabs(x), std::fabs(z)) < RANGE_NEAR - 24 ? rangeNear_ : rangeFar_;
+  const double u = (x - R.x0) / R.cell, w = (z - R.x0) / R.cell;
+  const int i = clamp(fl(u), 0, R.n - 2), j = clamp(fl(w), 0, R.n - 2);
+  const double f = clamp(u - i, 0, 1), g = clamp(w - j, 0, 1);
+  const uint16_t* W = &R.v[(size_t(j) * size_t(R.n) + size_t(i)) * 2 + 1];
+  const size_t row = size_t(R.n) * 2;
+  return smoothstep(3, 46, (W[0] * (1 - f) + W[2] * f) * (1 - g) + (W[row] * (1 - f) + W[row + 2] * f) * g);
+}
+double World::rangeHeight(double x, double z, double spacing) const {
+  x = folded(x); z = folded(z);
+  auto sample = [&](const Range& R, double& sx, double& sz) {
+    const double u = (x - R.x0) / R.cell, w = (z - R.x0) / R.cell;
+    const int i = clamp(fl(u), 0, R.n - 2), j = clamp(fl(w), 0, R.n - 2);
+    const double f = u - i, g = w - j;
+    auto cr = [](double a, double b, double c, double d, double t) { return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a))); };
+    const int i0 = std::max(i - 1, 0), i3 = std::min(i + 2, R.n - 1);
+    double q[4], e = 0;
+    for (int k = -1; k < 3; k++) {
+      const uint16_t* o = &R.v[size_t(clamp(j + k, 0, R.n - 1)) * size_t(R.n) * 2];
+      q[k + 1] = cr(o[i0 * 2], o[i * 2], o[(i + 1) * 2], o[i3 * 2], f);
+      if (k == 0) e = double(o[(i + 1) * 2]) - double(o[i * 2]);
+    }
+    sx = e * 0.125 / R.cell; sz = (q[2] - q[1]) * 0.125 / R.cell;
+    return cr(q[0], q[1], q[2], q[3], g) * 0.125 - 3000;
+  };
+  double sx = 0, sz = 0;
+  const double out = smoothstep(RANGE_NEAR - 1300, RANGE_NEAR - 24, std::max(std::fabs(x), std::fabs(z)));
+  double h = out < 1 ? sample(rangeNear_, sx, sz) : 0;
+  if (out > 0) { double ax = 0, az = 0; const double far = sample(rangeFar_, ax, az); h = lerp(h, far, out); sx = lerp(sx, ax, out); sz = lerp(sz, az, out); }
+  if (spacing > 14) return h;
+  // close by: the ribs, steps and wind lips between the grid's points; the steeper, the rougher
+  const double steep = std::hypot(sx, sz), k = smoothstep(0.55, 1.15, steep);
+  double fine = 0.9 * N_.noise(x * 0.021 + 3, z * 0.021) * smoothstep(0.05, 0.3, steep);
+  if (k > 0) {
+    const double l = 1 / std::max(steep, 1e-3), along = (x * sx + z * sz) * l, across = (z * sx - x * sz) * l;   // (stretched down the fall line)
+    fine += k * 3.4 * (std::fabs(N2_.noise(across * 0.045, along * 0.013)) - 0.32);
+    if (spacing < 5) fine += k * 1.1 * N2_.noise(x * 0.11, z * 0.11);
+  }
+  return h + fine * (1 - smoothstep(7, 14, spacing));
 }
 
 double World::baseHeight(double x, double z, double spacing) const {
@@ -715,6 +777,8 @@ void World::treadSnow(double x, double z, double r) {
 }
 
 double World::height(double x, double z, double spacing) const {
+  const double massif = ownLayers ? rangeWeight(x, z) : 0;
+  if (massif >= 1) return rangeHeight(x, z, spacing);
   double h = baseHeight(x, z, spacing);
   auto it = padGrid_.find(cellKey(fl(x / 256), fl(z / 256)));
   if (it != padGrid_.end()) {
@@ -726,6 +790,7 @@ double World::height(double x, double z, double spacing) const {
   }
   if (spacing < 10) h += groomedRise(x, z);
   h = h + regionDelta(x, z) + village_.siteGround(x, z, cutDelta(x, z)) + village_.delta(x, z);
+  if (massif > 0) h = lerp(h, rangeHeight(x, z, spacing), massif);
   double d = 0, y = 0;
   if (ownLayers && roadLevel && roadLevel(x, z, d, y) && d < 16.0) {
     // (the valley under a bridge and a tunnel's mountain stay as they are; a hillside higher than the road is cut back
@@ -997,6 +1062,7 @@ double World::forest(double x, double z, double h, double slope) const {
   }
   double n = N2_.fbm(x * 0.0022 + 40, z * 0.0022 - 17, 3) * 0.5 + 0.5;
   double tl = 520 + N_.noise(x * 0.001, z * 0.001) * 90;
+  if (ownLayers) tl += N_.noise(x * 0.0041 + 7, z * 0.0041) * 80 + N2_.noise(x * 0.013, z * 0.013 + 4) * 45;   // (the tree line runs up the ribs and back down the gullies)
   double alt = 1 - smoothstep(tl - 120, tl, h);
   // (as in the Alps: the valley floors are meadows, their steep sides are wooded, up to where only rock holds)
   // (--verify-heights, ownLayers off: world.js's sparser rule)
@@ -1010,7 +1076,14 @@ double World::forest(double x, double z, double h, double slope) const {
 double World::groves(double x, double z, double h, double slope, const CorridorHit& c) const {
   if (!ownLayers) return 0;
   if (c.island) return 0.98;
-  const double tl = 1280 + N_.noise(x * 0.002, z * 0.002) * 140 - 950 * smoothstep(6500, 9000, z), alt = 1 - 0.30 * smoothstep(tl - 480, tl - 220, h) - 0.70 * smoothstep(tl - 220, tl, h);
+  // (away from the runs the wood is the dark foot of white mountains, as in the owner's photo: there it ends 450 m lower)
+  double wild = 0;
+  if (rangeNear_.n > 8) {
+    const Range& R = std::max(std::fabs(x), std::fabs(z)) < RANGE_NEAR - 24 ? rangeNear_ : rangeFar_;
+    const int i = clamp(fl((folded(x) - R.x0) / R.cell + 0.5), 0, R.n - 1), j = clamp(fl((folded(z) - R.x0) / R.cell + 0.5), 0, R.n - 1);
+    wild = smoothstep(70, 250, R.v[(size_t(j) * size_t(R.n) + size_t(i)) * 2 + 1]);
+  }
+  const double tl = 1230 - 450 * wild + N_.noise(x * 0.002, z * 0.002) * 150 + N_.noise(x * 0.0061 + 7, z * 0.0061) * 95 + N2_.noise(x * 0.017, z * 0.017 + 4) * 50 - 950 * (1 - wild) * smoothstep(6500, 9000, z), alt = 1 - 0.30 * smoothstep(tl - 480, tl - 220, h) - 0.70 * smoothstep(tl - 220, tl, h);
   const double steep = 1 - smoothstep(0.85, 1.35, slope), village = smoothstep(VILLAGE_R * 0.9, VILLAGE_R * 1.35, std::hypot(x, z));
   if (alt * steep * village <= 0) return 0;
   // the hillsides' own woods: whole flanks dark with spruce, broken by clearings and avalanche lanes, thinning towards

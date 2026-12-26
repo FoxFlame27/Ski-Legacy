@@ -161,6 +161,14 @@ private:
   double demHeight(double x, double z, double spacing) const;
   double reliefWeight(double x, double z) const;
   double reliefHeight(double x, double z, double spacing) const;
+  /// (the user, of a photo of the Alps: "that's how mountains should look") the mountains wherever nothing stands and nobody
+  /// skis: broad snowy massifs with long ridges, ribs and gullies (tools/massif: a 16 m grid of the middle, a 32 m grid of
+  /// the whole world), over whatever the exported world has there. `w`: how much of them counts (0 on the ground that stays)
+  struct Range { double x0 = 0, cell = 16; int n = 0; std::vector<uint16_t> v; };   // (height + 3000 m in 1/8 m, metres from the ground that stays)
+  Range rangeNear_, rangeFar_;
+  bool loadRange(platform::Platform& p, const AssetPaths& paths, const char* file, double x0, double cell, Range& out);
+  double rangeWeight(double x, double z) const;
+  double rangeHeight(double x, double z, double spacing) const;
   struct Crag { double x0 = 0, z0 = 0, cell = 10; int nx = 0, nz = 0; std::vector<float> d; } crag_;
   struct CutTile { float scale; std::vector<int16_t> v; };
   struct RegTile { float scale; std::vector<int16_t> v; std::vector<uint8_t> f; };

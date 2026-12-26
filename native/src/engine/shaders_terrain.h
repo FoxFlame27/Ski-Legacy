@@ -113,6 +113,33 @@ vec4 pisteTracks(vec2 P, vec2 dir, vec2 dx, vec2 dy) {
   return o;
 }
 
+// lamps on snow (the owner, of the floodlit run: "the snow looks unrealistic"): the light sinks into the snow and comes out
+// again beside it, and the cold air round the lamp glows, so a pool has no edge: it runs out softly into the blue night,
+// and neighbouring pools melt into one another
+vec3 snowLights(vec3 albedo, vec3 n, vec3 rel) {
+  vec3 sum = vec3(0.0);
+  int cnt = int(uLightCount.x);
+  for (int i = 0; i < SL_MAX_LIGHTS; i++) {
+    if (i >= cnt) break;
+    vec4 a = uLight[i * 3], b = uLight[i * 3 + 1], c = uLight[i * 3 + 2];
+    vec3 d = a.xyz - rel;
+    float d2 = dot(d, d), R2 = a.w * a.w;
+    if (d2 > R2) continue;
+    float dist = sqrt(d2);
+    vec3 l = d / max(dist, 1e-3);
+    float win = 1.0 - d2 / R2; win *= win;
+    float cone = 1.0;
+    if (b.w > -1.5) {
+      float x = saturate((dot(-l, c.xyz) - (b.w - 0.30)) / (c.w - b.w + 0.34));
+      cone = x * x * (3.0 - 2.0 * x); cone = mix(cone * cone, cone, 0.35) + 0.035;
+    }
+    float nl = saturate((dot(n, l) + 0.25) / 1.25);
+    vec3 far = mix(vec3(1.0), vec3(0.72, 0.88, 1.12), smoothstep(0.15, 0.7, dist / a.w));   // (the light that has come a long way through the cold air is bluer)
+    sum += b.rgb * far * (win * cone * nl / (d2 + 1.0 + 0.0022 * R2));
+  }
+  return sum * albedo * RECIPROCAL_PI;
+}
+
 void main() {
   vWPos = vRel + uCamPos.xyz;
   float uSnowCover = uMisc.y, uIcy = uMisc.w, uSparkle = uMisc2.x;
@@ -144,12 +171,13 @@ void main() {
     // (Dec 25 2026, the user's reference video: deep-winter ranges) the snow holds on far steeper ground, the more the
     // higher and the farther: rock only shows on the steepest ribs and walls
     float highK = smoothstep(500.0, 1500.0, vWPos.y);
-    float rockT = 0.43 - 0.03 * smoothstep(400.0, 1500.0, tDist) + farK * 0.0 + highK * 0.05 + (n2 - 0.5) * 0.18 + uSnowCover * 0.05 - cliff * 0.02;
+    // (the owner's photo: a massif white up to 50-55 degrees, rock only in broken bands and ribs at its steepest places)
+    float rockT = 0.425 + farK * 0.02 + highK * 0.03 + (n2 - 0.5) * 0.12 + uSnowCover * 0.05;
     // (native) crisp snow / rock edges at every distance (terrain.js widened them to 0.17 far away: the mountains read
     // as smeared watercolour)
     float edgeW = 0.016 + 0.019 * smoothstep(80.0, 400.0, tDist) + 0.055 * smoothstep(800.0, 4000.0, tDist);
     float slopeR = max(slope, vMacro * 0.94 * smoothstep(900.0, 2200.0, tDist));
-    float bench = smoothstep(0.05, 0.14, vMacro - slope) * smoothstep(0.08, 0.14, vMacro);
+    float bench = smoothstep(0.08, 0.18, vMacro - slope) * smoothstep(0.26, 0.36, vMacro);
     float streak = 0.0, edgeN = 0.5;
     if (slopeR + 0.085 > rockT || bench > 0.001) {
       const vec2 kS = vec2(0.028, 0.0075);
@@ -169,7 +197,7 @@ void main() {
       float fa = nTexG(vWPos.zy * kF + 1.7, tDx.zy * kF, tDy.zy * kF).r * sw.x + nTexG(vWPos.xy * kF + 4.1, tDx.xy * kF, tDy.xy * kF).r * sw.y;
       float fb = nTexG(vWPos.zy * kG + 2.9, tDx.zy * kG, tDy.zy * kG).r * sw.x + nTexG(vWPos.xy * kG + 6.3, tDx.xy * kG, tDy.xy * kG).r * sw.y;
       flute = fa * 0.6 + fb * 0.4;
-      rockT += (flute - 0.47) * 0.75 * smoothstep(0.2, 0.4, slopeR) * smoothstep(700.0, 2200.0, tDist);   // (close by they smear: the rock's own relief holds the snow there)
+      rockT += (flute - 0.47) * 0.5 * smoothstep(0.2, 0.4, slopeR) * smoothstep(300.0, 1500.0, tDist);   // (close by they smear: the rock's own relief holds the snow there)
     }
     // (native) height blend: near rock the baked rock height shifts the edge, so snow fills its hollows first
     float rockHgt = 0.5;
@@ -188,7 +216,7 @@ void main() {
     tRock = smoothstep(rockT, rockT + edgeW, slopeR + (n1 - 0.5) * 0.1 + (edgeN - 0.5) * 0.06 + (rockHgt - 0.5) * 0.16);
     float dash = 1.0;
     if (bench > 0.001) dash = smoothstep(0.5, 0.6, nTexL(vec2(vWPos.x + vWPos.y * 0.7, vWPos.z - vWPos.y * 0.4) * 0.045, max(log2(32.0 * 0.045 * max(tFw, 1e-3)), 0.0)).a);
-    tRock = max(tRock, bench * (1.0 - dash) * 0.92 * (1.0 - smoothstep(0.64, 0.8, streak)) * (1.0 - uSnowCover * 0.5));
+    tRock = max(tRock, bench * (1.0 - dash) * 0.7 * (1.0 - smoothstep(0.64, 0.8, streak)) * (1.0 - uSnowCover * 0.5));
     tRock *= 1.0 - smoothstep(0.6, 0.72, streak) * cliff * 0.85 * smoothstep(300.0, 900.0, tDist);
     tGroomed = vData.y;
     tRock *= 1.0 - tGroomed;
@@ -245,7 +273,7 @@ void main() {
       tTrk = pisteTracks(vWPos.xz, normalize(vData.zw + 1e-4), tDx.xz, tDy.xz);
       float on = tGroomed * (1.0 - 0.75 * uSnowCover) * (1.0 - smoothstep(240.0, 420.0, tDist));
       tTrk *= on;
-      snow *= mix(vec3(1.0), vec3(0.74, 0.79, 0.86), tTrk.b);
+      snow *= mix(vec3(1.0), vec3(0.80, 0.845, 0.90), tTrk.b);
       snow *= 1.0 - tTrk.a * 0.09;
     }
     // the kinds of snow: each has its own colour. Untouched powder is the brightest; the packed run a shade greyer,
@@ -257,7 +285,7 @@ void main() {
       float worn = smoothstep(0.42, 0.68, a1.r * 0.65 + a2.r * 0.35), crust = smoothstep(0.56, 0.74, a1.a * 0.7 + a2.a * 0.3);
       // (the user: "all snow looks the exact same, not all is pure white": the kinds are told apart at a glance)
       vec3 packedC = mix(vec3(0.915, 0.93, 0.95), vec3(0.685, 0.735, 0.805), worn * (0.55 + 0.45 * smoothstep(0.03, 0.15, slope)));
-      vec3 loose = mix(vec3(1.045, 1.04, 1.025), vec3(0.745, 0.80, 0.87), crust * 0.85);
+      vec3 loose = mix(vec3(1.045, 1.04, 1.025), vec3(0.80, 0.85, 0.91), crust * 0.75);
       tCrust = crust * (1.0 - tGroomed);
       // last week's snow between the drifts of the new: greyer, in patches of a slope's size with soft borders
       const vec2 k0 = vec2(0.0017);
@@ -276,6 +304,8 @@ void main() {
       loose = mix(loose, vec3(0.80, 0.785, 0.745), wood * (0.35 + 0.45 * a2.r));
       float town = (1.0 - smoothstep(70.0, 210.0, length(vWPos.xz))) * smoothstep(0.42, 0.66, a2.r * 0.6 + a1.r * 0.4);
       loose = mix(loose, vec3(0.80, 0.785, 0.765), town * 0.75);
+      // (kilometres off the patches run together into one bright cover)
+      loose = mix(loose, vec3(0.985, 0.985, 0.98), 0.7 * smoothstep(700.0, 2600.0, tDist));
       snow *= mix(vec3(1.0), mix(loose, packedC, smoothstep(0.3, 0.8, tGroomed)), 1.0 - uSnowCover);
     }
     alb = snow;
@@ -309,6 +339,7 @@ void main() {
       float closeR = 1.0 - smoothstep(25.0, 90.0, tDist);
       float cracks = 0.0;
       vec2 rockHa = vec2(0.5);
+      float relH = 0.5, teeth = 0.5;
 #ifdef SL_SCANS
       float scanK = 1.0 - smoothstep(500.0, 1600.0, tDist);   // (the scan carries the look close by; the painted beds and streaks only from afar)
 #else
@@ -320,13 +351,15 @@ void main() {
       // (native) alpine gneiss / limestone instead of terrain.js's slate blue (navy in the shade): mid greys a
       // little lighter than before (weathered faces ~0.1 albedo), some strata and faces iron-stained warm, the
       // water streaks down the walls darker and cooler, the crevices darker still
-      vec3 rock = mix(vec3(0.052, 0.054, 0.059), vec3(0.142, 0.14, 0.139), smoothstep(0.34, 0.66, faces * 0.75 + strata * 0.25));
+      // (the owner's photo: warm grey-brown, never slate or purple)
+      vec3 rock = mix(vec3(0.066, 0.063, 0.060), vec3(0.150, 0.143, 0.133), smoothstep(0.34, 0.66, faces * 0.75 + strata * 0.25));
       rock *= mix(vec3(1.0), vec3(1.1, 1.01, 0.9), saturate(smoothstep(0.56, 0.82, strata) * 0.75 + smoothstep(0.62, 0.86, faceN.a) * 0.45));
-      rock = mix(rock, vec3(0.102, 0.102, 0.103), scanK * 0.6);
+      rock = mix(rock, vec3(0.108, 0.103, 0.096), scanK * 0.6);
       rock *= mix((0.7 + 0.6 * grain) * (0.86 + 0.28 * smoothstep(0.4, 0.6, strata)), 1.0, scanK * 0.7);
       tCav = smoothstep(0.25, 0.75, grain * 0.6 + faces * 0.4);
       rock *= 1.0 - cracks * 0.6;
-      rock *= mix(vec3(1.0), vec3(0.7, 0.72, 0.76), (1.0 - smoothstep(0.2, 0.36, streak)) * (1.0 - 0.7 * scanK));
+      rock *= mix(vec3(1.0), vec3(0.76, 0.75, 0.74), (1.0 - smoothstep(0.2, 0.36, streak)) * (1.0 - scanK));
+      rock *= mix(vec3(1.0), vec3(0.90, 0.99, 1.06), smoothstep(1200.0, 4500.0, tDist));   // (warm rock behind blue air turned lilac)
       {
         // (native) bedding: the rock is laid in beds that dip a few degrees, thick banks and thin layers between
         // them, lighter limestone and darker shaly bands; each bed's edge is a small step that catches or loses the
@@ -339,7 +372,7 @@ void main() {
         float steepB = smoothstep(0.3, 0.6, slope) * (1.0 - 0.8 * scanK);
         float beds = b1.r * 0.62 + b2.r * 0.38;
         float band = smoothstep(0.4, 0.6, beds);
-        float bedK = 0.32 * (1.0 - scanK);   // (they read as horizontal brush strokes across every wall)
+        float bedK = 0.18 * (1.0 - scanK);   // (they read as horizontal brush strokes across every wall)
         rock *= mix(1.0, mix(0.7, 1.3, band), bedK * steepB);
         rock *= mix(vec3(1.0), vec3(1.06, 1.0, 0.92), smoothstep(0.55, 0.75, b1.a) * 0.5 * steepB);   // (ochre banks)
         // the beds' steps: the slope of the bedding profile tilts the normal up / down
@@ -353,7 +386,7 @@ void main() {
         // footprint asks for: a tile always spans a few hundred pixels, two neighbouring scales cross-faded, so the
         // rock has crisp blocks and cracks at 10 m and at 3 km (it used to be sampled within 90 m only: beyond that
         // the faces were magnified 256 px noise, a watercolour smear)
-        float rl = clamp(log2(max(tFw, 1e-4) * 60.0), 0.0, 8.0);
+        float rl = clamp(log2(max(tFw, 1e-4) * 22.0), 0.0, 8.0);   // (at 60 the cracks of the scan came out 80 m tall: brush strokes down every wall)
         float r0 = floor(rl), rf = smoothstep(0.25, 0.75, rl - r0);
 #ifdef SL_SCANS
         float s0 = 0.08 * exp2(-r0);   // (a cliff scanned over 20 m: a tile never under 12 m)
@@ -365,6 +398,7 @@ void main() {
         rockTri(vWPos * (s0 * 0.5) + fract(vec3(0.618, 0.382, 0.236) * (r0 + 1.0)), tTriW, nB, hB);
         vec2 ha = mix(hA, hB, rf);
         vec3 nr = mix(nA, nB, rf);
+        relH = ha.x;
 #ifdef SL_SCANS
         rockHa = ha;
         rock *= (0.30 + 1.4 * ha.y) * (0.55 + 0.9 * ha.x);
@@ -377,17 +411,20 @@ void main() {
 #endif
       }
 #endif
+#if TERRAIN_DETAIL >= 1
+      teeth = saturate((relH - 0.5) * 1.9 + 0.5);
+#endif
       float upR = normalize(wn + tRockN).y;
       float onRelief = smoothstep(0.63, 0.72, upR + (grain - 0.5) * 0.12) * (1.0 - smoothstep(0.8, 0.97, slope));
       // the snow on the rock lies in its gullies, long and narrow down the fall line, and where the rock's own relief is flatter than
       // the wall (user, Dec 26 2026: round blobs of snow all over the faces, like camouflage paint)
       float patches;
       {
-        const vec2 kP = vec2(0.047, 0.0095), kQ = vec2(0.17, 0.042);
+        const vec2 kP = vec2(0.040, 0.0145), kQ = vec2(0.15, 0.072);
         float pa = nTexG(vWPos.zy * kP + 8.3, tDx.zy * kP, tDy.zy * kP).r * sw.x + nTexG(vWPos.xy * kP + 2.2, tDx.xy * kP, tDy.xy * kP).r * sw.y;
         float pb = nTexG(vWPos.zy * kQ + 5.9, tDx.zy * kQ, tDy.zy * kQ).a * sw.x + nTexG(vWPos.xy * kQ + 1.4, tDx.xy * kQ, tDy.xy * kQ).a * sw.y;
-        float gully = pa * 0.6 + pb * 0.4 + (upR - wn.y) * 0.55 + (rockHa.x - 0.5) * 0.3 * scanK + (highK - 0.4) * 0.05;
-        patches = smoothstep(0.545, 0.66, gully) * (1.0 - smoothstep(0.46, 0.80, slope)) * (1.0 - cliff * 0.45);
+        float gully = pa * 0.50 + pb * 0.26 + teeth * 0.24 + (upR - wn.y) * 0.55 + (rockHa.x - 0.5) * 0.3 * scanK + (highK - 0.4) * 0.05;
+        patches = smoothstep(0.515, 0.60, gully) * (1.0 - smoothstep(0.46, 0.80, slope)) * (1.0 - cliff * 0.45);
       }
       // (native) the snow lines on the cliffs' ledges and the flecks in their cracks out to ~1.8 km (were gone by 420 m)
       float steepF = smoothstep(0.42, 0.7, slope) * (1.0 - smoothstep(1000.0, 1800.0, tDist));
@@ -402,9 +439,20 @@ void main() {
         float fresh = uSnowCover * 0.08;
         float wl = tFw * 0.3 + 0.008, wf = tFw * 0.36 + 0.008;
         float stuck = max(smoothstep(0.63 - fresh - wl, 0.63 - fresh + wl, ledge), smoothstep(0.73 - fresh - wf, 0.73 - fresh + wf, flecks) * 0.75) * smoothstep(0.3, 0.6, grain + 0.1);
-        patches = max(patches, stuck * steepF * (1.0 - 0.75 * scanK));
+        patches = max(patches, stuck * steepF * (1.0 - scanK));
       }
-      alb = mix(snow, rock, tRock * (1.0 - max(patches, onRelief) * 0.88));
+      // powder clings to every roughness of the wall: a dusting close by, and with distance snow and rock run together
+      float speck = nTexG(vWPos.xz * 0.31 + vWPos.y * vec2(0.13, 0.21), tDx.xz * 0.31 + tDx.y * vec2(0.13, 0.21), tDy.xz * 0.31 + tDy.y * vec2(0.13, 0.21)).r;
+      float dust = 0.03 + 0.50 * smoothstep(0.50, 0.68, speck * 0.6 + grain * 0.25 + rockHa.x * 0.15) * (1.0 - smoothstep(0.6, 0.9, slope)) + 0.14 * smoothstep(900.0, 4000.0, tDist);
+      rock = mix(rock, snow * 0.92, saturate(dust + uSnowCover * 0.2));
+      // where snow and rock meet, the rock's own blocks and ribs stand out of the snow and the snow fills the cracks between
+      // them, crisp at every distance (mixed evenly they made a tan smear)
+      float cov = tRock * (1.0 - max(patches, onRelief) * 0.88);
+#if TERRAIN_DETAIL >= 1
+      cov = smoothstep(-0.10, 0.10, cov - 0.10 - 0.72 * (1.0 - teeth));
+#endif
+      alb = mix(snow, rock, cov);
+      tRock = mix(tRock, cov, 0.7);
     }
     float farF = smoothstep(1300.0, 3800.0, tDist) * tRock;
     if (farF > 0.001) {
@@ -416,17 +464,29 @@ void main() {
       alb = mix(alb, snow, farF * farSnow);
     }
     // distant forests: dark conifer green tint fading in where the real trees become impostors
-    float forestFar = vData.x * smoothstep(160.0, 420.0, tDist);
+    float forestFar = vData.x * smoothstep(160.0, 420.0, tDist), massK = smoothstep(650.0, 1900.0, tDist);
     if (forestFar > 0.001) {
       // (crowns 8 m across, darker and lighter stands 150 m across; band-limited, so far off it settles to its mean)
       float cr1 = nTexG(vWPos.xz * 0.12, tDx.xz * 0.12, tDy.xz * 0.12).r, cr2 = nTexG(vWPos.xz * 0.0065 + 4.4, tDx.xz * 0.0065, tDy.xz * 0.0065).r;
-      vec3 forestCol = mix(vec3(0.017, 0.027, 0.024), vec3(0.105, 0.125, 0.14), smoothstep(0.5, 0.85, cr1) * 0.8 + 0.12 * smoothstep(0.35, 0.7, cr2));
-      forestCol *= 0.8 + 0.4 * cr2;
+      // (the owner's photo: the wooded foothill is one dark blue-green mass, hardly a light spot in it)
+      float crownK = 1.0 - smoothstep(500.0, 2000.0, tDist);
+      vec3 forestCol = mix(vec3(0.019, 0.031, 0.028), vec3(0.062, 0.079, 0.082), smoothstep(0.5, 0.85, cr1) * (0.35 + 0.45 * crownK) + 0.18 * smoothstep(0.35, 0.7, cr2));
+      forestCol *= 0.85 + 0.3 * cr2;
       // (past the last single trees: groups of crowns and the gaps between them, dark and snowy, so a wooded mountain
       // kilometres away still looks wooded and not like smooth rock)
       float cr3 = nTexG(vWPos.xz * 0.021 + 9.1, tDx.xz * 0.021, tDy.xz * 0.021).r;
-      forestCol *= mix(1.0, mix(0.5, 2.1, smoothstep(0.38, 0.64, cr3)), smoothstep(800.0, 2200.0, tDist));
-      alb = mix(alb, forestCol, smoothstep(0.12, 0.7, forestFar) * 0.93);
+      // (single crowns near by, farther off groups of them, always a few pixels wide: a wood never turns to flat paint)
+      float gl = clamp(log2(max(tFw, 1e-3) * 0.36), 0.0, 6.0), g0 = floor(gl), gf = smoothstep(0.2, 0.8, gl - g0), q0 = 0.12 * exp2(-g0), q1 = q0 * 0.5;
+      float crP = mix(nTexG(vWPos.xz * q0 + 0.618 * g0, tDx.xz * q0, tDy.xz * q0).r, nTexG(vWPos.xz * q1 + 0.618 * (g0 + 1.0), tDx.xz * q1, tDy.xz * q1).r, gf);
+      forestCol *= mix(1.0, mix(0.78, 1.3, smoothstep(0.36, 0.66, cr3)), smoothstep(800.0, 2200.0, tDist));
+      // the wood's edge and the tree line: the crowns' own pattern eats into it, so it thins out into groups and single trees
+      float grain3 = cr3 * 0.35 + crP * 0.65;
+      float cover = smoothstep(-0.05, 0.13, forestFar * 1.15 - 0.10 - (grain3 - 0.36) * 2.6 * (1.0 - smoothstep(0.45, 1.0, forestFar)));
+      // (the owner, of dark ground with pale trees on it: "a printed pattern": under the trees lies snow, in their shade)
+      vec3 floorC = snow * mix(vec3(0.40, 0.46, 0.53), vec3(0.62, 0.68, 0.75), smoothstep(0.42, 0.62, crP)) * 0.9;
+      forestCol *= 0.75 + 0.7 * smoothstep(0.50, 0.60, crP);
+      forestCol = mix(vec3(0.225, 0.26, 0.295), forestCol, 0.12 + 0.88 * smoothstep(0.39, 0.47, crP));   // (snowy gaps between the crowns)
+      alb = mix(alb, mix(floorC, forestCol, massK), cover * mix(0.9, 0.95, massK));
     }
 #if TERRAIN_FX >= 1
     {
@@ -500,11 +560,11 @@ void main() {
     float fade = 1.0 - smoothstep(30.0, 140.0, tDist);
     float fadeMid = 1.0 - smoothstep(60.0, 320.0, tDist);
     float onSnow = 1.0 - tRock;
-    vec2 g = tRelG * (0.34 + 0.2 * smoothstep(60.0, 400.0, tDist)) * onSnow * (1.0 - 0.88 * tGroomed) * (1.0 - 0.35 * uSnowCover);   // (native: 0.42 -> 0.52, the wind relief reads)
+    vec2 g = tRelG * (0.10 + 0.24 * smoothstep(60.0, 600.0, tDist)) * onSnow * (1.0 - 0.88 * tGroomed) * (1.0 - 0.35 * uSnowCover);   // (native: 0.42 -> 0.52, the wind relief reads)
 #if TERRAIN_DETAIL >= 1
     if (fadeMid * onSnow > 0.0) {
       vec2 sq = ngrad((mat2(0.8, 0.6, -0.6, 0.8) * vWPos.xz) * vec2(0.04, 0.22)) * vec2(0.04, 0.22);
-      g += (sq * mat2(0.8, 0.6, -0.6, 0.8)) * 0.4 * fadeMid * onSnow * (1.0 - tGroomed);
+      g += (sq * mat2(0.8, 0.6, -0.6, 0.8)) * (0.12 + 0.3 * tCrust) * fadeMid * onSnow * (1.0 - tGroomed);
     }
     if (fade * onSnow > 0.0) g += ngrad(vWPos.xz * 3.5) * 0.04 * fade * onSnow;
 #endif
@@ -536,7 +596,7 @@ void main() {
           g += sg * near * (1.0 - 0.72 * tGroomed) * (1.0 - 0.7 * tIce) * (1.0 - 0.4 * tCrust);
         }
         vec2 sw = (R2 * vWPos.xz) * (1.0 / 5.2) + 0.11, sv = (R2 * vWPos.xz) * (1.0 / 19.0) + 0.53;
-        vec2 rg = (texture(uSnowTex, sw).ba - 0.5) * (0.24 + 0.42 * tCrust) + (texture(uSnowTex, sv).ba - 0.5) * 0.55;
+        vec2 rg = (texture(uSnowTex, sw).ba - 0.5) * (0.09 + 0.42 * tCrust) + (texture(uSnowTex, sv).ba - 0.5) * (0.13 + 0.22 * tCrust);
         g += (rg * R2) * mid * (1.0 - 0.93 * tGroomed) * (1.0 - 0.5 * uSnowCover);
       }
 #else
@@ -614,7 +674,7 @@ void main() {
   float tTilt = pn.y - wn.y;
   L.iDiff *= mix(1.0, (0.5 + 0.65 * tCav) * clamp(0.72 + 0.4 * pn.y + 1.4 * tTilt, 0.32, 1.3), tRock);
   // the wind relief's hollows: lit by less of the sky, and what reaches them is its blue (not a grey stain)
-  L.iDiff *= mix(vec3(1.0), mix(vec3(0.68, 0.75, 0.87), vec3(1.05), smoothstep(0.15, 0.85, tRelV)), (1.0 - tRock) * (0.35 + 0.65 * tRelK) * (1.0 - 0.8 * tGroomed));
+  L.iDiff *= mix(vec3(1.0), mix(vec3(0.84, 0.88, 0.94), vec3(1.03), smoothstep(0.15, 0.85, tRelV)), (1.0 - tRock) * (0.35 + 0.65 * tRelK) * (1.0 - 0.8 * tGroomed));
   L.iDiff *= 1.0 - 0.22 * tTrk.b;
   float tSnowK = 1.0 - tRock;
   {
@@ -709,7 +769,7 @@ void main() {
 #ifdef TDBG_NOLOCAL
   vec3 col = sumLit(L, 1.0);
 #else
-  vec3 col = sumLit(L, 1.0) + localLights(alb, pn, vRel, v, rough, vec3(0.04));
+  vec3 col = sumLit(L, 1.0) + snowLights(alb, normalize(mix(pn, wn, 0.35 * tSnowK)), vRel);
 #endif
   oColor = vec4(applyFog(col, vRel), 1.0);
 #ifdef TDBG_FLAT

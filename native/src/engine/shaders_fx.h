@@ -574,8 +574,13 @@ void main() {
   // pine colours (vegetation.js pineNeedle range), snow on the tiers' tops
   vec3 alb = mix(vec3(0.011, 0.023, 0.015), vec3(0.040, 0.066, 0.034), jag) * (0.8 + 0.4 * ty);
   // (as much snow on the tiers as the 3D firs carry at the hand-over distance: they read half white from afar)
-  float snow = smoothstep(0.48, 0.88, ty) * smoothstep(0.34, 0.66, jag + uMisc.y * 0.3) * 0.85;
+  // (further off the snow on the boughs and the shade under them run together: a dark blue-green wood, no printed dots;
+  // every tree carries its own share)
+  float farT = smoothstep(350.0, 1300.0, length(vRel));
+  float own = fract(seed * 57.31);
+  float snow = smoothstep(0.48, 0.88, ty) * smoothstep(0.34, 0.66, jag + uMisc.y * 0.3) * mix(0.35 + 0.5 * own, 0.10 + 0.14 * own, farT);
   alb = mix(alb, vec3(0.83, 0.85, 0.88), snow);
+  alb = mix(alb, vec3(0.030, 0.046, 0.045) * (0.75 + 0.5 * own), farT * 0.55);
   if (trunk > 0.5 && abs(x) < r * 0.3) alb = vec3(0.03, 0.025, 0.02);
   float sh = shadowAt(vRel, n);
   Lit L = lightSurface(alb, 0.0, 0.85, n, normalize(-vRel), sh, n);

@@ -57,6 +57,11 @@ vec3 skyColor(vec3 d, bool withSun) {
     float m = texture(uSkyNoise, q).r * 0.65 + texture(uSkyNoise, q * 2.7 + 3.1).g * 0.35;
     col *= 1.0 + (m - 0.5) * 0.32 * uOvercast * smoothstep(0.0, 0.25, h);
   }
+  {
+    // (the owner's photo: a plain, light winter blue that pales towards the horizon, not a navy one straight down to the ridges)
+    float dayK = smoothstep(0.03, 0.22, sunD.y) * (1.0 - uSkyGlow.w);
+    col = mix(col, col * vec3(2.0, 1.95, 1.75) + vec3(0.075, 0.105, 0.135) * (0.25 + exp(-h * 5.0)), dayK);
+  }
   col = mix(col, uFogColor.rgb, smoothstep(0.0, -0.07, e));
   if (withSun) {
     // (native) the sky seen through the same air as the mountains (fog.js's exponential atmosphere along the ray):

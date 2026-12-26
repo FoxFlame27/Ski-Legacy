@@ -23,3 +23,6 @@ steam_appid.txt
 steam/config.local.json
 steam/output/
 steamcmd/
+
+# temporary working copies of helper agents (each a full checkout, merged through its own branch)
+.claude/worktrees/

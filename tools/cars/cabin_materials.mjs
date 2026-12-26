@@ -131,6 +131,7 @@ const CARS = {
       case '26': return y > 0.90 && nx * Math.sign(x) < 0.05 ? 'alcantara' : ax < 0.86 && nx * Math.sign(x) < -0.05 ? 'leather_dash' : null;   // (roof and pillars; the doors' inner side)
       case '23': case '14': return 'carbon';          // (the vents' hoods, the console's rails; the seats' shells)
       case '30': return nx * Math.sign(x) < 0.05 ? 'black_satin' : null;   // (the windows' inner frames)
+      case '9': return z > 0.50 && z < 0.64 && ((ax > 0.028 && ax < 0.147 && y > 0.710 && y < 0.770) || (ax > 0.57 && ax < 0.68 && y > 0.735 && y < 0.762)) ? 'carpet_black' : null;   // (the vents' slats: matt black, they caught the window in splinters)
     }
     return null;
   },

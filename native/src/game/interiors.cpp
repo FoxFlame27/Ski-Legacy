@@ -525,7 +525,9 @@ Lighting Interiors::lighting(const Lighting& outside) const {
     day_ = 1 - clamp(outside.night, 0.f, 1.f); cloud_ = clamp(outside.cloud, 0.f, 1.f);
     for (const RoomDef::Light& l : D->lights) {
       const float k = roleScale(l);
-      if (l.type == 2) { L.sunDir = glm::normalize(vec3(l.p)); L.sunColor = l.color; L.sunIntensity = l.intensity * k * ROOM_SUN; }
+      // (the made shops: that light from the ceiling, nearly straight down: everything stands in its own soft shadow and
+      // no lamp, cord or rail draws a streak across the walls)
+      if (l.type == 2) { L.sunDir = made_ ? glm::normalize(vec3(0.07f, 1, 0.05f)) : glm::normalize(vec3(l.p)); L.sunColor = l.color; L.sunIntensity = l.intensity * k * ROOM_SUN; }
       // (the shop: the hemisphere's ground colour as the web room sets it, a dark brown, so the walls get half the
       // sky's light and the lanterns make the pools, and its strength as three's (x SHOP_SKY): with its RoomEnvironment
       // below the room is as bright as the web game's; before, the ground was the sky's own colour at 55 %: lit flat)

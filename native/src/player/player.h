@@ -95,6 +95,7 @@ public:
   void dropFrom(double y);
   /// (world/solid_map) what is drawn as what stops you: the whole body stays out of every wall, the feet on every step
   const SolidMap* solids = nullptr;
+  double inBoxes(double x, double z, double feetY) const;   // how deep a body there is in a collider box (<= 0: clear of all)
   /// (Phase 5) the camera shake / FOV punch of a hit
   void shake(double amount) { shake_ = std::max(shake_, amount); }
 

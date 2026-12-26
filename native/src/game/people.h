@@ -122,6 +122,8 @@ public:
   int maxSkiers = 1 << 30;
   /// people near a point (the player's soft bumps): positions
   void near(const dvec3& p, double r, std::vector<dvec3>& out) const;
+  /// (debug npcseq) the first skier from i on who is really skiing (none: i)
+  size_t debugMoving(size_t i) const { for (size_t k = 0; k < skiers_.size(); k++) { const size_t q = (i + k) % skiers_.size(); if (!skiers_[q].rest && !skiers_[q].fall && skiers_[q].v > 4) return q; } return i; }
   /// (debug npcseq) skier i is knocked over
   void debugKnock(size_t i, const dvec3& dv) { if (i < skiers_.size() && !skiers_[i].fall) { skiers_[i].knock(dv, 1); fallen++; } }
   /// (debug npcshot) skier i on the pistes: where, which way; false past the last
@@ -130,6 +132,7 @@ private:
   struct Skier {
     std::unique_ptr<RigInst> R;
     int path = -1, gear = 0;
+    double skid = 0, skidSide = 1;   // how far the skis are turned across the way they go
     double u = 0, v = 3, amp = 4, wave = 26, phase = 0, maxV = 7, heading = 0, lean = 0, lastTurn = 0;
     dvec3 pos{0}, vel{0};
     bool rest = false; double side = 0, face = 0;   // standing at the edge of the run

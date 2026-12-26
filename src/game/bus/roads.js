@@ -109,6 +109,19 @@ class Obstacles {
   }
 }
 
+// (user, Dec 26 2026: a run beside a mountain road lay on the road's embankment, tilted 40 degrees and up to 53 m over its
+// own slope) A run keeps its own ground: whatever a road or a terrace beside it does to the snow stops at the run's edge
+// and comes in at a 42 degree batter from there on. h: the ground before that cut, out: after it, d: the distance to
+// what the cut is for, whose own level ground (up to `own` m from it) wins.
+const RQ = {};
+export function runKeep(x, z, h, out, d = Infinity, own = 0) {
+  if (!globalThis.SL_FOREST_RUNS || !busRoads.obstacles || Math.abs(out - h) < 0.05 || d <= own) return out;
+  const q = busRoads.obstacles.query(x, z, RQ).ski;
+  if (q > 60) return out;
+  const w = 0.9 * Math.max(0, q - 3), o = clamp(out, h - w, h + w);
+  return o === out ? out : out + (o - out) * smoothstep(own, own + 4, d) * smoothstep(60, 40, q);
+}
+
 export function buildObstacles(stops) {
   const O = new Obstacles();
   // the procedural races (and their chairlifts) of the area the roads cross are laid out now (deterministic)
@@ -308,6 +321,7 @@ function relax(pts, step, minR = 13) {
   return pts;
 }
 
+const FILL_MAX = 5;
 // a road: centre line every ~4 m with heights, arc lengths and headings
 export function makeRoad(pts, a, b, { y0 = null, y1 = null, maxGrade = MAX_GRADE, envelope = false } = {}) {
   pts = widen(pts, 4);
@@ -336,6 +350,14 @@ export function makeRoad(pts, a, b, { y0 = null, y1 = null, maxGrade = MAX_GRADE
   // (an access road meets a lot and the road it joins at their own heights)
   if (y0 !== null) for (let i = 0; i < n; i++) Y[i] += (y0 - Y[0]) * (1 - smoothstep(0, 40, S[i]));
   if (y1 !== null) for (let i = 0; i < n; i++) Y[i] += (y1 - Y[n - 1]) * (1 - smoothstep(0, 40, S[n - 1] - S[i]));
+  // (this version's steeper mountains: where the ground falls faster than a road may, the road goes into the mountain (a
+  // cutting, a tunnel), never onto a dam: no higher than FILL_MAX over the lowest line the grade allows)
+  if (envelope && globalThis.SL_FOREST_RUNS) {
+    const lo = Float32Array.from(Y), hi = Float32Array.from(Y);
+    for (let i = 1; i < n; i++) { const d = maxGrade * (S[i] - S[i - 1]); lo[i] = Math.min(lo[i], lo[i - 1] + d); hi[i] = Math.max(hi[i], hi[i - 1] - d); }
+    for (let i = n - 2; i >= 0; i--) { const d = maxGrade * (S[i + 1] - S[i]); lo[i] = Math.min(lo[i], lo[i + 1] + d); hi[i] = Math.max(hi[i], hi[i + 1] - d); }
+    for (let i = 0; i < n; i++) Y[i] = Math.min((lo[i] + hi[i]) / 2, lo[i] + FILL_MAX);
+  }
   // (envelope: both ends fixed, every point within reach of both at maxGrade: never a step at an end; the scenic roads)
   if (envelope && y0 !== null && y1 !== null) for (let i = 0; i < n; i++) Y[i] = clamp(Y[i], Math.max(y0 - maxGrade * S[i], y1 - maxGrade * (S[n - 1] - S[i])), Math.min(y0 + maxGrade * S[i], y1 + maxGrade * (S[n - 1] - S[i])));
   for (let i = 1; i < n; i++) { const d = S[i] - S[i - 1]; Y[i] = clamp(Y[i], Y[i - 1] - maxGrade * d, Y[i - 1] + maxGrade * d); }
@@ -741,7 +763,7 @@ function shapeRoads(roads) {
       const blend = Math.min(60, 6 + diff * 3.4); // (gentle snow embankments, no dark walls)
       if (nr.d > BENCH + blend) return h;
       const k = smoothstep(BENCH, BENCH + blend, nr.d);
-      let out = nr.y + (h - nr.y) * k;
+      let out = runKeep(x, z, h, nr.y + (h - nr.y) * k, nr.d, BENCH);
       // the plough berm: part of the terrain itself (the same snow, light and sparkle by day and night), a soft
       // rounded ridge whose height and width wander along the road, gone at the bus bays and road ends; the
       // coarse far-off terrain leaves it out (it would only alias into bumps there)

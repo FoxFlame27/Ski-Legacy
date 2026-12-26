@@ -6,6 +6,7 @@
 #include "world/village.h"
 #include "world/world.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
 #include <nlohmann/json.hpp>
@@ -32,16 +33,33 @@ double along(const dvec2& a, const dvec2& b, const dvec2& q, double& t) {
 }
 constexpr double BIN = 8, REACH = 7;          // (the field is true this far out)
 constexpr double FINE = 0.25, OUT = 1.05;     // (the lip's grid; how far it runs out)
-constexpr double MOUTH = 3.0;                 // (the radius of the corners where a street meets a road)
+constexpr double MOUTH = 2.6;                 // (the radius of the corners where a street meets a road)
+constexpr double ROAD = 3.4, ONTO = 2.9;      // (Transport::ROAD_HALF; how far a street's mouth lies over the road)
+constexpr double OPEN = 1000;                 // (Hit::along at a road's free end: no row of setts across it)
 int64_t key(int64_t a, int64_t b) { return (a << 32) ^ (b & 0xffffffff); }
 int64_t bin(double v) { return int64_t(std::floor(v / BIN)); }
 }
 
-void VillagePaving::plan(const Village& village, At road) {
-  road_ = std::move(road);
-  ways_.clear(); near_.clear(); doors_.clear();
+double VillagePaving::edge(double x, double z, bool* open) const {
+  double d = road_ ? road_(x, z) : 1e9;
+  if (open) *open = false;
+  // (a road's free end stops square there, not round; from it the paving runs on along the road and thins out)
+  for (const Stop& s : stops_) {
+    const dvec2 v = dvec2(x, z) - s.at;
+    const double l = glm::length(v), o = glm::dot(v, s.out), side = std::fabs(v.x * s.out.y - v.y * s.out.x) - ROAD;
+    if (l > 15) continue;
+    if (o > 0 && std::fabs(l - ROAD - d) < 0.05) d = std::hypot(o, std::max(0.0, side));
+    else if (o <= 0 && side < 0) d = std::max(d, o * 0.24);
+    if (open) *open = true;
+  }
+  return d;
+}
+
+void VillagePaving::plan(const Village& village, At road, std::vector<Stop> stops, const std::vector<Spot>& spots) {
+  road_ = std::move(road); stops_ = std::move(stops);
+  ways_.clear(); near_.clear(); doors_.clear(); mouths_.clear();
   if (!village.loaded() || !village.data() || !village.data()->contains("paths")) return;
-  struct Raw { std::vector<dvec2> p; double w = 3; bool door = false; double kept = 0; };
+  struct Raw { std::vector<dvec2> p; double w = 3; bool door = false; double kept = 0, porch = 0; bool whole = false; };   // (whole: its ends stay as they are)
   std::vector<Raw> raw;
   auto inHouse = [&](const dvec2& q, double pad) {
     for (const VillageBuilding& b : village.buildings()) {
@@ -52,8 +70,8 @@ void VillagePaving::plan(const Village& village, At road) {
   };
   for (const auto& path : (*village.data())["paths"]) {
     Raw r;
-    r.w = path["w"].get<double>();
     r.door = path.value("name", std::string()).rfind("door ", 0) == 0;
+    r.w = std::max(r.door ? 2.4 : 3.0, path["w"].get<double>());   // (as wide as the snow blower goes: narrower, the snow at its sides all but closed it)
     for (const auto& q : path["pts"]) r.p.push_back(dvec2(q[0].get<double>(), q[1].get<double>()));
     if (r.p.size() < 2) continue;
     if (r.p.size() > 8 && glm::length(r.p.front() - r.p.back()) < 0.5) {   // (the ring round the square: the whole square is paved)
@@ -67,6 +85,14 @@ void VillagePaving::plan(const Village& village, At road) {
     for (size_t i = 1; i + 1 < r.p.size();) if (inHouse(r.p[i], -0.5)) r.p.erase(r.p.begin() + long(i)); else i++;
     raw.push_back(std::move(r));
   }
+  // what the layout leaves open: the lane along the shop row from the road to the square, and three ways that broke off in
+  // the snow led on, to the Silberhorn gondola, round behind the town hall and up to the way to the heliport
+  raw.push_back({{{-9.2, 41.6}, {-8.2, 29}, {-7.8, 21}, {-6.6, 14.5}, {-5.0, 9}}, 3.4});
+  raw.push_back({{{-56, 82}, {-62.4, 82.8}}, 4.0, false, 0, 0, true});
+  raw.push_back({{{34, 118}, {31, 122.5}, {20, 124}, {-2, 124}, {-15.2, 124}}, 3.0});
+  raw.push_back({{{104, 52}, {113, 47.5}, {123, 38}, {129.5, 30.5}}, 3.2});
+  // (where a road stops: room to turn round)
+  for (const Stop& s : stops_) raw.push_back({{s.at + s.out * 1.6, s.at - s.out * 5.0}, 11.6, false, 0.9, 0, true});
   auto distTo = [&](const Raw& r, const dvec2& q, dvec2* at) {
     double best = 1e9;
     for (size_t i = 0; i + 1 < r.p.size(); i++) {
@@ -88,32 +114,45 @@ void VillagePaving::plan(const Village& village, At road) {
   for (const VillageBuilding& b : village.buildings()) {
     const dvec2 f(std::sin(b.yaw), std::cos(b.yaw)), door = dvec2(b.x, b.z) + f * (b.d / 2 + 0.6);
     const bool open = b.kind != "house";
-    const double w = !open ? 2.0 : b.w > 23 ? 4.2 : 3.0, kept = !open ? 0.5 : b.w > 23 ? 0.85 : 0.74;
+    const bool atRoad = road_(door.x, door.y) < 3;   // (a house right beside the road: its whole front is cleared to it)
+    const double w = atRoad ? 4.6 : !open ? 2.4 : b.w > 23 ? 4.2 : 3.2, kept = !open ? 0.86 : 0.95, porch = open && b.w > 23 ? 8.6 : 0;
+    if (b.id.rfind("shop_pastel", 0) == 0) {         // (three shops in a row: a walk along their fronts, past every door)
+      const dvec2 u(f.y, -f.x), q = dvec2(b.x, b.z) + f * (b.d / 2 + 1.5);
+      raw.push_back({{q - u * (b.w / 2 - 1.2), q, q + u * (b.w / 2 - 1.2)}, 2.6, false, 0.92, 0, true});
+    }
     bool has = false;
-    for (Raw& r : raw) if (r.door && glm::length(r.p.front() - door) < 2.5) { r.w = w; r.kept = kept; has = true; }
+    for (Raw& r : raw) if (r.door && glm::length(r.p.front() - door) < 2.5) { r.w = w; r.kept = kept; r.porch = porch; has = true; }
     if (has) continue;
     dvec2 at;
     const double d = others(raw.size(), door, &at);
-    if (d < 0.5 || d > 18 || road_(door.x, door.y) < 3) continue;
-    raw.push_back({{door - f * 1.0, door + f * 1.2, at}, w, true, kept});
+    if (d < 0.5 || d > 18 || atRoad) continue;
+    raw.push_back({{door - f * 1.0, door + f * 1.2, at}, w, true, kept, porch});
+  }
+  for (const Spot& s : spots) {
+    dvec2 at;
+    const double d = others(raw.size(), s.at, &at);
+    doors_.push_back(s.at);
+    if (d < 0.5 || d > 22 || road_(s.at.x, s.at.y) < 1) continue;
+    for (double t = 1.6; t < 16; t += 0.5) if (others(raw.size(), s.at + s.out * t, nullptr) < -0.6) { at = s.at + s.out * (t + 0.6); break; }   // (straight out, if a street passes there)
+    raw.push_back({{s.at - s.out * 1.2, s.at + s.out * 1.6, at}, s.w, true, 0.95, 0, true});
   }
   size_t toRoad = 0, dead = 0;
   for (size_t k = 0; k < raw.size(); k++) {
     Raw& r = raw[k];
     double tail[2] = {0, 0};
-    for (int e = 0; e < 2; e++) {
+    for (int e = 0; e < 2 && !r.whole; e++) {
       const dvec2 q = e ? r.p.back() : r.p.front();
       if (road_(q.x, q.y) >= 0.5) {
         dvec2 at;
         const double d = others(k, q, &at);
         if (d < 0) continue;
         if (r.door && inHouse(q, 1.6)) { doors_.push_back(q); continue; }
-        if (d < 3.5) { r.p.insert(e ? r.p.end() : r.p.begin(), at); continue; }
+        if (d < 3.5 && d < road_(q.x, q.y)) { r.p.insert(e ? r.p.end() : r.p.begin(), at); continue; }
       }
       if (road_(q.x, q.y) < 10) {   // (on to the road beside it, a little way onto its edge)
         dvec2 dir = glm::normalize(q - (e ? r.p[r.p.size() - 2] : r.p[1])), at = q;
         std::vector<dvec2> more;
-        for (int i = 0; i < 30 && road_(at.x, at.y) > -1.8; i++) {
+        for (int i = 0; i < 30 && road_(at.x, at.y) > -2.6; i++) {
           const double h = 0.3, gx = road_(at.x + h, at.y) - road_(at.x - h, at.y), gz = road_(at.x, at.y + h) - road_(at.x, at.y - h), gl = std::hypot(gx, gz);
           if (gl > 1e-6) dir = glm::normalize(dir * 0.55 - dvec2(gx, gz) / gl * 0.45);
           at += dir * 0.6;
@@ -124,13 +163,30 @@ void VillagePaving::plan(const Village& village, At road) {
         continue;
       }
       if (inHouse(q, 1.6)) { doors_.push_back(q); continue; }
+      // (it goes on past its last junction to nothing: it ends at that junction)
+      double cut = -1, run = 0;
+      const int n = int(r.p.size());
+      for (int i = 0; i + 1 < n && cut < 0 && run < 26; i++) {
+        const dvec2 a = r.p[size_t(e ? n - 1 - i : i)], b = r.p[size_t(e ? n - 2 - i : i + 1)];
+        const double l = glm::length(b - a);
+        for (double t = 0; t < l && cut < 0; t += 0.5) {
+          const dvec2 p = a + (b - a) * (t / l);
+          if (run + t < 1 || others(k, p, nullptr) > -0.3) continue;
+          cut = run + t;
+          for (int j = 0; j <= i; j++) { if (e) r.p.pop_back(); else r.p.erase(r.p.begin()); }
+          r.p.insert(e ? r.p.end() : r.p.begin(), p);
+        }
+        run += l;
+      }
+      if (cut >= 0 && r.p.size() > 1) continue;
       tail[e] = 9;                 // (it leads nowhere: the last metres are only trodden)
       dead++;
+      SL_WARN("village paving: a way ends in the snow at (%.1f, %.1f)", q.x, q.y);
     }
     // a round forecourt, not a bar with two half circles on it
     double len = 0;
     for (size_t i = 1; i < r.p.size(); i++) len += glm::length(r.p[i] - r.p[i - 1]);
-    if (r.w > 8 && len < r.w * 1.5) { const dvec2 a = r.p.front(), b = r.p.back(), d = glm::normalize(b - a) * std::min(len * 0.4, r.w * 0.25); r.p.front() = a + d; r.p.back() = b - d; }
+    if (r.w > 8 && len < r.w * 1.5 && !r.whole) { const dvec2 a = r.p.front(), b = r.p.back(), d = glm::normalize(b - a) * std::min(len * 0.4, r.w * 0.25); r.p.front() = a + d; r.p.back() = b - d; }
     // its corners rounded, points every metre
     std::vector<dvec2> bent{r.p.front()};
     for (size_t i = 1; i + 1 < r.p.size(); i++) {
@@ -142,7 +198,7 @@ void VillagePaving::plan(const Village& village, At road) {
     }
     bent.push_back(r.p.back());
     Way w;
-    const double kept = r.door ? r.kept > 0 ? r.kept : 0.5 : r.w >= 4 ? 1.0 : r.w >= 3 ? 0.88 : 0.78;
+    const double kept = r.kept > 0 ? r.kept : r.door ? 0.86 : r.w >= 4 ? 1.0 : 0.95;
     for (size_t i = 0; i + 1 < bent.size(); i++) {
       const int n = std::max(1, int(std::ceil(glm::length(bent[i + 1] - bent[i]) / 1.0)));
       for (int s = 0; s < n; s++) w.p.push_back(bent[i] + (bent[i + 1] - bent[i]) * (double(s) / n));
@@ -154,10 +210,21 @@ void VillagePaving::plan(const Village& village, At road) {
       double k0 = 1, k1 = 1;
       if (tail[0] > 0) { k0 = std::min(k0, smoothstep(0, tail[0], S[i])); k1 = std::min(k1, smoothstep(0, 6, S[i])); }
       if (tail[1] > 0) { k0 = std::min(k0, smoothstep(0, tail[1], S.back() - S[i])); k1 = std::min(k1, smoothstep(0, 6, S.back() - S[i])); }
-      w.half.push_back(r.w / 2 * (0.5 + 0.5 * k1));
+      w.half.push_back(std::max(r.w / 2 * (0.5 + 0.5 * k1), r.porch / 2 + (r.w - r.porch) / 2 * smoothstep(1.5, 7, S[i])));   // (before a hotel's steps as wide as they are)
       w.stone.push_back(kept * k0);
     }
     w.fillet = r.door ? 0.9 + r.w * 0.5 : std::min(3.4, 1.6 + r.w * 0.45);
+    // where it runs into a road
+    for (size_t i = 0; i + 1 < w.p.size(); i++) {
+      dvec2 a = w.p[i], b = w.p[i + 1];
+      bool open = false;
+      if ((edge(a.x, a.y, &open) > 0) == (edge(b.x, b.y) > 0) || open) continue;
+      const bool in = edge(a.x, a.y) > 0;
+      for (int s = 0; s < 14; s++) { const dvec2 m = (a + b) * 0.5; ((edge(m.x, m.y) > 0) == in ? a : b) = m; }
+      const double h = 0.6;
+      const dvec2 n(road_(a.x + h, a.y) - road_(a.x - h, a.y), road_(a.x, a.y + h) - road_(a.x, a.y - h));
+      if (glm::length(n) > 1e-6) mouths_.push_back({a, glm::normalize(n), w.half[i]});
+    }
     ways_.push_back(std::move(w));
   }
   std::stable_sort(ways_.begin(), ways_.end(), [](const Way& a, const Way& b) { return a.half[a.half.size() / 2] > b.half[b.half.size() / 2]; });
@@ -170,7 +237,7 @@ void VillagePaving::plan(const Village& village, At road) {
       for (int64_t x = bin(std::min(a.x, b.x) - e); x <= bin(std::max(a.x, b.x) + e); x++)
         for (int64_t z = bin(std::min(a.y, b.y) - e); z <= bin(std::max(a.y, b.y) + e); z++) near_[key(x, z)].push_back({int(k), int(i)});
     }
-  SL_INFO("village paving: %zu ways, about %zu m; %zu ends carried on to the road, %zu soft ends, %zu doors", ways_.size(), metres, toRoad, dead, doors_.size());
+  SL_INFO("village paving: %zu ways, about %zu m; %zu ends carried on to the road (%zu mouths), %zu ends in the snow, %zu doors", ways_.size(), metres, toRoad, mouths_.size(), dead, doors_.size());
 }
 
 VillagePaving::Hit VillagePaving::field(double x, double z) const {
@@ -206,8 +273,27 @@ VillagePaving::Hit VillagePaving::field(double x, double z) const {
   h.half = sh / sw; h.stone = ss / sw;
   // (the shovel's edge is never a ruler's)
   h.d += ((wave(x * 0.21 + 3, z * 0.21) - 0.5) * 0.62 + (wave(x * 0.63 - 7, z * 0.63 + 4) - 0.5) * 0.26) * std::min(1.0, h.half / 2.0);
-  h.road = road_ ? road_(x, z) : 1e9;
-  if (h.road < MOUTH) h.d = std::max(join(h.d, h.road, MOUTH), h.d - MOUTH);
+  bool open = false;
+  h.road = edge(x, z, &open);
+  if (open) h.along = OPEN;
+  if (h.road < 8.5) {
+    // the mouth: wider towards the road in a quarter circle on both sides, over the road's edge and out on it. Anywhere
+    // else along a road the paving keeps off its edge
+    double m = open ? 1 : 0, out = open ? -1e9 : 1e9, near = 14;
+    for (const Mouth& M : mouths_) {
+      const dvec2 v = q - M.at;
+      const double l = glm::length(v);
+      if (l > 14) continue;
+      const double s = v.y * M.n.x - v.x * M.n.y;
+      m = std::max(m, 1 - smoothstep(M.half + 3.6, M.half + 6.4, l));
+      out = std::min(out, std::max(-ONTO - 0.2 - glm::dot(v, M.n), std::fabs(s) - M.half - 5));
+      if (l < near && !open) { near = l; h.along = s; }
+    }
+    const double u = std::max(0.0, MOUTH - std::max(0.0, h.road));
+    if (!open) h.d -= (MOUTH - std::sqrt(MOUTH * MOUTH - u * u)) * m;
+    h.d = std::max(h.d, 0.5 - h.road - 9 * m);
+    if (h.road < 0.1) h.d = std::max(h.d, out);
+  }
   return h;
 }
 
@@ -296,7 +382,7 @@ void VillagePaving::build(gfx::Device& dev, const platform::Platform& plat, cons
     const double x = double(i) * FINE, z = double(j) * FINE;
     const Hit h = hit(i, j);
     Point& p = it->second;
-    const double top = h.road < 2.2 ? roadTop(x, z) : std::nan(""), g = world.meshHeight(x, z);
+    const double top = h.road < 2.2 || h.along > 500 ? roadTop(x, z) : std::nan(""), g = world.meshHeight(x, z);
     p.y = std::isnan(top) ? g : std::max(g, top - 0.008);
     p.up = lip(x, z, h);
     if (p.up > 0.01) lips_[key(i, j)] = float(p.up);
@@ -310,7 +396,6 @@ void VillagePaving::build(gfx::Device& dev, const platform::Platform& plat, cons
     }
     return p;
   };
-  struct Vert { vec3 p, n; vec2 uv; vec3 c; };                               // (the paving's: whole floats, the field's metres go below 0 and beyond 1)
   struct Ground { vec3 p, n; vec4 data; float macro; };                      // (terrain.cpp's vertices)
   static_assert(sizeof(Vert) == 44 && sizeof(Ground) == 44);
   struct Part {
@@ -325,8 +410,9 @@ void VillagePaving::build(gfx::Device& dev, const platform::Platform& plat, cons
     if (!fresh) return it->second;
     const Hit h = hit(i, j);
     const Point p = point(i, j);
-    P.v.push_back({vec3(dvec3(double(i) * FINE, p.y + 0.024 + p.up, double(j) * FINE) - P.at), p.n, vec2(float(-h.d), float(h.half)),
-                   vec3(float(h.stone), float(smoothstep(-1.25, -0.10, h.road)), 0.f)});
+    // (on the road a little higher: the road is drawn in long straight pieces)
+    P.v.push_back({vec3(dvec3(double(i) * FINE, p.y + 0.024 + p.up + 0.022 * (1 - smoothstep(-0.5, 0.2, h.road)), double(j) * FINE) - P.at), p.n, vec2(float(-h.d), float(h.half)),
+                   vec3(float(h.stone), float(clamp(h.road, -4.0, 9.0)), float(h.along))});
     return it->second;
   };
   auto gvert = [&](Part& P, int64_t i, int64_t j) {
@@ -348,8 +434,30 @@ void VillagePaving::build(gfx::Device& dev, const platform::Platform& plat, cons
     if (!fresh) return it->second;
     double lo = 1e9, hi = -1e9, rd = -1e9;
     for (int a = 0; a <= 2; a += 2) for (int b = 0; b <= 2; b += 2) { const Hit& h = hit(i * 2 + a, j * 2 + b); lo = std::min(lo, h.d); hi = std::max(hi, h.d); rd = std::max(rd, h.road); }
-    return it->second = lo > OUT || rd < -1.6 ? int(None) : hi < -0.45 ? int(Whole) : int(Quarters);
+    return it->second = lo > OUT || rd < -ONTO ? int(None) : hi < -0.45 ? int(Whole) : int(Quarters);
   };
+  {   // (what the road's edge or a house cut off from the rest, a few stones by themselves: not laid)
+    std::unordered_map<int64_t, char> seen;
+    const int64_t M = int64_t(BIN / (FINE * 2));
+    size_t dropped = 0;
+    for (const auto& bl : blocks()) for (int64_t i = bl.first * M; i < (bl.first + 1) * M; i++) for (int64_t j = bl.second * M; j < (bl.second + 1) * M; j++) {
+      auto in = [&](int64_t a, int64_t b) { return kindOf(a, b) != None && hit(a * 2 + 1, b * 2 + 1).d < 0; };
+      if (seen.count(key(i, j)) || !in(i, j)) continue;
+      std::vector<std::pair<int64_t, int64_t>> all{{i, j}};
+      seen[key(i, j)] = 1;
+      for (size_t at = 0; at < all.size(); at++)
+        for (const auto& s : {std::pair<int, int>{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+          const int64_t a = all[at].first + s.first, b = all[at].second + s.second;
+          if (seen.count(key(a, b)) || !in(a, b)) continue;
+          seen[key(a, b)] = 1; all.push_back({a, b});
+        }
+      if (all.size() > 60) continue;             // (15 m2)
+      dropped++;
+      for (const auto& c : all) kinds[key(c.first, c.second)] = None;
+      for (const auto& c : all) for (int a = -3; a <= 3; a++) for (int b = -3; b <= 3; b++) if (!in(c.first + a, c.second + b)) kinds[key(c.first + a, c.second + b)] = None;
+    }
+    if (dropped) SL_INFO("village paving: %zu scraps left out", dropped);
+  }
   const int64_t N = int64_t(BIN / (FINE * 2)), PART = 5;   // (cells of 40 m)
   auto down = [](int64_t a, int64_t b) { return a >= 0 ? a / b : -((-a + b - 1) / b); };
   for (const auto& bl : blocks()) {
@@ -390,27 +498,6 @@ void VillagePaving::build(gfx::Device& dev, const platform::Platform& plat, cons
     tris += P.idx.size() / 3; lipTris += P.gidx.size() / 3;
     Cell c;
     c.at = P.at;
-    auto model = std::make_shared<Model>();
-    model->name = "village_paving";
-    Primitive p;
-    for (const Vert& v : P.v) { p.bmin = glm::min(p.bmin, v.p); p.bmax = glm::max(p.bmax, v.p); }
-    c.lo = c.at + dvec3(p.bmin) - 0.8; c.hi = c.at + dvec3(p.bmax) + 0.8;
-    model->bmin = p.bmin; model->bmax = p.bmax;
-    p.stride = sizeof(Vert); p.hasColor = true; p.material = 0;
-    p.vbo = dev.createBuffer(gfx::BufferUsage::Vertex, P.v.data(), P.v.size() * sizeof(Vert));
-    p.ibo = dev.createBuffer(gfx::BufferUsage::Index, P.idx.data(), P.idx.size() * 4);
-    p.lods.push_back({0, uint32_t(P.idx.size())});
-    p.input = dev.createVertexInput({{0, 0, 3, gfx::AttribType::Float, false, 0, p.stride}, {1, 0, 3, gfx::AttribType::Float, false, 12, p.stride},
-                                     {2, 0, 2, gfx::AttribType::Float, false, 24, p.stride}, {7, 0, 3, gfx::AttribType::Float, false, 32, p.stride}}, {p.vbo}, p.ibo);
-    model->materials.push_back(m);
-    Mesh mesh;
-    mesh.primitives.push_back(std::move(p));
-    model->meshes.push_back(std::move(mesh));
-    Node nd;
-    nd.name = model->name; nd.mesh = 0;
-    model->nodes.push_back(nd);
-    model->roots.push_back(0);
-    c.model = std::move(model);
     if (!P.gidx.empty()) {
       const uint32_t st = sizeof(Ground);
       const gfx::Buffer vb = dev.createBuffer(gfx::BufferUsage::Vertex, P.g.data(), P.g.size() * st), ib = dev.createBuffer(gfx::BufferUsage::Index, P.gidx.data(), P.gidx.size() * 4);
@@ -418,9 +505,69 @@ void VillagePaving::build(gfx::Device& dev, const platform::Platform& plat, cons
                                      {2, 0, 4, gfx::AttribType::Float, false, 24, st}, {3, 0, 1, gfx::AttribType::Float, false, 40, st}}, {vb}, ib);
       c.lipCount = uint32_t(P.gidx.size());
     }
-    cells_.push_back(std::move(c));
+    addCell(dev, m, std::move(c), P.v, P.idx);
   }
+  addYards(dev, m, world, roadTop);
   SL_INFO("village paving: %zu cells, %zu triangles, %zu of the lip", cells_.size(), tris, lipTris);
+}
+
+void VillagePaving::addCell(gfx::Device& dev, const Material& m, Cell c, const std::vector<Vert>& v, const std::vector<uint32_t>& idx) {
+  auto model = std::make_shared<Model>();
+  model->name = "village_paving";
+  Primitive p;
+  for (const Vert& q : v) { p.bmin = glm::min(p.bmin, q.p); p.bmax = glm::max(p.bmax, q.p); }
+  c.lo = c.at + dvec3(p.bmin) - 0.8; c.hi = c.at + dvec3(p.bmax) + 0.8;
+  model->bmin = p.bmin; model->bmax = p.bmax;
+  p.stride = sizeof(Vert); p.hasColor = true; p.material = 0;
+  p.vbo = dev.createBuffer(gfx::BufferUsage::Vertex, v.data(), v.size() * sizeof(Vert));
+  p.ibo = dev.createBuffer(gfx::BufferUsage::Index, idx.data(), idx.size() * 4);
+  p.lods.push_back({0, uint32_t(idx.size())});
+  p.input = dev.createVertexInput({{0, 0, 3, gfx::AttribType::Float, false, 0, p.stride}, {1, 0, 3, gfx::AttribType::Float, false, 12, p.stride},
+                                   {2, 0, 2, gfx::AttribType::Float, false, 24, p.stride}, {7, 0, 3, gfx::AttribType::Float, false, 32, p.stride}}, {p.vbo}, p.ibo);
+  model->materials.push_back(m);
+  Mesh mesh;
+  mesh.primitives.push_back(std::move(p));
+  model->meshes.push_back(std::move(mesh));
+  Node nd;
+  nd.name = model->name; nd.mesh = 0;
+  model->nodes.push_back(nd);
+  model->roots.push_back(0);
+  c.model = std::move(model);
+  cells_.push_back(std::move(c));
+}
+
+// The forecourts of the halls along the Dorfstrasse: a sheet over each that draws only what the plough left on it, and the
+// asphalt that carries it on into the road over the road's snowy edge and line (shaders.h: vUV.y YARD; vColor the metres to
+// the road, across the yard, towards the road)
+void VillagePaving::addYards(gfx::Device& dev, const Material& m, World& world, const At& roadTop) {
+  constexpr double E = 0.5;
+  constexpr float YARD = 100;
+  for (const auto& y : world.village().yards()) {
+    Cell c;
+    const dvec2 o = y.m->to;
+    c.at = dvec3(o.x, world.meshHeight(o.x, o.y), o.y);
+    const double z0 = y.hall + 0.2, z1 = y.z1 + ONTO + 0.3, w = y.hw;
+    const int nx = int(std::ceil(2 * w / E)), nz = int(std::ceil((z1 - z0) / E));
+    std::vector<Vert> v;
+    std::vector<uint32_t> idx;
+    for (int j = 0; j <= nz; j++) for (int i = 0; i <= nx; i++) {
+      const double lx = -w + 2 * w * i / nx, lz = z0 + (z1 - z0) * j / nz;
+      const dvec2 q = o + y.side * lx + y.dir * lz;
+      const double rd = edge(q.x, q.y), g = world.village().yardFloor(q.x, q.y, world.meshHeight(q.x, q.y)), top = rd < 1.0 ? roadTop(q.x, q.y) : std::nan("");
+      const double h = (std::isnan(top) ? g : std::max(g, top - 0.008)) + 0.026 + 0.02 * (1 - smoothstep(-0.5, 0.2, rd));
+      v.push_back({vec3(dvec3(q.x, h, q.y) - c.at), vec3(0, 1, 0), vec2(float(std::min(w - std::fabs(lx), lz - z0 + 1.5)), YARD), vec3(float(clamp(rd, -4.0, 30.0)), float(lx), float(lz))});
+      if (i == nx || j == nz) continue;
+      const uint32_t a = uint32_t(j * (nx + 1) + i), b = a + 1, d = a + uint32_t(nx) + 1, e = d + 1;
+      const bool up = y.side.x * y.dir.y - y.side.y * y.dir.x > 0;   // (its front up)
+      for (uint32_t k : up ? std::array<uint32_t, 6>{a, d, b, b, d, e} : std::array<uint32_t, 6>{a, b, d, b, e, d}) idx.push_back(k);
+    }
+    for (int j = 0; j <= nz; j++) for (int i = 0; i <= nx; i++) {
+      auto p = [&](int a, int b) { return v[size_t(std::clamp(b, 0, nz) * (nx + 1) + std::clamp(a, 0, nx))].p; };
+      const vec3 n = glm::cross(p(i, j + 1) - p(i, j - 1), p(i + 1, j) - p(i - 1, j));
+      v[size_t(j * (nx + 1) + i)].n = glm::normalize(n.y < 0 ? -n : n);
+    }
+    addCell(dev, m, std::move(c), v, idx);
+  }
 }
 
 std::vector<std::vector<dvec2>> VillagePaving::outline(double out) const {

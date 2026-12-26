@@ -1,14 +1,14 @@
 // The race HUD and the results screen: the graphics of a ski race on television (game/ui_widgets.h, the live family),
 // tight on the picture's edges, its middle free.
 //   panels     bottom left one bar: the place, the time, and what slides out from behind it: the interval at a checkpoint
-//              (green ahead, red behind) and the penalty; over it the racer ahead and the gap. Top left the course's name
+//              (green ahead, red behind) and the penalty (yellow); over it the racer ahead and the gap. Top left the course's name
 //              for the first seconds and a small tower of the standings (the leader, you between your neighbours), top
 //              centre the sign to the next gate, at the right edge the course as a rule down to the finish and the speed
 //   overlays   the start lights with 3-2-1-GO, race control's word (WRONG WAY, RESPAWN...), the intro's lower third (the
 //              course, its stats) over the letterbox bars
-//   results    the timing sheet: a dark head with the course, your place on red with the medal, time / personal best /
-//              penalties / prize money under it, the field on white (a row each, yours red, DNF rows quieter; a field over
-//              8 gets the compact rows) and the buttons (RETRY R / NEXT ENTER / MENU ESC, or the open-world races' single
+//   results    the timing sheet: a dark head with the course, your place (the first three on their metal), time /
+//              personal best / penalties / prize money / top speed and your times at the checkpoints, the field on white
+//              (a row each, yours red, DNF rows quieter; a field over 8 gets the compact rows) and the buttons (RETRY R / NEXT ENTER / MENU ESC, or the open-world races' single
 //              OK); left / right / A D choose, Enter / Space confirm, Esc, R
 #pragma once
 #include "engine/ui.h"
@@ -25,6 +25,7 @@ struct RaceHudState {
   double time = 0;
   int position = 0, total = 0;
   int checkpoint = 0, checkpoints = 0;
+  std::vector<float> cpAt;               // where the checkpoints stand on the course, 0..1 like `progress`
   bool hasNext = false;
   std::string nextLabel = "NEXT";        // NEXT / GATE
   double nextDist = 0, nextAngle = 0;    // m, degrees relative to the view (0 = ahead, + = right)
@@ -75,6 +76,11 @@ struct RaceResults {
   long long prize = 0, points = 0;
   struct Choice { std::string id, label, key; };   // key: R / ENTER / ESC
   std::vector<Choice> choices;
+  // (left empty the display's own log of the run fills them in)
+  struct Split { std::string name; double time = 0, delta = 0; bool hasDelta = false; };
+  std::vector<Split> splits;
+  double topSpeed = 0;                   // m/s
+  bool mph = false;
   // state
   int focus = -1;
   double shownAt = -1;

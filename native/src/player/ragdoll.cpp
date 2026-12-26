@@ -146,6 +146,25 @@ void Ragdoll::sub(double h) {
     prev_[i] = x_[i];
     x_[i] += v_[i] * h;
   }
+  // (a limp arm that came to lie on top of the body doesn't balance there: it slides off to the front)
+  if (sp < 4) {
+    const V3 U = normalize(x_[Che] - x_[Pel]);
+    V3 R = (x_[HipR] - x_[HipL]) + (x_[ShoR] - x_[ShoL]);
+    R = normalize(R - U * glm::dot(R, U));
+    const V3 F = glm::cross(U, R);
+    for (int s = 0; s < 2; s++) {
+      const int ha = HanL + s, el = ElbL + s;
+      const double over = x_[ha].y - std::min(x_[Pel].y, x_[Che].y);
+      if (in_[ha] || w8_[ha] <= 0 || over < 0.08) continue;
+      V3 to = F + R * (s == 0 ? -0.35 : 0.35);
+      to.y = 0;
+      const double l = len(to);
+      if (l < 0.25) continue;   // (on its back: the arm may rest on the belly)
+      to *= smoothT(over, 0.08, 0.2) * 5.0 * h / l;
+      x_[ha] += to * h; x_[el] += to * (0.6 * h);   // (the speeds come out of the places at the end of the step)
+      x_[Che] -= to * (h * (KG[ha] + 0.6 * KG[el]) / KG[Che]);
+    }
+  }
   // how much the muscles still hold: a fast tumble is ridden out tucked in, then everything goes limp
   const double tense = smoothT(sp, 3, 11) * (1 - 0.5 * smoothT(t_, 2, 5));
   double push[N] = {};

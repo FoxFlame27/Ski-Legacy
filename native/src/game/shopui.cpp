@@ -11,10 +11,11 @@ using namespace ui_color;
 namespace {
 using uiw::ease;
 /// what the piece looks like, on a square of cloth, s wide: the two colours, a helmet, a lens, a kit's five, a pair of
-/// skis; the original an empty square
-void swatch(Ui& ui, const ShopRow& r, float x, float cy, float s, float u) {
+/// skis; the original an empty square; on: the row is the chosen, dark one (a white rim holds the colours apart from it)
+void swatch(Ui& ui, const ShopRow& r, float x, float cy, float s, float u, bool on) {
   using namespace uiw;
   const float y = cy - s / 2, rad = 0, lw = std::max(1.f, 1.2f * u);
+  if (on) ui.rect(x - 2.5f * u, y - 2.5f * u, s + 5 * u, s + 5 * u, white);
   auto rim = [&]() { ui.roundRectStroke(x, y, s, s, rad, lw, a(live::ink, 0.18f)); };
   auto ground = [&]() { ui.rect(x, y, s, s, live::mist); };
   if (r.swatch == 0) {
@@ -89,7 +90,7 @@ bool frameShop(Ui& ui, const UiNav& nav, const Input& in, ShopView& v, double dt
   v.focus = n ? std::clamp(v.focus, 0, n - 1) : 0;
   // ---- layout: a board down the picture's left side, never over the right half (the skier stands there)
   // (it slides in from its edge by moving, not by a transform: the lists' clips do not apply under one)
-  const float in0 = ease(age / 0.25), pw = std::round(std::min(500 * u, W * 0.48f)), px = std::round(-pw * (1 - in0)), colX = px + 24 * u, colW = pw - 48 * u;
+  const float in0 = ease(age / 0.25), pw = std::round(std::min(500 * u, W * 0.48f)), px = std::round(-pw * (1 - in0)), colX = px + BOARD_IN * u, colW = pw - (BOARD_IN + 18) * u;
   const float tabsY = std::round(78 * u), tabH = std::round(42 * u), listY = tabsY + tabH, footH = std::round(46 * u);
   float tabFs = 20 * u, tabPad = 10 * u, tabsW = 0;
   for (int pass = 0; pass < 2; pass++) {
@@ -202,8 +203,9 @@ bool frameShop(Ui& ui, const UiNav& nav, const Input& in, ShopView& v, double dt
     const bool sel = i == v.focus;
     boardRow(ui, rowX, ry, rowW, rowH, sel ? 1.f : 0.f, hoverRow == i);
     if (!sel) ui.rect(rowX, ry + rowH, rowW, rowGap, live::snow);
-    swatch(ui, r, rowX, ry + rowH / 2, rowH, u);
-    const float tx = rowX + rowH + 14 * u, right = rowX + rowW - 18 * u;
+    const float sq = std::round(42 * u);
+    swatch(ui, r, colX, ry + rowH / 2, sq, u, sel);
+    const float tx = colX + sq + 14 * u, right = rowX + rowW - 18 * u;
     const bool price = !r.worn && !r.owned;
     const std::string tag = r.worn ? sentence(r.wornLabel) : r.owned ? sentence(r.ownedLabel) : "$" + thousands(r.price);
     const float tfs = price ? 24 * u : 19 * u, tagW = ui.textWidth(tag, tfs, price ? UiFont::CondItalic : UiFont::CondBold), avail = right - tagW - 14 * u - tx;
@@ -231,7 +233,7 @@ bool frameShop(Ui& ui, const UiNav& nav, const Input& in, ShopView& v, double dt
     // (a shake when it cannot be paid)
     float bx = btnX;
     if (now - v.nopeAt < 0.38) bx += 6 * u * std::sin(float((now - v.nopeAt) / 0.38) * 4 * 3.14159265f);
-    boardButton(ui, bx, btnY, btnW, btnH, 25 * u, broke ? "$" + thousands(cur->price) + ", not enough money" : actLabel, ready, ready ? prompts::K(in, "confirm") : "", !ready);
+    boardButton(ui, bx, btnY, btnW, btnH, 25 * u, broke ? "$" + thousands(cur->price) + ", not enough money" : actLabel, ready, ready ? prompts::K(in, "confirm") : "", !ready, BOARD_IN * u);
     if (ready && (hoverBtn || now - v.popAt < 0.25)) ui.rect(bx, btnY, btnW, btnH, a(white, 0.14f));
   }
   // the hints, in the board's foot

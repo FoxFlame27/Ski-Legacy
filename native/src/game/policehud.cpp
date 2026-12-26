@@ -20,6 +20,15 @@ void star(Ui& ui, float x, float y, float s, const vec4& c) {
     ui.capsule(p0, p1, 1.f, c);
   }
 }
+/// a star not earned: its outline
+void starRim(Ui& ui, float x, float y, float s, const vec4& c) {
+  std::vector<vec2> p;
+  for (int i = 0; i < 10; i++) {   // (drawn a little inside, so that both kinds are one size)
+    const float t = float(i) * 0.62831853f, r = s * (i % 2 ? 0.2f : 0.42f);
+    p.push_back(vec2(x + s * 0.5f + std::sin(t) * r, y + s * 0.52f - std::cos(t) * r));
+  }
+  ui.strokePath(p, std::max(1.f, s * 0.07f), c, true);
+}
 /// the little patrol car of POLICE_CAR_ICON (viewBox 26 x 13) on a bar of colour `ground`
 void carIcon(Ui& ui, float x, float y, float w, float h, const vec4& c, const vec4& ground) {
   const float kx = w / 26, ky = h / 13;
@@ -39,42 +48,48 @@ struct Stack {
   float right, w, end;   // the edge, the width at the lower end, the y of that end
   float left(float yb) const { return right - w + uiw::LEAN * (end - yb); }
   void bar(float y, float h, const vec4& c) const { uiw::slab(ui, left(y + h), y, right - left(y + h), h, c, true, false); }
+  /// the coloured edge down all of them, one piece from top to bottom
+  void stripe(float y, const vec4& c) const { uiw::slab(ui, right - w, y, STRIPE * uiw::liveU(ui), end - y, c); }
+  static constexpr float STRIPE = 11;
   /// where a bar's lettering starts: clear of its leaning side
-  float text(float y, float pad) const { return left(y) + pad; }
+  float text(float y, float pad) const { return left(y) + STRIPE * uiw::liveU(ui) + pad; }
 };
 } // namespace
 
-// The chase, top right: the stars and its clock, one line that says what to do in the colour of how it stands, the way
-// to be rid of them as a scale. A narrow blue and a red block take turns at its head, like the lights on the cars.
+// The chase, top right: the stars and how near they are, one line that says what to do in the colour of how it stands,
+// how long to stay out of their sight. Its leaning edge turns blue and red like the lights on the cars.
 float drawPoliceHud(Ui& ui, const PoliceHudState& s) {
   using namespace uiw;
   const float u = liveU(ui), W = float(ui.width());
   Ui::Tabular tab(ui);
-  const float w = 352 * u, pad = 12 * u, rx = W - 24 * u, y = 24 * u;
+  const float w = 396 * u, pad = 12 * u, rx = W - 24 * u, y = 24 * u;
   const bool calm = s.stage >= 0, esc = !s.esc.empty(), lost = s.stateCls == "lost";
   const vec4 sc = s.stateCls == "hot" || s.hot ? live::red : lost ? live::green : live::yellow, si = sc.x + sc.y > 1.5f ? live::ink : live::white;
-  const float ms = 22 * u, mh = 26 * u, ts = 18 * u, tlh = 22 * u, headH = 40 * u, stepH = calm ? 25 * u : 0, room = w - 2 * pad - 24 * u - LEAN * 150 * u;
+  const float ms = 22 * u, mh = 26 * u, ts = 18 * u, tlh = 22 * u, headH = 40 * u, stepH = calm ? 25 * u : 0, room = w - pad - Stack::STRIPE * u - 24 * u - LEAN * 130 * u;
   const std::vector<std::string> msg = wrap(ui, s.msg, ms, UiFont::CondBold, room);
   std::vector<std::string> tip = wrap(ui, s.tip, ts, UiFont::Cond, room);
   if (tip.size() > 3) tip.resize(3);
-  struct Fact { std::string t; vec4 c; };
-  std::vector<Fact> facts;
-  if (s.air) facts.push_back({s.heliCls == "lost" ? "Helicopter lost you" : s.heliCls == "come" ? "Helicopter coming" : "Helicopter", s.heliCls == "lost" ? live::green : live::blue});
-  if (!s.rb.empty()) facts.push_back({say(s.rb), live::yellow});
-  if (!s.tyres.empty()) facts.push_back({say(s.tyres), live::yellow});
+  // what else is out for you, in one line of its own (two when it is a lot)
+  std::vector<std::string> facts;
+  auto add = [&](const std::string& t) {
+    if (t.empty()) return;
+    const std::string both = facts.empty() ? t : facts.back() + " \xC2\xB7 " + t;
+    if (!facts.empty() && ui.textWidth(both, ts, UiFont::CondBold) <= room) facts.back() = both; else facts.push_back(t);
+  };
+  if (s.air) add(s.heliCls == "lost" ? "Helicopter lost you" : s.heliCls == "come" ? "Helicopter on its way" : "Helicopter sees you");
+  { std::string rb = say(s.rb); if (const size_t k = rb.find(" \xC2\xB7 "); k != std::string::npos) rb.replace(k, 4, " in "); add(rb); }   // ("Roadblock in 120 m")
+  add(say(s.tyres));
+  const float factH = facts.empty() ? 0 : 8 * u + tlh * float(facts.size());
   const float msgH = 10 * u + mh * float(msg.size()), tipH = tip.empty() ? 0 : 10 * u + tlh * float(tip.size()), escH = esc ? 48 * u : 0;
   const float e = easeOut(s.shownFor / 0.25);
   ui.pushTranslate((w + 40 * u) * (1 - e), 0);
-  const Stack S{ui, W, w, y + headH + stepH + msgH + tipH + escH};
+  const Stack S{ui, W, w, y + headH + stepH + msgH + tipH + escH + factH};
   float ty = y;
-  // the head: the lights, then the stars and the clock (before a chase: the car, how far off it is)
+  // the head: the stars and how near they are (before a chase: the car, how far off it is)
   S.bar(ty, headH, live::ink);
-  {
-    const float x0 = S.left(ty + headH), lead = 13 * u;
-    const bool on = std::fmod(s.now, 0.9) < 0.45;
-    slab(ui, x0 - lead, ty, lead, headH, calm ? live::blue : on || s.search ? live::blue : live::ink);
-    slab(ui, x0 - 2 * lead, ty, lead, headH, calm ? live::blue : on && !s.search ? live::ink : live::red);
-  }
+  // (hidden, the head says how far off they are; that they lost you stands under it)
+  std::string near = say(s.near);
+  if (const size_t k = near.find(" \xC2\xB7 "); s.search && k != std::string::npos) near = near.substr(k + 4) + " away";
   const float hx = S.text(ty, pad);
   if (calm) {
     carIcon(ui, hx, ty + headH / 2 - 10 * u, 38 * u, 19 * u, white, live::ink);
@@ -83,21 +98,25 @@ float drawPoliceHud(Ui& ui, const PoliceHudState& s) {
   } else {
     const float st = 24 * u;
     const bool blink = s.search && std::fmod(s.now, 0.9) > 0.45;
-    for (int i = 0; i < 5; i++) star(ui, hx + float(i) * (st + 3 * u), ty + (headH - st) / 2, st, i < s.stars ? (blink ? live::onWhite : live::white) : live::ink2);
-    ui.textLH(rx, ty, headH, 28 * u, UiFont::CondItalic, white, s.t, UiAlign::Right);
+    for (int i = 0; i < 5; i++) {
+      const float sx = hx + float(i) * (st + 3 * u), sy = ty + (headH - st) / 2;
+      if (i < s.stars && !blink) star(ui, sx, sy, st, white); else starRim(ui, sx, sy, st, live::onInk);
+    }
+    ui.textLH(rx, ty, headH, 21 * u, UiFont::CondBold, s.gain ? hex(0x4fd08a) : white, near, UiAlign::Right);
   }
   ty += headH;
   if (calm) {   // how far it has come: three blocks, the one it stands at lit
     static const char* STEP[3] = {"Noticed", "Stop", "Ticket"};
     S.bar(ty, stepH, live::ink2);
-    const float x0 = S.left(ty + stepH), bw = (W - x0) / 3;
+    const float x0 = S.left(ty + stepH) + Stack::STRIPE * u, bw = (W - x0) / 3;
     for (int i = 2; i >= 0; i--) if (i <= s.stage) slab(ui, x0 + (i ? bw * float(i) - 1 : 0), ty, bw + (i ? 1 : 0), stepH, i == s.stage ? live::yellow : live::onWhite, i == 0, i < 2);
     for (int i = 0; i < 3; i++) ui.textLH(x0 + bw * (float(i) + 0.5f) + LEAN * stepH / 2, ty, stepH, 18 * u, UiFont::CondBold, i == s.stage ? live::ink : i < s.stage ? live::white : live::onInk, STEP[i], UiAlign::Center);
     ty += stepH;
   }
   S.bar(ty, msgH, calm && !s.hot && !lost ? live::white : sc);
   float ly = ty + 5 * u;
-  for (const auto& l : msg) { ui.textLH(S.text(ty, pad), ly, mh, ms, UiFont::CondBold, calm && !s.hot && !lost ? live::ink : si, l); ly += mh; }
+  const bool onWhite = calm && !s.hot && !lost;
+  for (const auto& l : msg) { keyedLH(ui, S.text(ty, pad), ly, mh, ms, UiFont::CondBold, onWhite ? live::ink : si, l, onWhite || si.x < 0.5f); ly += mh; }
   ty += msgH;
   if (!tip.empty()) {
     S.bar(ty, tipH, live::ink);
@@ -108,38 +127,34 @@ float drawPoliceHud(Ui& ui, const PoliceHudState& s) {
   if (esc) {   // out of their sight for so long and you are away
     S.bar(ty, escH, live::ink2);
     const float x0 = S.text(ty, pad);
-    const float nw = ui.textLH(x0, ty + 3 * u, 23 * u, 19 * u, UiFont::CondBold, s.gain ? hex(0x4fd08a) : white, say(s.near));
+    const float nw = ui.textLH(x0, ty + 3 * u, 23 * u, 19 * u, UiFont::Cond, white, s.gain ? "Stay hidden for" : "Hide for");
     const int fit = int((rx - ui.textWidth(s.esc, 22 * u, UiFont::CondItalic) - 8 * u - x0 - nw - 12 * u) / (29 * u));   // (as many of their cars as there is room for)
     for (int i = 0; i < std::min(s.cars, fit); i++) carIcon(ui, x0 + nw + 12 * u + float(i) * 29 * u, ty + 9 * u, 25 * u, 12.5f * u, live::onInk, live::ink2);
     ui.textLH(rx, ty + 3 * u, 23 * u, 22 * u, UiFont::CondItalic, white, s.esc, UiAlign::Right);
     scale(ui, x0, ty + 28 * u, rx - x0 - LEAN * 12 * u, 12 * u, 40, 10, float(std::clamp(s.frac, 0.0, 1.0)), hex(0x4fd08a), hex(0x59616d));
     ty += escH;
   }
-  // what else is out for you: short tags under it
   if (!facts.empty()) {
-    const float h = 25 * u, fs = 18 * u;
-    float x = W;
-    ty += 6 * u;
-    for (const Fact& f : facts) {
-      const float fw = ui.textWidth(f.t, fs, UiFont::CondBold) + 22 * u + (x >= W ? 12 * u : 0);
-      if (x < W && x - fw < W - w) { x = W; ty += h + 4 * u; }
-      slab(ui, x - fw, ty, fw + (x < W ? 0 : LEAN * h), h, f.c, true, x < W);
-      ui.textLH(x - fw + LEAN * h / 2 + 11 * u, ty, h, fs, UiFont::CondBold, f.c.x + f.c.y > 1.5f ? live::ink : live::white, f.t);
-      x -= fw + 5 * u;
-    }
-    ty += h;
+    S.bar(ty, factH, live::ink);
+    ly = ty + 4 * u;
+    for (const auto& l : facts) { ui.textLH(S.text(ty, pad), ly, tlh, ts, UiFont::CondBold, live::yellow, l); ly += tlh; }
+    ty += factH;
   }
-  // their radio: the line types in on white
+  S.stripe(y, calm || s.search || std::fmod(s.now, 0.9) < 0.45 ? live::blue : live::red);
+  // their radio: the line types in on white, its name sitting on it as over everything that is said
   if (!s.radio.empty()) {
     const float fs = 18 * u, lh = 22 * u, k = float(std::clamp((5.2 - s.radioAge) / 0.2, 0.0, 1.0));
     const std::vector<std::string> ls = wrap(ui, s.radio, fs, UiFont::Cond, w - 60 * u);
     float tw = 0;
     for (const auto& l : ls) tw = std::max(tw, ui.textWidth(l, fs, UiFont::Cond));
-    const float h = 8 * u + lh * float(ls.size()), bw = tw + 24 * u + 14 * u + LEAN * h, run = easeOut(s.radioAge / 0.25) * k;
-    ty += 8 * u;
+    const float nh = 25 * u, ns = 18 * u, tagW = ui.textWidth("Police radio", ns, UiFont::CondBold) + 26 * u;
+    const float h = 8 * u + lh * float(ls.size()), bw = std::max(tw + 24 * u + 16 * u + LEAN * h, tagW + LEAN * (h + nh) + 12 * u), run = easeOut(s.radioAge / 0.25) * k;
+    ty += 10 * u;
     ui.pushTranslate((bw + LEAN * h + 16 * u) * (1 - run), 0);
+    slab(ui, W - bw + LEAN * h, ty, tagW, nh, live::blue);
+    ui.textLH(W - bw + LEAN * (h + nh / 2) + tagW / 2, ty, nh, ns, UiFont::CondBold, white, "Police radio", UiAlign::Center);
+    ty += nh;
     slab(ui, W - bw, ty, bw, h, live::white, true, false);
-    slab(ui, W - bw - 10 * u, ty, 10 * u, h, live::blue);
     float ry = ty + 4 * u;
     size_t left = size_t(s.radioAge * 60);
     for (const auto& l : ls) {
@@ -165,7 +180,7 @@ void drawTicket(Ui& ui, TicketView& v) {
   float hr = 0;
   for (const auto& l : v.lines) { rows.push_back(wrap(ui, l.first, fs, UiFont::Cond, in - 80 * u)); hr += lh * float(rows.back().size()) + 8 * u; }
   const std::vector<std::string> note = v.note.empty() ? std::vector<std::string>() : wrap(ui, v.note, 18 * u, UiFont::Cond, in);
-  const float h = head + 12 * u + hr + 50 * u + float(note.size()) * 22 * u + (note.empty() ? 0 : 6 * u) + 14 * u + 2 * bh + 6 * u;
+  const float foot = 40 * u, h = head + 12 * u + hr + 50 * u + float(note.size()) * 22 * u + (note.empty() ? 0 : 6 * u) + 14 * u + 2 * bh + foot;
   const float x = W - w, y = 24 * u, lx = x + 22 * u, rx = W - 22 * u;
   ui.pushTranslate((w + 20 * u) * (1 - easeOut(v.age / 0.25)), 0);
   ui.rect(x, y, w, h, live::white);
@@ -189,6 +204,7 @@ void drawTicket(Ui& ui, TicketView& v) {
   if (!note.empty()) ty += 6 * u;
   for (float px = x; px < W; px += 12 * u) ui.rect(px, ty + 6 * u, 7 * u, line, live::onWhite);
   ty += 14 * u;
+  const bool on1 = v.focus == 1;   // (the second answer dark: the foot under it a tone lighter)
   for (int i = 0; i < 2; i++) {
     const bool on = v.focus == i;
     v.btn[i] = vec4(x, ty, w, bh);
@@ -200,9 +216,15 @@ void drawTicket(Ui& ui, TicketView& v) {
       ui.textLH(lx, ty + 4 * u, 25 * u, 24 * u, UiFont::CondBold, c, v.run);
       ui.textLH(lx, ty + 28 * u, 18 * u, 16.5f * u, UiFont::Cond, on ? live::onInk : live::onWhite, v.runSub);
     }
-    ty += bh + 6 * u;
+    ty += bh;
   }
-  hints(ui, lx, ty + 6 * u, u, {{{v.selectKey}, "Select"}, {{v.laterKey}, "Not yet"}});
+  ui.rect(x, ty, w, foot, on1 ? live::ink2 : live::ink);
+  float kx = lx;
+  const float kh = 23 * u, ks = 18 * u;
+  for (const auto& kk : {std::make_pair(v.selectKey, "Select"), std::make_pair(v.laterKey, "Not yet")}) {
+    kx += key(ui, kx, ty + (foot - kh) / 2, kh, kk.first) + 7 * u;
+    kx += ui.textLH(kx, ty, foot, ks, UiFont::Cond, white, kk.second) + 20 * u;
+  }
   ui.popTransform();
 }
 
@@ -211,13 +233,12 @@ void drawJail(Ui& ui, const JailView& v) {
   using namespace uiw;
   const float u = liveU(ui), W = float(ui.width());
   Ui::Tabular tab(ui);
-  const float w = 356 * u, rx = W - 24 * u, y = 24 * u, headH = 72 * u, fs = 19 * u, lh = 23 * u, room = w - 96 * u;
+  const float w = 372 * u, rx = W - 24 * u, y = 24 * u, headH = 72 * u, fs = 19 * u, lh = 23 * u, room = w - 24 * u - (Stack::STRIPE + 12) * u - LEAN * 100 * u;
   const std::vector<std::string> why = wrap(ui, v.reason, 21 * u, UiFont::CondBold, room), tip = wrap(ui, v.tip, fs, UiFont::Cond, room);
   const float textH = 10 * u + 25 * u * float(why.size()) + lh * float(tip.size()) + 12 * u;
   const Stack S{ui, W, w, y + headH + textH};
   ui.pushTranslate((w + 40 * u) * (1 - easeOut(v.age / 0.25)), 0);
   S.bar(y, headH, live::ink);
-  slab(ui, S.left(y + headH) - 13 * u, y, 13 * u, headH, live::yellow);
   const float hx = S.text(y, 12 * u);
   ui.textLH(hx, y + 4 * u, 46 * u, 27 * u, UiFont::CondHeavy, white, "In custody");
   ui.textLH(rx, y + 4 * u, 46 * u, 46 * u, UiFont::CondHeavy, white, v.left, UiAlign::Right);
@@ -227,7 +248,8 @@ void drawJail(Ui& ui, const JailView& v) {
   const float lx = S.text(ty, 12 * u);
   ty += 10 * u;
   for (const std::string& l : why) { ui.textLH(lx, ty, 25 * u, 21 * u, UiFont::CondBold, live::ink, l); ty += 25 * u; }
-  for (const std::string& l : tip) { ui.textLH(lx, ty, lh, fs, UiFont::Cond, live::ink, l); ty += lh; }
+  for (const std::string& l : tip) { keyedLH(ui, lx, ty, lh, fs, UiFont::Cond, live::ink, l, true); ty += lh; }
+  S.stripe(y, live::yellow);
   ui.popTransform();
 }
 

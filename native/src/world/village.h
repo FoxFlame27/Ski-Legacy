@@ -101,6 +101,8 @@ public:
   double yardFloor(double x, double z, double h) const;
   /// a road's level along its points (prepareRoads; empty before)
   const std::vector<double>& roadLevel(size_t road) const { static const std::vector<double> none; return road < roadLines_.size() ? roadLines_[road].y : none; }
+  /// the roadside sites' forecourts (world/village_paving: the snow on them, their way on to the road)
+  const auto& yards() const { return yards_; }
   /// (debug: game/villagecheck.h) every prop as applyToPack placed it: model, centre, turn, half extents (from the
   /// model's bounds), base height, height
   struct Placed { std::string m; double x = 0, z = 0, yaw = 0, hw = 0, hd = 0, y = 0, h = 0; };

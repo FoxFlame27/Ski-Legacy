@@ -19,6 +19,7 @@ namespace {
 struct Drawn {
   struct T { dvec3 a, b, c; };
   std::vector<T> t;
+  explicit Drawn(const T& one) : t{one} {}
   Drawn(const Resort& resort, const dvec2& lo, const dvec2& hi) {
     resort.solidSources(lo, hi).feed([&](const dvec3& a, const dvec3& b, const dvec3& c, bool) {
       if (std::max({a.x, b.x, c.x}) < lo.x || std::min({a.x, b.x, c.x}) > hi.x || std::max({a.z, b.z, c.z}) < lo.y || std::min({a.z, b.z, c.z}) > hi.y) return;
@@ -69,7 +70,12 @@ void runStandCheck(World& world, Terrain& terrain, Resort& resort, Scenery& scen
     }
     double run = 1e9;
     for (const CorridorSeg& s : world.corridors()) { run += std::hypot(s.bx - s.ax, s.bz - s.az); if (run > 1100) { run = 0; spots.push_back({s.kind == CorridorKind::Lift ? "lift" : "run", s.ax, s.az, 22}); } }
-    size_t n = 0, sunk = 0, up = 0; double worst = 0, high = 0;
+    const char* only = std::getenv("SKI_LEGACY_STANDAT");   // (x,z,r;x,z,r: only these, every bad point said)
+    if (only) {
+      spots.clear();
+      for (const char* q = only; q && *q;) { Spot s{"spot", 0, 0, 14}; if (std::sscanf(q, "%lf,%lf,%lf", &s.x, &s.z, &s.r) >= 2) spots.push_back(s); q = std::strchr(q, ';'); if (q) q++; }
+    }
+    size_t n = 0, sunk = 0, up = 0, brink = 0; double worst = 0, high = 0;
     for (const Spot& s : spots) {
       terrain.finish(dvec3(s.x, world.height(s.x, s.z) + 2, s.z));
       size_t bad = 0, over = 0; double w = 0, h = 0; dvec2 at{0}, atH{0};
@@ -78,13 +84,19 @@ void runStandCheck(World& world, Terrain& terrain, Resort& resort, Scenery& scen
         if (std::isnan(d)) continue;
         const double stand = world.groundHeight(x, z, d + 0.3), bank = world.bankOver ? world.bankOver(x, z) : 0;
         n++;
+        // (the brink over a tunnel's mouth, a road less than 1.9 m under the slope: a car's ground, see roadSurface)
+        if (d - stand > 0.05 && d - stand < 1.9 && world.roadSurface && !std::isnan(world.roadSurface(x, z, d, d - 0.7))) { brink++; continue; }
         if (d - stand > 0.05) { bad++; if (d - stand > w) { w = d - stand; at = {x, z}; } }
+        if (only && (d - stand > 0.05 || stand - bank - d > 0.30))
+          SL_INFO("[standcheck]   (%.1f, %.1f): drawn %.2f, feet %.2f (bank %.2f), 2 m ground %.2f, exact %.2f, yard %.2f, road %.2f", x, z, d, stand, bank, world.meshHeight(x, z), world.height(x, z),
+                  world.village().yardFloor(x, z, world.meshHeight(x, z)), world.roadSurface ? world.roadSurface(x, z, world.meshHeight(x, z), d + 0.3) : std::nan(""));
+        if (world.floorOver) if (const double fl = world.floorOver(x, z, stand + 0.3); !std::isnan(fl) && std::fabs(fl - stand) < 0.12) continue;   // (steps, a platform: drawn, and stood on)
         if (stand - bank - d > 0.30) { over++; if (stand - bank - d > h) { h = stand - bank - d; atH = {x, z}; } }
       }
       sunk += bad; up += over; worst = std::max(worst, w); high = std::max(high, h);
       if (bad > 0 || over > 0) SL_INFO("[standcheck] %s round (%.0f, %.0f): sunk at %zu points (worst %.2f m at %.1f, %.1f), above the drawn ground at %zu (%.2f m at %.1f, %.1f)", s.what.c_str(), s.x, s.z, bad, w, at.x, at.y, over, h, atH.x, atH.y);
     }
-    SL_INFO("[standcheck] ground: %zu places, %zu points: sunk at %zu (worst %.2f m), hovering at %zu (%.2f m) -> %s", spots.size(), n, sunk, worst, up, high, sunk == 0 ? "PASS" : "FAIL");
+    SL_INFO("[standcheck] ground: %zu places, %zu points: sunk at %zu (worst %.2f m), hovering at %zu (%.2f m), %zu on a road's brink -> %s", spots.size(), n, sunk, worst, up, high, brink, sunk == 0 ? "PASS" : "FAIL");
   }
   if (!part || std::strcmp(part, "jump") == 0) {
     // far jumps one after the other, one ordinary frame's update each: the ground at the feet must be the walked one at once
@@ -111,6 +123,7 @@ void runStandCheck(World& world, Terrain& terrain, Resort& resort, Scenery& scen
     std::vector<Aim> aims;
     for (const VillageBuilding& b : world.village().buildings()) aims.push_back({b.id + " (" + b.name + ")", b.x, b.z, std::hypot(b.w, b.d) / 2});
     for (const Resort::Thing& t : resort.oneOfEach()) aims.push_back({t.what, t.x, t.z, t.r});
+    if (const char* only = std::getenv("SKI_LEGACY_STANDONLY")) aims.erase(std::remove_if(aims.begin(), aims.end(), [&](const Aim& a) { return !std::strstr(only, a.what.substr(0, a.what.find(' ')).c_str()); }), aims.end());
     size_t runs = 0, bad = 0; double worst = 9; size_t badAims = 0;
     if (std::getenv("SKI_LEGACY_NOSOLIDS")) player.solids = nullptr;   // (how it was with the collider boxes alone)
     PlayerControls c;
@@ -127,7 +140,7 @@ void runStandCheck(World& world, Terrain& terrain, Resort& resort, Scenery& scen
         for (const double far : {2.5, 1.2, 4.0, 0.4, 6.0}) {   // (a start that stands in nothing else)
           sx = a.x + std::sin(yaw) * (a.reach + far); sz = a.z + std::cos(yaw) * (a.reach + far);
           solids.finish(dvec3(sx, 0, sz));
-          if ((free = solids.dist(sx, sz, world.standHeight(sx, sz)) > 0.55)) break;
+          if ((free = solids.dist(sx, sz, world.standHeight(sx, sz)) > 0.55 && player.inBoxes(sx, sz, world.standHeight(sx, sz)) <= 0)) break;
         }
         if (!free) continue;
         player.skisOn = false; player.mode = PlayerMode::Walk;
@@ -136,13 +149,31 @@ void runStandCheck(World& world, Terrain& terrain, Resort& resort, Scenery& scen
         runs++;
         player.debugCamYaw(yaw);   // (straight at it; then sliding along what stops it)
         const int N = int((a.reach * 2 + 3) / 1.5 / DT);
+        dvec3 was = player.pos;
         for (int i = 0; i < std::min(N, 900); i++) {
           if (i % 30 == 0) solids.update(player.pos);
+          if (i % 6 == 0) was = player.pos;
           player.fixedUpdate(DT, c);
           if (i % 6) continue;
           const double d = drawn.dist(player.pos.x, player.pos.z, player.pos.y);
           if (d < w) { w = d; at = player.pos; }
-          if (d < 0.20) { hits++; break; }
+          if (d < 0.20) {
+            hits++;
+            // (which face it is, and what the walls' map knows of it)
+            const Drawn::T* near = nullptr; double nd = 9;
+            for (const Drawn::T& k : drawn.t) { Drawn one(k); const double q = one.dist(player.pos.x, player.pos.z, player.pos.y); if (q < nd) { nd = q; near = &k; } }
+            if (near) SL_INFO("[standcheck]   side %d, step %d: face (%.2f %.2f %.2f) (%.2f %.2f %.2f) (%.2f %.2f %.2f), feet %.2f, ground %.2f, in the walls' map %.2f m off, over any height %.2f", k, i,
+                              near->a.x, near->a.y, near->a.z, near->b.x, near->b.y, near->b.z, near->c.x, near->c.y, near->c.z, player.pos.y, world.height(player.pos.x, player.pos.z),
+                              solids.dist(player.pos.x, player.pos.z, player.pos.y), solids.dist(player.pos.x, player.pos.z, player.pos.y + 0.4));
+            if (const std::vector<int>* cell = scenery.collidersNear(player.pos.x, player.pos.z)) for (int ci : *cell) {
+              const Collider& o = scenery.colliders()[size_t(ci)];
+              const double ox = player.pos.x - o.x, oz = player.pos.z - o.z, cs = std::cos(o.rot), sn = std::sin(o.rot);
+              const double q = o.r >= 0 ? std::hypot(ox, oz) - o.r : std::max(std::fabs(ox * cs + oz * sn) - o.hw, std::fabs(-ox * sn + oz * cs) - o.hd);
+              if (q < 1) SL_INFO("[standcheck]     box %d: %.2f m off, at (%.2f, %.2f) r %.2f half %.2f x %.2f turned %.3f top %.2f", ci, q, o.x, o.z, o.r, o.hw, o.hd, o.rot, o.top);
+            }
+            SL_INFO("[standcheck]     from (%.2f, %.2f), start (%.2f, %.2f)", was.x, was.z, sx, sz);
+            break;
+          }
         }
       }
       worst = std::min(worst, w);

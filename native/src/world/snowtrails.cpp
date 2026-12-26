@@ -312,7 +312,7 @@ void SnowTrails::update(double dt, Renderer& r, const dvec3& focus, const World*
     float k = s.age / s.life;
     Particle p;
     p.pos = s.p;
-    p.size = s.size * (1.f + (1.f - std::exp(-3.2f * k)) * 1.04f * s.grow);   // (billows out at once, then hangs)
+    p.size = s.size * (s.kind > 0.5f ? 1.f : 1.18f) * (1.f + (1.f - std::exp(-3.2f * k)) * 1.04f * s.grow);   // (billows out at once, then hangs)
     p.color = vec4(0.92f, 0.94f, 0.965f, s.alpha * (1.f - k) * (s.kind > 0.5f ? 1.f : 1.f - 0.6f * k) * std::min(1.f, s.age * 18.f));
     p.rot = s.rot + k;
     p.soft = s.kind > 0.5f ? 0.04f : 0.3f;

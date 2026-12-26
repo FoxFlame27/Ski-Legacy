@@ -47,7 +47,11 @@ void ShopRoom::enter() {
   // door point; your camera is carried to the matching spot in the village, its near plane 45 % of the way to the
   // glass, and the shop's own building is left out: here the box it fills, out to the porch)
   std::vector<WindowView::Pane> panes;
-  for (const RoomDef::Pane& p : d.panes) panes.push_back({p.m, p.w, p.h});
+  for (const RoomDef::Pane& p : d.panes) {
+    WindowView::Pane q{p.m, p.w, p.h};
+    if (rooms_.made(true)) { q.w = 15.8f; q.h = 3.4f; q.m[3].y = 1.69f; }   // (the made shop's windows are wider than the web room's: one sheet behind the whole front)
+    panes.push_back(q);
+  }
   const dvec3 f = glm::normalize(dvec3(d.frontX, 0, d.frontZ));
   const dvec3 mid = dvec3(d.doorX, 0, d.doorZ) - f * (1.4 + d.D / 2);
   const glm::dmat4 frame = glm::translate(glm::dmat4(1), dvec3(mid.x, c_.world->height(d.doorX, d.doorZ), mid.z)) * glm::rotate(glm::dmat4(1), std::atan2(f.x, f.z), dvec3(0, 1, 0));

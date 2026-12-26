@@ -16,10 +16,10 @@ struct FallTest {
   struct Case { double x, z, h, kmh; int kind; };
   std::vector<Case> cases;
   int at = -1, shot = 0, bad = 0, lostN = 0, step = 0;
-  double t = 0, next = 0, deepest = 0, limb = 0, downT = 0, sheet = 0;
+  double t = 0, next = 0, sayAt = 0, deepest = 0, limb = 0, downT = 0, sheet = 0;
   int limbI = 0;
   bool crashed = false, up = false, init = false;
-  dvec3 from{0};
+  dvec3 from{0}, hold{0};
   /// one frame; true: all done. press: E pressed for the game; png: ask for a picture of this frame
   bool frame(double dt, Player& p, PlayerSkier& skier, World& world, bool& press, std::string& png) {
     if (!init) {
@@ -30,7 +30,7 @@ struct FallTest {
       }
     }
     if (at < 0 || step == 9) {
-      at++; step = 0; t = 0; next = 0; crashed = up = false; deepest = limb = 0; downT = 0;
+      at++; step = 0; t = 0; next = 0; sayAt = 0; crashed = up = false; deepest = limb = 0; downT = 0;
       if (at >= int(cases.size())) { SL_INFO("[falltest] %zu falls, %d with a ski off, %d bad -> %s", cases.size(), lostN, bad, bad ? "FAIL" : "PASS"); return true; }
       const Case& c = cases[size_t(at)];
       p.hasSkis = true; p.setSkisOn(true); p.teleport(c.x, c.z, c.h);
@@ -82,8 +82,16 @@ struct FallTest {
       if (t > 14) { bad++; SL_INFO("[falltest] %d: the ski could not be picked up -> BAD", at); p.skisBack(); step = 9; return false; }
       if (t > 5) {   // (it has come to rest by now)
         const int k = p.skiNear(1e6);
-        if (step == 1) { char b[32]; std::snprintf(b, sizeof b, "%d_%03d_ski", at, shot++); const dvec3 s = p.skiAt(k); p.pos = dvec3(s.x + 1.2, world.standHeight(s.x + 1.2, s.z, s.y + 0.5), s.z); p.prevPos = p.pos; p.vel = dvec3(0); p.heading = -1.57; png = b; step = 2; next = t + 0.5; }
-        else if (t > next) { press = true; next = t + 0.4; step = 1; }
+        if (t > sayAt) {   // (how high each stands over the snow)
+          sayAt = t + 0.25;
+          DollPose q; skier.rig.readDoll(q);
+          const dvec3 s = p.skiAt(k);
+          SL_INFO("[falltest] fetch t %.2f step %d mode %d ski %d at %.2f %.2f %.2f, %.2f over the snow; player %.2f %.2f %.2f, %.2f over it, ankles %.2f %.2f; %.2f m apart", t, step, int(p.mode), k, s.x, s.y, s.z, s.y - world.standHeight(s.x, s.z, s.y + 0.5),
+                  p.pos.x, p.pos.y, p.pos.z, p.pos.y - world.standHeight(p.pos.x, p.pos.z, p.pos.y + 0.5), q.ankle[0].y - world.standHeight(q.ankle[0].x, q.ankle[0].z, q.ankle[0].y + 0.5), q.ankle[1].y - world.standHeight(q.ankle[1].x, q.ankle[1].z, q.ankle[1].y + 0.5), std::hypot(s.x - p.pos.x, s.z - p.pos.z));
+        }
+        if (step == 1) { char b[32]; std::snprintf(b, sizeof b, "%d_%03d_ski", at, shot++); const dvec3 s = p.skiAt(k); p.pos = dvec3(s.x + 1.2, world.standHeight(s.x + 1.2, s.z, s.y + 0.5), s.z); p.prevPos = p.pos; hold = p.pos; p.vel = dvec3(0); p.heading = -1.57; png = b; step = 2; next = t + 0.5; }
+        else if (step == 2) { p.pos = dvec3(hold.x, world.standHeight(hold.x, hold.z, hold.y + 0.5), hold.z); p.vel = dvec3(0); }   // (the autotest holds the forward key: it ran past the ski)
+        if (step == 2 && t > next) { press = true; next = t + 0.4; step = 1; }
       }
     }
     return false;

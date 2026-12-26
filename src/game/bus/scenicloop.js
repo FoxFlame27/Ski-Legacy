@@ -111,7 +111,7 @@ function spurLot(road, sA, sB, def, bad, others = []) {
   };
   for (let s = Math.max(40, sA); s <= Math.min(road.length - 40, sB); s += 12) {
     roadAt(road, s, P); roadAt(road, s - 20, A); roadAt(road, s + 20, B);
-    if (Math.abs(Math.atan2(A.dx * B.dz - A.dz * B.dx, A.dx * B.dx + A.dz * B.dz)) > 0.15 || Math.abs(P.grade) > 0.08) continue;
+    if (Math.abs(Math.atan2(A.dx * B.dz - A.dz * B.dx, A.dx * B.dx + A.dz * B.dz)) > (def.soft ? 0.3 : 0.15) || Math.abs(P.grade) > (def.soft ? 0.112 : 0.08)) continue;
     for (const side of [1, -1]) {
       const nx = -P.dz * side, nz = P.dx * side, L = 30;
       const ex = P.x + nx * L, ez = P.z + nz * L;
@@ -123,6 +123,7 @@ function spurLot(road, sA, sB, def, bad, others = []) {
         if (bad(x, z) || nearRoad(x, z, s) < 18) ok = false;
       }
       if (!ok) continue;
+      if (globalThis.SL_FOREST_RUNS && Math.abs(lot.y - P.y) > (def.soft ? 9 : 6)) continue; // (the car park on the ground, not on a dam beside the road)
       const view = P.y - Hs(lot.x + nx * (def.hd + 40), lot.z + nz * (def.hd + 40));
       const sc = view - Math.abs(lot.y - P.y) * 2;
       if (!best || sc > best.sc) best = { sc, s, side, P: { ...P }, lot, nx, nz, L };
@@ -193,7 +194,10 @@ function summitRoad(parent, O) {
   for (let s = 160; s < parent.length - 160; s += 8) { roadAt(parent, s, P); const d = Math.hypot(P.x - top.x, P.z - top.z); if (!near || d < near.d) near = { s, d }; }
   if (!near) return null;
   const LEAD = 64;
-  for (const ds of [0, -200, 200, -100]) {
+  // (this version's steeper mountain: first the ways that stay on the ground, 200 or 250 m up, wherever they turn off)
+  const TRIES = [[0, 0], [-200, 0], [200, 0], [-100, 0]];
+  if (globalThis.SL_FOREST_RUNS) TRIES.unshift([-300, 1], [-200, 1], [200, 1]);
+  for (const [ds, close] of TRIES) {
     const s = clamp(near.s + ds, 160, parent.length - 160);
     roadAt(parent, s, P);
     let nx = -P.dz, nz = P.dx;
@@ -209,10 +213,10 @@ function summitRoad(parent, O) {
     // (Oct 29: on the ground (routed / the grade line), up to ~300 m, else less; the spiral and the switchbacks of
     // before ran up to 450 m under the mountain: dropped)
     let ZZ = null, topH = 0;
-    for (const rise of [300, 200]) {
+    for (const rise of close ? [200, 250] : [300, 200]) {
       topH = Math.min(top.h - 10, P.y + 0.05 * LEAD + rise);
       ZZ = climb(B, ang, P.y + 0.05 * LEAD, O, null, { topH, bad, minPins: 0, legHalf: 150, noComb: true, noFlow: true, maxR: 900, target: top, routeVariants: 2 });
-      if ((!ZZ?.gradeLine && !ZZ?.routed) || ZZ.dev > 25) { DBG('summit climb off the ground', ds, rise, ZZ && ZZ.dev.toFixed(0)); ZZ = null; } else break;
+      if ((!ZZ?.gradeLine && !ZZ?.routed) || ZZ.dev > (close ? 8 : 25)) { DBG('summit climb off the ground', ds, rise, ZZ && ZZ.dev.toFixed(0)); ZZ = null; } else break;
     }
     if (!ZZ) { DBG('summit no climb', ds); continue; }
     const zz = ZZ.pts.slice(1), up = [...lead.slice(0, -8), ...smoothPath([...lead.slice(-8), ...zz.slice(0, 18)], 4, 4), ...zz.slice(18)]; // (the corner where the lead turns onto the climb rounded)
@@ -280,12 +284,16 @@ export function planScenicLoop(O) {
   for (let i = 0; i < RP.n; i++) if (RP.Y[i] > RP.Y[iTop]) iTop = i;
   const sTop = RP.S[iTop];
   passLot = spurLot(RP, sTop - 500, sTop + 200, { size: 'small', name: 'Passhöhe car park', hw: 15, hd: 9 }, badNet(O, [], { planned: false }))
-    || spurLot(RP, sTop - 850, sTop + 500, { size: 'small', name: 'Passhöhe car park', hw: 15, hd: 9 }, badNet(O, [], { planned: false })); // (further along when the top is all bends)
+    || spurLot(RP, sTop - 850, sTop + 500, { size: 'small', name: 'Passhöhe car park', hw: 15, hd: 9 }, badNet(O, [], { planned: false })) // (further along when the top is all bends)
+  if (!passLot && globalThis.SL_FOREST_RUNS) for (const [far, soft] of [[1400, false], [1000, true], [2200, true], [3200, true]]) { // (the first level place on either side)
+    passLot = spurLot(RP, Math.max(200, sTop - far), Math.min(RP.length - 200, sTop + far), { size: 'small', name: 'Passhöhe car park', hw: 15, hd: 9, soft }, badNet(O, [], { planned: false }));
+    if (passLot) break;
+  }
   // ---- the Ostal car park (a short spur off the roundabout, on the side away from the pass)
   const lotSpur = (ring, want, name) => {
-    for (let k = 0; k < 8; k++) {
-      const ang = freeAngle(ring, want + k * 0.8);
-      const c0 = armPt(ring, ang, RING_R), c1 = armPt(ring, ang, RING_R + 40);
+    for (let k = 0; k < (globalThis.SL_FOREST_RUNS ? 48 : 8); k++) { // (this version's woods and ways: further out when nothing is free by the ring)
+      const ang = freeAngle(ring, want + (k < 8 ? k * 0.8 : k * 0.39));
+      const c0 = armPt(ring, ang, RING_R), c1 = armPt(ring, ang, RING_R + (k < 8 ? 40 : 40 + 14 * Math.floor((k - 8) / 16)));
       const lot = lotAt({ size: 'small', name, hw: 13, hd: 9 }, c1.x + Math.sin(ang) * 2, c1.z + Math.cos(ang) * 2, Math.sin(ang), Math.cos(ang));
       let ok = true;
       for (let a = -lot.hw - 3; a <= lot.hw + 3 && ok; a += 5) for (let b = -lot.hd - 3; b <= lot.hd + 3 && ok; b += 5) if (bad0(lot.x + lot.ux * a + lot.vx * b, lot.z + lot.uz * a + lot.vz * b)) ok = false;

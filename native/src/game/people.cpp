@@ -449,7 +449,7 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
   double want = std::atan2(to.x, to.y) + clampd(away * 0.35, -0.9, 0.9), dh = want - s.heading;
   dh = std::atan2(std::sin(dh), std::cos(dh));
   const double cap = std::min(TURN, LAT / std::max(1.0, s.v)), ask = 2 * std::sin(clampd(dh, -1.5, 1.5)) * std::max(2.0, s.v) / std::max(4.5, glm::length(to));
-  s.rate += clampd(clampd(ask, -cap, cap) - s.rate, -3.2 * dt, 3.2 * dt);
+  s.rate += clampd(clampd(ask, -cap, cap) - s.rate, -2.5 * dt, 2.5 * dt);   // (from one edge over to the other takes its time)
   s.rate = clampd(s.rate, -cap, cap);
   // the speed the turn asked for allows, its own pace, the room ahead
   double vt = s.maxV;
@@ -463,6 +463,12 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
   s.brake += clampd(over - s.brake, -2.5 * dt, 4 * dt);
   s.v = std::max(0.0, s.v + (g - s.brake * BRAKE - std::max(0.0, s.brake > 0.5 ? g : 0.0)) * dt);
   if (s.v < 1.6 && room > 4 && over <= 0) s.v = std::min(1.6, s.v + 1.2 * dt);   // (a push of the poles)
+  // the skis brake by standing across the way: a little in a turn, far across only to stop. They come round to the other
+  // side through flat, never at once (it was brake x the turn's sign: the skis jumped by 90 degrees between two pictures)
+  const double hard = s.brake > 0.8 && vt < 2.5 ? 0.45 : 0, side = std::fabs(s.rate) > 0.15 ? sign(s.rate) : s.skidSide;
+  if (side != s.skidSide && std::fabs(s.skid) < 0.08) s.skidSide = side;
+  const double across = side == s.skidSide ? s.skidSide * s.brake * (0.12 + 0.22 * std::min(1.0, std::fabs(s.rate) / 0.35) + hard) : 0;
+  s.skid += clampd(across - s.skid, -1.6 * dt, 1.6 * dt);
   s.heading += s.rate * dt;
   worstLat = std::max(worstLat, s.v * std::fabs(s.rate));
   const double lat = s.v * s.rate;
@@ -501,7 +507,7 @@ void Npcs::moveDrag(size_t i, double dt, const dvec3& player) {
   const size_t li = size_t(s.drag);
   auto& l = drags->lines()[li];
   dt = std::min(dt, 0.1);
-  s.lean *= std::exp(-dt * 6); s.brake = 0; s.rate = 0;
+  s.lean *= std::exp(-dt * 6); s.brake = 0; s.skid *= std::exp(-dt * 6); s.rate = 0;
   if (s.plate >= 0) {
     const DragLifts::Tow t = drags->tow(li, s.plate);
     const dvec3 d = t.pos - s.pos;
@@ -768,7 +774,7 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
       RigState st;
       st.mode = RigMode::Ski; st.heading = s.heading; st.crouch = clampd(0.26 + std::fabs(s.lean) * 0.25 + s.v * 0.008 + s.brake * 0.12, 0, 0.8); st.lean = s.lean; st.speed = s.v;
       st.hasEdge = true; st.edge = clampd(s.lean * 0.8, -1, 1);
-      st.skid = s.brake * sign(s.rate); if (s.v < 4.5) st.plow = s.brake;
+      st.skid = s.skid; if (s.v < 4.5) st.plow = s.brake * clampd((4.5 - s.v) / 1.5, 0, 1);
       if (s.doll) {
         const DollPose dp = s.doll->d.pose(clampd(s.doll->acc * 120, 0, 1));
         s.R->rig.setCarry(s.fall == 4);

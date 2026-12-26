@@ -734,6 +734,12 @@ void Player::walkTick(double dt, const PlayerControls& c) {
     p.y = stepY_ + footJumpY;
   } else p.y = ground + footJumpY;
   collide(0, p.y + 0.02);
+  // (between two boxes, a bin beside a house, the last one tested pushed you into the other: again, and back if there is no room)
+  if (double in = inBoxes(p.x, p.z, p.y + 0.02); in > 0.03) {
+    collide(0, p.y + 0.02);
+    in = inBoxes(p.x, p.z, p.y + 0.02);
+    if (in > 0.03 && inBoxes(was.x, was.z, p.y + 0.02) < in) { p.x = was.x; p.z = was.z; }
+  }
   wallsOnFoot(was);
   footT_ += std::hypot(vel.x, vel.z) * dt;
   if (footT_ > 1.3) { footT_ = 0; events.push_back({PlayerEvent::Type::Step, 0.5f}); }
@@ -750,11 +756,30 @@ void Player::wallsOnFoot(const dvec3& was) {
   if (!solids->push(x, z, p.y, R, false, n)) return;
   const double before = solids->dist(was.x, was.z, p.y);
   if (solids->dist(x, z, p.y) < R - 0.06) {   // (no room there: in a corner you stop; set down inside something you may walk out)
-    if (before >= R - 0.08) { x = was.x; z = was.z; } else return;
+    // (nearer than that already: a step out of it is free, one deeper into it is not, or you crept in step by step)
+    if (before >= R - 0.08 || (before > 0.05 && solids->dist(p.x, p.z, p.y) < before)) { x = was.x; z = was.z; } else return;
   } else if (before < 0.12 && std::hypot(x - p.x, z - p.z) > 0.25) return;
   p.x = x; p.z = z;
   const double vn = vel.x * n.x + vel.z * n.y;
   if (vn < 0) { vel.x -= n.x * vn; vel.z -= n.y * vn; }
+}
+
+// how deep the body (35 cm round) is in the deepest collider box or post
+double Player::inBoxes(double x, double z, double feetY) const {
+  if (!scenery_) return 0;
+  constexpr double R = 0.35;
+  const std::vector<int>* near = scenery_->hasResort() ? scenery_->collidersNear(x, z) : nullptr;
+  const size_t n = scenery_->hasResort() ? (near ? near->size() : 0) : scenery_->colliders().size();
+  double deep = 0;
+  for (size_t ci = 0; ci < n; ci++) {
+    const Collider& c = scenery_->colliders()[near ? size_t((*near)[ci]) : ci];
+    if (c.top < 1e29 && feetY > c.top) continue;
+    const double dx = x - c.x, dz = z - c.z;
+    if (c.r >= 0) { deep = std::max(deep, c.r + R - std::hypot(dx, dz)); continue; }
+    const double cs = std::cos(c.rot), sn = std::sin(c.rot);
+    deep = std::max(deep, std::min(c.hw + R - std::fabs(dx * cs + dz * sn), c.hd + R - std::fabs(-dx * sn + dz * cs)));
+  }
+  return deep;
 }
 
 void Player::collide(double speed, double feetY, double above) {

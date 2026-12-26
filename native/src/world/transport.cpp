@@ -524,7 +524,8 @@ double Transport::roadSurface(const World& world, double x, double z, double mes
       double u = ((x - a.x) * ex + (z - a.z) * ez) / l2;
       if (u < 0 || u > 1) continue;
       double d = std::hypot(a.x + ex * u - x, a.z + ez * u - z), floor = a.y + (b.y - a.y) * u;
-      if (d < t.wi + 3 && yHint < floor + t.hc + 1.2 && floor < exact() - 1.0) return floor + 0.035;
+      // (whoever is nearer the slope over a shallow tunnel than its road stands on the slope, not down in the tube)
+      if (d < t.wi + 3 && yHint < floor + t.hc + 1.2 && floor < exact() - 1.0 && (mesh - floor < 3 || yHint < std::max(floor + 2.6, mesh - 0.6))) return floor + 0.035;
     }
   }
   double d = laneDistance(x, z);
@@ -534,8 +535,11 @@ double Transport::roadSurface(const World& world, double x, double z, double mes
     double ld = 0, ly = 0;
     if (roadLevel(x, z, ld, ly) && ld <= ROAD_HALF + 2 && std::fabs(ly - 0.12 - exact()) < 0.35) r = ly + 0.04;
   }
-  if (d <= ROAD_HALF + 0.5) return r;
-  return r + (mesh - r) * clamp((d - ROAD_HALF - 0.5) / 1.5, 0, 1);
+  if (d > ROAD_HALF + 0.5) r += (mesh - r) * clamp((d - ROAD_HALF - 0.5) / 1.5, 0, 1);
+  // (over a tunnel's mouth the ground falls to the road like a cliff and the drawn snow, 2 m a triangle, spans it: who
+  // stands on the snow up there stays on it; cars ask from 1 to 1.5 m over their wheels, so not nearer than that)
+  if (mesh - r > 1.9 && yHint > mesh - 0.3) return std::nan("");
+  return r;
 }
 bool Transport::inMouth(double x, double z, double reach) const {
   const auto it = laneGrid_.find(gkey(int64_t(std::floor(x / 16)), int64_t(std::floor(z / 16))));

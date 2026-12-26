@@ -511,7 +511,8 @@ void Drive::terrainHit(double g1) {
   double sp = std::hypot(d.vx, d.vz);
   if (sp < KNOCK_V) return;
   double dx = d.vx / sp, dz = d.vz / sp, ahead = d.half + 0.6;
-  double gA = (world_.groundHeight(d.x + dx * ahead, d.z + dz * ahead, d.y + 4) - g1) / ahead;
+  const double hint = world_.roadGap && world_.roadGap(d.x, d.z) < 6 ? 1.5 : 4;   // (on a road never the slope over a tunnel's mouth)
+  double gA = (world_.groundHeight(d.x + dx * ahead, d.z + dz * ahead, d.y + hint) - g1) / ahead;
   if (gA < 0.85) return;
   double vin = sp * gA / std::sqrt(1 + gA * gA);
   if (vin < KNOCK_V) return;

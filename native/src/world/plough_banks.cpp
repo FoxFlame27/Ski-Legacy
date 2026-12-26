@@ -17,8 +17,12 @@ constexpr double CELL = 96, RASTER = 0.5;
 int64_t cell(double x, double z) { return (int64_t(std::floor(x / RASTER)) << 32) ^ (int64_t(std::floor(z / RASTER)) & 0xffffffff); }
 // across the bank, from its foot at the road's edge outwards (m for a bank 1 m high, share of its height)
 constexpr int R = 14;
-constexpr double OUT[R] = {0.0, 0.06, 0.15, 0.27, 0.42, 0.60, 0.82, 1.06, 1.34, 1.66, 2.04, 2.50, 3.05, 3.80};
-constexpr double UP[R] = {0.0, 0.30, 0.58, 0.80, 0.94, 1.0, 0.95, 0.84, 0.68, 0.50, 0.33, 0.18, 0.07, 0.0};
+// (two shapes, the bank goes from one to the other along its way: cut steep and high, and slumped, its crest far back.
+// Neither so steep that the ground's shader, which lays its snow on from above, draws it out into streaks)
+constexpr double OUT[R] = {0.0, 0.12, 0.27, 0.43, 0.60, 0.78, 0.98, 1.22, 1.50, 1.82, 2.18, 2.62, 3.15, 3.90};
+constexpr double UP[2][R] = {{0.0, 0.20, 0.46, 0.72, 0.92, 1.0, 0.97, 0.85, 0.68, 0.50, 0.33, 0.18, 0.07, 0.0},
+                             {0.0, 0.13, 0.27, 0.40, 0.50, 0.60, 0.72, 0.80, 0.78, 0.62, 0.42, 0.23, 0.09, 0.0}};
+constexpr int RIM = 7;
 // broken snow: lumps with creases between them (0 in a crease, 1 on a lump's top)
 double clods(double x0, double z0) {
   // (turned and bent, so the lumps never line up with a wall or a street)
@@ -29,11 +33,10 @@ double clods(double x0, double z0) {
 }
 
 void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const std::function<double(double, double)>& ground,
-                        const std::function<bool(double, double)>& blocked, const std::function<double(double, double)>& room) {
+                        const std::function<bool(double, double)>& blocked, const std::function<double(double, double)>& room, const Rims& rims) {
   std::map<std::pair<int, int>, std::pair<dvec3, Geo>> geo;
-  for (const Line& ln : lines) {
-    // even steps along the middle
-    const double step = ln.half < 3 ? 0.42 : 0.75;
+  // even steps along a line's middle
+  auto even = [](const Line& ln, double step) {
     std::vector<dvec2> P;
     double carry = 0;
     for (size_t i = 0; i + 1 < ln.pts.size(); i++) {
@@ -43,6 +46,11 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
       for (; t < l; t += step) P.push_back(a + (b - a) * (t / l));
       carry = t - l;
     }
+    return P;
+  };
+  for (const Line& ln : lines) {
+    const double step = ln.half < 3 ? 0.42 : 0.6;
+    const std::vector<dvec2> P = even(ln, step);
     const int n = int(P.size());
     if (n < 6) continue;
     for (int side = -1; side <= 1; side += 2) {
@@ -56,13 +64,14 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
         const double off = ln.half + 0.45 * wave(P[size_t(i)].x * 0.12 + 9 * side, P[size_t(i)].y * 0.12) + 0.22 * wave(P[size_t(i)].x * 0.7 + 4 * side, P[size_t(i)].y * 0.7);
         const dvec2 f = P[size_t(i)] + o * off;
         D[size_t(i)] = o; F[size_t(i)] = f;
-        const double w = 0.7 * wave(f.x * 0.055, f.y * 0.055) + 0.3 * wave(f.x * 0.31 + 3, f.y * 0.31);
+        // (thrown up unevenly, load by load; here and there it has slid down again)
+        const double w = 0.55 * wave(f.x * 0.055, f.y * 0.055) + 0.45 * wave(f.x * 0.23 + 3, f.y * 0.23) - 0.45 * smoothstep(0.70, 0.86, wave(f.x * 0.14 - 31, f.y * 0.14 + 17));
         const bool no = blocked(f.x + o.x * 0.3, f.y + o.y * 0.3) || blocked(f.x + o.x * 1.4, f.y + o.y * 1.4);
         H[size_t(i)] = no ? 0 : ln.low + (ln.high - ln.low) * smoothstep(0.15, 0.85, w);
       }
       // it slopes down to its openings and to its own ends
       H[0] = H[size_t(n - 1)] = 0;
-      const double fall = 0.55 * step;
+      const double fall = 0.32 * step;
       for (int i = 1; i < n; i++) H[size_t(i)] = std::min(H[size_t(i)], H[size_t(i - 1)] + fall);
       for (int i = n - 2; i >= 0; i--) H[size_t(i)] = std::min(H[size_t(i)], H[size_t(i + 1)] + fall);
       // (a scrap left between two openings: the plough took that along)
@@ -81,17 +90,23 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
         const double h = H[size_t(i)];
         const int base = int(G->second.pos.size());
         // (each push of the plough leaves it a little wider or narrower)
-        const double wide = 0.30 + (0.50 + 0.75 * wave(f.x * 0.16 - 11, f.y * 0.16) + 0.35 * wave(f.x * 0.47 + 21, f.y * 0.47)) * h;
+        const double wide = 0.30 + (0.62 + 0.70 * wave(f.x * 0.16 - 11, f.y * 0.16) + 0.35 * wave(f.x * 0.47 + 21, f.y * 0.47)) * h;
+        const double slid = smoothstep(0.30, 0.72, 0.65 * wave(f.x * 0.12 + 51, f.y * 0.12 - 8) + 0.35 * wave(f.x * 0.41 - 3, f.y * 0.41 + 29)), along = step * i;
+        double prof[R], face = 0;
+        for (int j = 0; j < R; j++) prof[j] = UP[0][j] + (UP[1][j] - UP[0][j]) * slid;
         for (int j = 0; j < R; j++) {
+          if (j) face += std::hypot((OUT[j] - OUT[j - 1]) * wide, (prof[j] - prof[j - 1]) * h);
           const double reach = OUT[j] * wide;
           const dvec2 p = f + o * reach;
           // broken lumps on the cut side and the top, long since smoothed towards the back
           const double k = double(j) / (R - 1), rough = j == 0 || j == R - 1 ? 0 : k < 0.5 ? 1 : 1 - 0.75 * smoothstep(0.5, 0.95, k);
-          // (never finer than the mesh's own steps: finer relief is the shader's, shaders.h kind 10)
-          const double lump = ln.half < 3 ? (clods(p.x * 0.55, p.y * 0.55) - 0.55) * 0.34 + (wave(p.x * 1.1 + 5, p.y * 1.1) - 0.5) * 0.12
-                                          : (wave(p.x * 0.38 - p.y * 0.12, p.y * 0.38 + p.x * 0.12) - 0.5) * 0.44 + (wave(p.x * 0.74 + 5, p.y * 0.74) - 0.5) * 0.20;
+          // (measured along the bank and up its face: by the place on the map they ran down the steep side as folds;
+          // never finer than the mesh's own steps: finer relief is the shader's)
+          const double u = along + (side > 0 ? 0.0 : 377.0) + ln.pts[0].x, v = face + ln.pts[0].y;
+          const double lump = ln.half < 3 ? (clods(u * 0.55, v * 0.72) - 0.55) * 0.34 + (wave(u * 1.0 + 5, v * 1.3) - 0.5) * 0.12
+                                          : (clods(u * 0.40, v * 0.52) - 0.55) * 0.46 + (wave(u * 0.72 + 5, v * 0.95) - 0.5) * 0.20;
           const double may = room(p.x, p.y);
-          const double up = h < 0.02 || may <= 0 ? -0.3 : (UP[j] * h + lump * rough * std::min(1.0, h * 1.25)) * may + (j == 0 ? -0.06 : j == R - 1 ? -0.12 : 0);
+          const double up = h < 0.02 || may <= 0 ? -0.3 : (prof[j] * h + lump * rough * std::min(1.0, h * 1.25)) * may + (j == 0 ? -0.06 : j == R - 1 ? -0.12 : 0);
           const double g = ground(p.x, p.y);
           G->second.pos.push_back(vec3(dvec3(p.x, g + up, p.y) - G->first));
           G->second.nor.push_back(vec3(0, 1, 0));
@@ -102,7 +117,7 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
             // (between this point and the one before it across the bank)
             const double r0 = OUT[j - 1] * wide;
             for (double s = r0; s < reach + 1e-9; s += 0.2) {
-              const double k = reach > r0 ? (s - r0) / (reach - r0) : 1, y = (UP[j - 1] + (UP[j] - UP[j - 1]) * k) * h * may;
+              const double k = reach > r0 ? (s - r0) / (reach - r0) : 1, y = (prof[j - 1] + (prof[j] - prof[j - 1]) * k) * h * may;
               for (double a = -step * 0.5; a <= step * 0.5; a += 0.4) {
                 const dvec2 q = f + o * s + dvec2(o.y, -o.x) * a;
                 float& v = grid_[cell(q.x, q.y)];
@@ -130,6 +145,70 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
           for (int j = 0; j + 1 < R; j++) {
             const uint32_t p = uint32_t(row + j), q = uint32_t(now + j);
             // (its front up: the ground is drawn from that side only)
+            if (side > 0) for (uint32_t v : {p, p + 1, q, q, p + 1, q + 1}) G->second.idx.push_back(v);
+            else for (uint32_t v : {p, q, p + 1, q, q + 1, p + 1}) G->second.idx.push_back(v);
+          }
+        }
+        row = now;
+      }
+    }
+  }
+  // ---- the rims over the asphalt's edge
+  double rimmed = 0;
+  for (const Line& ln : rims.lines) {
+    const double step = 0.75;
+    const std::vector<dvec2> P = even(ln, step);
+    const int n = int(P.size());
+    if (n < 4) continue;
+    for (int side = -1; side <= 1; side += 2) {
+      if (ln.side && side != ln.side) continue;
+      std::vector<double> K(static_cast<size_t>(n));
+      std::vector<dvec2> E(static_cast<size_t>(n)), D(static_cast<size_t>(n));
+      for (int i = 0; i < n; i++) {
+        const dvec2 t = glm::normalize(P[size_t(std::min(n - 1, i + 2))] - P[size_t(std::max(0, i - 2))]);
+        const dvec2 o = dvec2(-t.y, t.x) * double(side);
+        E[size_t(i)] = P[size_t(i)] + o * ln.half; D[size_t(i)] = o;
+        const dvec2 q = E[size_t(i)] + o * 0.6;
+        K[size_t(i)] = rims.bare(q.x, q.y) ? 0 : 1;
+      }
+      K[0] = K[size_t(n - 1)] = 0;
+      for (int i = 1; i < n; i++) K[size_t(i)] = std::min(K[size_t(i)], K[size_t(i - 1)] + 0.45);
+      for (int i = n - 2; i >= 0; i--) K[size_t(i)] = std::min(K[size_t(i)], K[size_t(i + 1)] + 0.45);
+      int row = -1;
+      std::pair<int, int> in{1 << 30, 0};
+      std::pair<dvec3, Geo>* G = nullptr;
+      auto put = [&](int i) {
+        const dvec2 e = E[size_t(i)], o = D[size_t(i)];
+        const double k = K[size_t(i)];
+        // (it has crept in over the edge here more, there less, and is thicker where the plough let it lie)
+        const double onto = (0.14 + 0.42 * wave(e.x * 0.33 + 5, e.y * 0.33) + 0.20 * (wave(e.x * 1.1 - 9, e.y * 1.1) - 0.5)) * k, thick = 0.030 + 0.075 * wave(e.x * 0.5 + 13, e.y * 0.5 - 4);
+        const double at[RIM] = {-onto - 0.10, -onto * 0.6, -0.03, 0.22, 0.52, 0.95, 1.55}, up[RIM] = {-0.03, 0.55, 1.0, 1.05, 0.85, 0.5, -0.05};
+        const int base = int(G->second.pos.size());
+        for (int j = 0; j < RIM; j++) {
+          const dvec2 p = e + o * at[j];
+          const double g = ground(p.x, p.y), top = rims.top(p.x, p.y), s = std::isnan(top) ? g : std::max(g, top);
+          const double y = j == 0 || j == RIM - 1 || k <= 0 ? s - 0.05 : s + up[j] * thick * k - 0.03 * (1 - k);
+          G->second.pos.push_back(vec3(dvec3(p.x, y, p.y) - G->first));
+          G->second.nor.push_back(vec3(0, 1, 0));
+          // (the road's dirt in its thin inner edge)
+          G->second.uv.push_back(vec2(float(j < 3 ? (0.62 - 0.18 * j) * (0.35 + 0.65 * wave(p.x * 0.9 + 2, p.y * 0.9)) : 0.0), float(j >= RIM - 2 ? 0.5 + 0.5 * (j - RIM + 2) : 0.0)));
+        }
+        return base;
+      };
+      for (int i = 0; i < n; i++) {
+        if (K[size_t(i)] <= 0 && (i + 1 >= n || K[size_t(i + 1)] <= 0) && (i == 0 || K[size_t(i - 1)] <= 0)) { row = -1; continue; }
+        const std::pair<int, int> c{int(std::floor(E[size_t(i)].x / CELL)), int(std::floor(E[size_t(i)].y / CELL))};
+        if (c != in || !G) {
+          const bool join = row >= 0;
+          G = &geo[c]; in = c;
+          if (G->second.pos.empty()) G->first = dvec3(E[size_t(i)].x, ground(E[size_t(i)].x, E[size_t(i)].y), E[size_t(i)].y);
+          row = join ? put(i - 1) : -1;
+        }
+        const int now = put(i);
+        if (row >= 0) {
+          rimmed += step;
+          for (int j = 0; j + 1 < RIM; j++) {
+            const uint32_t p = uint32_t(row + j), q = uint32_t(now + j);
             if (side > 0) for (uint32_t v : {p, p + 1, q, q, p + 1, q + 1}) G->second.idx.push_back(v);
             else for (uint32_t v : {p, q, p + 1, q, q + 1, p + 1}) G->second.idx.push_back(v);
           }

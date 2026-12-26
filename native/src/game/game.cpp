@@ -5811,17 +5811,20 @@ int runGame(const GameOptions& opt) {
       terrain.update(cam.pos); scenery.update(cam.pos);
       if (frame % 120 == 100 && frame / 120 < 12 && !opt.png.empty() && pendingPng.empty()) pendingPng = pngVariant(opt.png, ("npc" + std::to_string(frame / 120)).c_str());
     }
-    if (dvec3 np; opt.autotest && at == AT::Ski && off("npcseq") && npcs.debugSkier(size_t(frame / 264) % 6, np, npcH)) {
+    static size_t seqWho = 0;
+    const int seqN = frame < 360 ? 120 : 324, seqK = frame < 360 ? frame / 120 : 3 + (frame - 360) / 324, seqF = frame < 360 ? frame % 120 : (frame - 360) % 324;   // (three skiing 2 s each, then two falls of 5.4 s)
+    if (opt.autotest && at == AT::Ski && off("npcseq") && seqF == 0) seqWho = npcs.debugMoving(size_t(seqK * 3));
+    if (dvec3 np; opt.autotest && at == AT::Ski && off("npcseq") && npcs.debugSkier(seqWho, np, npcH)) {
       // (debug: one skier after the other filmed from close by, a picture every fifth of a second: o_seq<k>_<n>.png)
       static dvec3 eye(0); static int who = -1;
-      const int k = frame / 264;
+      const int k = seqK;
       const dvec3 fw(std::sin(npcH), 0, std::cos(npcH)), want = np - fw * 3.6 + dvec3(fw.z, 0, -fw.x) * (k % 2 ? 2.6 : -2.6) + dvec3(0, 1.7, 0);
       eye = who == k ? eye + (want - eye) * std::min(1.0, frameDt * 3) + dvec3(0) : want; who = k;
-      if (k >= 5 && frame % 264 == 36) npcs.debugKnock(size_t(k % 6), fw * 4.0 + dvec3(fw.z, 2.2, -fw.x) * (k % 2 ? 1.5 : -1.5));   // (the last three fall)
+      if (k >= 3 && seqF == 18) npcs.debugKnock(seqWho, fw * 4.0 + dvec3(fw.z, 2.2, -fw.x) * (k % 2 ? 1.5 : -1.5));   // (the last two fall)
       eye.y = std::max(eye.y, world.height(eye.x, eye.z) + 0.8);
       cam.lookAt(eye, np + dvec3(0, 0.75, 0)); cam.fovY = 46;
       terrain.update(cam.pos); scenery.update(cam.pos);
-      if (frame % 12 == 0 && k < 8 && !opt.png.empty() && pendingPng.empty()) { char nm[32]; std::snprintf(nm, sizeof nm, "seq%d_%02d", k, frame % 264 / 12); pendingPng = pngVariant(opt.png, nm); }
+      if (seqF % (seqN == 120 ? 12 : 18) == 0 && k < 5 && !opt.png.empty() && pendingPng.empty()) { char nm[32]; std::snprintf(nm, sizeof nm, "seq%d_%02d", k, seqF / (seqN == 120 ? 12 : 18)); pendingPng = pngVariant(opt.png, nm); }
     }
     if (dvec3 bc, bl; off("bustest") && buses.debugCam(bc, bl)) {   // (debug: the camera on the bus test)
       cam.lookAt(bc, bl); cam.fovY = 55;
@@ -6309,23 +6312,18 @@ int runGame(const GameOptions& opt) {
       dvec3 dp; dvec2 dout;
       if (showroom.doorSpot(dp, dout)) for (double t = -10; t <= 10; t += 2) door(dp.x + dout.y * t, dp.z - dout.x * t, 3);
       // (a road's free end near the village: it stops square there, not round; the paving goes up to it)
-      std::vector<std::pair<dvec2, dvec2>> stops;
+      std::vector<VillagePaving::Stop> stops;
       if (transport.loaded())
         for (const Road& r : transport.roads) for (int e = 0; e < 2 && r.X.size() > 1; e++) {
           const size_t i = e ? r.X.size() - 1 : 0, j = e ? i - 1 : 1;
           const dvec2 p(r.X[i], r.Z[i]), u = glm::normalize(p - dvec2(r.X[j], r.Z[j])), q = p + u * 2.0;
           if (glm::length(p) < 300 && transport.laneDistance(q.x, q.y) > 1.9) stops.push_back({p, u});
         }
-      paving.plan(world.village(), [&transport, stops](double x, double z) {
-        if (!transport.loaded() || transport.overTunnel(x, z)) return 1e9;
-        const double d = transport.laneDistance(x, z);
-        for (const auto& s : stops) {
-          const dvec2 v = dvec2(x, z) - s.first;
-          const double o = glm::dot(v, s.second);
-          if (o > 0 && std::fabs(glm::length(v) - d) < 0.05) return std::hypot(o, std::max(0.0, std::fabs(v.x * s.second.y - v.y * s.second.x) - Transport::ROAD_HALF));
-        }
-        return d - Transport::ROAD_HALF;
-      });
+      std::vector<VillagePaving::Spot> spots;   // (the ski shop is no house of the village's own list)
+      if (playData.shop.hasDoor) spots.push_back({{playData.shop.doorX, playData.shop.doorZ}, {playData.shop.frontX, playData.shop.frontZ}, 3.4});
+      paving.plan(world.village(), [&transport](double x, double z) {
+        return !transport.loaded() || transport.overTunnel(x, z) ? 1e9 : transport.laneDistance(x, z) - Transport::ROAD_HALF;
+      }, std::move(stops), spots);
       paving.build(*dev, *plat, paths, world, [&](double x, double z) { return transport.loaded() ? transport.roadSurface(world, x, z, world.meshHeight(x, z), world.meshHeight(x, z)) : std::nan(""); });
       drifts.build(*dev, scenery.colliders(), [&](double x, double z) { return world.groundHeight(x, z); }, [&](double x, double z) {
         for (const dvec3& q : doors) if (std::hypot(x - q.x, z - q.y) < q.z) return true;
@@ -6358,6 +6356,58 @@ int runGame(const GameOptions& opt) {
       if (const char* e = std::getenv("SKI_LEGACY_BANKS")) std::sscanf(e, "%lf,%lf,%lf", lk, lk + 1, lk + 2);
       auto count = [&](int k) { whyNot[k]++; if (std::hypot(lq.x - lk[0], lq.y - lk[1]) < lk[2]) lw[k]++; };
       auto no = [&](int k) { count(k); return true; };
+      // the rims of snow over the asphalt's edges: the roads', the forecourts' sides, the Autohaus car park's
+      PloughBanks::Rims rims;
+      for (const PloughBanks::Line& l : lines) if (l.half > 3) { rims.lines.push_back(l); rims.lines.back().half = Transport::ROAD_HALF; }
+      auto plate = [&](const dvec2& a, const dvec2& b, const dvec2& in) {   // (one side of a paved place, `in` pointing into it)
+        const dvec2 t = b - a;
+        const bool left = t.x * in.y - t.y * in.x > 0;                        // (the walk along it has the place on the left of the drawn side)
+        rims.lines.push_back({{a, (a + b) * 0.5, b}, 0.0, 0, 0, left ? -1 : 1});
+      };
+      const Village& vil = world.village();
+      for (const auto& y : vil.yards()) for (double s : {-1.0, 1.0})
+        plate(y.m->to + y.side * (s * (y.hw - 0.3)) + y.dir * (y.hall - 0.5), y.m->to + y.side * (s * (y.hw - 0.3)) + y.dir * (y.z1 - 0.3), y.side * -s);
+      const Lot* park = nullptr;
+      if (transport.loaded() && vil.loaded() && vil.data()->contains("rentalPark")) {
+        const nlohmann::json& P = (*vil.data())["rentalPark"];
+        for (const Lot& L : transport.lots) if (std::hypot(L.x - P["x"].get<double>(), L.z - P["z"].get<double>()) < 1) park = &L;
+      }
+      if (park) {
+        const dvec2 o(park->x, park->z), u(park->ux, park->uz), v(park->vx, park->vz);
+        const double hu = park->hw - 0.15, hv = park->hd - 0.15;
+        for (double s : {-1.0, 1.0}) { plate(o + v * (s * hv) - u * hu, o + v * (s * hv) + u * hu, v * -s); plate(o + u * (s * hu) - v * hv, o + u * (s * hu) + v * hv, u * -s); }
+      }
+      auto onYard = [&](double x, double z, double pad) {
+        for (const auto& y : vil.yards()) {
+          const dvec2 d = dvec2(x, z) - y.m->to;
+          if (std::fabs(glm::dot(d, y.side)) < y.hw - 0.6 + pad && glm::dot(d, y.dir) > y.z0 && glm::dot(d, y.dir) < y.z1 + 1.5) return true;
+        }
+        return false;
+      };
+      rims.top = [&](double x, double z) {
+        const double m = world.meshHeight(x, z);
+        if (onYard(x, z, 0.6)) { const double y = vil.yardFloor(x, z, m); if (y > m + 0.01) return y; }
+        if (park) { const dvec2 d(x - park->x, z - park->z); if (std::fabs(d.x * park->ux + d.y * park->uz) < park->hw && std::fabs(d.x * park->vx + d.y * park->vz) < park->hd) return m + 0.055; }
+        return transport.loaded() ? transport.roadSurface(world, x, z, m, m) : std::nan("");
+      };
+      rims.bare = [&](double x, double z) {
+        if (paving.depth(x, z) > -0.45 || onYard(x, z, 0)) return true;
+        if (!transport.loaded()) return true;
+        if (transport.laneDistance(x, z) < Transport::ROAD_HALF + 0.35) return true;   // (another road's: a junction)
+        bool atJ = false;
+        for (const dvec2& j : transport.junctions) atJ |= std::fabs(j.x - x) < 10 && std::fabs(j.y - z) < 10;
+        if (atJ && transport.inMouth(x, z, Transport::ROAD_HALF + 3.0)) return true;
+        for (const Lot& L : transport.lots) {
+          const double du = (x - L.x) * L.ux + (z - L.z) * L.uz, dv = (x - L.x) * L.vx + (z - L.z) * L.vz;
+          if ((std::fabs(du) < L.hw + 0.3 && std::fabs(dv) < L.hd + 0.3) || std::hypot(x - L.ex, z - L.ez) < 6.5) return true;
+        }
+        for (const dvec3& lb : transport.laybys) {
+          const double fx = std::sin(lb.z), fz = std::cos(lb.z), dx = x - lb.x, dz = z - lb.y;
+          if (std::fabs(dx * fx + dz * fz) < 10 && std::fabs(dx * fz - dz * fx) < 3) return true;
+        }
+        double d = 0, y = 0;   // (a bridge, a tunnel, a cutting: the road is not on the ground there)
+        return transport.overTunnel(x, z) || (world.roadLevel && world.roadLevel(x, z, d, y) && std::fabs(y - world.meshHeight(x, z)) > 0.6);
+      };
       banks.build(*dev, lines, [&](double x, double z) { return world.meshHeight(x, z); }, [&](double x, double z) {
         lq = dvec2(x, z);
         for (const dvec3& q : doors) if (std::hypot(x - q.x, z - q.y) < q.z + 0.6) return no(0);
@@ -6384,7 +6434,7 @@ int runGame(const GameOptions& opt) {
         }
         count(8);
         return false;
-      }, [&](double x, double z) { return smoothstep(0.1, 1.5, -paving.depth(x, z)); });
+      }, [&](double x, double z) { return smoothstep(0.1, 1.5, -paving.depth(x, z)); }, rims);
       world.bankOver = [&banks, &drifts, &paving](double x, double z) { return std::max(paving.over(x, z), std::max(banks.over(x, z), drifts.over(x, z))); };   // (you stand on the banks and drifts, not in them)
       if (lk[2] > 0) SL_INFO("banks round (%.0f, %.0f): door %zu, lane %zu, tarmac %zu, bridge %zu, street %zu, run %zu, thing %zu, wall %zu; kept %zu", lk[0], lk[1], lw[0], lw[1], lw[2], lw[3], lw[4], lw[5], lw[6], lw[7], lw[8]);
       SL_INFO("ploughed banks along %.1f km (points left out: door %zu, lane %zu, tarmac %zu, bridge / tunnel %zu, street %zu, run %zu, thing %zu, wall %zu; kept %zu)", banks.metres() / 1000,

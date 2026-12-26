@@ -1692,6 +1692,25 @@ void SkierRig::updateGear(double dt, const RigState& st, const V3& fwd, const V3
     Plant& pl = plant_[i];
     if (st.mode == RigMode::Sit) {
       dir = normalize(DOWN + fwd * (live() && st.dangle ? 0.1 : 0.2) + right * (live() && st.dangle ? s * 0.16 : 0));   // (past the outside of the skis)
+    } else if (st.mode == RigMode::Fall && st.doll) {
+      // (a limp hand holds no pole up: its tip has its own weight, swings after the hand and comes to lie on the snow)
+      const double L = POLE_LEN - 0.08, h = std::min(dt, 0.05);
+      V3& tip = poleTip_[i]; V3& tv = poleTipV_[i];
+      if (!poleTipOk_ || glm::length(tip - grip) > 6) { tip = grip + (poleDirOk_ ? poleDir_[i] : hd) * L; tv = V3(0); }
+      const V3 was = tip;
+      tv.y -= 9.81 * h;
+      tip += tv * h;
+      bool lies = false;
+      for (int it = 0; it < 3; it++) {
+        V3 d = tip - grip;
+        const double l = glm::length(d);
+        tip = grip + (l > 1e-6 ? d / l : hd) * L;
+        const double gy = ground(tip.x, tip.z, tip.y + 0.8) + 0.02;
+        if (tip.y < gy) { tip.y = gy; lies = true; }
+      }
+      if (h > 1e-5) tv = (tip - was) / h * std::exp(-h * (lies ? 9.0 : 1.2));
+      if (const double l = glm::length(tv); l > 30) tv *= 30 / l;
+      dir = normalize(tip - grip);
     } else if (st.mode == RigMode::Fall) {
       dir = normalize(hd + fwd * (-0.4) + right * (s * 0.2));
       V3 tip = grip + dir * (POLE_LEN - 0.08);
@@ -1769,6 +1788,7 @@ void SkierRig::updateGear(double dt, const RigState& st, const V3& fwd, const V3
     } else poles[i].q = fromUnitVectors(V3(0, -1, 0), dir);
   }
   poleDirOk_ = skiing;
+  poleTipOk_ = st.mode == RigMode::Fall && st.doll;
 }
 
 // ------------------------------------------------------------------- drawing

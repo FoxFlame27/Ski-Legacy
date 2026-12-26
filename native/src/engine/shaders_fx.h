@@ -152,7 +152,7 @@ uniform vec2 uNearFar;
 void main() {
   float r = length(vUV);
   if (r > 1.0) discard;
-  float a;
+  float a, grain = 0.0;
   float hgt = sqrt(max(1.0 - r * r, 0.0));
   if (vMisc.y > 3.5) {
     // an ice crystal: turning over as it falls, it flashes when a face throws the sun at the eye; a small star
@@ -187,10 +187,15 @@ void main() {
     a = 1.0 - smoothstep(ce - 0.22, min(ce + 0.12, 1.0), r);
     a *= 1.0 - smoothstep(0.045, 0.13, vMisc.w / max(dot(vRel, uCamFwd.xyz), 0.05));
   } else {
-    vec2 q = vUV * (0.11 + 0.05 * fract(vMisc.z * 7.31)) + vec2(vMisc.z * 3.7, vMisc.z * 9.1) + uCamPos.w * vec2(0.013, 0.009);
-    float n = texture(uSkyNoise, q).r * 0.6 + texture(uSkyNoise, q * 2.9 + 0.31).g * 0.4;
-    float body = 1.0 - smoothstep(0.0, 1.0, r);
-    a = smoothstep(0.0, 0.5, body * 1.5 - (0.62 - n) * 1.25) * smoothstep(0.0, 0.55, body);
+    // (the noise used to span one cell over the whole puff and the alpha ran into a plateau: every puff a round disc.
+    // Now four cells and two finer octaves, warped, over a soft bell: torn wisps with no outline)
+    vec2 q = vUV * (0.30 + 0.12 * fract(vMisc.z * 7.31)) + vec2(vMisc.z * 3.7, vMisc.z * 9.1) + uCamPos.w * vec2(0.013, 0.009);
+    q += (vec2(texture(uSkyNoise, q * 0.7 + vec2(0.13, 0.0)).g, texture(uSkyNoise, q * 0.7 + vec2(0.0, 0.41)).r) - 0.5) * 0.22;
+    float n = texture(uSkyNoise, q).r * 0.5 + texture(uSkyNoise, q * 2.7 + 0.31).g * 0.32 + texture(uSkyNoise, q * 6.3 + vec2(0.7, 0.2)).r * 0.18;
+    n = saturate((n - 0.5) * 2.3 + 0.5);
+    float body = exp(-r * r * 3.2) * (1.0 - smoothstep(0.7, 1.0, r));
+    a = min(body * smoothstep(0.18, 0.95, n * 0.85 + body * 0.55) * 1.25, 1.0);
+    grain = (n - 0.5) * 0.16;
     if (vMisc.y > 1.5) a *= body;   // (the guns' fine mist: no outline at all)
   }
   a *= vCol.a;
@@ -206,7 +211,8 @@ void main() {
   // the puff as a small volume: a normal bulging toward the eye
   vec3 right = vec3(uView[0][0], uView[1][0], uView[2][0]), up = vec3(uView[0][1], uView[1][1], uView[2][1]);
   vec3 toEye = normalize(-vCenter);
-  vec3 N = normalize(right * vUV.x + up * vUV.y + toEye * (hgt + 0.25));
+  float bulge = vMisc.y < 0.5 ? 0.6 : 1.0;   // (dust: hardly a body, no ball's light and dark side)
+  vec3 N = normalize((right * vUV.x + up * vUV.y) * bulge + toEye * (hgt + 0.25));
   vec3 v = normalize(-vRel);
   float ndl = dot(N, uSunDir.xyz);
   float wrap = saturate((ndl + 0.75) / 1.75);
@@ -216,7 +222,7 @@ void main() {
   vec3 amb = (envIrradiance(N) * 1.1 + hemiIrradiance(N)) * RECIPROCAL_PI * (0.8 + 0.2 * hgt);
   // the lamps and floodlights round it: snow dust scatters their light through and through (no dark side: with a
   // surface's cosine the spray stood as black smoke before a floodlit run), and the lit snow under it shines up into it
-  vec3 col = vCol.rgb * (sun + amb);
+  vec3 col = vCol.rgb * (sun + amb) * (1.0 + grain);
   int cnt = int(uLightCount.x);
   for (int i = 0; i < SL_MAX_LIGHTS; i++) {
     if (i >= cnt) break;

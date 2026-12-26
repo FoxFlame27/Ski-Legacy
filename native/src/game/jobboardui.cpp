@@ -12,32 +12,36 @@ namespace {
 const char* DIFF_LABEL[4] = {"Medium", "Easy", "Medium", "Hard"};
 const char* kindName(const std::string& t) { return t == "delivery" ? "Delivery" : t == "rescue" ? "Rescue" : t == "escort" ? "Guide" : t == "taxi" ? "Taxi" : "Job"; }
 
-/// the kinds' line icons in a 24-unit box of side s at (x, y)
-void kindIcon(Ui& ui, const std::string& t, float x, float y, float s, const vec4& c) {
-  const float k = s / 24, lw = 2 * k;
+/// the kinds' pictograms, solid like the ones on piste signs, in a 24-unit box of side s at (x, y); what is cut out of
+/// them shows the ground
+void kindIcon(Ui& ui, const std::string& t, float x, float y, float s, const vec4& c, const vec4& ground) {
+  const float k = s / 24;
   auto P = [&](float px, float py) { return vec2(x + px * k, y + py * k); };
-  auto L = [&](std::initializer_list<vec2> pts, bool closed = false) { ui.strokePath(std::vector<vec2>(pts), lw, c, closed); };
-  if (t == "delivery") {
-    L({P(3.5f, 7.5f), P(12, 3), P(20.5f, 7.5f), P(20.5f, 16.5f), P(12, 21), P(3.5f, 16.5f)}, true);
-    L({P(3.5f, 7.5f), P(12, 12), P(20.5f, 7.5f)}); L({P(12, 12), P(12, 21)}); L({P(7.8f, 5.2f), P(16.2f, 9.7f)});
-  } else if (t == "rescue") {
-    ui.ring(x + 12 * k, y + 12 * k, 10.2f * k, lw, c);
-    ui.rect(x + 10 * k, y + 6.8f * k, 4 * k, 10.4f * k, c); ui.rect(x + 6.8f * k, y + 10 * k, 10.4f * k, 4 * k, c);
-  } else if (t == "escort") {
-    L({P(5, 21), P(5, 3.5f)});
-    ui.polyAA({P(5, 4), P(17, 4), P(14, 8), P(5, 8)}, vec4(c.x, c.y, c.z, c.w * 0.18f));
-    ui.polyAA({P(5, 8), P(14, 8), P(17, 12), P(5, 12)}, vec4(c.x, c.y, c.z, c.w * 0.18f));
-    L({P(5, 4), P(17, 4), P(14, 8), P(17, 12), P(5, 12)});
-  } else if (t == "taxi") {
-    L({P(4, 16.5f), P(4, 12), P(6, 7), P(18, 7), P(20, 12), P(20, 16.5f)}, true);
-    L({P(4, 12), P(20, 12)}); L({P(9.5f, 4.5f), P(14.5f, 4.5f), P(14.5f, 7), P(9.5f, 7)}, true);
-    ui.circle(x + 7.5f * k, y + 17.5f * k, 2.4f * k, c); ui.circle(x + 16.5f * k, y + 17.5f * k, 2.4f * k, c);
+  auto R = [&](float px, float py, float w, float h, const vec4& q) { ui.polyAA({P(px, py), P(px + w, py), P(px + w, py + h), P(px, py + h)}, q); };
+  auto B = [&](float ax, float ay, float bx, float by, float w) { ui.capsule(P(ax, ay), P(bx, by), w * k, c); };
+  if (t == "delivery") {          // a parcel, its lid and its tape
+    R(1.5f, 4, 21, 6, c); R(3, 11.6f, 18, 9.4f, c);
+    R(10, 4, 4, 6, ground); R(11, 4, 2, 6, c); R(10, 11.6f, 4, 4.4f, ground); R(11, 11.6f, 2, 3.4f, c);
+  } else if (t == "rescue") {     // the mountain rescue's cross
+    R(8.2f, 1.6f, 7.6f, 20.8f, c); R(1.6f, 8.2f, 20.8f, 7.6f, c);
+  } else if (t == "escort") {     // a guide and the guest behind
+    ui.circle(P(16.4f, 4.2f).x, P(16.4f, 4.2f).y, 2.5f * k, c);
+    B(15, 8.6f, 12.4f, 13.2f, 4.2f); B(12.6f, 13.6f, 16.4f, 15.6f, 3.2f); B(16.4f, 15.6f, 14.4f, 19.4f, 2.8f); B(15.6f, 9.4f, 20, 11.6f, 2);
+    B(8.6f, 19.2f, 22.4f, 22, 1.8f); B(20, 11, 21, 18.4f, 1.1f);
+    ui.circle(P(6.2f, 7.4f).x, P(6.2f, 7.4f).y, 1.9f * k, c);
+    B(5.2f, 11, 3.8f, 14, 3.1f); B(4, 14.2f, 6.6f, 15.6f, 2.4f); B(6.6f, 15.6f, 5.2f, 18, 2); B(1, 17.6f, 9.4f, 19.3f, 1.4f);
+  } else if (t == "taxi") {       // a car from the front, its sign on the roof
+    R(8, 1.6f, 8, 4, c);
+    ui.polyAA({P(6, 6.4f), P(18, 6.4f), P(20.4f, 12.2f), P(3.6f, 12.2f)}, c);
+    ui.polyAA({P(7.5f, 8), P(16.5f, 8), P(18, 11.8f), P(6, 11.8f)}, ground);
+    R(2.4f, 12, 19.2f, 6.6f, c); R(3, 18, 4.4f, 4, c); R(16.6f, 18, 4.4f, 4, c);
+    ui.circle(P(6, 15.2f).x, P(6, 15.2f).y, 1.5f * k, ground); ui.circle(P(18, 15.2f).x, P(18, 15.2f).y, 1.5f * k, ground); R(9.4f, 14.4f, 5.2f, 1.6f, ground);
   }
 }
-/// a kind's pictogram: white on a dark square, like the signs in the lift stations
+/// a kind's pictogram: white on a square, like the signs in the lift stations
 void kindSign(Ui& ui, const std::string& t, float x, float y, float w, float h, float s, const vec4& ground) {
   ui.rect(x, y, w, h, ground);
-  kindIcon(ui, t, x + (w - s) / 2, y + (h - s) / 2, s, white);
+  kindIcon(ui, t, x + (w - s) / 2, y + (h - s) / 2, s, white, ground);
 }
 std::string money(long long v) { return "$" + uiw::thousands(v); }
 /// (a range as "$150 to 1,500")
@@ -46,18 +50,16 @@ std::string payOf(const JobNote& o) {
   if (const size_t k = t.find("\xE2\x80\x93"); k != std::string::npos) t.replace(k, 3, " to ");
   return t;
 }
-/// how hard, as a run is marked: green, blue, red
-int gradeOfJob(int diff) { return std::clamp(diff, 1, 3) - 1; }
 /// "TAKE THE JOB" -> "Take the job"
 std::string sentence(std::string s) { for (size_t k = 1; k < s.size(); k++) s[k] = char(std::tolower(static_cast<unsigned char>(s[k]))); return s; }
 
 /// the sheet both screens share: a dark head with the title, the list down its left, the picked thing on white at the right
 struct Pane { float x, y, w, h, lx, lw, rx, rw, cy, ch, u; };
-Pane paneLayout(const Ui& ui, float in0) {
+Pane paneLayout(const Ui& ui, float in0, float tall = 560) {
   const float u = ui.cssU(), W = float(ui.width()), H = float(ui.height());
   Pane P;
   P.u = u;
-  P.w = std::round(std::min(1060 * u, W * 0.94f)); P.h = std::round(std::min(560 * u, H * 0.8f));
+  P.w = std::round(std::min(1060 * u, W * 0.94f)); P.h = std::round(std::min(tall * u, H * 0.8f));
   P.x = std::round((W - P.w) / 2); P.y = std::round((H - P.h) / 2 - 12 * u + 18 * u * (1 - in0));
   P.cy = P.y + std::round(72 * u); P.ch = P.y + P.h - P.cy;
   P.lx = P.x; P.lw = std::round(P.w * 0.43f);
@@ -66,7 +68,7 @@ Pane paneLayout(const Ui& ui, float in0) {
 }
 void drawPane(Ui& ui, const Pane& P, const std::string& title, const std::string& sub) {
   using namespace uiw;
-  const float u = P.u, hh = P.cy - P.y, lead = 14 * u, lx = P.x + lead + LEAN * hh + 10 * u;
+  const float u = P.u, hh = P.cy - P.y, lead = 9 * u, lx = P.x + BOARD_IN * u;
   ui.rect(0, 0, float(ui.width()), float(ui.height()), a(live::ink, 0.45f));
   ui.rect(P.x, P.y, P.w, hh, live::ink);
   slab(ui, P.x, P.y, lead, hh, live::red, false, true);
@@ -76,7 +78,7 @@ void drawPane(Ui& ui, const Pane& P, const std::string& title, const std::string
   if (!sub.empty()) ui.textLH(P.x + P.w - 28 * u, P.y, hh, 22 * u, UiFont::CondBold, live::onInk, ellipsis(ui, sub, 22 * u, UiFont::CondBold, P.x + P.w - 28 * u - lx - tw - 24 * u), UiAlign::Right);
 }
 void paneHints(Ui& ui, const Pane& P, const std::vector<uiw::Hint>& hs) {
-  uiw::hints(ui, P.x, P.y + P.h + 14 * P.u, P.u, hs, a(white, 0.95f), a(white, 0.5f), P.x + P.w);
+  uiw::hints(ui, P.x + 14 * P.u, P.y + P.h + 14 * P.u, P.u, hs, a(white, 0.95f), a(white, 0.5f), P.x + P.w);
 }
 } // namespace
 
@@ -92,11 +94,11 @@ bool frameJobBoard(Ui& ui, const UiNav& nav, const Input& in, JobBoardView& v, d
   if (v.detail >= nOff) v.detail = -1;
   if (v.detail >= 0) v.focus = base + v.detail;
   const float in0 = ease(age / 0.32);
-  const Pane P = paneLayout(ui, in0);
+  const Pane P = paneLayout(ui, in0, std::clamp(72.f + 100.f * float(nRows), 500.f, 560.f));
   // ---- the rows (your job first), as tall as there is room for
   auto noteOf = [&](int row) -> const JobNote& { return v.hasCurrent ? (row == 0 ? v.current : v.offers[size_t(row - 1)]) : v.offers[size_t(row)]; };
   auto rowOfFocus = [&]() { return v.focus < 0 ? -1 : v.hasCurrent ? (v.focus < 2 ? 0 : v.focus - 1) : v.focus; };
-  const float rowGap = std::max(1.f, std::round(u)), rowH = nRows ? std::min(88 * u, (P.ch - rowGap * float(nRows - 1)) / float(nRows)) : 0;
+  const float rowGap = std::max(1.f, std::round(u)), rowH = nRows ? std::min(108 * u, (P.ch - rowGap * float(nRows - 1)) / float(nRows)) : 0;
   auto rowY = [&](int i) { return P.cy + float(i) * (rowH + rowGap); };
   int row = rowOfFocus();
   // ---- the picked one's buttons
@@ -155,8 +157,8 @@ bool frameJobBoard(Ui& ui, const UiNav& nav, const Input& in, JobBoardView& v, d
     const bool mine = v.hasCurrent && i == 0, sel = i == row, shut = o.locked && !mine;
     const float e = ease((age - 0.03 - 0.03 * i) / 0.25), y = std::round(rowY(i)), h = std::round(rowH), x = P.lx, sq = 66 * u;
     ui.pushAlpha(e);
-    ui.rect(x, y, P.lw, h, sel ? live::red : hoverRow == i ? live::snow : live::white);
-    kindSign(ui, o.type, x, y, sq, h, 32 * u, sel ? live::redDeep : shut ? live::onWhite : live::ink);
+    ui.rect(x, y, P.lw, h, sel ? live::ink : hoverRow == i ? live::snow : live::white);   // (red and its kind stay apart: dark, led by a red sign)
+    kindSign(ui, o.type, x, y, sq, h, 36 * u, sel ? live::red : shut ? live::onWhite : live::ink);
     const vec4 c1 = sel ? live::white : shut ? live::onWhite : live::ink, c2 = sel ? live::white : live::onWhite;
     const float tx = x + sq + 14 * u, right = x + P.lw - 16 * u, fs = 21 * u;
     // the pay at the right, large; the title and its line beside it
@@ -169,10 +171,7 @@ bool frameJobBoard(Ui& ui, const UiNav& nav, const Input& in, JobBoardView& v, d
     for (const auto& l : ls) { ui.textLH(tx, ty, lh, fs, UiFont::CondBold, c1, l); ty += lh; }
     if (mine) ui.textLH(tx, ty, sub, 18 * u, UiFont::Cond, c2, "The job you are on");
     else if (shut) ui.textLH(tx, ty, sub, 18 * u, UiFont::Cond, c2, ellipsis(ui, o.lockText.empty() ? "Not available yet" : o.lockText, 18 * u, UiFont::Cond, tw));
-    else {
-      runSign(ui, tx + 8 * u, ty + sub / 2, 8 * u, gradeOfJob(o.diff));
-      ui.textLH(tx + 23 * u, ty, sub, 18 * u, UiFont::Cond, c2, o.minutes);
-    }
+    else ui.textLH(tx, ty, sub, 18 * u, UiFont::Cond, c2, o.minutes + " \xC2\xB7 " + lower(DIFF_LABEL[std::clamp(o.diff, 0, 3)]));
     ui.popAlpha();
   }
   // ---- the picked one
@@ -181,7 +180,7 @@ bool frameJobBoard(Ui& ui, const UiNav& nav, const Input& in, JobBoardView& v, d
     const bool mine = v.hasCurrent && row == 0, off = !mine && offAt(row);
     const float x = P.rx, w = P.rw, rowL = 34 * u;
     float y = P.cy + 20 * u;
-    kindIcon(ui, o.type, x, y, 20 * u, live::red);
+    kindIcon(ui, o.type, x, y - u, 22 * u, live::red, live::white);
     ui.textLH(x + 28 * u, y, 20 * u, 20 * u, UiFont::CondBold, live::red, mine ? "Your job" : kindName(o.type));
     if (!o.client.empty()) ui.textLH(x + w, y, 20 * u, 19 * u, UiFont::Cond, live::onWhite, ellipsis(ui, o.client, 19 * u, UiFont::Cond, w * 0.65f), UiAlign::Right);
     y += 27 * u;
@@ -209,40 +208,49 @@ bool frameJobBoard(Ui& ui, const UiNav& nav, const Input& in, JobBoardView& v, d
       boardLine(ui, x, fy, cw, rowL, u, "Pay", payOf(o));
       boardLine(ui, x2, fy, cw, rowL, u, "Tip", tip);
       boardLine(ui, x, fy + rowL, cw, rowL, u, "Time", o.minutes);
-      const float vx = boardLine(ui, x2, fy + rowL, cw, rowL, u, "Difficulty", DIFF_LABEL[std::clamp(o.diff, 0, 3)]);
-      runSign(ui, vx - 15 * u, fy + 1.5f * rowL, 9 * u, gradeOfJob(o.diff));
+      boardLine(ui, x2, fy + rowL, cw, rowL, u, "Difficulty", DIFF_LABEL[std::clamp(o.diff, 0, 3)]);
       fy += 2 * rowL + 10 * u;
       for (const auto& l : warn) { ui.textLH(x, fy, 23 * u, 19 * u, UiFont::CondBold, live::red, l); fy += 23 * u; }
     }
-    const std::string ok = prompts::K(in, "confirm");
+    const std::string ok = prompts::K(in, "confirm"), esc = prompts::K(in, "cancel");
     if (mine) {
       const int f = hoverBtn >= 0 ? hoverBtn : v.focus;
       boardButton(ui, x, by, bw, bh, 23 * u, "Cancel job", f == 0, f == 0 ? ok : "");
-      boardButton(ui, x + bw + bg, by, bw, bh, 23 * u, "Keep going", f == 1, f == 1 ? ok : "");
+      boardButton(ui, x + bw + bg, by, bw, bh, 23 * u, "Keep going", f == 1, esc);
     } else {
       const bool open = v.detail >= 0;
       const int f = hoverBtn >= 0 ? hoverBtn : open ? v.dFocus : -1;
       boardButton(ui, x, by, bw, bh, 23 * u, sentence(o.takeText.empty() ? "TAKE THE JOB" : o.takeText), !off && f == 0, !off && f == 0 ? ok : "", off);
-      boardButton(ui, x + bw + bg, by, bw, bh, 23 * u, open ? "Back" : "Close", f == 1, f == 1 ? ok : "");
+      boardButton(ui, x + bw + bg, by, bw, bh, 23 * u, open ? "Back" : "Close", f == 1, esc);
     }
   }
   std::vector<Hint> hs;
   hs.push_back({{nav.usingPad ? prompts::K(in, "updown") : std::string("\xE2\x86\x91 \xE2\x86\x93")}, "Pick a job"});
-  hs.push_back({{prompts::K(in, "confirm")}, v.detail >= 0 || cur ? "Choose" : "Open"});
-  hs.push_back({{prompts::K(in, "cancel")}, v.detail >= 0 ? "Back" : "Close"});
+  if (nRows && v.detail < 0 && !busy) hs.push_back({{prompts::K(in, "confirm")}, "Choose"});   // (then its buttons show their keys)
+  if (!nRows) hs.back() = {{prompts::K(in, "cancel")}, "Close"};
   paneHints(ui, P, hs);
   ui.popAlpha();
   return true;
 }
 
 // ============================================================================ the RACING stand
-/// the sign of a course's level: a run's marker in its colour
-void drawDiffSign(Ui& ui, float cx, float cy, const std::string& level, float u) {
-  const int g = uiw::gradeOf(level);
-  if (g >= 0) uiw::runSign(ui, cx, cy, 9 * u, g);
-}
 namespace {
+/// a podium place on its metal, flat and leaning; returns its width (right: its right end)
+float placeBlock(Ui& ui, float right, float y, float h, int place, const std::string& t) {
+  const float fs = h * 0.82f, w = ui.textWidth(t, fs, UiFont::CondHeavy) + h * 0.7f;
+  uiw::slab(ui, right - w - uiw::LEAN * h, y, w, h, uiw::metal(place));
+  ui.textLH(right - w / 2 - uiw::LEAN * h / 2, y, h, fs, UiFont::CondHeavy, uiw::live::ink, t, UiAlign::Center);
+  return w + uiw::LEAN * h;
+}
 std::string ordLow(int n) { int t = n % 100; return std::to_string(n) + (t >= 11 && t <= 13 ? "th" : n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th"); }
+} // namespace
+
+namespace {
+std::string lengthOf(double m) {
+  char b[32];
+  if (m >= 1000) std::snprintf(b, sizeof b, "%.1f km", m / 1000); else std::snprintf(b, sizeof b, "%d m", int(std::lround(m)));
+  return b;
+}
 } // namespace
 
 bool frameRaceStand(Ui& ui, const UiNav& nav, const Input& in, RaceStandView& v, double dt, double now) {
@@ -309,16 +317,17 @@ bool frameRaceStand(Ui& ui, const UiNav& nav, const Input& in, RaceStandView& v,
     const float ry = std::round(rowsY + float(k) * (rowH + rowGap) - v.scroll), rx = P.lx, rw = P.lw - (maxScroll > 0 ? 8 * u : 0), sq = 50 * u;
     if (ry + rowH < rowsY || ry > rowsY + rowsH) continue;
     const bool sel = k == v.i;
-    ui.rect(rx, ry, rw, rowH, sel ? live::red : hoverRow == k ? live::snow : live::white);
-    ui.rect(rx, ry, sq, rowH, sel ? live::redDeep : live::ink);
+    ui.rect(rx, ry, rw, rowH, sel ? live::ink : hoverRow == k ? live::snow : live::white);
+    ui.rect(rx, ry, sq, rowH, sel ? live::red : live::ink);
     ui.textLH(rx + sq / 2, ry, rowH, 28 * u, UiFont::CondHeavy, white, std::to_string(k + 1), UiAlign::Center);
     const vec4 c1 = sel ? live::white : live::ink, c2 = sel ? live::white : live::onWhite;
     const std::string place = q.bestPlace > 0 ? ordLow(q.bestPlace) : "";
-    const float right = rx + rw - 14 * u, pw = 40 * u, nx = rx + sq + 14 * u, avail = right - 22 * u - pw - 8 * u - nx;
-    if (!place.empty()) ui.textLH(right, ry, rowH, 21 * u, UiFont::CondItalic, c1, place, UiAlign::Right);
-    drawDiffSign(ui, right - pw - 10 * u, ry + rowH / 2, q.level, u);
+    const float right = rx + rw - 14 * u, pw = 56 * u, nx = rx + sq + 14 * u, avail = right - 34 * u - pw - 8 * u - nx;
+    if (q.bestPlace >= 1 && q.bestPlace <= 3) placeBlock(ui, right, ry + (rowH - 26 * u) / 2, 26 * u, q.bestPlace, place);
+    else if (!place.empty()) ui.textLH(right, ry, rowH, 21 * u, UiFont::CondItalic, c1, place, UiAlign::Right);
+    if (const int g = gradeOf(q.level); g >= 0) { if (sel) runSignOn(ui, right - pw - 16 * u, ry + rowH / 2, 8.5f * u, g); else runSign(ui, right - pw - 16 * u, ry + rowH / 2, 9 * u, g); }
     ui.textLH(nx, ry + 8 * u, 24 * u, 22 * u, UiFont::CondBold, c1, ellipsis(ui, q.name, 22 * u, UiFont::CondBold, avail));
-    ui.textLH(nx, ry + 32 * u, 20 * u, 17 * u, UiFont::Cond, c2, ellipsis(ui, q.tagline, 17 * u, UiFont::Cond, avail));
+    ui.textLH(nx, ry + 32 * u, 20 * u, 17 * u, UiFont::Cond, c2, ellipsis(ui, lengthOf(q.length) + " \xC2\xB7 " + thousands(q.drop) + " m drop", 17 * u, UiFont::Cond, avail));
   }
   ui.popClip();
   if (maxScroll > 0) {
@@ -337,32 +346,30 @@ bool frameRaceStand(Ui& ui, const UiNav& nav, const Input& in, RaceStandView& v,
     y += 8 * u;
     const float rowL = 34 * u, factsY = segY - 40 * u - 2 * rowL;
     for (const auto& l : wrap(ui, c.tagline, 20 * u, UiFont::Cond, w)) { if (y + 25 * u > factsY - 8 * u) break; ui.textLH(x, y, 25 * u, 20 * u, UiFont::Cond, live::ink, l); y += 25 * u; }
-    char len[32];
-    if (c.length >= 1000) std::snprintf(len, sizeof len, "%.1f km", c.length / 1000); else std::snprintf(len, sizeof len, "%d m", int(std::lround(c.length)));
     const std::string best = c.bestPlace > 0 ? ordLow(c.bestPlace) : c.best > 0 ? std::to_string(int(c.best) / 60) + ":" + (int(c.best) % 60 < 10 ? "0" : "") + std::to_string(int(c.best) % 60) : "Not raced yet";
     const float gap = 26 * u, cw = (w - gap) / 2, x2 = x + cw + gap;
-    boardLine(ui, x, factsY, cw, rowL, u, "Length", len);
-    boardLine(ui, x2, factsY, cw, rowL, u, "Drop", std::to_string(c.drop) + " m");
-    float vx = boardLine(ui, x, factsY + rowL, cw, rowL, u, "Level", c.level.empty() ? "Open" : c.level);
-    drawDiffSign(ui, vx - 15 * u, factsY + 1.5f * rowL, c.level, u);
-    vx = boardLine(ui, x2, factsY + rowL, cw, rowL, u, "Your best", best);
-    if (c.bestPlace > 0 && c.medal) medal(ui, vx - 24 * u, factsY + 1.5f * rowL - 11 * u, 18 * u, c.medal, false);
-    // the rivals' strength: four blocks, the chosen one in the colour of a run as hard
+    boardLine(ui, x, factsY, cw, rowL, u, "Length", lengthOf(c.length));
+    boardLine(ui, x2, factsY, cw, rowL, u, "Drop", thousands(c.drop) + " m");
+    // (a course's level is a run's, its colour and all; the rivals' strength below is words only)
+    const int g = gradeOf(c.level);
+    const float vx = boardLine(ui, x, factsY + rowL, cw, rowL, u, "Level", g >= 0 ? runName(g) : c.level.empty() ? "Open" : c.level);
+    if (g >= 0) runSign(ui, vx - 15 * u, factsY + 1.5f * rowL, 9 * u, g);
+    const bool podium = c.bestPlace >= 1 && c.bestPlace <= 3;
+    boardLine(ui, x2, factsY + rowL, cw, rowL, u, "Your best", podium ? "" : best);
+    if (podium) placeBlock(ui, x2 + cw, factsY + rowL + 5 * u, rowL - 10 * u, c.bestPlace, best);
     ui.textLH(x, segY - 27 * u, 24 * u, 18 * u, UiFont::Cond, live::onWhite, "How strong the rivals are");
     for (int q = 0; q < 4; q++) {
       const float sx = std::round(x + float(q) * segW), ex = std::round(x + float(q + 1) * segW);
       const bool on = q == v.diff;
-      ui.rect(sx, segY, ex - sx - (q < 3 ? 2 * u : 0), segH, on ? runColor(q) : hoverDiff == q ? live::mist : live::snow);
+      ui.rect(sx, segY, ex - sx - (q < 3 ? 2 * u : 0), segH, on ? live::ink : hoverDiff == q ? live::mist : live::snow);
       ui.textLH((sx + ex) / 2, segY, segH, 21 * u, UiFont::CondBold, on ? live::white : live::ink, DIFFS[q], UiAlign::Center);
     }
-    boardButton(ui, x, by, bw, bh, 23 * u, "Start race", !hoverClose, hoverClose ? "" : prompts::K(in, "confirm"));
-    boardButton(ui, x + bw + bg, by, bw, bh, 23 * u, "Close", hoverClose);
+    boardButton(ui, x, by, bw, bh, 23 * u, "Start race", !hoverClose, prompts::K(in, "confirm"));
+    boardButton(ui, x + bw + bg, by, bw, bh, 23 * u, "Close", hoverClose, prompts::K(in, "cancel"));
   }
   std::vector<Hint> hs;
   hs.push_back({{nav.usingPad ? prompts::K(in, "updown") : std::string("\xE2\x86\x91 \xE2\x86\x93")}, "Course"});
   hs.push_back({{nav.usingPad ? prompts::K(in, "leftright") : std::string("\xE2\x86\x90 \xE2\x86\x92")}, "Rivals"});
-  hs.push_back({{prompts::K(in, "confirm")}, "Start"});
-  hs.push_back({{prompts::K(in, "cancel")}, "Close"});
   paneHints(ui, P, hs);
   ui.popAlpha();
   return true;

@@ -283,7 +283,8 @@ double Terrain::drawnHeight(double x, double z) const {
       if (!cover) continue;
     }
     const double tx = fx - i, tz = fz - j;
-    auto at = [&](int a, int b) { return double(n.h[size_t(b) * V + size_t(a)]); };
+    const auto& hs = n.h;   // (a lambda may not take a structured binding by name on the Mac's older compiler)
+    auto at = [&hs](int a, int b) { return double(hs[size_t(b) * V + size_t(a)]); };
     const double hb = at(i + 1, j), hc = at(i, j + 1);
     double y;
     if (tx + tz <= 1) { const double ha = at(i, j); y = ha + (hb - ha) * tx + (hc - ha) * tz; }

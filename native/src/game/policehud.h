@@ -1,6 +1,7 @@
 // The police HUD, in the display's own language (game/ui_widgets.h, the live family), tight on the picture's right edge:
-//   the chase       the stars and its clock with a blue and a red light at their head, what to do in the colour of how
-//                   it stands, the way out of their sight as a scale, what else is out for you, their radio under it
+//   the chase       the stars and how near they are, what to do in the colour of how it stands, how long you have to stay
+//                   out of their sight with its scale, what else is out for you; down its leaning edge a light that turns
+//                   blue and red; their radio under it
 //                   before a chase no stars yet: how far it has come (noticed, stop, ticket)
 //   the ticket      the officer's form: what you did and what each thing costs, pay or go
 //   the cell        the time left, what for, how to get out
@@ -16,14 +17,14 @@
 namespace sl {
 
 struct PoliceHudState {
-  std::string t;                 // the chase clock "1:23"
+  std::string t;                 // the chase clock "1:23" (not shown: the time that counts is `esc`)
   int stars = 1, cars = 0;
   bool search = false, gain = false, hot = false, air = false;
   std::string state, stateCls;   // the chip (stateCls: "hot" / "lost" / "")
   std::string rb, tyres;         // ROADBLOCK · 120 M / 2 TYRES FLAT ("" hides)
   std::string msg, tip, heli, heliCls, radio;
   double radioAge = 10;          // s since the radio line came in (it types in)
-  std::string esc, escOf;        // "0:12" and "/ 0:30 · out of sight" ("" hides the escape part)
+  std::string esc, escOf;        // how long to stay out of their sight, "0:12" ("" hides the escape part)
   double frac = 0;
   std::string near;
   double shownFor = 10;          // s since the box came up (it slides in)

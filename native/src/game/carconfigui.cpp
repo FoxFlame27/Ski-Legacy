@@ -55,20 +55,21 @@ const char* STEP_LABEL[4] = {"Paint", "Wheels", "Plate", "Summary"};
 /// "NOT ENOUGH MONEY" -> "Not enough money"
 std::string sentence(std::string s) { for (size_t k = 1; k < s.size(); k++) if (static_cast<unsigned char>(s[k]) < 128) s[k] = char(std::tolower(static_cast<unsigned char>(s[k]))); return s; }
 
-// a painted ball: lit from above left, the shade towards its foot; a pearl's warmer sheen, matte without a highlight
-void paintSwatch(Ui& ui, float cx, float cy, float s, const CarPaint& p, float u) {
-  const float r = s / 2;
-  const vec4 c = hex(p.hex), lo(c.x * 0.5f, c.y * 0.5f, c.z * 0.52f, 1);
-  const float up = p.finish == 0 ? 0.16f : p.finish == 3 ? 0.07f : 0.3f;
-  const vec4 sheen = p.finish == 2 ? hex(0xffe6f2) : white, hi = c + (sheen - c) * up;
-  ui.circle(cx, cy, r, lo);
-  for (int i = 1; i <= 9; i++) {
-    const float t = float(i) / 9, k = t * t * (3 - 2 * t);
-    const vec4 q = t < 0.55f ? lo + (c - lo) * (k / 0.575f) : c + (hi - c) * ((k - 0.575f) / 0.425f);
-    ui.circle(cx - r * 0.24f * t, cy - r * 0.3f * t, r * (1 - 0.68f * t), vec4(std::clamp(q.x, 0.f, 1.f), std::clamp(q.y, 0.f, 1.f), std::clamp(q.z, 0.f, 1.f), 1));
-  }
-  if (p.finish != 3) { ui.circle(cx - r * 0.34f, cy - r * 0.42f, r * 0.17f, a(white, 0.35f)); ui.circle(cx - r * 0.34f, cy - r * 0.42f, r * 0.09f, a(white, 0.7f)); }
-  ui.ring(cx, cy, r, std::max(1.f, 1.2f * u), a(white, 0.24f));
+// a paint sample: a flat square of it, the light across it as a slanting band: broad on metallic, tinted on a pearl, a
+// thin gleam on solid, none on matte; on: the row is the chosen, dark one
+void paintSwatch(Ui& ui, float cx, float cy, float s, const CarPaint& p, float u, bool on = false) {
+  const float x = cx - s / 2, y = cy - s / 2, lw = std::max(1.f, 1.2f * u);
+  const vec4 c = hex(p.hex);
+  if (on) ui.rect(x - 2.5f * u, y - 2.5f * u, s + 5 * u, s + 5 * u, white);
+  ui.rect(x, y, s, s, c);
+  auto band = [&](float x0, float x1, const vec4& to, float k) {   // (from the upper right to the lower left)
+    const vec4 q = c + (to - c) * k;
+    ui.polyAA({vec2(x + s * x0, y), vec2(x + s * x1, y), vec2(x + s * (x1 - 0.34f), y + s), vec2(x + s * (x0 - 0.34f), y + s)}, vec4(q.x, q.y, q.z, 1));
+  };
+  if (p.finish == 0) band(0.8f, 0.88f, white, 0.45f);
+  else if (p.finish == 1) { band(0.44f, 0.86f, white, 0.2f); band(0.6f, 0.72f, white, 0.42f); }
+  else if (p.finish == 2) { band(0.4f, 0.64f, hex(0xffc9e4), 0.34f); band(0.64f, 0.88f, hex(0xc4e6ff), 0.34f); }
+  ui.roundRectStroke(x, y, s, s, 0, lw, a(uiw::live::ink, 0.18f));
 }
 // a wheel: the tyre, ten spokes in the rim's colour, the hub
 void rimSwatch(Ui& ui, float cx, float cy, float s, uint32_t col, float u) {
@@ -96,7 +97,7 @@ void shield(Ui& ui, float x, float y, float w, float h, bool canton) {
     p.push_back({x0, yAt(x0)});
     ui.polyAA(p, c);
   };
-  if (canton) { shape(x, x + w / 2, hex(0xd52b1e)); shape(x + w / 2, x + w, hex(0xf2f2f2)); return; }
+  if (canton) { shape(x, x + w / 2, hex(0xd52b1e)); shape(x + w / 2, x + w, hex(0xf2f2f2)); ui.strokePath({{x, y}, {x + w, y}, {x + w, y + h * 0.6f}, {x + w / 2, y + h}, {x, y + h * 0.6f}}, std::max(1.f, w * 0.05f), hex(0xd52b1e), true); return; }
   shape(x, x + w, hex(0xd52b1e));
   ui.rect(x + w * 0.39f, y + h * 0.42f - h * 0.3f + h * 0.12f, w * 0.22f, h * 0.6f * 0.8f, white);
   ui.rect(x + w * 0.18f, y + h * 0.42f - h * 0.1f + h * 0.02f, w * 0.64f, h * 0.2f, white);
@@ -132,14 +133,14 @@ bool frameCarConfig(Ui& ui, const UiNav& nav, const Input& in, CarCfgView& v, do
 
   // ---- layout: the shop's board down the left side (never over the right half: the car stands there)
   // (it slides in from its edge by moving, not by a transform: the lists' clips do not apply under one)
-  const float in0 = ease(age / 0.25), pw = std::round(std::min(500 * u, W * 0.48f)), px = std::round(-pw * (1 - in0)), colX = px + 24 * u, colW = pw - 48 * u;
+  const float in0 = ease(age / 0.25), pw = std::round(std::min(500 * u, W * 0.48f)), px = std::round(-pw * (1 - in0)), colX = px + BOARD_IN * u, colW = pw - (BOARD_IN + 18) * u;
   const float tabsY = std::round(78 * u), tabH = std::round(42 * u), tabW = pw / 4, listY = tabsY + tabH, footH = std::round(46 * u);
   const float btnH = std::round(54 * u), detH = 14 * u + 38 * u + 22 * u + 12 * u + btnH;
   const float detY = std::round(H - footH - detH), listH = std::max(60 * u, detY - listY);
   const float rowX = px, rowH = std::round(52 * u), rowGap = std::max(1.f, std::round(u)), groupH = std::round(34 * u);
   // the buttons: Back (from the second step), the main one takes the rest of the row
   const float actY = detY + detH - btnH, actX = px;
-  const float backW = v.step ? 116 * u : 0, mainX = actX + (v.step ? backW + 2 * u : 0), mainW = std::max(120 * u, px + pw - mainX);
+  const float backW = v.step ? 132 * u : 0, mainX = actX + (v.step ? backW + 2 * u : 0), mainW = std::max(120 * u, px + pw - mainX);
   v.actLabel = last ? (full ? "GARAGE FULL" : plateTaken ? "PLATE TAKEN" : broke ? "NOT ENOUGH MONEY" : std::string("BUY") + (v.owned ? " ANOTHER" : "") + " FOR " + money(total)) : "NEXT";
 
   // the step's rows (paint: grouped by finish; wheels), each with its y in the list
@@ -168,7 +169,7 @@ bool frameCarConfig(Ui& ui, const UiNav& nav, const Input& in, CarCfgView& v, do
   }
   const int n = int(rows.size());
   // the plate step's pieces
-  const float plW = std::min(440 * u, colW), plH = 98 * u, plX = colX + (colW - plW) / 2, plY = listY + 24 * u;
+  const float plW = std::min(440 * u, colW), plH = 98 * u, plX = colX, plY = listY + 24 * u;
   const float rndY = plY + plH + 16 * u, rndH = 44 * u, rndW = 116 * u;
   // the summary: every choice, the terms, your cars
   const float sumRowH = std::round(46 * u), carRowH = std::round(54 * u), lineH = 21 * u;
@@ -177,7 +178,7 @@ bool frameCarConfig(Ui& ui, const UiNav& nav, const Input& in, CarCfgView& v, do
   float sumH = 0, garY = 0, garH = 0;
   if (last) {
     const std::string T[3] = {
-      "Yours for good. It waits in your bay at the Autohaus, " + v.interactKey + " to drive.",
+      "Yours for good. It waits in your bay at the Autohaus: press " + v.interactKey + " to drive.",
       "Up to " + std::to_string(v.garageMax) + " cars, the same model more than once too, each with its own plate. One is out at a time: pick it under My cars. We take a car back for half of what you paid.",
       "The Werkstatt next door mends dents and damage, from $5 for a scratch up to " + money(v.repairFull) + ". A wreck costs " + money(v.wreckFee) + ": " + money(v.towFee) + " for the tow truck and " + money(v.repairFull) +
         " for the repair. A car the police rammed off the road is gone."};
@@ -337,7 +338,7 @@ bool frameCarConfig(Ui& ui, const UiNav& nav, const Input& in, CarCfgView& v, do
       const bool sel = i == on;
       boardRow(ui, rowX, ry, rowW, rowH, sel ? 1.f : 0.f, hoverRow == i);
       if (!sel) ui.rect(rowX, ry + rowH, rowW, rowGap, live::snow);
-      if (v.step == 0) paintSwatch(ui, colX + 17 * u, ry + rowH / 2, 34 * u, PAINTS[size_t(i)], u);
+      if (v.step == 0) paintSwatch(ui, colX + 17 * u, ry + rowH / 2, 34 * u, PAINTS[size_t(i)], u, sel);
       else rimSwatch(ui, colX + 17 * u, ry + rowH / 2, 38 * u, i == 0 ? 0xc9ced4 : RIMS[size_t(i)].hex, u);
       const float tx = colX + 50 * u, right = rowX + rowW - 18 * u;
       const bool incl = r.price == "Included";
@@ -419,7 +420,7 @@ bool frameCarConfig(Ui& ui, const UiNav& nav, const Input& in, CarCfgView& v, do
     float y = listY + garY + garH - v.scroll;
     for (size_t i = 0; i < terms.size(); i++) {
       if (std::find(termStart.begin(), termStart.end(), int(i)) != termStart.end()) { if (i) y += 6 * u; ui.rect(colX, y + lineH / 2 - 2.5f * u, 5 * u, 5 * u, live::red); }
-      ui.textLH(colX + 16 * u, y, lineH, 17 * u, UiFont::Cond, live::onWhite, terms[i]);
+      keyedLH(ui, colX + 16 * u, y, lineH, 17 * u, UiFont::Cond, live::onWhite, terms[i], true);
       y += lineH;
     }
   }
@@ -440,11 +441,11 @@ bool frameCarConfig(Ui& ui, const UiNav& nav, const Input& in, CarCfgView& v, do
     ui.popAlpha();
     ty += 38 * u;
     ui.textLH(right, ty, 22 * u, 18 * u, UiFont::Cond, live::onWhite, extras ? money(v.carPrice) + " + " + money(extras) + " extras" : "The car as it is", UiAlign::Right);
-    if (v.step) boardButton(ui, actX, actY, backW, btnH, 25 * u, "Back", hoverBack);
+    if (v.step) boardButton(ui, actX, actY, backW, btnH, 25 * u, "Back", hoverBack, v.typing ? "" : "\xE2\x86\x90", false, BOARD_IN * u);
     // (a shake when a press does nothing)
     float bx = mainX;
     if (now - v.nopeAt < 0.38) bx += 6 * u * std::sin(float((now - v.nopeAt) / 0.38) * 4 * 3.14159265f);
-    boardButton(ui, bx, actY, mainW, btnH, 25 * u, last ? sentence(v.actLabel) : std::string("Next: ") + lower(STEP_LABEL[std::min(3, v.step + 1)]), ready && !hoverBack, ready && !v.typing ? prompts::K(in, "confirm") : "", !ready);
+    boardButton(ui, bx, actY, mainW, btnH, 25 * u, last ? sentence(v.actLabel) : std::string("Next: ") + lower(STEP_LABEL[std::min(3, v.step + 1)]), ready && !hoverBack, ready ? prompts::K(in, "confirm") : "", !ready, v.step ? 0 : BOARD_IN * u);
     if (ready && hoverMain) ui.rect(bx, actY, mainW, btnH, a(white, 0.14f));
   }
   // the hints, in the board's foot

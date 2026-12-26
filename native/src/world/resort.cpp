@@ -444,6 +444,7 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
     // a gentler copy by the clean simplifier only
     if (name.rfind("trees/", 0) == 0) { ModelLoadOptions t; t.maxTextureSize = 2048; return t; }   // (as world/scenery loads them)
     if (name == "village/clinic" || name == "village/autohaus_out") { o.lodSloppy = false; o.lodRatios = {0.3f, 0.08f, 0.025f}; o.colorTextureSize = 4096; }   // (modelled, baked at 4096)
+    if (name == "village/sports_shop") o.ignoreEmissive = false;   // (its display windows are lit)
     if (name == "decor/tub_spruce") { o.lodSloppy = false; o.lodRatios = {0.45f, 0.18f, 0.07f}; o.colorTextureSize = 2048; }
     for (const VillageBuilding& b : world_.village().buildings())
       if ("village/" + b.id == name) {   // (it compared without the folder: no house ever got these, all stood in 1024 px with a melted far copy)
@@ -677,6 +678,8 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
     // (the modelled houses' panes: see-through, with the sky in them; the lit rooms and curtains are behind)
     for (Material& q : model->materials) if (q.name.rfind("glass", 0) == 0) {
       q.baseColor = vec4(0.30f, 0.38f, 0.42f, 0.34f); q.roughness = 0.05f; q.metallic = 0.05f; q.shading = model->name.rfind("village/", 0) == 0 ? 12 : 7; q.alpha = Material::Alpha::Blend; q.doubleSided = true;
+      // (the Autohaus's glass front, the ski shop's windows: one clear sheet, what stands behind it is what one looks at)
+      if (model->name == "village/autohaus_out" || model->name == "village/sports_shop") { q.baseColor = vec4(0.10f, 0.13f, 0.14f, 0.12f); q.shading = 7; q.roughness = 0.04f; q.metallic = 0; q.doubleSided = false; }
     }
     if (glow > 0) { auto m2 = std::make_shared<Model>(*model); for (auto& mt : m2->materials) mt.glow = glow; model = m2; }
     if (model->name == "lamp_post") {   // (Phase 7) the head: the top of the bounds, over the box's centre

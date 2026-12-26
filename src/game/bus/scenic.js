@@ -19,7 +19,7 @@ import { expressNearest } from '../../world/expressroute.js';
 import { routeH, minRadius, selfClearance, smoothRoute } from './scenicnet.js';
 import { planRoadTunnels, tunnelCore, tunnelEnd, tunnelCorridors, addTunnelCuts } from './tunnels.js'; // (Oct 31 2026: the road tunnels)
 import {
-  busRoads, route, smoothPath, makeRoad, roadAt, laneDistance, berm, ROAD_HALF, BENCH, BERM_IN, CLEAR,
+  busRoads, route, smoothPath, makeRoad, roadAt, laneDistance, berm, ROAD_HALF, BENCH, BERM_IN, CLEAR, runKeep,
 } from './roads.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -326,25 +326,33 @@ export function climbRouted(B, ang, y0, O, allowNear, opts = {}) {
   // (the grade between the grid's cells paid gently (the ground is craggy at 20 m: a hard cap leaves no way at all and
   // the search gives up into the straightest line), the slope itself not at all: the road may cross a steep face)
   const VARS = [{ maxGrade: 0.1, grK: 0.1, maxTurn: 1.2 }, { maxGrade: 0.11, grK: 0.3, maxTurn: 0.8 }, { maxGrade: 0.1, grK: 0.3, maxTurn: 1.0, y0, exK: 20 }, { maxGrade: 0.09, grK: 1, maxTurn: 1.2 }, { maxGrade: 0.085, grK: 3, maxTurn: 1.2 }];
-  for (const v of Array.isArray(opts.routeVariants) ? opts.routeVariants : VARS.slice(0, opts.routeVariants ?? 3)) {
+  const tryWay = (v) => {
     const raw = routeH(B, E, { obstacles: O, bad, margin: opts.margin ?? 700, soft: true, dirA: ang, steepPen: 0, ...v });
-    if (!raw) { DBG('climb routed: no route', JSON.stringify(v)); continue; }
+    if (!raw) { DBG('climb routed: no route', JSON.stringify(v)); return; }
     // (smoothed; tighter to the grid's line where the smoothing cut a corner into no-go ground)
     let p = null;
     for (const eps of [6, 3, 1.5]) { const q = smoothRoute(raw, { eps, minR: 24 }); if (!q.some((t) => bad(t[0], t[1]))) { p = q; break; } }
-    if (!p) { const q = smoothRoute(raw, { eps: 1.5, minR: 24 }), i = q.findIndex((t) => bad(t[0], t[1])); DBG('climb routed: bad after smoothing', JSON.stringify(v), i, q.length, q[i].map(Math.round), raw.findIndex((t) => bad(t[0], t[1]))); continue; }
+    if (!p) { const q = smoothRoute(raw, { eps: 1.5, minR: 24 }), i = q.findIndex((t) => bad(t[0], t[1])); DBG('climb routed: bad after smoothing', JSON.stringify(v), i, q.length, q[i].map(Math.round), raw.findIndex((t) => bad(t[0], t[1]))); return; }
     const sep = selfClearance(p, 120);
-    if (sep < 26) { DBG('climb routed: legs too close', sep.toFixed(0)); continue; }
+    if (sep < 26) { DBG('climb routed: legs too close', sep.toFixed(0)); return; }
     const D = roadDeviation(p, y0, yT);
     let pins = 0;
     for (let i = 0; i + 18 < p.length; i += 6) { const a = Math.atan2(p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1]), b = Math.atan2(p[i + 18][0] - p[i + 17][0], p[i + 18][1] - p[i + 17][1]); if (Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) > 2.4) { pins++; i += 18; } }
     DBG('climb routed', JSON.stringify(v), 'len', p.length * 4, 'pins', pins, 'dev', D.dev.toFixed(1), (100 * D.big).toFixed(0) + '%', 'sep', sep.toFixed(0));
     const r = { pts: p, pins, yEnd: yT, dev: D.dev, devBig: D.big, U: [Math.sin(ang), Math.cos(ang)], flow: true, routed: true };
     if (!best || r.dev + 20 * r.devBig < best.dev + 20 * best.devBig) best = r;
-    if (best.dev < 8 && best.devBig < 0.3) break; // (good enough: the search is not free)
+  };
+  for (const v of Array.isArray(opts.routeVariants) ? opts.routeVariants : VARS.slice(0, opts.routeVariants ?? 3)) {
+    tryWay(v);
+    if (best && best.dev < 8 && best.devBig < 0.3) break; // (good enough: the search is not free)
   }
+  // (user, Dec 26 2026: a run's snow lifted 21 m by the road beside it. On this version's steeper mountains none of the ways
+  // above stayed on the ground: the Panoramastrasse ran 122 m over it on a dam 3.6 km long. The road's own height carried
+  // along the search, every metre off the ground dear, hairpins cheap: longer, and on the mountain)
+  if (globalThis.SL_FOREST_RUNS && (!best || best.dev >= 9 || best.devBig >= 0.3)) for (const v of STEEP) tryWay({ ...v, y0 });
   return best;
 }
+const STEEP = [{ maxGrade: 0.11, grK: 0.05, maxTurn: 1.6, exK: 100, bendC: 10 }, { maxGrade: 0.105, grK: 0.3, maxTurn: 1.6, exK: 100, bendC: 10 }, { maxGrade: 0.11, grK: 0.1, maxTurn: 1.4, exK: 60 }, { maxGrade: 0.1, grK: 0.05, maxTurn: 1.6, exK: 160, bendC: 10 }];
 
 // the climb: on the grade line (a few ways: gentler or steeper, freer or keener on its general direction); else the
 // flowing legs, the longest that fit (either way across the face), else the old comb
@@ -798,7 +806,8 @@ export function shapeScenic() {
       const kept = keepBand(x, z, h, out);
       if (globalThis.__scDbg) globalThis.__scDbg.push({ bands: [...BANDS].map((v) => +v.toFixed(2)), best: [...BEST.entries()].map(([k, v]) => [k, v.map((q) => +q.toFixed(2))]), h, out, kept, Ad: A.d, Ay: A.y, As: A.s, An: A.r.name, kd: keepBand.d });
       // (and a bus road's where its centre line is the nearer one: the T junctions' mouths)
-      const res = kept === out ? out : out + (kept - out) * Math.max(smoothstep(bench(A), bench(A) + 6, A.d), smoothstep(-1.5, 1.5, A.d - keepBand.d));
+      const res0 = kept === out ? out : out + (kept - out) * Math.max(smoothstep(bench(A), bench(A) + 6, A.d), smoothstep(-1.5, 1.5, A.d - keepBand.d));
+      const res = runKeep(x, z, h, res0, A.d, bench(A)); // (nor does a run beside it move)
       // (past a tunnel's portal: never below its end slope, the headwall's top and up at this batter; the mountain
       // over the tube stays as it was; eased out toward another stretch nearly as near: no step where they swap)
       let lim = A.r.tunnels ? tunnelEnd(x, z, A.r, A.s) : -Infinity;

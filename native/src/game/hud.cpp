@@ -195,7 +195,7 @@ void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double no
     const float q = hudU(ui) * (fsz == "s" ? 0.85f : fsz == "l" ? 1.2f : 1.f), fs = 21 * q, lh = 26 * q;
     std::vector<std::string> ls = wrap(ui, flashText_, fs, UiFont::Cond, std::min(W * 0.6f, 620 * q));
     float tw = 0;
-    for (auto& l : ls) tw = std::max(tw, ui.textWidth(l, fs, UiFont::Cond));
+    for (auto& l : ls) tw = std::max(tw, keyedWidth(ui, l, fs, UiFont::Cond));
     const float h = 10 * q + lh * float(ls.size()), lead = 12 * q, w = lead + LEAN * h + tw + 26 * q, x = W / 2 - (w + LEAN * h) / 2;
     // (clear of what is above it: a sign, the compass, a race's gate; it glides when that comes or goes)
     const float top = f.inRace ? 58 * s : guided ? 88 * s : f.waypoint && !aside ? 70 * s : 24 * s;
@@ -207,7 +207,7 @@ void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double no
     strap(ui, x, y, h, {{lead, col}, {shown - lead, live::ink}}, true, true);
     ui.pushClip(x, y, shown + LEAN * h * 0.5f, h);
     float yy = y + 5 * q;
-    for (auto& l : ls) { ui.textLH(x + lead + LEAN * h + 10 * q, yy, lh, fs, UiFont::Cond, white, l); yy += lh; }
+    for (auto& l : ls) { keyedLH(ui, x + lead + LEAN * h + 10 * q, yy, lh, fs, UiFont::Cond, white, l); yy += lh; }
     ui.popClip();
     ui.popAlpha();
   }
@@ -291,9 +291,9 @@ void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double no
   if (hint) {
     const float fs = 20 * s, h = 32 * s;
     const std::string t = ellipsis(ui, f.rideHint, fs, UiFont::Cond, W * 0.5f);
-    const float w = ui.textWidth(t, fs, UiFont::Cond) + 34 * s + LEAN * h, x = W / 2 - (w + LEAN * h) / 2;
+    const float w = keyedWidth(ui, t, fs, UiFont::Cond) + 34 * s + LEAN * h, x = W / 2 - (w + LEAN * h) / 2;
     slab(ui, x, foot - h, w, h, live::ink);
-    ui.textLH(W / 2, foot - h, h, fs, UiFont::Cond, white, t, UiAlign::Center);
+    keyedLH(ui, W / 2, foot - h, h, fs, UiFont::Cond, white, t, false, UiAlign::Center);
   }
   const bool prompting = !f.prompt.empty() && !aside && !f.hidePrompt;
   promptK_ += ((prompting ? 1.f : 0.f) - promptK_) * (1 - std::exp(-dt * (prompting ? 18.f : 24.f)));
@@ -303,12 +303,12 @@ void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double no
   if (promptK_ > 0.02f && !prompt_.empty()) {
     const float h = 42 * s, fs = 24 * s, ks = 30 * s;
     const std::string t = ellipsis(ui, prompt_, fs, UiFont::CondBold, W * 0.46f);
-    const float tw = ui.textWidth(t, fs, UiFont::CondBold), kw = promptKey_.empty() ? 0 : keyWidth(ui, ks, promptKey_) + 14 * s;
+    const float tw = keyedWidth(ui, t, fs, UiFont::CondBold), kw = promptKey_.empty() ? 0 : keyWidth(ui, ks, promptKey_) + 14 * s;
     const float w = kw + LEAN * h + tw + 28 * s, x = W / 2 - (w + LEAN * h) / 2, y = foot - h - (hint ? 40 * s : 0) + 10 * s * (1 - promptK_);
     ui.pushAlpha(promptK_);
     if (kw > 0) strap(ui, x, y, h, {{kw, live::white}, {w - kw, live::ink}}, true, true); else slab(ui, x, y, w, h, live::ink);
     if (kw > 0) key(ui, x + LEAN * h / 2 + (kw - keyWidth(ui, ks, promptKey_)) / 2, y + (h - ks) / 2, ks, promptKey_);
-    ui.textLH(x + kw + LEAN * h * 0.5f + (kw > 0 ? 13 : 20) * s, y, h, fs, UiFont::CondBold, white, t);
+    keyedLH(ui, x + kw + LEAN * h * 0.5f + (kw > 0 ? 13 : 20) * s, y, h, fs, UiFont::CondBold, white, t);
     ui.popAlpha();
   }
 

@@ -24,7 +24,7 @@ void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& na
   auto hudState = [&]() {
     RaceHudState h;
     h.course = "Legacy World Downhill"; h.difficulty = "HARD"; h.rating = "hard";
-    h.time = 41.32; h.position = 3; h.total = 15; h.checkpoint = 2; h.checkpoints = 6;
+    h.time = 41.32; h.position = 3; h.total = 15; h.checkpoint = 2; h.checkpoints = 6; h.cpAt = {0.12f, 0.27f, 0.43f, 0.58f, 0.76f, 0.9f};
     h.hasNext = true; h.nextLabel = "GATE"; h.nextDist = 184; h.nextAngle = -24;
     h.toFinish = 4820; h.progress = 0.28; h.speed = 27.4; h.penalty = 0.5;
     h.shownFor = 10 + age;
@@ -55,13 +55,14 @@ void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& na
     else if (name == "hud_compass") { f.waypoint = true; f.wpDist = 1240; f.wpAngle = 0.5; f.heading = 0.4; f.wpLabel = "Medical centre"; f.location = "Backcountry"; f.runDiff = -1; }
     else if (name == "hud_drive") { f.speed = 22.6; f.gear = "3"; f.limit = 50; f.damage = 12; f.skiName = "VW Golf GTI"; f.driving = true; f.waypoint = true; f.wpLabel = "Autohaus"; f.nav = {Step::Turn, -1.4, 80, "Panoramastrasse", "Dorfstrasse", 640}; f.location = "Dorfstrasse"; f.runDiff = -1; }
     else if (name == "hud_ride") { f.speedo = false; f.rideHint = "Next stop Gletscher   hold SPACE x8"; f.prompt = "Get off at Hochalm"; f.promptKey = "F"; f.location = "Hochalm Gondola"; f.runDiff = -1; }
-    else if (name == "hud_controls") { sv.tutorial = true; f.objective = "Buy skis at the ski shop in Legacy Village"; f.location = "Legacy Village"; f.runDiff = -1; }
+    else if (name == "hud_controls") { hud.controlsHint(t - 2); f.objective = "Buy skis at the ski shop in Legacy Village"; f.location = "Legacy Village"; f.runDiff = -1; }
     else if (name == "hud_big") { sv.set("hudScale", 1.3); f.waypoint = true; f.wpLabel = "Gletscherblick"; f.nav = {Step::Ahead, 0, 640, "Kaiserabfahrt", "Panorama", 2900}; f.ontoDiff = 3; f.ontoNumber = 1; f.objective = "Take the parcel to the Gletscherblick hut before 16:00"; f.prompt = "Open the locker"; sv.money = 1234567; }
     else if (name == "hud_trick") { f.skiing = true; f.speed = 12; hud.trick("Switch Double Backflip Japan Grab", t - 0.9); }
     hud.draw(ui, f, sv, in, t);
   } else if (name == "racehud") {
     RaceHudState h = hudState();
-    h.split = {true, 2, 6, 41.32, -0.84, true, "Ice Bridge", 0.9};
+    h.position = 1; h.penalty = 0; h.split = {true, 2, 6, 41.32, -0.84, true, "CHECKPOINT 2", 0.9};
+    h.standings = {{"You", 0, true}, {"L. Meier", 0.91, false}, {"A. Brunner", 1.42, false}, {"K. Oberhofer", 2.6, false}, {"T. Sonnleitner-Hutter", 3.31, false}, {"M. Egger", 5.02, false}, {"F. Huber", 7.9, false}};
     drawRaceHud(ui, h);
   } else if (name == "race_start") {          // the first seconds: the course's name, the penalty just given
     RaceHudState h = hudState();
@@ -69,9 +70,9 @@ void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& na
     drawRaceHud(ui, h);
   } else if (name == "race_behind") {         // behind at a checkpoint, with a penalty; two-digit places
     RaceHudState h = hudState();
-    h.position = 12; h.time = 83.61; h.penalty = 2.5; h.split = {true, 4, 6, 83.61, 1.42, true, "Kaiserabfahrt upper S", 1.2}; h.nextAngle = 62; h.nextDist = 1240; h.speed = 38;
+    h.position = 12; h.time = 83.61; h.penalty = 2.5; h.checkpoint = 4; h.progress = 0.61; h.toFinish = 2610; h.split = {true, 4, 6, 83.61, 1.42, true, "CHECKPOINT 4", 1.2}; h.nextAngle = 62; h.nextDist = 1240; h.speed = 38;
     h.standings.clear();
-    for (int i = 0; i < 15; i++) h.standings.push_back({i == 11 ? "You" : "Racer " + std::to_string(i + 1), i * 1.37, i == 11});
+    for (int i = 0; i < 15; i++) h.standings.push_back({i == 11 ? "You" : "Racer " + std::to_string(i + 1), i * 0.131, i == 11});
     drawRaceHud(ui, h);
   } else if (name == "race_long") {           // long names everywhere, over an hour, in mph
     RaceHudState h = hudState();
@@ -81,11 +82,11 @@ void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& na
     drawRaceHud(ui, h);
   } else if (name == "race_trial") {          // a practice run: no places
     RaceHudState h = hudState();
-    h.trial = true; h.difficulty = "PRACTICE"; h.rating = "easy"; h.standings.clear(); h.penalty = 0; h.split = {true, 3, 6, 52.18, 0, false, "Old Larch", 1};
+    h.trial = true; h.difficulty = "PRACTICE"; h.rating = "easy"; h.standings.clear(); h.penalty = 0; h.checkpoint = 3; h.progress = 0.44; h.toFinish = 3750; h.split = {true, 3, 6, 52.18, 0, false, "CHECKPOINT 3", 1};
     drawRaceHud(ui, h);
   } else if (name == "race_count3" || name == "race_go") {
     RaceHudState h = hudState();
-    h.time = 0; h.penalty = 0; h.position = 12; h.standings.clear();
+    h.time = 0; h.penalty = 0; h.position = 1; h.speed = 0; h.progress = 0; h.checkpoint = 0; h.toFinish = 6700; h.shownFor = 2;
     h.countdown = name == "race_go" ? "GO" : "3"; h.countdownAge = 0.35;
     drawRaceHud(ui, h);
   } else if (name == "race_notice") {
@@ -156,16 +157,18 @@ void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& na
       res = RaceResults();
       res.courseName = "Legacy World Downhill";
       if (name == "race_results") {
-        res.difficulty = res.rating = "Hard"; res.place = 3; res.time = 70.5; res.medal = 2; res.pb = true; res.previousBest = 71.34; res.penalty = 0.5; res.prize = 1880; res.prizeMult = 1.5;
+        res.difficulty = res.rating = "Hard"; res.place = 3; res.time = 70.5; res.medal = 2; res.pb = true; res.previousBest = 71.34; res.penalty = 0.5; res.prize = 1880; res.prizeMult = 1.5; res.topSpeed = 34.2;
+        res.splits = {{"CHECKPOINT 1", 12.84, -0.21, true}, {"CHECKPOINT 2", 27.6, 0.34, true}, {"CHECKPOINT 3", 41.32, 0.9, true}, {"CHECKPOINT 4", 58.07, 1.02, true}};
         res.rows = {{"L. Meier", 69.32, 0, false, false}, {"A. Brunner", 69.74, 0.42, false, false}, {"You", 70.5, 1.18, true, false}, {"K. Oberhofer", 71.92, 2.6, false, false},
                     {"T. Sonnleitner-Hutter", 72.63, 3.31, false, false}, {"M. Egger", 74.34, 5.02, false, false}, {"F. Huber", 77.2, 7.9, false, false}, {"S. Gruber", NAN, NAN, false, true}};
       } else if (name == "race_results15") {
         static const char* nm[14] = {"L. Meier", "A. Brunner", "K. Oberhofer", "T. Sonnleitner-Hutter", "M. Egger", "F. Huber", "S. Gruber", "P. Wolf", "J. Lang", "R. Moser", "D. Hofer", "N. Bauer", "C. Pichler", "E. Steiner"};
-        res.difficulty = res.rating = "Superhard"; res.place = 1; res.time = 222.7; res.medal = 1; res.previousBest = 220.1; res.prize = 11750; res.prizeMult = 2.5;
+        res.difficulty = res.rating = "Superhard"; res.place = 1; res.time = 222.7; res.medal = 1; res.previousBest = 220.1; res.prize = 11750; res.prizeMult = 2.5; res.topSpeed = 38.9;
+        for (int i = 0; i < 9; i++) res.splits.push_back({"CHECKPOINT " + std::to_string(i + 1), 21.4 + i * 23.1, 0.42 - i * 0.18, true});
         for (int i = 0; i < 15; i++) res.rows.push_back({i == 0 ? "You" : nm[i - 1], 222.7 + i * 1.37, i * 1.37, i == 0, false});
         res.choices = {{"ok", "OK", "ENTER"}};
       } else {
-        res.difficulty = res.rating = "Medium"; res.place = 0; res.time = NAN; res.dnf = true; res.previousBest = 71.34;
+        res.difficulty = res.rating = "Medium"; res.place = 0; res.time = NAN; res.dnf = true; res.previousBest = 71.34; res.topSpeed = 21.7; res.splits = {{"CHECKPOINT 1", 14.02, 1.18, true}};
         res.rows = {{"L. Meier", 69.32, 0, false, false}, {"A very long racer name that will not fit the column", 69.74, 0.42, false, false}, {"You", NAN, NAN, true, true}};
       }
       res.shownAt = now - 3;
@@ -182,14 +185,14 @@ void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& na
       H.radio = "All units: speeding \xC2\xB7 near Legacy Village"; H.near = "45 m";
     } else if (name == "police_search") {
       H.search = H.gain = true; H.state = "SEARCHING"; H.stateCls = "lost"; H.air = true; H.tyres = "2 TYRES FLAT"; H.rb = "ROADBLOCK \xC2\xB7 120 M";
-      H.msg = "They lost you \xC2\xB7 stay out of sight"; H.tip = "Stay hidden until the bar fills to escape.";
+      H.msg = "They lost you \xC2\xB7 stay out of sight"; H.tip = "Hidden until the bar is full, and you are away.";
       H.heli = "The helicopter is searching the area"; H.heliCls = "lost";
-      H.esc = "0:18"; H.escOf = "/ 0:30 \xC2\xB7 out of sight"; H.frac = 0.6; H.near = "LOST YOU \xC2\xB7 215 M"; H.cars = 5; H.stars = 5;
+      H.esc = "0:12"; H.frac = 0.6; H.near = "LOST YOU \xC2\xB7 215 M"; H.cars = 5; H.stars = 5;
     } else {
-      H.hot = true; H.state = "PURSUIT"; H.stateCls = "hot"; H.air = true;
-      H.msg = "You're fleeing \xC2\xB7 escape or you'll be arrested"; H.tip = "Break their line of sight to escape.";
+      H.hot = true; H.state = "CHASE"; H.stateCls = "hot"; H.air = true;
+      H.msg = "Get out of their sight"; H.tip = "Behind a ridge, houses or a wood they lose you.";
       H.heli = "Police helicopter is tracking you"; H.radio = "Suspect fleeing north-east on the Panoramastrasse!";
-      H.esc = "0:04"; H.escOf = "/ 0:30 \xC2\xB7 out of sight"; H.frac = 0.13; H.near = "SEEN \xC2\xB7 35 M";
+      H.esc = "0:26"; H.frac = 0.13; H.near = "SEEN \xC2\xB7 35 M";
     }
     if (name == "police_watch") {   // (not stopped yet: a patrol car has seen you; what the loudspeaker says)
       drawSpeedNotice(ui, 84, 50, false, 1, 5);
@@ -219,13 +222,13 @@ void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& na
     BuildMenuState S;
     S.money = 10970;
     S.categories = {{"living", "Living room"}, {"kitchen", "Kitchen"}, {"bedroom", "Bedroom"}, {"bath", "Bathroom"}, {"decor", "Decor"}, {"lights", "Lights"}};
-    static const char* nm[] = {"Wingback Armchair", "Three-Seater Sofa", "Coffee Table", "Bookshelf with a very long name", "Fireplace", "TV Bench", "Dining Table", "Dining Chair", "Kitchen Island", "Fridge", "Double Bed", "Wardrobe"};
-    static const int pr[] = {900, 2400, 650, 1200, 14500, 800, 1900, 350, 5200, 2100, 3600, 2900};
+    static const char* nm[] = {"Three-Seater Sofa", "Wingback Armchair", "Coffee Table", "Television bench with a very long name", "Rug", "Bookshelf", "Fireplace Stove", "Log Basket", "Kitchen Counter", "Kitchen Sink", "Fridge", "Stove"};
+    static const int pr[] = {2400, 900, 650, 800, 350, 1200, 14500, 90, 5200, 1100, 2100, 2900};
     S.thumbs = buildThumbs();   // (loaded by the chalets; the sample cards borrow the first twelve renders)
-    for (int i = 0; i < 12; i++) S.items.push_back({S.thumbs && size_t(i) < S.thumbs->ids.size() ? S.thumbs->ids[size_t(i)] : "i" + std::to_string(i), nm[i], i < 6 ? "living" : i < 10 ? "kitchen" : "bedroom", pr[i]});
+    for (int i = 0; i < 12; i++) S.items.push_back({S.thumbs && size_t(i) < S.thumbs->ids.size() ? S.thumbs->ids[size_t(i)] : "i" + std::to_string(i), nm[i], i < 8 ? "living" : "kitchen", pr[i]});
     S.hand = S.items[1].id; S.look = true;
-    S.status = "Click to buy \xC2\xB7 $2,400";
-    if (name == "build_deny") { S.hand = S.denyId = S.items[4].id; S.denyAge = 0.1; S.status = "It doesn't fit there"; S.statusBad = true; }
+    S.status = "Click to buy \xC2\xB7 $900";
+    if (name == "build_deny") { S.hand = S.denyId = S.items[6].id; S.denyAge = 0.1; S.status = "It doesn't fit there"; S.statusBad = true; }
     drawBuildMenu(ui, S, in);
   }
   else if (name.rfind("shop", 0) == 0) {
@@ -276,11 +279,12 @@ void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& na
   else if (name == "racestand") {
     static RaceStandView v;
     if (v.courses.empty()) {
-      v.courses = {{"Sunny Meadow", "A gentle giant slalom over open meadows: the place to learn the gates.", "Easy", 1480, 78.1, 310, 2, 2},
-                   {"Black Forest Giant Slalom", "Fast gates between the firs, with two blind crests.", "Medium", 2350, -1, 520, 0, 0},
+      v.courses = {{"Sunny Meadow", "A gentle giant slalom over open meadows: the place to learn the gates.", "Easy", 1317, 78.1, 190, 2, 2},
+                   {"Black Forest Giant Slalom", "Fast gates between the firs, with two blind crests.", "Medium", 2470, -1, 514, 0, 0},
                    {"Legacy World Downhill", "The World Cup downhill: almost 7 km and 1,400 m of vertical. Forest, cliffs, a tunnel, a gorge bridge and a frozen lake.", "Hard", 6706, -1, 1450, 1, 1},
-                   {"Glacier Super-G", "Wide, fast and icy.", "Hard", 3900, -1, 880, 0, 0}, {"Ice Canyon", "A bobsleigh run for skis.", "Expert", 2900, -1, 760, 14, 0},
-                   {"Floodlight Slalom", "Short, steep, under the lights.", "Medium", 620, -1, 190, 0, 0}, {"Big Air Line", "Kickers, one after the other.", "Easy", 1100, -1, 260, 0, 0}};
+                   {"Glacier Super-G", "Wide, fast and icy.", "Medium", 2876, -1, 645, 0, 0}, {"Ice Canyon", "A bobsleigh run for skis.", "Medium", 4570, -1, 971, 14, 0},
+                   {"Floodlight Slalom", "Short, steep, under the lights.", "Easy", 1540, -1, 285, 0, 0}, {"Big Air Line", "Kickers, one after the other.", "Easy", 5010, -1, 1350, 0, 0},
+                   {"Eagle Peak Downhill", "Off the summit ridge and down the open face.", "Hard", 4605, -1, 1137, 3, 3}, {"Devil's Ridge Extreme", "The ridge, the couloir, the cliff band.", "Expert", 4978, -1, 1597, 0, 0}};
       v.i = 2; v.diff = 2; v.openedAt = now - 3;
     }
     UiNav quiet;

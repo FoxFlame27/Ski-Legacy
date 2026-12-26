@@ -188,13 +188,23 @@ void medal(Ui& ui, float x, float y, float m, int kind, bool number) {
 float hints(Ui& ui, float x, float y, float u, const std::vector<Hint>& hs, const vec4& col, const vec4& border, float maxX) {
   if (!softStyle) {
     const float kh = ui.kcHeight(u), fs = kh * 0.74f;
+    // (a strip of its own under them: they stand on snow as well as on a board's foot, where it does not show)
+    float xe = x - 20 * u;
+    for (const Hint& h : hs) {
+      float w = ui.textWidth(h.label, fs, UiFont::Cond) + 6 * u;
+      for (const std::string& c : h.caps) w += keyWidth(ui, kh, c) + 3 * u;
+      if (xe + 20 * u + w > maxX) break;
+      xe += w + 18 * u;
+    }
+    const float sh = kh + 10 * u;
+    if (xe > x) slab(ui, x - 10 * u - LEAN * sh / 2, y - 5 * u, std::min(xe + 14 * u, maxX) - x + 10 * u, sh, a(live::ink, col.w));
     for (const Hint& h : hs) {
       const std::string label = h.label.empty() ? h.label : h.label.substr(0, 1) + lower(h.label.substr(1));
       float w = ui.textWidth(label, fs, UiFont::Cond) + 6 * u;
       for (const std::string& c : h.caps) w += keyWidth(ui, kh, c) + 3 * u;
       if (x + w > maxX) break;
       for (const std::string& c : h.caps) x += key(ui, x, y, kh, c, col.w) + 3 * u;
-      x += 4 * u + edgeText(ui, x + 4 * u, y + kh / 2, fs, UiFont::Cond, a(white, col.w), label) + 20 * u;
+      x += 4 * u + ui.textLH(x + 4 * u, y, kh, fs, UiFont::Cond, a(white, col.w), label) + 20 * u;
     }
     return x;
   }
@@ -265,6 +275,98 @@ vec4 runColor(int diff) {
   return C[std::clamp(diff, 0, 3)];
 }
 
+const char* runName(int diff) {
+  static const char* N[4] = {"Green run", "Blue run", "Red run", "Black run"};
+  return N[std::clamp(diff, 0, 3)];
+}
+
+vec4 metal(int place) {
+  static const uint32_t M[3] = {0xf2b90f, 0xb9c1ca, 0xc27a3e};
+  return hex(M[std::clamp(place, 1, 3) - 1]);
+}
+
+void runSignOn(Ui& ui, float cx, float cy, float r, int diff) {
+  const float h = 2 * r + r * 0.62f, w = 2 * r + r * 0.9f;
+  slab(ui, cx - w / 2 - LEAN * h / 2, cy - h / 2, w, h, white);
+  ui.circle(cx, cy, r, runColor(diff));
+}
+
+std::string plain(const std::string& s, bool names) {
+  // (only what is all capitals: "Legacy World Downhill" and "Super-G" stay)
+  bool up = false;
+  for (size_t i = 0; i < s.size(); i++) {
+    if (s[i] >= 'a' && s[i] <= 'z') return s;
+    if (static_cast<unsigned char>(s[i]) == 0xC3 && i + 1 < s.size() && static_cast<unsigned char>(s[i + 1]) >= 0xA0) return s;
+    up = up || (s[i] >= 'A' && s[i] <= 'Z');
+  }
+  if (!up) return s;
+  std::string o = lower(s);
+  bool head = true;
+  for (size_t i = 0; i < o.size(); i++) {
+    if (o[i] == ' ' || o[i] == '-') { head = head || names; continue; }
+    if (!head) continue;
+    if (static_cast<unsigned char>(o[i]) == 0xC3 && i + 1 < o.size()) { const std::string c = upper(o.substr(i, 2)); o[i] = c[0]; o[i + 1] = c[1]; }
+    else o[i] = char(std::toupper(static_cast<unsigned char>(o[i])));
+    head = false;
+  }
+  return o;
+}
+
+namespace {
+/// a key's name as core/prompts.cpp writes it, standing by itself in a sentence
+bool longKey(const std::string& w) {
+  static const char* K[] = {"SPACE", "SHIFT", "CTRL", "ALT", "CMD", "ENTER", "ESC", "TAB", "BACKSPACE", "MOUSE", "WHEEL", "LB", "RB", "LT", "RT", "LS", "RS", "L1", "R1", "L2", "R2", "L3", "R3", "ZL", "ZR",
+                            "VIEW", "MENU", "SHARE", "OPTIONS", "\xE2\x9C\x95", "\xE2\x97\x8B", "\xE2\x96\xA1", "\xE2\x96\xB3", "\xE2\x86\x90", "\xE2\x86\x91", "\xE2\x86\x92", "\xE2\x86\x93"};
+  for (const char* k : K) if (w == k) return true;
+  return false;
+}
+struct KeyRun { std::string t; bool cap; };
+/// the sentence cut into lettering and keys: a long name anywhere, one letter only where a key is meant ("press E",
+/// "\xC2\xB7 E to race", "Q / R")
+std::vector<KeyRun> keyRuns(const std::string& s) {
+  std::vector<KeyRun> out;
+  std::string run, prev;
+  for (size_t i = 0; i < s.size();) {
+    if (s[i] == ' ') { run += s[i++]; continue; }
+    size_t e = s.find(' ', i);
+    if (e == std::string::npos) e = s.size();
+    std::string w = s.substr(i, e - i), tail;
+    while (w.size() > 1 && (w.back() == ':' || w.back() == ',' || w.back() == '.')) { tail = w.back() + tail; w.pop_back(); }
+    size_t n0 = e;
+    while (n0 < s.size() && s[n0] == ' ') n0++;
+    const size_t n1 = std::min(s.find(' ', n0), s.size());
+    const std::string next = n0 < s.size() ? s.substr(n0, n1 - n0) : "";
+    size_t len = 0;
+    for (const char ch : w) len += (static_cast<unsigned char>(ch) & 0xC0) != 0x80;
+    const bool asked = lower(prev) == "press" || lower(prev) == "hold", one = len == 1 && !(w[0] >= 'a' && w[0] <= 'z') && ((w[0] >= 'A' && w[0] <= 'Z') || asked);
+    const bool named = tail.size() == 1 && tail[0] == ':' && one;   // ("F: sit down")
+    if (named) tail.clear();
+    const bool listed = named || (prev == "\xC2\xB7" && ((w != "A" && w != "I") || (!next.empty() && next[0] >= 'A' && next[0] <= 'Z'))) || prev == "/" || next == "/" || (prev == "\xC2\xB7" && next == "to");
+    if (longKey(w) || (one && (asked || listed))) {
+      if (!run.empty()) out.push_back({run, false});
+      out.push_back({w, true});
+      run = tail;
+    } else run += w + tail;
+    prev = w;
+    i = e;
+  }
+  if (!run.empty()) out.push_back({run, false});
+  return out;
+}
+} // namespace
+
+float keyedWidth(Ui& ui, const std::string& s, float size, UiFont f) {
+  float w = 0;
+  for (const KeyRun& r : keyRuns(s)) w += r.cap ? keyWidth(ui, size * 1.12f, r.t) : ui.textWidth(r.t, size, f);
+  return w;
+}
+float keyedLH(Ui& ui, float x, float y, float lh, float size, UiFont f, const vec4& c, const std::string& s, bool dark, UiAlign al) {
+  const float w = al == UiAlign::Left ? 0 : keyedWidth(ui, s, size, f), x0 = al == UiAlign::Center ? x - w / 2 : al == UiAlign::Right ? x - w : x, kh = size * 1.12f;
+  float at = x0;
+  for (const KeyRun& r : keyRuns(s)) at += r.cap ? key(ui, at, y + (lh - kh) / 2, kh, r.t, c.w, dark) : ui.textLH(at, y, lh, size, f, c, r.t);
+  return at - x0;
+}
+
 int gradeOf(const std::string& rating) {
   const std::string l = lower(rating);
   return l == "easy" ? 0 : l == "medium" ? 1 : l == "hard" ? 2 : l == "expert" || l == "superhard" ? 3 : -1;
@@ -301,7 +403,7 @@ void statusBar(Ui& ui, float u, const vec4& lead, const std::string& title, cons
   Ui::Tabular tab(ui);
   const float h = (frac >= 0 ? 60 : 46) * u, sh = sub.empty() ? 0 : 30 * u, fs = 27 * u, vs = 34 * u, ss = 19 * u, lw = 13 * u, tx = lw + LEAN * (h + sh) + 10 * u;
   const float vw = value.empty() ? 0 : ui.textWidth(value, vs, UiFont::CondHeavy) + 24 * u;
-  const float w = std::max({tx + ui.textWidth(title, fs, UiFont::CondBold) + vw + 24 * u, tx + ui.textWidth(sub, ss, UiFont::Cond) + 24 * u, 300 * u}), y = float(ui.height()) - 108 * u - h - sh, lh = frac >= 0 ? h - 16 * u : h;
+  const float w = std::max({tx + ui.textWidth(title, fs, UiFont::CondBold) + vw + 24 * u, tx + keyedWidth(ui, sub, ss, UiFont::Cond) + 24 * u, 300 * u}), y = float(ui.height()) - 108 * u - h - sh, lh = frac >= 0 ? h - 16 * u : h;
   if (sh > 0) slab(ui, 0, y + h, w, sh, live::white, false, true);
   slab(ui, 0, y, w + LEAN * sh, h, live::ink, false, true);
   slab(ui, 0, y, lw + LEAN * sh, h, lead, false, true);
@@ -309,15 +411,15 @@ void statusBar(Ui& ui, float u, const vec4& lead, const std::string& title, cons
   ui.textLH(tx, y, lh, fs, UiFont::CondBold, white, title);
   if (!value.empty()) ui.textLH(w - 16 * u, y, lh, vs, UiFont::CondHeavy, white, value, UiAlign::Right);
   if (frac >= 0) scale(ui, tx - 4 * u, y + h - 18 * u, w - 16 * u - tx, 11 * u, 40, 10, std::clamp(frac, 0.f, 1.f), lead, a(white, 0.28f));
-  if (sh > 0) ui.textLH(tx, y + h, sh, ss, UiFont::Cond, live::ink, sub);
+  if (sh > 0) keyedLH(ui, tx, y + h, sh, ss, UiFont::Cond, live::ink, sub, true);
 }
 
 float board(Ui& ui, float x, float w, float u, const std::string& title, const std::string& sub, const std::string& right, float alpha) {
-  const float H = float(ui.height()), hh = 78 * u, lead = 13 * u;
+  const float H = float(ui.height()), hh = 78 * u, lead = 9 * u;
   ui.rect(x, 0, w, H, a(live::white, alpha));
   ui.rect(x, 0, w, hh, a(live::ink, alpha));
   slab(ui, x, 0, lead, hh, a(live::red, alpha), false, true);
-  const float tx = x + lead + LEAN * hh + 9 * u, rx = x + w - 20 * u;
+  const float tx = x + BOARD_IN * u, rx = x + w - 18 * u;
   Ui::Tabular tab(ui);
   const float rw = right.empty() ? 0 : ui.textWidth(right, 25 * u, UiFont::CondItalic) + 16 * u, room = rx - tx - rw;
   float fs = 34 * u;
@@ -325,14 +427,14 @@ float board(Ui& ui, float x, float w, float u, const std::string& title, const s
   if (tw > room) fs *= std::max(0.6f, room / tw);
   const float ty = sub.empty() ? 0 : -9 * u;
   ui.textLH(tx, ty + 6 * u, hh - 8 * u, fs, UiFont::CondHeavy, a(white, alpha), ellipsis(ui, title, fs, UiFont::CondHeavy, room));
-  if (!sub.empty()) ui.textLH(tx - 4 * u, hh - 29 * u, 20 * u, 16 * u, UiFont::Cond, a(live::onInk, alpha), ellipsis(ui, sub, 16 * u, UiFont::Cond, rx - tx));
+  if (!sub.empty()) ui.textLH(tx, hh - 29 * u, 20 * u, 16 * u, UiFont::Cond, a(live::onInk, alpha), ellipsis(ui, sub, 16 * u, UiFont::Cond, rx - tx));
   if (!right.empty()) ui.textLH(rx, ty + 6 * u, hh - 8 * u, 25 * u, UiFont::CondItalic, a(white, alpha), right, UiAlign::Right);
   return hh;
 }
 
 void boardRow(Ui& ui, float x, float y, float w, float h, float k, bool hov) {
   if (hov && k < 0.99f) ui.rect(x, y, w, h, live::snow);
-  if (k > 0.01f) ui.rect(x, y, w, h, a(live::red, k));
+  if (k > 0.01f) { ui.rect(x, y, w, h, a(live::ink, k)); ui.rect(x, y, 9 * ui.cssU(), h, a(live::red, k)); }
 }
 
 void boardTab(Ui& ui, float x, float y, float w, float h, float fs, const std::string& label, bool open, bool hov) {
@@ -353,11 +455,12 @@ float boardLine(Ui& ui, float x, float y, float w, float h, float u, const std::
   return x + w - ui.textWidth(t, fs, UiFont::CondBold);
 }
 
-void boardButton(Ui& ui, float x, float y, float w, float h, float fs, const std::string& label, bool foc, const std::string& cap, bool off) {
+void boardButton(Ui& ui, float x, float y, float w, float h, float fs, const std::string& label, bool foc, const std::string& cap, bool off, float in) {
   ui.rect(x, y, w, h, off ? live::snow : foc ? live::red : live::ink);
   const vec4 c = off ? a(live::onWhite, 0.8f) : white;
   const float kh = h * 0.5f, kw = cap.empty() || off ? 0 : keyWidth(ui, kh, cap) + h * 0.26f;
-  ui.textLH(x + h * 0.34f, y, h, fs, UiFont::CondBold, c, ellipsis(ui, label, fs, UiFont::CondBold, w - h * 0.6f - kw));
+  if (in <= 0) in = h * 0.34f;
+  ui.textLH(x + in, y, h, fs, UiFont::CondBold, c, ellipsis(ui, label, fs, UiFont::CondBold, w - in - h * 0.26f - kw));
   if (kw > 0) key(ui, x + w - h * 0.26f - keyWidth(ui, kh, cap), y + (h - kh) / 2, kh, cap);
 }
 
@@ -370,7 +473,13 @@ void glass(Ui& ui, float x, float y, float w, float h, float r, float d, float a
 }
 
 float inkLH(Ui& ui, float x, float y, float lh, float size, UiFont f, const vec4& c, const std::string& s, UiAlign al, float tracking) {
-  if (!softStyle) return edgeText(ui, x, y + lh / 2, size, f, c, s, al, tracking);
+  if (!softStyle) {   // (on snow, rock and woods alike: a dark strip under it, as tall as the line, so that lines stand as one block)
+    const float w = ui.textWidth(s, size, f, tracking), x0 = al == UiAlign::Right ? x - w : al == UiAlign::Center ? x - w / 2 : x, p = size * 0.42f;
+    if (w <= 0) return 0;
+    ui.rect(x0 - p, std::round(y), w + 2 * p, std::round(y + lh) - std::round(y), a(live::ink, c.w));
+    ui.textLH(x0, y, lh, size, f, c, s, UiAlign::Left, tracking);
+    return w;
+  }
   const float ty = y + (lh - ui.lineHeight(size, f)) / 2, d = ui.dpr();
   ui.textShadow(x, ty, size, f, s, al, tracking, 0, d, 7 * d, hex(0x04101f, 0.62f * c.w));
   return ui.textLH(x, y, lh, size, f, c, s, al, tracking);

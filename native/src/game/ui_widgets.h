@@ -32,7 +32,7 @@ float brushButton(Ui& ui, float x, float y, float minW, float h, float fs, const
 /// .medal: the ribbon and the disc (kind 1 gold, 2 silver, 3 bronze, 0 none: a dashed ring); m = the disc's diameter;
 /// (x, y) = the top-left of its m x 1.22 m box
 void medal(Ui& ui, float x, float y, float m, int kind, bool number = true);
-/// a key hint row (.hint: keycaps + an upper-case label, 22u apart) from x; returns the x after it
+/// a key hint row (.hint: keycaps + a label, 22u apart) from x, on a dark strip; returns the x after it
 struct Hint { std::vector<std::string> caps; std::string label; };
 float hints(Ui& ui, float x, float y, float u, const std::vector<Hint>& hs, const vec4& col = vec4(1, 1, 1, 0.88f), const vec4& border = vec4(1, 1, 1, 0.7f), float maxX = 1e9f);
 
@@ -41,7 +41,7 @@ struct SoftStyle { SoftStyle(); ~SoftStyle(); };
 
 /// the ground of a small in-game panel: a flat dark block (the map's: a soft-shadowed slate panel)
 void glass(Ui& ui, float x, float y, float w, float h, float r, float d, float alpha = 1);
-/// lettering straight on the picture, readable on snow (a fine dark edge), in a CSS line box
+/// a line of its own over the picture, in a CSS line box: white on a dark strip (the map's: soft-shadowed lettering)
 float inkLH(Ui& ui, float x, float y, float lh, float size, UiFont f, const vec4& c, const std::string& s, UiAlign a = UiAlign::Left, float tracking = 0);
 
 // ---- the live family: its inks
@@ -66,6 +66,18 @@ void wayBoard(Ui& ui, float x, float y, float w, float h, const vec4& c, int poi
 void scale(Ui& ui, float x, float y, float w, float h, int n, int major, float frac, const vec4& on, const vec4& off);
 /// a run's colour: 0 green, 1 blue, 2 red, 3 black
 vec4 runColor(int diff);
+/// a run's colour as a word: "Green run" ... "Black run"
+const char* runName(int diff);
+/// the first three's metals: 1 gold, 2 silver, 3 bronze
+vec4 metal(int place);
+/// a run's marker on a chosen (dark or red) row: the sign on a white field, so that its colour holds
+void runSignOn(Ui& ui, float cx, float cy, float r, int diff);
+/// LOUD lettering from the game's tables as it is written: "WRONG WAY" -> "Wrong way" (names: "Ice Bridge")
+std::string plain(const std::string& s, bool names = false);
+/// a sentence that names keys ("Press E to get up", "hold SPACE x8"): each key as its cap; dark: dark caps, on white.
+/// Returns the width; size = the lettering's
+float keyedWidth(Ui& ui, const std::string& s, float size, UiFont f);
+float keyedLH(Ui& ui, float x, float y, float lh, float size, UiFont f, const vec4& c, const std::string& s, bool dark = false, UiAlign al = UiAlign::Left);
 /// a course's rating as a run's colour ("Easy" 0, "Medium" 1, "Hard" 2, "Expert" / "Superhard" 3, anything else -1)
 int gradeOf(const std::string& rating);
 /// a sign's solid arrow turned by `ang` (rad, 0 = up, + = right), s = its length
@@ -79,16 +91,18 @@ void wipeName(Ui& ui, float cx, float cy, float size, const std::string& s, doub
 /// value on a dark bar (frac 0..1: how far it is, as a scale; -1 none), a line on white under it
 void statusBar(Ui& ui, float u, const vec4& lead, const std::string& title, const std::string& value, const std::string& sub, float frac = -1);
 /// a white board to read from: the full height of the picture's side (x 0, or up to its right edge), a dark head with a
-/// red lead block, the title and what stands at its right; returns the y under the head
+/// red lead block, the title and what stands at its right; returns the y under the head. Everything on it starts BOARD_IN
+/// from its edge (x u)
+inline constexpr float BOARD_IN = 30;
 float board(Ui& ui, float x, float w, float u, const std::string& title, const std::string& sub, const std::string& right, float alpha = 1);
-/// a row's ground on a board: k 0..1 = chosen (solid red), hov: the mouse is on it
+/// a row's ground on a board: k 0..1 = chosen (dark, a red block at its edge), hov: the mouse is on it
 void boardRow(Ui& ui, float x, float y, float w, float h, float k, bool hov = false);
 /// a tab under a board's head, on the dark strip it stands in: the open one white, one with the board below
 void boardTab(Ui& ui, float x, float y, float w, float h, float fs, const std::string& label, bool open, bool hov);
 /// a form's line: the label at the left, what is filled in at the right, a rule under it; returns the value's x
 float boardLine(Ui& ui, float x, float y, float w, float h, float u, const std::string& label, const std::string& value, const vec4& c = live::ink);
-/// a board's button: a flat block, red when chosen, the key at its right; off: greyed
-void boardButton(Ui& ui, float x, float y, float w, float h, float fs, const std::string& label, bool focused, const std::string& cap = "", bool off = false);
+/// a board's button: a flat block, red when chosen, the key at its right; off: greyed; in: where its label starts (px)
+void boardButton(Ui& ui, float x, float y, float w, float h, float fs, const std::string& label, bool focused, const std::string& cap = "", bool off = false, float in = 0);
 
 // ---- the shared pieces of the in-game panels and of the map
 /// its tones: white lettering in three strengths, hairlines, one warm accent, amber for money and work, green for good

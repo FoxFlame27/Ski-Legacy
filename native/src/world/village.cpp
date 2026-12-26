@@ -942,6 +942,31 @@ void Village::applyToPack(const std::string& pack, nlohmann::json& j, std::vecto
                           const std::function<std::shared_ptr<Model>(const std::string&)>& model) const {
   if (j_) applyMoves(pack, j, bin);
   if (j_ && pack == "transport") addRoads(j, bin, world);
+  // (the forecourts' painted snow, round white blobs all alike, left out: world/village_paving lays the streets' snow on
+  // them, so they are drawn before all that is see-through)
+  auto under = [&](const std::string& id) {
+    for (auto& m : j["materials"]) if (m.contains("map") && m["map"].is_object() && m["map"].contains("canvas") && m["map"]["canvas"].is_number() && std::to_string(m["map"]["canvas"].get<int>()) == id) m["alphaTest"] = 0.5f;
+  };
+  if (j_ && pack == "transport" && j.contains("canvases"))
+    for (auto& kv : j["canvases"].items()) if (kv.value().value("w", 0) == 1024 && kv.value().contains("ops") && kv.value()["ops"].dump().find("ABSCHLEPPDIENST") != std::string::npos) under(kv.key());
+  if (j_ && pack == "play" && j.contains("canvases"))
+    for (auto& kv : j["canvases"].items()) {
+      auto& cv = kv.value();
+      if (cv.value("w", 0) != 1024 || cv.value("h", 0) != 512 || !cv.contains("ops")) continue;
+      auto& ops = cv["ops"];
+      nlohmann::json kept = nlohmann::json::array();
+      size_t out = 0;
+      for (size_t k = 0; k < ops.size(); k++) {
+        const auto& q = ops[k];
+        if (q.size() == 3 && q[0] == "set" && q[2].is_object() && q[2].value("g", std::string()) == "radial" && q[2].contains("s") && q[2]["s"][0][1].get<std::string>().rfind("rgba(236,238,240", 0) == 0) {
+          out++;
+          if (k + 1 < ops.size() && ops[k + 1][0] == "fillRect") k++;
+          continue;
+        }
+        kept.push_back(q);
+      }
+      if (out >= 30) { ops = std::move(kept); under(kv.key()); }
+    }
   if (!j_ || pack != j_->value("clear", nlohmann::json::object()).value("pack", std::string("resort"))) return;
   const nlohmann::json& V = *j_;
   const auto& C = V["clear"];
@@ -952,6 +977,15 @@ void Village::applyToPack(const std::string& pack, nlohmann::json& j, std::vecto
     for (auto& k : keep) if (inPoly(x, z, k)) return false;
     return true;
   };
+  auto onPath = [&](double x, double z, double pad) {
+    for (auto& path : V["paths"]) for (size_t i = 0; i + 1 < path["pts"].size(); i++) {
+      const auto &p = path["pts"][i], &q = path["pts"][i + 1];
+      const dvec2 a(p[0].get<double>(), p[1].get<double>()), e = dvec2(q[0].get<double>(), q[1].get<double>()) - a, o(x, z);
+      const double t = std::clamp(glm::dot(o - a, e) / std::max(1e-9, glm::dot(e, e)), 0.0, 1.0);
+      if (glm::length(a + e * t - o) < path["w"].get<double>() / 2 + pad) return true;
+    }
+    return false;
+  };
   // ---- the old village's props out (the eight hotels, the lamp ring, snowmen, firewood), with their colliders
   std::vector<dvec2> gone;
   size_t nGone = 0;
@@ -959,11 +993,12 @@ void Village::applyToPack(const std::string& pack, nlohmann::json& j, std::vecto
     const std::string m = p.value("model", std::string());
     bool listed = false;
     for (auto& c : C["models"]) if (c.get<std::string>() == m) listed = true;
-    if (!listed) continue;
+    const bool fence = m == "wooden_fence";   // (an old one stood across the new way to the heliport)
+    if (!listed && !fence) continue;
     auto inst = instances(p, bin);
     nlohmann::json keepRows = nlohmann::json::array();
     for (const auto& M : inst) {
-      if (clearedAt(M[3][0], M[3][2])) { gone.push_back(dvec2(M[3][0], M[3][2])); nGone++; continue; }
+      if (fence ? onPath(M[3][0], M[3][2], 2.2) : clearedAt(M[3][0], M[3][2])) { gone.push_back(dvec2(M[3][0], M[3][2])); nGone++; continue; }
       keepRows.push_back(toRows34(M));
     }
     p.erase("instOff"); p.erase("instN");
@@ -1010,7 +1045,8 @@ void Village::applyToPack(const std::string& pack, nlohmann::json& j, std::vecto
         std::memcpy(q, bin.data() + vOff + size_t(v) * 28, 12);
         cx += q[0] / 3.0; cz += q[2] / 3.0;
       }
-      if (clearedAt(ox + cx, oz + cz)) { trisOut++; continue; }
+      // (all of it, also round the ski shop, whose lamps and racks stay: its old strips lay in pieces beside the new streets)
+      if (inPoly(ox + cx, oz + cz, zone)) { trisOut++; continue; }
       put(kept * 3, a); put(kept * 3 + 1, b); put(kept * 3 + 2, c);
       kept++;
     }

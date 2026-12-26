@@ -776,43 +776,92 @@ void main() {
   if (kind == 13) {
     // the village's streets (world/village_paving.h): granite setts under what the day has left of the snow. It fills the
     // joints first, lies in trodden patches and is gone soonest along the middle, where everybody walks: there the stone is
-    // wet. From the sides the ground's own snow grows in over it in tongues (nothing of the street is drawn there: what you
-    // see is the ground). vUV: x metres inside the paving's edge, y half the way's width; vColor: x how much of it is kept
-    // clear, y 0 where it has run out onto a road
+    // wet. From the sides the ground's own snow grows in over it, through a rim of slush (nothing of the street is drawn
+    // there: what you see is the ground). Where a street meets a road, a row of long setts lies flush along the asphalt and
+    // the asphalt goes on as the road has it, over the road's own snowy edge and line.
+    // vUV: x metres inside the paving's edge, y half the way's width; vColor: x how much of it is kept clear, y metres to
+    // the road's edge (< 0 on it), z metres along that edge (1000: a road's free end, no row there).
+    // A forecourt (vUV.y 100): only the snow on it; vColor: x metres to the road's edge, y across, z towards the road
     vec2 Wp = vRel.xz + uCamPos.xz;
-    float px = max(length(dFdx(Wp)), length(dFdy(Wp))), inside = vUV.x, broad = max(vUV.y, 0.6), mouth = vColor.y;
+    float px = max(length(dFdx(Wp)), length(dFdy(Wp))), inside = vUV.x, broad = clamp(vUV.y, 0.6, 3.2);
+    bool yard = vUV.y > 50.0, open = !yard && vColor.z > 500.0;
+    float rd = yard ? vColor.x : vColor.y;
     vec4 a = texture(uNoise, Wp * 0.029 + 0.21), b = texture(uNoise, mat2(0.8, -0.6, 0.6, 0.8) * Wp * 0.113 + 0.4);
-    vec4 c = texture(uNoise, Wp * 0.67), f = texture(uNoise, mat2(0.6, -0.8, 0.8, 0.6) * Wp * 2.3 + 0.1);
-    float tongue = (b.r - 0.5) * 1.1 + (c.r - 0.5) * 0.5;
-    float walk = smoothstep(0.20, 0.85, inside / broad + (a.a - 0.5) * 1.1 + (b.a - 0.5) * 0.4);
-    float side = 1.0 - smoothstep(0.0, 0.26 + 0.22 * broad, inside + tongue * (0.30 + 0.18 * broad));
-    float lie = 0.33 + 0.30 * smoothstep(0.46, 0.68, a.r * 0.55 + b.a * 0.45) - 0.15 * walk + 0.35 * side + 0.55 * (1.0 - vColor.x)
-              + 1.6 * mouth * (1.0 - mouth) + 0.34 * uMisc.y * (1.0 - 0.6 * walk) + (c.a - 0.5) * 0.25;
-    // the setts, laid in arcs as in the Alps; each stone its own shade, so no tile comes back
-    const mat2 TURN = mat2(0.891, 0.454, -0.454, 0.891);
-    vec2 q = TURN * Wp;
-    float bay = fract(q.x / 1.56) - 0.5;
-    vec2 st = vec2(q.x, q.y + 0.62 * bay * bay) / 1.3;
-    vec4 sett = texture(uBase, st), surf = texture(uMR, st);
-    float seen = 1.0 - smoothstep(0.012, 0.05, px), own = (1.0 - smoothstep(0.008, 0.02, px)) * step(0.003, surf.a);
-    float shade = fract(surf.a * 255.0 * 0.61803 + tHash(ivec2(floor(st))) * 7.0);
-    vec3 stone = sett.rgb * mix(1.0, 0.70 + 0.60 * shade, own);
-    // (from where the single setts no longer show, the patches keep ragged borders instead of running out like mist)
-    float ragged = 0.5 + ((c.r - 0.5) * 1.1 + (f.r - 0.5) * 0.8) * (1.0 - smoothstep(0.12, 0.5, px));
-    float high = mix(ragged, sett.a, seen), soft = mix(0.26, 0.12, seen) + 0.2 * smoothstep(0.12, 0.5, px);
-    float ground = max(smoothstep(high - soft, high + soft, side * 1.35 - 0.12), 1.0 - smoothstep(-0.10, 0.10, inside + (c.r - 0.5) * 0.3));
-    lying = smoothstep(high - soft, high + soft, lie);
-    float damp = clamp(0.30 + 0.60 * walk * smoothstep(0.32, 0.64, a.g * 0.4 + b.r * 0.6) + 0.3 * side, 0.0, 1.0);
-    stone = mix(stone, vec3(0.33, 0.325, 0.32), 0.16 * (1.0 - damp)) * mix(1.06, 0.58, damp);
+    vec4 c = texture(uNoise, Wp * 0.67), f = texture(uNoise, mat2(0.6, -0.8, 0.8, 0.6) * Wp * 2.3 + 0.1), e = texture(uNoise, Wp.yx * 6.3 + 0.57);
+    float wob = (b.r - 0.5) * 1.5 + (c.r - 0.5) * 0.6, core = yard ? 0.0 : smoothstep(0.32, 0.58, inside / broad);
+    // the asphalt, its snow and slush where the road beside has them (kind 8), swept thinner where people come out on it
+    vec3 tar = vec3(0.0);
+    float tarred = 0.0, wetTar = 0.0;
+    if (yard || rd < 0.5) {
+      float fine = rdF(Wp * 0.9), P = rdF(Wp * 0.03 + 4.0), bare = smoothstep(0.6, 0.78, P);
+      float snow = smoothstep(0.22, 0.55, P + 0.3 * fine - 0.1) * (1.0 - bare * 0.9) * 0.7 * (1.0 - 0.5 * core * smoothstep(-2.4, -0.3, rd));
+      wetTar = (1.0 - snow) * smoothstep(0.35, 0.7, rdF(Wp * 0.06 + 11.0)) * (1.0 - bare) * 0.7;
+      tar = mix(vec3(0.145, 0.147, 0.153) * (0.90 + 0.20 * e.r), vec3(0.30, 0.29, 0.28) * (0.85 + 0.3 * fine), wetTar * 0.75);
+      tar = mix(tar, vec3(0.80, 0.84, 0.89) * (0.88 + 0.16 * fine), snow * (0.7 + 0.3 * fine));
+      tarred = yard ? 1.0 - smoothstep(0.1, 1.5, rd + wob) : open ? 1.0 - smoothstep(-1.7, -0.3, rd + wob * 0.6) : 1.0 - smoothstep(-0.175 - px, -0.165, rd);
+    }
+    float onto = smoothstep(-2.6, -1.4, rd + wob * 0.5);
     // (trodden snow: a little dirty, grey where it is only a film; the ground's tone comes through it)
     vec3 packedS = mix(vec3(0.83, 0.84, 0.85), vec3(0.66, 0.645, 0.625), smoothstep(0.38, 0.66, b.r * 0.55 + a.a * 0.45)) * (0.93 + 0.14 * c.a);
-    packedS *= mix(vec3(0.72, 0.725, 0.74), vec3(1.0), smoothstep(0.1, 0.85, lying));
-    base.rgb = mix(stone, packedS, lying);
-    base.a = mix(1.0, 0.74, lying) * (1.0 - ground) * smoothstep(0.0, 1.0, mouth + (b.r - 0.5) * 1.4 * mouth * (1.0 - mouth));
-    rough = mix(mix(surf.b * 0.95, 0.30, damp), 0.74, lying);
-    metallic = 0.0;
     float near1 = 1.0 - smoothstep(18.0, 60.0, dist), near2 = 1.0 - smoothstep(6.0, 20.0, dist);
-    vec2 tiltS = ((surf.rg * 2.0 - 1.0) * TURN) * 0.85 * (1.0 - lying) * seen;
+    vec2 tiltS = vec2(0.0);
+    metallic = 0.0;
+    if (yard) {
+      // (the plough went to and fro towards the road: what it left lies in long streaks that way)
+      float n1 = rdF(vColor.yz * vec2(0.42, 0.10) + 3.0), n2 = rdF(vColor.yz * vec2(1.6, 0.55) + 9.0);
+      float side = 1.0 - smoothstep(0.0, 1.5, inside + (n2 - 0.47) * 2.4), left = smoothstep(0.50, 0.70, n1 * 0.76 + n2 * 0.34 + (c.r - 0.5) * 0.18 + 0.12 * uMisc.y);
+      lying = max(left * 0.80, smoothstep(0.20, 0.80, side + (c.r - 0.5) * 0.7));
+      packedS *= mix(vec3(0.70, 0.705, 0.72), vec3(1.0), smoothstep(0.1, 0.85, lying));
+      base = vec4(mix(packedS, tar, tarred), mix(lying * 0.92, 1.0, tarred) * onto);
+      rough = 0.74;
+      lying *= 1.0 - tarred;
+    } else {
+      // the middle half of a way, however narrow, never closes: the snow eats into its sides alone
+      float in1 = inside + ((b.r - 0.5) * 1.1 + (c.r - 0.5) * 0.5) * (0.10 + 0.18 * broad);
+      float walk = smoothstep(0.20, 0.85, inside / broad + (a.a - 0.5) * 1.1 + (b.a - 0.5) * 0.4);
+      float side = (1.0 - smoothstep(0.0, 0.24 + 0.26 * broad, in1)) * (1.0 - core);
+      float lie = 0.33 + 0.30 * smoothstep(0.46, 0.68, a.r * 0.55 + b.a * 0.45) - 0.15 * walk + 0.35 * side + 0.45 * (1.0 - vColor.x)
+                + 0.34 * uMisc.y * (1.0 - 0.6 * walk) + (c.a - 0.5) * 0.25;
+      lie = min(lie, mix(2.0, 0.46 + 0.16 * smoothstep(1.7, 3.0, broad) + 0.34 * uMisc.y, core));
+      // the setts, their rows bending slowly and never twice alike; each stone its own shade, and every few metres another load
+      // of them, warmer, darker or more worn: no tile comes back
+      const mat2 TURN = mat2(0.891, 0.454, -0.454, 0.891);
+      vec2 q = TURN * Wp;
+      q += vec2(sin(q.y * 0.43 + 1.3) + 0.6 * sin(q.y * 0.19 + q.x * 0.11), sin(q.x * 0.37 + 0.7) + 0.7 * sin(q.x * 0.16 - q.y * 0.13 + 2.0)) * vec2(0.12, 0.30);
+      vec2 st = q / 1.3;
+      vec4 sett = texture(uBase, st), surf = texture(uMR, st);
+      float seen = 1.0 - smoothstep(0.012, 0.05, px), own = (1.0 - smoothstep(0.008, 0.02, px)) * step(0.003, surf.a);
+      float shade = fract(surf.a * 255.0 * 0.61803 + tHash(ivec2(floor(st))) * 7.0);
+      vec3 stone = sett.rgb * mix(1.0, 0.70 + 0.60 * shade, own);
+      stone *= mix(vec3(0.88, 0.95, 1.06), vec3(1.07, 0.99, 0.91), smoothstep(0.40, 0.60, a.g * 0.45 + b.b * 0.55)) * mix(0.80, 1.16, smoothstep(0.36, 0.64, b.g * 0.6 + a.b * 0.4));
+      // (from where the single setts no longer show, the patches keep ragged borders instead of running out like mist)
+      float ragged = 0.5 + ((c.r - 0.5) * 1.1 + (f.r - 0.5) * 0.8) * (1.0 - smoothstep(0.12, 0.5, px));
+      float high = mix(ragged, sett.a, seen), soft = mix(0.26, 0.13, seen) + 0.2 * smoothstep(0.12, 0.5, px);
+      float row = open || rd > 0.5 ? 0.0 : 1.0 - smoothstep(0.155, 0.165 + px, abs(rd));
+      if (row > 0.0) {
+        float r2 = step(0.0, rd), u = vColor.z / 0.24 + r2 * 0.5;
+        vec2 w = (0.5 - abs(vec2(fract(u), fract(rd / 0.16)) - 0.5)) * vec2(0.24, 0.16);
+        float whole = mix(0.8, smoothstep(0.002, 0.016, min(w.x, w.y)), 1.0 - smoothstep(0.01, 0.04, px)), id = tHash(ivec2(int(floor(u)), int(r2) * 7 + 3));
+        stone = mix(stone, vec3(0.30, 0.292, 0.28) * (0.76 + 0.48 * id) * (0.86 + 0.28 * e.r) * mix(0.35, 1.0, whole), row);
+        high = mix(high, 0.12 + 0.62 * whole + 0.16 * (e.g - 0.5), row);
+      }
+      // the snow from the sides: first in the joints, then over part of a stone, then over all of it; wet slush before it
+      float bury = mix(ragged, sett.a * 0.42 + 0.29 + (f.r - 0.5) * 0.85 + (e.r - 0.5) * 0.5, seen), softB = mix(0.26, 0.17, seen) + 0.2 * smoothstep(0.12, 0.5, px);
+      float ground = max(smoothstep(bury - softB, bury + softB, side * 1.45 - 0.20), 1.0 - smoothstep(-0.10, 0.10, inside + (c.r - 0.5) * 0.3));
+      // (at both ends of a mouth the row of setts and the asphalt run out softly into the road's own edge)
+      if (!open) ground = mix(ground, 1.0 - smoothstep(0.1, 1.7, inside + wob * 0.6), 1.0 - smoothstep(0.0, 0.35, rd));
+      float slush = smoothstep(0.05, 0.40, side) * (1.0 - ground);
+      lying = smoothstep(high - soft, high + soft, lie + slush * (e.a - 0.35) * 0.5);
+      float damp = clamp(0.30 + 0.60 * walk * smoothstep(0.32, 0.64, a.g * 0.4 + b.r * 0.6) + 0.45 * slush, 0.0, 1.0);
+      stone = mix(stone, vec3(0.33, 0.325, 0.32), 0.16 * (1.0 - damp)) * mix(1.06, 0.58, damp);
+      packedS *= mix(vec3(0.72, 0.725, 0.74), vec3(1.0), smoothstep(0.1, 0.85, lying));
+      packedS = mix(packedS, vec3(0.50, 0.475, 0.445) * (0.80 + 0.40 * e.a), 0.60 * slush * (1.0 - smoothstep(0.55, 0.95, side)));
+      base.rgb = mix(mix(stone, packedS, lying), tar, tarred);
+      base.a = mix(mix(1.0, 0.82, lying), 1.0, tarred) * (1.0 - ground) * onto;
+      rough = mix(mix(mix(surf.b * 0.95, 0.30, damp), 0.74, lying), 0.72 * (1.0 - 0.4 * wetTar), tarred);
+      tiltS = ((surf.rg * 2.0 - 1.0) * TURN) * 0.85 * (1.0 - lying) * seen * (1.0 - row) * (1.0 - tarred);
+      lying *= 1.0 - tarred;
+    }
     tiltS -= ((b.gb - 0.5) * 0.30 + ((c.gb - 0.5) * 0.55 + (f.gb - 0.5) * 0.40 * near2) * near1) * lying;
     n = normalize(gn + vec3(tiltS.x, 0.0, tiltS.y));
   }

@@ -11,7 +11,7 @@
 // Kept off: pistes, lifts, the Express, the valley road (but at the junction), the car rental, the race regions.
 import { world } from '../../world/world.js';
 import { expressNearest } from '../../world/expressroute.js';
-import { busRoads, makeRoad, roadAt, laneDistance, ROAD_HALF } from './roads.js';
+import { busRoads, makeRoad, roadAt, laneDistance, ROAD_HALF, runKeep } from './roads.js';
 import { lotAt } from './scenic.js';
 import { HX, FOOT } from '../chaletplan.js';
 
@@ -181,6 +181,8 @@ export function planChaletVillage(O) {
         C.push(d, p.y);
       }
       if (!C.length) return h;
+      let dPad = Infinity;
+      for (let i = 0; i < C.length; i += 2) dPad = Math.min(dPad, C[i]);
       // nearest pad first; a further one narrows the band only while it still agrees
       let lo = -Infinity, hi = Infinity, used = 0;
       while (used < C.length / 2) {
@@ -194,7 +196,7 @@ export function planChaletVillage(O) {
         lo = l; hi = u;
       }
       const soft = Math.min(1.2, (hi - lo) * 0.2 + 0.01);
-      return smax(smin(h, hi, soft), lo, soft);
+      return runKeep(x, z, h, smax(smin(h, hi, soft), lo, soft), dPad);
     },
     forest(x, z, f) {
       for (const p of plots) if (x > p.x0 - 3 && x < p.x1 + 3 && z > p.z0 - 2 && z < p.z1 + 3) return 0;

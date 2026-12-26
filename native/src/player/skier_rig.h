@@ -354,6 +354,7 @@ private:
   V3 torsoF_{0, 0, 1}, torsoR_{-1, 0, 0};
   V3 poleDir_[2] = {V3(0, -1, 0), V3(0, -1, 0)};
   bool poleDirOk_ = false;
+  V3 poleTip_[2]{}, poleTipV_[2]{}; bool poleTipOk_ = false;   // (a fall: the tips hang and drag from limp hands)
   // the mixer (three's AnimationMixer, as skier.js drives it)
   struct Binding { int node; int path; double buf[5][4]; double cum = 0; };   // buf: incoming, accu0, accu1, orig, work
   struct Action { int clip; double time = 0, timeScale = 1, weight = 0; std::vector<int> bind; };

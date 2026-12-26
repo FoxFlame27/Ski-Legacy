@@ -1,37 +1,48 @@
-// Skiing (or driving) into a tree: boughs and twigs break off it and fly with you, the snow it carried comes down in
-// lumps and powder, the wood cracks. The pieces (tools/trees/make_trees.py bough / twig) tumble, drop into the snow, lie
-// there for a while and sink away.
+// Skiing, sliding or driving into a tree: the thin boughs in the way snap off and fly with you, light splintered wood at
+// the break, chips and twigs; the snow the tree carried comes down in clods and powder; it shakes and springs back. A
+// young tree snaps at its stem and tips over, or bows when you were slow. What broke stays broken for the session (the
+// tree's own record: world/scenery TreeHurt; its boughs are cut out in the shaders, SL_HURT), and the pieces stay lying in
+// the snow where they fell (tools/trees' bough / twig, the splintered ends and chips built here).
 #pragma once
 #include "core/math.h"
+#include "engine/renderer.h"
 #include <memory>
 #include <unordered_map>
 #include <vector>
 
 namespace sl {
-class Renderer;
+namespace gfx { class Device; }
 class World;
 class AssetManager;
 class SnowTrails;
 class Audio;
+class Scenery;
 struct Model;
 struct Tree;
+struct TreeHurt;
 
 class TreeFx {
 public:
   explicit TreeFx(World& w) : world_(w) {}
-  void load(AssetManager& assets);
+  void load(gfx::Device& dev, AssetManager& assets, Scenery& scenery);
   /// into tree t at `at` (the ground there), moving with v; trunk: against its stem, not only through its branches
   void hit(const Tree& t, const dvec3& at, const dvec3& v, bool trunk, double now, SnowTrails& snow, Audio* audio, bool vehicle = false);
   void update(double dt);
-  void submit(Renderer& r) const;
+  void submit(Renderer& r);
   int pieces() const { return int(P_.size()); }
 
 private:
-  struct Piece { dvec3 p, v, w; glm::dquat q, qT; float s; double t, life; bool twig, rest; };
+  enum Kind : uint8_t { BOUGH, TWIG, CHIP, KINDS };
+  struct Piece { dvec3 p, v, w; glm::dquat q, qT; float s; double t; uint8_t kind; bool rest; float lie; };
   struct Fall { dvec3 p; double t; float r; int n; };   // the tree's snow still on its way down
   double rnd() { seed_ = seed_ * 1664525u + 1013904223u; return double(seed_ >> 8) / 16777216.0; }
+  void draw(Renderer& r, int batch, const Model* m, std::vector<glm::dmat4>& list);
   World& world_;
-  std::shared_ptr<Model> bough_, twig_;
+  Scenery* scenery_ = nullptr;
+  gfx::Device* dev_ = nullptr;
+  std::shared_ptr<Model> bough_, twig_, chip_, stub_, snag_;   // (stub_: a branch's broken end, snag_: a stem's)
+  MatrixInstanceBatch batch_[5];
+  uint32_t cap_[5] = {0, 0, 0, 0, 0};
   std::vector<Piece> P_;
   std::vector<Fall> falls_;
   SnowTrails* snow_ = nullptr;

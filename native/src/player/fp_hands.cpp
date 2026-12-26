@@ -141,7 +141,8 @@ void FpHands::submit(Renderer& r, const SkierRig::FpView& v, const RigGear* gear
   for (int i = 0; i < 2; i++) {
     const SkierRig::FpHand& H = v.hands[i];
     const glm::dmat4 base = C * three::compose(H.rootP, H.rootQ, V3(1));
-    if (v.poles && gear && gear->pole) r.submitModel(*gear->pole, v.pos, mat4(base * gear->poleFit), nullptr, false);
+    if (v.poles && gear && gear->pole && (i || !v.both)) r.submitModel(*gear->pole, v.pos, mat4(base * gear->poleFit), nullptr, false);
+    if (v.poles && gear && gear->pole && i && v.both) r.submitModel(*gear->pole, v.pos, mat4(base * three::compose(V3(-0.017, 0.02, 0.012), three::axisAngle(V3(0, 0, 1), 0.02), V3(1)) * gear->poleFit), nullptr, false);   // (both in the one hand)
     if (!v.arms || !arm_[0]) continue;
     r.submitModel(*arm_[i * 2], v.pos, mat4(base), nullptr, false);
     r.submitModel(*arm_[i * 2 + 1], v.pos, mat4(C * three::compose(H.cuffP, H.cuffQ, V3(1))), nullptr, false);

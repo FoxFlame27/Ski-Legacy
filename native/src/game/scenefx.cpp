@@ -18,7 +18,7 @@ namespace sl {
 namespace {
 constexpr double MAST_H = 9, CLOTH_W = 2.6, CLOTH_H = 1.55;
 constexpr int SPRAY_N = 210, MAX_GUNS = 5;
-constexpr double SPRAY_RANGE = 330, LIFE = 3.6;
+constexpr double SPRAY_RANGE = 330;
 // flags.js DESIGNS: background, lettering, bar
 struct Design { const char *bg, *fg, *text, *bar; };
 const Design DESIGNS[4] = {{"#1546c8", "#ffffff", "SKI LEGACY", "#e2231a"}, {"#ffffff", "#1546c8", "SKI LEGACY", "#1546c8"},
@@ -56,26 +56,7 @@ void SceneFx::init(gfx::Device& dev, AssetManager& assets, const Resort& resort,
     double l = glm::length(fwd);
     fwd = l > 1e-6 ? fwd / l : dvec3(0, 0, 1);
     double sc = std::cbrt(std::fabs(glm::determinant(glm::dmat3(M))));
-    guns_.push_back({dvec3(M[3]) + dvec3(0, 1.9 * sc, 0) + fwd * 0.6 * sc, glm::normalize(fwd + dvec3(0, 0.38, 0))});
-  }
-  {   // the spray's particle: a soft round puff (radial alpha), blended
-    const int S = 32;
-    std::vector<uint8_t> px(size_t(S) * S * 4);
-    for (int y = 0; y < S; y++)
-      for (int x = 0; x < S; x++) {
-        float dx = (x + 0.5f) / S * 2 - 1, dy = (y + 0.5f) / S * 2 - 1, r = std::sqrt(dx * dx + dy * dy);
-        float a = std::clamp(1 - r, 0.f, 1.f);
-        uint8_t* q = &px[(size_t(y) * S + x) * 4];
-        q[0] = q[1] = q[2] = 255; q[3] = uint8_t(a * a * 255);
-      }
-    gfx::TextureDesc d;
-    d.width = d.height = S; d.wrap = gfx::Wrap::Clamp;
-    Material m;
-    m.baseTex = dev.createTexture(d, px.data());
-    m.baseColor = vec4(0.95f, 0.97f, 1.0f, 0.55f);
-    m.emissive = vec3(0.12f); m.roughness = 1; m.metallic = 0; m.doubleSided = true;
-    m.alpha = Material::Alpha::Blend;
-    puff_ = buildModel(dev, {{quadGeo(-0.5f, 0.5f, -0.5f, 0.5f, 0, 1), m}}, "puff");
+    addGun(dvec3(M[3]) + dvec3(0, 1.9 * sc, 0) + fwd * 0.6 * sc, glm::normalize(fwd + dvec3(0, 0.38, 0)));
   }
   int n = std::max(50, int(SPRAY_N * std::min(1.f, npcScale * 1.4f)));
   for (int i = 0; i < n; i++) seeds_.push_back({frand(), frand(), frand(), frand()});
@@ -146,8 +127,13 @@ void SceneFx::update(double dt, double hour, float night, double wind, const dve
   plateFrame_++;
   t_ += dt; hour_ = hour; night_ = night; wind_ = wind; cam_ = cam;
   // the snow guns running: at dusk and at night, the ones nearest you (snowmaking.js)
+  // (and in the cold of the morning and the late afternoon, the sun low in their snow)
   running_.clear();
-  if (night > 0.25f) {
+  const bool cold = night > 0.1f || hour < 9.4 || hour > 15.6;
+  if (hourWas_ < 0 || std::fabs(hour - hourWas_) > 0.2) blow_ = cold ? 1 : 0;   // (the clock set: they have been running a while)
+  hourWas_ = hour;
+  blow_ = std::clamp(blow_ + (cold ? dt : -dt) / 6, 0.0, 1.0);
+  if (blow_ > 0.01) {
     std::vector<std::pair<double, int>> near;
     double R = SPRAY_RANGE * std::max(0.6f, lodScale_);
     for (size_t i = 0; i < guns_.size(); i++) { double d = glm::length(guns_[i].pos - cam); if (d < R) near.push_back({d, int(i)}); }
@@ -176,6 +162,52 @@ void SceneFx::update(double dt, double hour, float night, double wind, const dve
     c.pos = dvec3(p.x, y, p.y);
     c.yaw = std::atan2(dir.x, dir.y);
     c.pitch = -std::atan2(yf - y, 3.0);
+  }
+}
+
+// The way a gun's snow takes: a fan's jet, 36 cm wide and 21 m/s at the mouth, slowing as it draws the air in and widens
+// (speed x width stays), taken along by the wind and sinking at half a metre a second; laid out as SnowPlume's stations.
+void SceneFx::plume(Gun& g, int id, SnowPlume& out) {
+  const dvec3 F = glm::normalize(dvec3(g.dir.x, 0, g.dir.z)), L(F.z, 0, -F.x);
+  constexpr int NG = 24;
+  if (g.ground.empty()) for (int k = 0; k < 2; k++) for (int i = 0; i < NG; i++) { const dvec3 q = g.pos + F * (i * 2.0) + L * (k * 5.0); g.ground.push_back(float(world_->height(q.x, q.z) - g.pos.y)); }
+  auto ground = [&](const dvec3& q) {
+    const double u = std::clamp(glm::dot(q, F) / 2, 0.0, NG - 1.001), s = std::clamp(glm::dot(q, L) / 5, -2.0, 2.0);
+    const size_t i = size_t(u); const double f = u - double(i);
+    const double a = g.ground[i] + (g.ground[i + 1] - g.ground[i]) * f, b = g.ground[NG + i] + (g.ground[NG + i + 1] - g.ground[NG + i]) * f;
+    return a + (b - a) * s;
+  };
+  // the wind, coming in gusts and from a little to either side
+  const double gust = 1 + 0.28 * std::sin(t_ * 0.37 + id * 2.1) + 0.12 * std::sin(t_ * 0.93 + id), turn = 0.22 * std::sin(t_ * 0.19 + id * 1.3), wa = std::atan2(0.7, 2.6) + turn;
+  const double wv = 2.0 * (0.5 + wind_) * gust;
+  dvec3 W(std::cos(wa) * wv, 0, std::sin(wa) * wv);
+  const double against = glm::dot(W, F);
+  if (against < -0.4) W -= F * (against + 0.4);   // (it blows into the gun: the snow hangs, it does not turn back through the jet)
+  struct P { dvec3 p; double r, age, v; };
+  std::vector<P> way;
+  const double V0 = 21 * (0.55 + 0.45 * blow_), R0 = 0.36;
+  dvec3 q(0); double path = 0, age = 0;
+  for (int i = 0; i < 330 && age < 14.0 && std::hypot(q.x, q.z) < 44; i++) {
+    const double r = R0 + 0.125 * std::min(path, 18.0) + 0.07 * std::max(0.0, path - 18.0) + 0.09 * age, vj = V0 * R0 / (R0 + 0.118 * path), h = std::clamp(0.12 / vj, 0.006, 0.05);
+    const dvec3 v = g.dir * vj + W * (1 - std::exp(-age / 2.8)) + dvec3(0, -0.55 * (1 - std::exp(-age / 0.9)), 0);
+    way.push_back({q, r, age, glm::length(v)});
+    q += v * h; path += vj * h; age += h;
+    q.y = std::max(q.y, ground(q) + 0.42 * r);   // (down on the run it spreads along it)
+  }
+  const dvec3 E = way.back().p;
+  const double len = std::max(2.0, std::hypot(E.x, E.z));
+  const dvec2 D(E.x / len, E.z / len);
+  out.gun = g.pos; out.dir = vec2(D); out.length = float(len); out.seed = float(id) * 1.37f; out.time = t_;
+  size_t k = 0;
+  for (int i = 0; i < 16; i++) {
+    const double want = len * i * i / 225.0;
+    while (k + 2 < way.size() && way[k + 1].p.x * D.x + way[k + 1].p.z * D.y < want) k++;
+    const P &a = way[k], &b = way[k + 1];
+    const double ua = a.p.x * D.x + a.p.z * D.y, ub = b.p.x * D.x + b.p.z * D.y, f = std::clamp((want - ua) / std::max(1e-6, ub - ua), 0.0, 1.0);
+    const dvec3 c = a.p + (b.p - a.p) * f;
+    const double r = a.r + (b.r - a.r) * f, t = a.age + (b.age - a.age) * f, v = a.v + (b.v - a.v) * f;
+    out.at[i] = vec4(vec3(c), float(r));
+    out.st[i] = vec4(float(ground(c)), float(std::min(8.0, 15.0 / (r * r * v)) * std::exp(-t / 4.6) * blow_), float(t), float(v));
   }
 }
 
@@ -465,36 +497,35 @@ void SceneFx::submit(Renderer& r, VehicleDraw& vd, Shapes& shapes, const Camera&
     }
     if (!c.plate.empty() && d < 45) plates(vd, c);
   }
-  // ---- snowmaking: each running gun's plume (snowmaking.js's particle maths, on the CPU; one instanced draw)
-  if (!running_.empty()) {
-    dvec3 windV(2.6 * (0.6 + wind_), 0, 0.7 * (0.6 + wind_));
-    for (int gi : running_) {
-      const Gun& g = guns_[size_t(gi)];
-      dvec3 side = glm::normalize(glm::cross(g.dir, dvec3(0, 1, 0)));
-      dvec3 up = glm::normalize(glm::cross(side, g.dir));
-      for (const Seed& s : seeds_) {
-        double age = std::fmod(t_ / LIFE + s.a + gi * 0.37, 1.0), t = age * LIFE;
-        double a = s.b * TAU, rr = std::sqrt(s.c) * 0.2;
-        dvec3 v0 = glm::normalize(g.dir + side * (std::cos(a) * rr) + up * (std::sin(a) * rr)) * (13.0 + s.d * 7.0);
-        const double k = 1.05;
-        dvec3 wander(std::fmod(s.b * 13.7, 1.0) - 0.5, std::fmod(s.c * 7.31, 1.0) - 0.62, std::fmod(s.d * 11.1, 1.0) - 0.5);
-        dvec3 p = g.pos + v0 * ((1 - std::exp(-k * t)) / k) + dvec3(0, -0.45, 0) * (t * t) + windV * (t * t * 0.5 * 0.15) + wander * (t * 2.4);
-        // (snowmaking.js: a point 0.55 -> 4.2 m across that fades in at once and out over the last 70 % of its life;
-        // here a lit, noise-edged powder puff, soft against the snow it settles on)
-        double dia = 0.7 + (5.2 - 0.7) * std::sqrt(age);
-        double al = smoothstep(0.0, 0.05, age) * (1 - smoothstep(0.3, 1.0, age)) * (1 - smoothstep(180.0, SPRAY_RANGE, glm::length(p - cp)));
-        if (al < 0.01) continue;
-        Particle q;
-        q.pos = p;
-        q.size = float(dia * 0.5);
-        q.color = vec4(0.93f, 0.95f, 0.98f, float(al * 0.22));   // (many faint puffs: one plume, no single balls)
-        q.rot = float(s.a * 6.28 + t * (s.b - 0.5) * 0.6);
-        q.soft = 0.8f;
-        q.seed = s.c + float(gi) * 0.17f;
-        q.kind = 2;
-        r.addParticle(q);
-      }
-      nSprays_++;
+  // ---- snowmaking: each running gun's plume, a body of mist (Renderer::plumePass), and near you its crystals coming down
+  for (size_t k = 0; k < running_.size(); k++) {
+    Gun& g = guns_[size_t(running_[k])];
+    SnowPlume p;
+    plume(g, running_[k], p);
+    const double dist = glm::length(g.pos + dvec3(vec3(p.at[8])) - cp);
+    r.addPlume(p);
+    nSprays_++;
+    if (dist > 75) continue;
+    const size_t n = std::min(seeds_.size(), size_t(k == 0 ? 210 : 90));
+    for (size_t i = 0; i < n; i++) {
+      const Seed& s = seeds_[i];
+      const double life = 6.5, a = std::fmod(t_ / life + s.a + double(k) * 0.37, 1.0) * life;
+      int q = 0;
+      while (q < 14 && p.st[q + 1].z < a) q++;
+      const float f = std::clamp(float(a - p.st[q].z) / std::max(1e-3f, p.st[q + 1].z - p.st[q].z), 0.f, 1.f);
+      const vec4 A = glm::mix(p.at[q], p.at[q + 1], f);
+      const float gr = glm::mix(p.st[q].x, p.st[q + 1].x, f);
+      const double w = (s.b - 0.5) * 2.4, h = (s.c - 0.5) * 2.0;   // (where in the jet it flies, and it tumbles about on the way)
+      dvec3 o = dvec3(vec3(A)) + dvec3(p.dir.y, 0, -p.dir.x) * (w * A.w + 0.16 * std::sin(a * (1.3 + s.d) + s.b * 40)) + dvec3(0, h * A.w - (0.25 + 0.75 * s.d) * a * 0.55, 0);
+      if (o.y < gr + 0.02) continue;
+      Particle c;
+      c.pos = g.pos + o;
+      const double cd = glm::length(c.pos - cp);
+      if (cd < 0.5 || cd > 60) continue;
+      c.size = float(0.008 + 0.010 * s.d) * float(std::clamp(cd / 6.0, 1.0, 2.6));   // (never under a pixel: it would flicker)
+      c.color = vec4(1, 1, 1, float(0.85 * smoothstep(0.0, 0.4, a) * (1 - smoothstep(35.0, 60.0, cd)) * blow_));
+      c.soft = 0.02f; c.kind = 4; c.seed = s.c;
+      r.addParticle(c);
     }
   }
   // ---- flags: masts and their cloths streaming downwind, rippling

@@ -10,6 +10,7 @@
 #include "game/vehicles.h"
 #include <memory>
 #include <vector>
+#include "world/scenery.h"
 
 namespace sl {
 
@@ -45,6 +46,9 @@ private:
   std::shared_ptr<Model> model_;
   mat4 fit_{1};
   std::vector<Sled> sleds_;
+public:
+  std::vector<TreeBump> treeHits;   // (trees ridden into: game/treefx breaks them; drained each frame)
+private:
   int cur_ = -1;
   dvec3 camPos_{0};
   bool camReady_ = false;

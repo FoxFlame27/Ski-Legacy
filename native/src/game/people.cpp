@@ -772,8 +772,10 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
     s.R->rig.rootPos = V3(np);
     if (d < animNear_ || s.R->animAcc > (d < animNear_ * 2.5 ? 0.06 : 0.12)) {
       RigState st;
+      s.R->rig.coat.skier(float(s.face), s.fall ? 1 : 0, s.fside > 0 ? 1.f : -1.f);   // (the snow on their clothes too)
       st.mode = RigMode::Ski; st.heading = s.heading; st.crouch = clampd(0.26 + std::fabs(s.lean) * 0.25 + s.v * 0.008 + s.brake * 0.12, 0, 0.8); st.lean = s.lean; st.speed = s.v;
       st.hasEdge = true; st.edge = clampd(s.lean * 0.8, -1, 1);
+      if (s.drag >= 0) { st.crouch = 0.12; st.tow = s.plate >= 0 ? 1 : 0; }
       st.skid = s.skid; if (s.v < 4.5) st.plow = s.brake * clampd((4.5 - s.v) / 1.5, 0, 1);
       if (s.doll) {
         const DollPose dp = s.doll->d.pose(clampd(s.doll->acc * 120, 0, 1));
@@ -796,6 +798,7 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
       }
       st.hasNormal = true; st.normal = three::normalize(V3(world_->groundNormal(x, z)));
       s.R->rig.update(s.R->animAcc, st);
+      if (s.drag >= 0 && s.plate >= 0) drags->seat(size_t(s.drag), s.plate, dvec3(s.R->rig.plateSpot(V3(std::sin(s.heading), 0, std::cos(s.heading))) - V3(np)));
       s.R->pose_();
       s.R->animAcc = 0;
     }

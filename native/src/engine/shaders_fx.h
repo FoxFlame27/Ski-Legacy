@@ -29,7 +29,12 @@ flat in vec4 vB;
 flat in vec4 vC;
 flat in vec2 vHalfM;
 out vec4 oColor;   // R groove depth, G berm, B packed, A freshness (max-blended)
+uniform float uTexel;   // metres a texel of the map covers
 float h1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
+float h2(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float vn2(vec2 p) { vec2 i = floor(p), f = p - i; f = f * f * (3.0 - 2.0 * f); return mix(mix(h2(i), h2(i + vec2(1.0, 0.0)), f.x), mix(h2(i + vec2(0.0, 1.0)), h2(i + vec2(1.0, 1.0)), f.x), f.y); }
+float smin2(float a, float b, float k) { float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }
+float box2(vec2 p, vec2 b, float r) { vec2 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }
 void main() {
   int kind = int(vB.z + 0.5);
   float s = vB.w;
@@ -98,6 +103,55 @@ void main() {
     float lumps = 0.7 + 0.3 * h1(floor(xm * 18.0) * 17.0 + floor(am * 18.0) + vC.w);
     o.g = m * m * s * lumps;
     o.a = m * s;
+  } else if (kind == 6 || kind == 7) {
+    // a sole pressed into the snow (6: a winter boot, 7: a ski boot); strength: how deep (1: 12 cm), extra: how soft
+    // the snow is (its rim, the crumbs, the drag of a foot lifted through deep snow), seed < 0: the left foot
+    float soft = vC.z, sd0 = abs(vC.w), foot = vC.w < 0.0 ? -1.0 : 1.0;
+    vec2 q = vec2(xm * foot, y * vHalfM.x);   // across (outer side +), along (toe +), metres
+    vec2 w = q + (vec2(vn2(q * 34.0 + sd0), vn2(q * 34.0 + sd0 + 31.0)) - 0.5) * 0.010 * soft;
+    float d, floorH = 1.0;
+    if (kind == 6) {
+      vec2 b = (w - vec2(0.006, 0.066)) / vec2(0.049, 0.090), h = (w - vec2(0.0, -0.104)) / vec2(0.036, 0.052);
+      float db = (length(b) - 1.0) * 0.049, dh = (length(h) - 1.0) * 0.036, dw = box2(w - vec2(0.004, -0.030), vec2(0.028, 0.075), 0.015);
+      d = smin2(smin2(db, dw, 0.030), dh, 0.026);
+      floorH = 0.86 + 0.20 * smoothstep(-0.055, -0.095, w.y) + 0.16 * smoothstep(0.07, 0.14, w.y) - 0.13 * exp(-pow((w.y + 0.035) / 0.030, 2.0));
+      // the tread: chevrons under the ball, bars under the heel, the gap before the heel
+      float ch = abs(fract((w.y + abs(w.x) * 0.75) / 0.030) - 0.5) * 2.0, ba = abs(fract(w.y / 0.026) - 0.5) * 2.0;
+      float lug = w.y > -0.050 ? smoothstep(0.42, 0.66, ch) * smoothstep(0.003, 0.007, abs(w.x)) : smoothstep(0.36, 0.60, ba);
+      floorH *= 1.0 - (0.10 + 0.26 * min(1.0, 0.055 / max(vB.w * 0.12, 0.012) * 0.35)) * (1.0 - lug) * smoothstep(-0.004, -0.011, d);
+      floorH *= 1.0 - 0.45 * exp(-pow((w.y + 0.054) / 0.0055, 2.0));
+    } else {
+      float toe = box2(w - vec2(0.0, 0.130), vec2(0.0345, 0.036), 0.012), heel = box2(w - vec2(0.0, -0.130), vec2(0.0335, 0.036), 0.009), mid = box2(w - vec2(0.002, 0.0), vec2(0.046, 0.108), 0.020);
+      d = min(min(toe, heel), mid);
+      // hard plastic: the two flat pads of the binding deepest, the middle hardly touching
+      float pad = 1.0 - smoothstep(-0.004, 0.003, min(toe, heel));
+      floorH = mix(0.70, 1.0, pad);
+      floorH *= 1.0 - 0.22 * pad * smoothstep(0.55, 0.8, abs(fract(w.y / 0.024) - 0.5) * 2.0);
+    }
+    if (uTexel > 0.03) { d = (length(q / vec2(0.06, 0.16)) - 1.0) * 0.07; floorH = 0.55; }   // (the coarse map of the whole run: a dent)
+    float edge = 0.004 + 0.010 * soft;
+    float in0 = 1.0 - smoothstep(-edge, 0.004, d);
+    // the walls crumble in a little, lumps lie on the floor
+    float crumb = vn2(q * 95.0 + sd0 * 3.0), lump = vn2(q * 46.0 + sd0);
+    float dep = in0 * floorH * (1.0 - soft * 0.22 * smoothstep(0.60, 0.85, crumb) - 0.10 * (lump - 0.5));
+    // the rim: snow squeezed up all round, more behind the toe and on the outside, broken into crumbs further out
+    float side = 0.30 + 0.75 * smoothstep(0.25, 0.75, vn2(q * 19.0 + sd0 * 1.7)) + 0.30 * smoothstep(0.02, 0.12, q.y) + 0.15 * smoothstep(0.0, 0.05, q.x);
+    float rim = exp(-pow((d - 0.012 - 0.008 * soft) / (0.007 + 0.012 * soft), 2.0)) * side * (0.45 + 0.85 * crumb * lump * 1.6);
+    float bits = smoothstep(0.66, 0.80, crumb) * smoothstep(0.075, 0.02, d) * step(0.0, d) * 0.8;
+    // the foot drawn out through deep snow: the heel's groove behind, the toe's scuff ahead
+    float drag = 0.0;
+    if (soft > 0.35) {
+      float dk = smoothstep(0.35, 0.8, soft);
+      float back = smoothstep(-0.31, -0.17, q.y) * step(q.y, -0.10) * (1.0 - smoothstep(0.010, 0.032, abs(q.x + 0.004 + (vn2(vec2(q.y * 22.0, sd0)) - 0.5) * 0.014)));
+      float fore = smoothstep(0.33, 0.15, q.y) * step(0.10, q.y) * (1.0 - smoothstep(0.012, 0.036, abs(q.x - 0.004)));
+      drag = max(back * 0.42, fore * 0.55) * dk * (0.7 + 0.5 * lump);
+    }
+    dep = max(dep, drag);
+    o.r = dep * s;
+    o.g = max(rim * (0.30 + 0.24 * soft), bits * (0.16 + 0.20 * soft)) * (1.0 - in0) * min(1.0, s * 2.2) * (1.0 - smoothstep(0.0, 0.5, drag));
+    o.b = max(in0, drag) * min(1.0, 0.35 + s);
+    o.a = max(in0, rim * 0.5) * min(1.0, 0.3 + s * 1.5);
+    o *= 1.0 - smoothstep(0.93, 1.0, max(abs(x), abs(y)));
   } else {
     o = vec4(0.0);   // (kind 5: a clear, drawn with blending off)
   }
@@ -127,6 +181,7 @@ void main() {
   vec2 k = mat2(c, s, -s, c) * aCorner;
   vec3 right = vec3(uView[0][0], uView[1][0], uView[2][0]), up = vec3(uView[0][1], uView[1][1], uView[2][1]);
   if (aMisc.z > 2.5 && aMisc.z < 3.5) k.y *= aMisc.w;   // (a lamp's halo: seed = its height / width)
+  if (aMisc.z < 0.5) k *= vec2(1.12, 0.72 + 0.34 * fract(aMisc.w * 5.7));   // (a wisp of dust is longer than it is high)
   vec3 p = aPos.xyz + (right * k.x + up * k.y) * aPos.w;
   vUV = aCorner;
   vCol = aCol;
@@ -162,6 +217,17 @@ void main() {
     float tw = pow(abs(sin(uCamPos.w * (5.0 + 9.0 * vMisc.z) + vMisc.z * 61.0)), 14.0);
     float star = max(1.0 - r * 1.6, 0.0) + 0.55 * max(0.0, 1.0 - 9.0 * min(abs(vUV.x), abs(vUV.y))) * (1.0 - r);
     vec3 lit = uSunColor.rgb * (0.15 + 0.85 * shadowAt(vCenter, vec3(0.0, 1.0, 0.0))) * (0.05 + 1.1 * tw);
+    int cn4 = int(uLightCount.x);
+    for (int i = 0; i < SL_MAX_LIGHTS; i++) {
+      if (i >= cn4) break;
+      vec4 la = uLight[i * 3], lb = uLight[i * 3 + 1], lc = uLight[i * 3 + 2];
+      vec3 dl = la.xyz - vCenter;
+      float d2 = dot(dl, dl);
+      if (d2 > la.w * la.w) continue;
+      float win = 1.0 - d2 * d2 / (la.w * la.w * la.w * la.w);
+      float cone = lb.w < -1.5 ? 1.0 : smoothstep(lb.w, lc.w, dot(-normalize(dl), lc.xyz));
+      lit += lb.rgb * (win * win / (d2 + 1.0) * cone * (0.05 + 0.5 * tw));
+    }
     oColor = vec4(lit * star * vCol.a, 0.0);
     return;
   }
@@ -183,8 +249,10 @@ void main() {
     // a clump: a small body of snow with a crumbled edge (a clean disc when one flew past the lens); right before the
     // eye it is gone: nobody sees a snowball in focus there
     float cn = texture(uSkyNoise, vUV * 0.21 + vec2(vMisc.z * 3.7, vMisc.z * 9.1)).r * 0.6 + texture(uSkyNoise, vUV * 0.63 + vec2(vMisc.z * 5.3, vMisc.z * 2.9)).g * 0.4;
-    float ce = 0.42 + 0.75 * cn;
-    a = 1.0 - smoothstep(ce - 0.22, min(ce + 0.12, 1.0), r);
+    // (crumbs of every shape: longer than wide, corners and bites, never a bead)
+    float rc = length(vUV * vec2(1.0, 1.15 + 1.1 * fract(vMisc.z * 13.7)));
+    float ce = 0.12 + 1.15 * cn;
+    a = 1.0 - smoothstep(ce - 0.16, min(ce + 0.10, 1.0), rc);
     a *= 1.0 - smoothstep(0.045, 0.13, vMisc.w / max(dot(vRel, uCamFwd.xyz), 0.05));
   } else {
     // (the noise used to span one cell over the whole puff and the alpha ran into a plateau: every puff a round disc.
@@ -192,9 +260,17 @@ void main() {
     vec2 q = vUV * (0.30 + 0.12 * fract(vMisc.z * 7.31)) + vec2(vMisc.z * 3.7, vMisc.z * 9.1) + uCamPos.w * vec2(0.013, 0.009);
     q += (vec2(texture(uSkyNoise, q * 0.7 + vec2(0.13, 0.0)).g, texture(uSkyNoise, q * 0.7 + vec2(0.0, 0.41)).r) - 0.5) * 0.22;
     float n = texture(uSkyNoise, q).r * 0.5 + texture(uSkyNoise, q * 2.7 + 0.31).g * 0.32 + texture(uSkyNoise, q * 6.3 + vec2(0.7, 0.2)).r * 0.18;
-    n = saturate((n - 0.5) * 2.3 + 0.5);
-    float body = exp(-r * r * 3.2) * (1.0 - smoothstep(0.7, 1.0, r));
-    a = min(body * smoothstep(0.18, 0.95, n * 0.85 + body * 0.55) * 1.25, 1.0);
+    // (Dec 26 2026: a puff on its own still showed as a round ball: its outline now bulges and sinks with the noise, and
+    // it is torn from the edge inward)
+    float lobe = saturate((texture(uSkyNoise, q * 0.8 + vec2(0.57, 0.23)).r - 0.5) * 2.8 + 0.5), rw = r * (0.68 + 0.95 * lobe);
+    n = saturate((n - 0.5) * 2.5 + 0.5);
+    float body = exp(-rw * rw * 3.0) * (1.0 - smoothstep(0.66, 0.98, r));
+    a = min(max(0.0, body - 0.55 * (1.0 - n) * (1.0 - body * 0.6)) * 1.6, 1.0);
+    // (close by, dust is grains in threads, not smoke: a fine structure of a few centimetres, gone with the distance)
+    vec2 g2 = vUV * vMisc.w * vec2(3.4, 1.9) + vec2(vMisc.z * 1.7, vMisc.z * 4.3) - uCamPos.w * vec2(0.0, 0.07);
+    float th = texture(uSkyNoise, g2).g * 0.55 + texture(uSkyNoise, g2 * 3.1 + 0.4).r * 0.45, close = smoothstep(14.0, 3.0, dot(vRel, uCamFwd.xyz));
+    a = a * a * (1.6 - 0.6 * a) * mix(0.92, 0.45 + 1.0 * smoothstep(0.34, 0.66, th), 0.75 * close);
+    a = min(a, 1.0);
     grain = (n - 0.5) * 0.16;
     if (vMisc.y > 1.5) a *= body;   // (the guns' fine mist: no outline at all)
   }
@@ -456,6 +532,167 @@ void main() {
     }
   }
   oColor = vec4(L, 1.0 - T);
+}
+)GLSL";
+// ---- a snow gun's plume (the real thing is a jet of fine crystals from a fan: dense and narrow at the mouth, it widens
+// as it slows, tears into billows, drifts off with the wind and sinks to the run). Marched as one body of mist: the
+// plume's axis comes as 16 stations worked out on the CPU (drag, wind, settling), its structure travels with the snow
+// (noise in the time a parcel left the gun, the billows growing with the width), the strongest light round it (the sun,
+// a floodlight) is shaded through it, the others light it as a whole. Half resolution, then the mist's blur and upsample.
+inline const char* kPlumeFS = R"GLSL(
+in vec2 vNdc;
+out vec4 oColor;
+uniform sampler2D uSrc;      // white noise, G = R moved by (37, 17), BA a second pair: value noise in space with one tap
+uniform sampler2D uDepth;
+uniform mat4 uInvViewProj;
+uniform vec2 uNearFar;
+uniform mat4 uPl[8];         // 0..3 the stations: centre (from the gun), radius; 4..7: the ground there, strength, age (s), speed (m/s)
+uniform vec4 uPlO;           // the gun, camera-relative; w the clock (s, wraps at 1024)
+uniform vec4 uPlH;           // xy the plume's level direction (x, z), z 1 / its length, w steps
+uniform vec4 uPlA, uPlB;     // its box, camera-relative (w of A: a seed)
+uniform vec4 uPlW;           // its flanks: how far to the side it reaches at most, a + b * u: right (x, y), left (z, w)
+uniform vec2 uPlT;           // ... and up
+uniform vec4 uPlKey;         // the light it is shaded from: xyz a lamp's place (w 1) or the direction to the sun (w 0)
+vec2 vn(vec3 x) {
+  vec3 i = floor(x), f = x - i;
+  f = f * f * (3.0 - 2.0 * f);
+  vec2 uv = mod(i.xy + vec2(37.0, 17.0) * i.z, 256.0) + f.xy;
+  vec4 t = textureLod(uSrc, (uv + 0.5) / 256.0, 0.0);
+  return mix(t.rb, t.ga, f.z);
+}
+void station(float u, out vec4 A, out vec4 B) {
+  float q = sqrt(clamp(u, 0.0, 1.0)) * 15.0;
+  int i = min(int(q), 14), j = i + 1;
+  float f = q - float(i);
+  // (even in the level distance between the two, which grows with the square of the station)
+  f = clamp((u * 225.0 - float(i * i)) / float(j * j - i * i), 0.0, 1.0);
+  A = mix(uPl[i >> 2][i & 3], uPl[j >> 2][j & 3], f);
+  B = mix(uPl[4 + (i >> 2)][i & 3], uPl[4 + (j >> 2)][j & 3], f);
+}
+// extinction (1/m) at p (from the gun); lod 0: the smooth body, 1: with its billows, 2: and the fine tears
+float plume(vec3 p, int lod) {
+  float u = dot(p.xz, uPlH.xy) * uPlH.z;
+  if (u <= 0.0 || u >= 1.0) return 0.0;
+  vec4 A, B;
+  station(u, A, B);
+  float r = A.w, side = (p.z - A.z) * uPlH.x - (p.x - A.x) * uPlH.y, y = p.y - A.y;
+  float hag = p.y - B.x, lim = 2.4 * r;
+  if (abs(side) > lim || y > lim || hag < -0.4) return 0.0;
+  float age = B.z, em = uPlO.w - age, k = B.w / r;   // (the billows are as long as the plume is wide: k of them leave the gun in a second)
+  float l = clamp(log2(k), -2.0, 6.0), o = floor(l), w = l - o;
+  w = smoothstep(0.15, 0.85, w);
+  float loose = smoothstep(0.03, 1.5, age);
+  vec3 c = vec3(0.0, side / r, y / r) * 1.25 + vec3(0.0, uPlA.w + 5.0, uPlA.w * 3.0 + 9.0);
+  float n = 0.5;
+  if (lod > 0) {
+    vec2 a = vn(vec3(em * exp2(o), c.yz + o * 3.7)), b = vn(vec3(em * exp2(o + 1.0), c.yz + (o + 1.0) * 3.7));
+    vec2 m = mix(a, b, w);
+    n = m.x;
+    // the billows push the whole jet about
+    side += (m.y - 0.5) * r * 1.2 * loose;
+    y += (m.x - 0.5) * r * 0.75 * loose;
+  }
+  float core = exp(-(side * side + y * y) / (r * r) * 1.7);
+  // what has grown heavy falls out of it: thin curtains down to the snow, in streaks
+  float fall = 0.35 + 1.15 * age, drop = saturate(1.0 + (y + 0.1 * r) / fall), veil = 0.0;
+  if (y < 0.3 * r && drop > 0.0) veil = exp(-side * side / (r * r) * 0.9) * pow(drop, 1.6) * smoothstep(0.3 * r, -0.4 * r, y) * loose;
+  if (max(core, veil) < 0.015) return 0.0;
+  float streak = 0.6;
+  if (lod > 1) {
+    vec3 cf = c * 2.4 + 11.0;
+    vec2 a = vn(vec3(em * exp2(o + 1.0) + 31.0, cf.yz + o * 1.9)), b = vn(vec3(em * exp2(o + 2.0) + 31.0, cf.yz + (o + 1.0) * 1.9));
+    vec2 f1 = mix(a, b, w);
+    vec3 cg = c * 5.6 + 23.0 + vec3(0.0, f1.yx) * 0.9;
+    a = vn(vec3(em * exp2(o + 2.0) + 77.0, cg.yz + o * 2.3)); b = vn(vec3(em * exp2(o + 3.0) + 77.0, cg.yz + (o + 1.0) * 2.3));
+    vec2 f2 = mix(a, b, w);
+    vec3 ch = c * 12.5 + 41.0 + vec3(0.0, f2.yx) * 0.7;
+    a = vn(vec3(em * exp2(o + 3.0) + 13.0, ch.yz + o * 1.3)); b = vn(vec3(em * exp2(o + 4.0) + 13.0, ch.yz + (o + 1.0) * 1.3));
+    float f3 = mix(a.x, b.x, w);
+    n = n * 0.42 + f1.x * 0.28 + f2.x * 0.18 + f3 * 0.12;
+    if (veil > 0.01) { vec2 q = vn(vec3(em * exp2(o + 1.0) * 1.3 + 5.0, c.y * 3.0, y * 0.22 + em * 0.3)); streak = smoothstep(0.25, 0.80, q.x * 0.65 + q.y * 0.15 + f2.y * 0.20); }
+  }
+  // torn from the edge inward, the more the older it is; the jet itself whole
+  float er = (mix(0.30, 1.05, loose) + 0.45 * smoothstep(2.0, 8.0, age)) * (1.0 - smoothstep(0.24, 0.76, n));
+  float dens = max(0.0, core - er * 0.80) / max(0.22, 1.0 - er * 0.80);
+  dens = dens * (0.55 + 0.9 * n) + veil * (0.42 + 0.45 * smoothstep(1.0, 5.0, age)) * streak * (1.0 - min(1.0, dens));
+  dens *= smoothstep(-0.25, 0.35, hag) * smoothstep(0.0, 0.004, u) * pow(1.0 - smoothstep(0.22, 1.0, u), 1.35);
+  return dens * B.y;
+}
+// the part of the ray where a + b t >= 0
+void clipTo(float a, float b, inout float tA, inout float tB) {
+  if (b > 1e-6) tA = max(tA, -a / b); else if (b < -1e-6) tB = min(tB, -a / b); else if (a < 0.0) tB = -1.0;
+}
+void main() {
+  vec2 uv = vNdc * 0.5 + 0.5;
+  vec4 wp = uInvViewProj * vec4(vNdc, 1.0, 1.0);
+  vec3 rd = normalize(wp.xyz / wp.w);
+  vec3 inv = 1.0 / (rd + vec3(1e-6)), t0 = uPlA.xyz * inv, t1 = uPlB.xyz * inv, lo = min(t0, t1), hi = max(t0, t1);
+  float tA = max(max(lo.x, lo.y), max(lo.z, 0.05)), tB = min(hi.x, min(hi.y, hi.z));
+  float z = texture(uDepth, uv).x, nn = uNearFar.x, ff = uNearFar.y;
+  float vz = 2.0 * nn * ff / (ff + nn - (z * 2.0 - 1.0) * (ff - nn));
+  tB = min(tB, vz / max(dot(rd, uCamFwd.xyz), 1e-3));
+  {
+    float u0 = dot(-uPlO.xz, uPlH.xy) * uPlH.z, u1 = dot(rd.xz, uPlH.xy) * uPlH.z;   // (along it, to its side and up it, along the ray)
+    float s0 = -uPlO.z * uPlH.x + uPlO.x * uPlH.y, s1 = rd.z * uPlH.x - rd.x * uPlH.y;
+    clipTo(uPlW.x + uPlW.y * u0 - s0, uPlW.y * u1 - s1, tA, tB); clipTo(uPlW.z + uPlW.w * u0 + s0, uPlW.w * u1 + s1, tA, tB);
+    clipTo(uPlT.x + uPlT.y * u0 + uPlO.y, uPlT.y * u1 - rd.y, tA, tB);
+  }
+  if (tB <= tA) discard;
+  int N = int(uPlH.w);
+  float jit = ign(gl_FragCoord.xy), dt = 0.0, near = smoothstep(5.0, 0.5, tA);   // (finer steps right in front of the eye)
+  float T = 1.0, W = 0.0, C = 0.0, K = 0.0, AO = 0.0;
+  for (int i = 0; i < N; i++) {
+    float q = (float(i) + jit) / float(N), t = tA + (tB - tA) * mix(q, q * q, near);
+    dt = (tB - tA) * mix(1.0, 2.0 * q, near) / float(N);
+    vec3 rel = rd * t, p = rel - uPlO.xyz;
+#ifdef SL_LOW
+    float d = plume(p, 1);
+#else
+    float d = plume(p, 2);
+#endif
+    if (d < 0.002) continue;
+    float a = exp(-d * dt), g = T * (1.0 - a);
+    // shaded through the plume itself: from the light (one step into it with its billows), from the sky (its depth)
+    vec3 L = uPlKey.w > 0.5 ? normalize(uPlKey.xyz - rel) : uPlKey.xyz;
+    float reach = 0.35 + 0.05 * length(p.xz);
+    float tau = plume(p + L * reach, 1) * reach * 2.6;
+    K += g * (0.70 * exp(-tau) + 0.30 * exp(-0.25 * tau));
+    AO += g * (0.55 + 0.45 * exp(-d * reach * 1.6));
+    W += g; C += g * t;
+    T *= a;
+    if (T < 0.02) break;
+  }
+  if (W < 0.003) discard;
+  vec3 ce = rd * (C / W), v = -rd;
+  K /= W; AO /= W;
+  vec3 up = vec3(0.0, 1.0, 0.0);
+  // the snow lit: the key light shaded, the sky, the other lamps as a whole
+  vec3 col = (envIrradiance(up) * 0.8 + hemiIrradiance(up)) * RECIPROCAL_PI * AO;
+  vec3 sunL = uSunDir.xyz;
+  float cs = max(dot(rd, sunL), 0.0);
+  float sunSh = 1.0;
+#ifndef SL_LOW
+  if (dot(uSunColor.rgb, vec3(1.0)) > 0.01) sunSh = shadowAt(ce, up);
+#endif
+  col += uSunColor.rgb * sunSh * (uPlKey.w < 0.5 ? K : 0.75) * (0.25 + 0.30 * pow(cs, 4.0) + 0.9 * pow(cs, 24.0));
+  int cnt = int(uLightCount.x);
+  for (int i = 0; i < SL_MAX_LIGHTS; i++) {
+    if (i >= cnt) break;
+    vec4 la = uLight[i * 3], lb = uLight[i * 3 + 1], lc = uLight[i * 3 + 2];
+    vec3 dl = la.xyz - ce;
+    float dist = length(dl);
+    if (dist > la.w) continue;
+    vec3 l = dl / max(dist, 1e-3);
+    float win = clamp(1.0 - pow(dist / la.w, 4.0), 0.0, 1.0);
+    float cone = lb.w < -1.5 ? 1.0 : mix(0.22, 1.0, smoothstep(lb.w, lc.w, dot(-l, lc.xyz)));
+    float c = max(dot(rd, l), 0.0);
+    bool key = uPlKey.w > 0.5 && distance(la.xyz, uPlKey.xyz) < 0.6;
+    col += lb.rgb * (win * win / (dist * dist + 14.0) * cone * RECIPROCAL_PI) * (key ? K * 1.25 : 0.72) * (0.8 + 0.8 * pow(c, 5.0));
+  }
+  col += 0.02 * uMisc.x;
+  col = applyFog(col * vec3(0.93, 0.955, 0.985), ce);
+  float al = (1.0 - T) * smoothstep(0.0, 1.0, (C / W) * 1.2);
+  oColor = vec4(col * al, al);
 }
 )GLSL";
 // a depth-aware 5 x 5 tent blur of the half-resolution mist (the march's per-pixel jitter averaged out)

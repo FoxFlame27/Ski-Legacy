@@ -37,15 +37,48 @@ void SnowTrails::groove(Track& t, const dvec2& p, float hw, float strength, floa
   t.last = p;
 }
 
-void SnowTrails::footprint(const dvec2& p, double yaw, float strength, float scale) {
+float SnowTrails::softness(const World& w, double x, double z) {
+  const CorridorHit h = w.corridorAt(x, z);
+  float s = 1;
+  if (h.any && h.kind == CorridorKind::Piste) s = 0.12f + 0.88f * float(smoothstep(h.w - 1.0, h.w + 3.5, h.d));
+  if (w.roadGap) { const double g = w.roadGap(x, z); if (g < 3.4) return -1; s = std::min(s, 0.30f + 0.70f * float(smoothstep(3.4, 8.0, g))); }
+  const double pad = w.padInfluence(x, z);   // (the village and the stations: trodden)
+  return std::min(s, float(1.0 - 0.72 * std::clamp(pad, 0.0, 1.0)));
+}
+
+void SnowTrails::footprint(const dvec2& p, double yaw, float soft, bool left, bool skiBoot, float scale) {
+  if (soft < 0) return;
   TrailStamp s;
   s.pos = p;
-  s.dir = vec2(float(std::sin(yaw)), float(std::cos(yaw)));
-  s.halfAlong = 0.155f * scale; s.halfAcross = 0.1f * scale;
-  s.kind = 1;
-  s.strength = strength;
-  s.seed = rnd() * 100;
+  // (the toes point out a little)
+  const double a = yaw + (left ? 1 : -1) * (0.10 + 0.08 * (rnd() - 0.5));
+  s.dir = vec2(float(std::sin(a)), float(std::cos(a)));
+  s.halfAlong = 0.36f * scale; s.halfAcross = 0.17f * scale;
+  s.kind = skiBoot ? 7 : 6;
+  s.strength = 0.10f + 0.66f * soft * (0.85f + 0.3f * rnd());
+  s.extra = soft;
+  s.seed = (left ? -1.f : 1.f) * (1 + rnd() * 90);
   pending_.push_back(s);
+}
+
+// a step's own snow: a few clods off the toe, low and forward, and fine crystals that catch the light. Never a cloud
+void SnowTrails::kickUp(const dvec3& at, const dvec2& f, const dvec3& v, float soft, float k) {
+  if (soft < 0) return;
+  const dvec3 F(f.x, 0, f.y), R(f.y, 0, -f.x);
+  const int nc = int((2.0f + 9.0f * soft) * k + rnd()), ng = int((3.0f + 12.0f * soft) * k + rnd());
+  for (int i = 0; i < nc && sparks_.size() < 5000; i++) {
+    const float a = rnd(), b = rnd();
+    Spark s{at + F * (0.05 + 0.10 * a) + R * (0.09 * (b - 0.5)) + dvec3(0, 0.015, 0),
+            v * (0.30 + 0.35 * a) + F * (0.25 + 0.9 * double(a * k)) + R * ((b - 0.5) * 0.9) + dvec3(0, 0.35 + (0.55 + 0.6 * soft) * rnd(), 0), 0.9f + 1.4f * rnd(), 0, 0.004f + 0.010f * rnd() * rnd() * (0.5f + soft), rnd() * 6.28f, 0.95f};
+    s.kind = 1; s.seed = rnd(); s.grow = 0;
+    sparks_.push_back(s);
+  }
+  for (int i = 0; i < ng && sparks_.size() < 5000; i++) {
+    const float a = rnd();
+    Spark s{at + F * (0.14 * a) + R * (0.12 * (rnd() - 0.5)) + dvec3(0, 0.02, 0), v * 0.25 + F * (0.2 + 0.7 * a) + R * ((rnd() - 0.5) * 0.7) + dvec3(0, 0.25 + 0.7 * rnd(), 0), 0.5f + 0.7f * rnd(), 0, 0.006f + 0.006f * rnd(), rnd() * 6.28f, 0.8f};
+    s.kind = 4; s.seed = rnd(); s.grow = 0;
+    sparks_.push_back(s);
+  }
 }
 
 void SnowTrails::emitSpray(const dvec3& at, const dvec3& vel, int n, float size, float speed, float up, float low) {
@@ -217,14 +250,14 @@ void SnowTrails::stepNpc(Mover& m, double dt) {
     if (m.stepAcc > 0.68) {
       m.stepAcc = 0;
       m.foot ^= 1;
-      footprint(c + r * (m.foot ? 0.11 : -0.11), m.yaw, 0.85f);
+      if (world_ && glm::length(pos - focus_) < 45) footprint(c + r * (m.foot ? 0.10 : -0.10), m.yaw, softness(*world_, c.x, c.y), !m.foot, false);
     }
   }
 }
 
 void SnowTrails::update(double dt, Renderer& r, const dvec3& focus, const World* world) {
   time_ += dt;
-  focus_ = focus;
+  focus_ = focus; world_ = world;
   r.trailFocus(focus);
   if (havePlayer_) {
     havePlayer_ = false;
@@ -249,18 +282,25 @@ void SnowTrails::update(double dt, Renderer& r, const dvec3& focus, const World*
       }
     } else if (P.mode == WALK && onSnow) {
       m.t[0].on = m.t[1].on = false;
-      dvec2 d(P.pos.x - m.prev.x, P.pos.z - m.prev.z);
-      double len = glm::length(d);
-      if (len < 3) {
-        m.stepAcc += len;
-        double stride = sp > 3.5 ? 1.05 : 0.7;
-        if (m.stepAcc > stride) {
-          m.stepAcc = 0;
-          m.foot ^= 1;
-          double yaw = len > 1e-3 ? std::atan2(d.x, d.y) : P.heading;
-          dvec2 ff(std::sin(yaw), std::cos(yaw)), rr(ff.y, -ff.x);
-          footprint(c + rr * (m.foot ? 0.11 : -0.11) + ff * 0.05, yaw, sp > 3.5 ? 1.f : 0.85f);
-          if (sp > 3.5) emitSpray(P.pos + dvec3(ff.x, 0, ff.y) * 0.1, dvec3(ff.x, 0.3, ff.y) * 1.2, 2, 0.06f, 0.6f, 0.8f);
+      const dvec2 d(P.pos.x - m.prev.x, P.pos.z - m.prev.z);
+      const double len = glm::length(d);
+      if (feet_.on && world && dt > 1e-5 && len < 1.5) {   // each boot where the rig sets it down
+        for (int k = 0; k < 2; k++) {
+          FootOn& o = foot_[k];
+          const dvec3 q = feet_.p[k];
+          const double gy = world->height(q.x, q.z), h = q.y - feet_.ankle - gy, vf = std::hypot(q.x - o.was.x, q.z - o.was.z) / dt;
+          o.was = q;
+          const dvec2 ff(std::sin(feet_.yaw), std::cos(feet_.yaw));
+          const double moved = std::hypot(q.x - o.at.x, q.z - o.at.z);
+          if (!o.down && h < 0.035 && vf < std::max(0.45, sp * 0.45) && moved > 0.10) {
+            o.down = true; o.at = q;
+            const float soft = softness(*world, q.x, q.z);
+            footprint(dvec2(q.x, q.z) + ff * 0.050, feet_.yaw, soft, k == 0, feet_.skiBoots);
+            if (sp > 2.8) kickUp(dvec3(q.x, gy, q.z) - dvec3(ff.x, 0, ff.y) * 0.05, ff, v * 0.3, soft, 0.55f);   // (a running step throws some as it lands)
+          } else if (o.down && (h > 0.050 || moved > 0.16)) {   // the toe leaves the snow: it takes some along
+            o.down = false;
+            if (moved < 0.8) kickUp(dvec3(o.at.x + ff.x * 0.13, gy, o.at.z + ff.y * 0.13), ff, v, softness(*world, q.x, q.z), float(std::clamp(0.35 + sp * 0.22, 0.4, 1.3)));
+          }
         }
       }
     } else if (P.mode == FALL && onSnow) {
@@ -283,6 +323,7 @@ void SnowTrails::update(double dt, Renderer& r, const dvec3& focus, const World*
     }
     wasAir_ = P.air && P.mode == SKI;
   }
+  feet_.on = false;
   for (auto& [id, m] : movers_) if (id < (1 << 24) && m.fresh) { stepNpc(m, dt); m.fresh = false; }
   // forget movers not seen for a while
   for (auto it = movers_.begin(); it != movers_.end();) {
@@ -307,7 +348,8 @@ void SnowTrails::update(double dt, Renderer& r, const dvec3& focus, const World*
     s.p += s.v * dt;
     if (world) {
       double gy = world->height(s.p.x, s.p.z);
-      if (s.p.y < gy + 0.03) { s.p.y = gy + 0.03; s.v.y = std::fabs(s.v.y) * 0.1; s.v.x *= 0.5; s.v.z *= 0.5; }
+      const double lie = clod ? double(s.size) * 0.5 : 0.03;
+      if (s.p.y < gy + lie) { s.p.y = gy + lie; s.v.y = std::fabs(s.v.y) * 0.1; const double hold = clod ? std::exp(-dt * 9) : 0.5; s.v.x *= hold; s.v.z *= hold; }
     }
     float k = s.age / s.life;
     Particle p;

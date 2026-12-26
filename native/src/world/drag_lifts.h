@@ -3,6 +3,7 @@
 // you let go, the stick springs back up to the rope and you ski down the short run beside it (user, Dec 25 2026). Laid
 // out by src/world/draglifts.js.
 #pragma once
+#include "world/drag_gear.h"
 #include "core/math.h"
 #include "engine/renderer.h"
 #include <memory>
@@ -17,9 +18,10 @@ class Player;
 
 class DragLifts {
 public:
-  static constexpr double SPEED = 2.6, R = 1.2, ROPE = 5.2, GAP = 11.5, BACK = 3.5;   // (BACK: how far you trail your drum)
+  static constexpr double OUTLET = draggear::OUTLET, STICK = draggear::STICK, HOOK = draggear::HOOK;
+  static constexpr double SPEED = 2.6, R = 1.2, ROPE = draggear::ROPE, GAP = 11.5, BACK = draggear::BACK;   // (BACK: how far you trail your drum)
   enum Who : uint8_t { Free, Kept, Skier, You };
-  struct Hanger { double s = 0, ext = 0, swing = 0; Who who = Free; };
+  struct Hanger { double s = 0, ext = 0, swing = 0; Who who = Free; dvec3 seat{0}; bool sat = false; int at = 0; };   // (seat: its plate from the rider's feet, as the body stands)
   struct Tower { double u, ground; };
   struct Line {
     std::string name;
@@ -50,7 +52,10 @@ public:
   /// s until the next free plate is there
   double wait(size_t l) const;
   void take(size_t l, int i, Who who) { lines_[l].h[size_t(i)].who = who; }
-  void release(size_t l, int i) { lines_[l].h[size_t(i)].who = Free; }
+  void release(size_t l, int i) { lines_[l].h[size_t(i)].who = Free; lines_[l].h[size_t(i)].sat = false; }
+  /// where the rider of plate i has it (player/skier_rig plateSpot), from their feet; and yours
+  void seat(size_t l, int i, const dvec3& off) { Hanger& h = lines_[l].h[size_t(i)]; h.seat = h.sat ? h.seat + (off - h.seat) * 0.5 : off; h.sat = true; h.at = 0; }
+  void seatMine(const dvec3& plate) { if (pulled()) { Hanger& h = lines_[size_t(mine_)].h[size_t(hang_)]; h.seat = plate - tow(size_t(mine_), hang_).pos; h.sat = true; h.at = 1; } }
   Tow tow(size_t l, int i) const;
   /// a free drum somewhere on its way up that nobody near `eye` would see being taken (skiers already on their way), -1: none
   int freeOnTheWay(size_t l, const dvec3& eye, double r) const;

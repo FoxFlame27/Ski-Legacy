@@ -38,6 +38,19 @@ struct Collider {
 };
 
 struct Tree { float x, y, z, s, rot, trunk, crown; uint8_t type; };
+/// A tree somebody skied, slid or drove into: it stays as it was left for the session (game/treefx breaks it). Angles are
+/// headings (atan2(x, z)); heights and distances from its foot.
+struct TreeHurt {
+  Tree tree{};
+  vec4 cut[2] = {vec4(0), vec4(0)};   // boughs broken out: which way out of the stem, how far out it begins, half its width (at 1 m out; 50: all of that side), its top (0: none)
+  float bendDir = 0, bend = 0, bendT = 99, freq = 1.5f;   // shaken: a swing in metres at the tip, dying away
+  float lean = 0;                     // ... and what stays of it
+  float breakH = 0, fallDir = 0, fall = 0, fallV = 0, fallTo = 0;   // the stem broken there, its top tipping over
+  float shaken = 0, seed = 0;         // the snow gone up to here
+  std::vector<vec4> stubs;            // (the broken ends: heading, height, length, thickness)
+};
+/// A vehicle into a tree this frame (game/treefx breaks it): where, how fast, against its stem or through its boughs
+struct TreeBump { Tree tree; dvec3 at, v; bool trunk; };
 /// One rock (vegetation.js placeRock): its collider (x, z, r; s the collision size: under 2.6 it is skied over; y + 0.75 s
 /// its top) and, for v >= 0, the model and its world matrix (rotation x scale `m`, column-major 3x3, at (x, base, z)) with
 /// the terrain plane under it (gx, gz: gradient, gh: height at x, z) for the snow banked at its foot. v = -1: an
@@ -74,6 +87,12 @@ public:
   void submit(Renderer& r, bool trees = true, bool buildings = true, bool view = false);
 
   /// vegetation.js collide(): the first tree whose trunk (or crown) overlaps a circle of radius r at (x, z).
+  /// the record of a tree broken into (made with the first hit), and all of them
+  TreeHurt& hurt(const Tree& t);
+  const std::vector<TreeHurt>& hurts() const { return hurts_; }
+  void updateHurt(double dt);
+  /// ... its stem snapped: nothing stands there any more to run into
+  bool felled(const Tree& t) const;
   const Tree* treeAt(double x, double z, double r, bool crown) const;
   /// ...the first rock (collision size >= minSize: smaller ones are skied over) overlapping it
   const Rock* rockAt(double x, double z, double r, double minSize) const;
@@ -101,6 +120,7 @@ public:
   bool noTrees = false;
 
   static constexpr double CELL = 64, SPACING = 6.5;
+  static constexpr int TREE_LODS = 4;   // all boughs, fewer and wider ones, closed skirts, (far, lod3R) a few skirts
   static constexpr int TREE_KINDS = 5;   // two spruces, a fir, one deep in snow, a young one
 
 private:
@@ -120,6 +140,9 @@ private:
   int64_t atX_ = INT64_MIN, atZ_ = INT64_MIN, farX_ = INT64_MIN, farZ_ = INT64_MIN;
   bool more_ = true, farMore_ = true;
   std::chrono::steady_clock::time_point builtAt_{}, farBuiltAt_{};
+  std::vector<TreeHurt> hurts_;       // (the session's, the latest last)
+  std::vector<int> hurtNear_;         // (those drawn broken this frame: the nearest 24)
+  InstanceBatch hurtBatch_[TREE_KINDS][TREE_LODS], hurtShadow_[TREE_KINDS][TREE_LODS][4];
   static int64_t key(int64_t cx, int64_t cz) { return (cx << 32) ^ (cz & 0xffffffff); }
   static void genCell(const World& wd, const RailBedFn& rb, int64_t cx, int64_t cz, Cell& out, bool rocks);
   void rebuildInstances(const dvec3& cam);
@@ -132,7 +155,6 @@ private:
   VegetationSettings vs_;
   std::shared_ptr<Model> treeModel_[TREE_KINDS];
   mat4 treeFit_[TREE_KINDS];
-  static constexpr int TREE_LODS = 4;   // all boughs, fewer and wider ones, closed skirts, (far, lod3R) a few skirts
   InstanceBatch batches_[TREE_KINDS][TREE_LODS];      // (each frame: the lists below culled to the view frustum)
   InstanceBatch fadeBatch_[TREE_KINDS][TREE_LODS];    // (...those of them inside a LOD fade band: drawn with the dither)
   InstanceBatch shadowBatch_[TREE_KINDS][TREE_LODS][4];   // (...and to the first two shadow cascades' boxes: the only ones trees cast into)

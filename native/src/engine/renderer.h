@@ -92,7 +92,17 @@ struct PointLight {
 /// (SETTINGS: screen effects) the post pass's extras
 struct ScreenFx { float vignette = 0, streaks = 0, flash = 0, hit = 0; };
 
-/// A depression pressed into the snow (world/snowtrails): kind 0 ski groove, 1 boot print, 2 snowmobile track,
+/// A snow gun's plume (game/scenefx): the axis of the jet as 16 stations, the i-th at (i / 15)^2 of its level length:
+/// centre, radius; the ground's height there, strength (1/m), age of the snow (s), speed (m/s). Marched as mist.
+struct SnowPlume {
+  dvec3 gun{0};
+  vec2 dir{0, 1};        // level direction (x, z)
+  float length = 30, seed = 0;
+  double time = 0;       // the clock its structure runs on
+  vec4 at[16], st[16];   // at: xyz from the gun, w radius; st: x the ground from the gun, y strength, z age, w speed
+};
+
+/// A depression pressed into the snow (world/snowtrails): kind 0 ski groove, 1 boot print, 6 a winter boot's sole, 7 a ski boot's (extra: the snow's softness, seed < 0: left), 2 snowmobile track,
 /// 3 tyre, 4 a mound of thrown snow. Sizes in metres; along = distance along the track (keeps tread continuous).
 struct TrailStamp {
   dvec2 pos{0};
@@ -188,6 +198,9 @@ public:
   /// solid: no instance is in a LOD fade band this frame (the forests split them): drawn without the dither's discard,
   /// so the GPU's hidden-surface removal works for them
   void submitInstances(const InstanceBatch& b, const mat4& fit, int lod, bool castShadow, bool visible = true, int cascade = -1, bool solid = false);
+  /// (world/scenery TreeHurt) trees somebody broke through: rot.y of each instance = 1 + its place in the list given to setHurt
+  void submitHurt(const InstanceBatch& b, const mat4& fit, int lod, bool castShadow, bool visible, int cascade);
+  void setHurt(const std::vector<mat4>& h) { hurt_ = h; hurt_.resize(24, mat4(0)); }
   /// Matrix instances (origin: the batch's origin the instance translations are relative to). matOverride: draw
   /// every primitive with this material instead (a prop's night glow).
   void submitInstances(const MatrixInstanceBatch& b, const dvec3& origin, int lod, bool castShadow, const Material* matOverride = nullptr, bool visible = true, int cascade = -1);
@@ -203,6 +216,7 @@ public:
   bool wantsGroundMap() const { return bool(mist_); }
   bool trailsOn() const { return set_.trailSize > 0; }
   void addParticle(const Particle& p) { particles_.push_back(p); }
+  void addPlume(const SnowPlume& p) { plumes_.push_back(p); }
   void setSnowfall(const Snowfall& s) { snowfall_ = s; }
   /// atmosphere.js's cloud scenery for this frame (world/clouds): the cumulus cards, the overcast deck, the height map
   void setClouds(const CloudFrame& f);
@@ -283,6 +297,7 @@ private:
     int8_t cascade = -1;        // >= 0: cast into this cascade only (its instances were culled to it)
     int8_t layer = 0;           // (blendLayer)
     float height = 1;           // (pines) model height for the sway
+    bool hurt = false;   // (submitHurt)
   };
   struct Cascade { mat4 viewProj{1}, view{1}; float radius = 1, end = 1, texel = 1; vec4 rect{0, 0, 1, 1}; };
   void drawItems(bool shadowPass, int cascade);
@@ -367,6 +382,13 @@ private:
   gfx::Program glare_, bloomDown_, bloomUp_, ao_, aoBlur_, final_, fxaa_, env_p_, stamp_, trailFade_, particle_, impostor_, depthImp_;
   std::vector<PointLight> lights_;
   std::vector<TrailStamp> stamps_;
+  // the trail map's centimetre-fine twin round you: rebuilt from the list of marks when it moves on, so they stay
+  struct FineMark { TrailStamp s; double t; };
+  gfx::RenderTarget fine_;
+  int fineN_ = 0; double fineRange_ = 12;
+  std::vector<FineMark> marks_; size_t markAt_ = 0;
+  dvec2 fineCenter_{1e18}; double fineBuilt_ = -1e9, fadeClock_ = 0, fadeWas_ = -1;
+  void trailFine();
   std::vector<Particle> particles_;
   dvec3 trailFocus_{0};
   dvec2 trailCenter_{1e18};
@@ -382,7 +404,11 @@ private:
   void bakeTracks();
   gfx::RenderTarget snowRT_, rockRT_;
   // the valley mist: half-resolution target, the ground height map (R16F, mip-mapped)
-  gfx::Program mist_, mistUp_, mistBlur_;
+  gfx::Program mist_, mistUp_, mistBlur_, plume_, pineHurt_, depthHurt_;
+  std::vector<mat4> hurt_;
+  gfx::Texture volNoise_;             // (white noise for value noise in space: kPlumeFS)
+  std::vector<SnowPlume> plumes_;
+  void plumePass();
   gfx::RenderTarget mistRT_, mistRT2_;
   gfx::Texture groundTex_;
   vec4 groundMap_{0}, mistP_{0}, mistP2_{0};

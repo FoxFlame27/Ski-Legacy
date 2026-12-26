@@ -1,6 +1,7 @@
 #include "game/game.h"
 #include "game/sinktest.h"
 #include "game/falltest.h"
+#include "game/snowtest.h"
 #include "game/standcheck.h"
 #include "game/breakfx.h"
 #include "game/treefx.h"
@@ -688,7 +689,7 @@ int runGame(const GameOptions& opt) {
   memAt("vehicle models");
   Drive drive(world, scenery, transport, vmodels);
   TreeFx treeFx(world);   // (branches and snow off the trees you run into)
-  treeFx.load(assets);
+  treeFx.load(*dev, assets, scenery);
   BreakFx breakFx(world, scenery, transport, resort, sweep);   // (breakables.js: what the car knocks down, flying and lying)
   Traffic traffic(world, transport, vmodels);
   BusLine buses(world, transport, vmodels);
@@ -3819,6 +3820,23 @@ int runGame(const GameOptions& opt) {
         }
       }
     }
+    static SnowTest snowTest;   // (debug: snowtest, game/snowtest.h)
+    if (SnowTest::wanted() && opt.autotest && at == AT::Ski) {
+      SnowTest::Env te{frameDt, player, rig, world, scenery, sfx, drags, treeFx};
+      if (!snowTest.snowOn) snowTest.snowOn = [&](int k) {   // (the clothes as they come out of a run, a powder run in snowfall, a fall)
+        SnowCoat& c = rig.rig.coat;
+        c.clear(); rig.coatHeld = true;
+        if (k == 1) for (int i = 0; i < 240; i++) c.ski(0.5, 13, 0.12f, 0.15f);
+        if (k == 2) { for (int i = 0; i < 240; i++) c.ski(0.5, 13, 0.95f, 0.3f); for (int i = 0; i < 300; i++) c.sky(0.5, 0.8f); }
+        if (k == 3) { for (int i = 0; i < 240; i++) c.ski(0.5, 13, 0.2f, 0.15f); for (int b = 0; b < SnowCoat::NB; b++) for (int i = 0; i < 40; i++) c.lie(b, 0.05, b == SnowCoat::head ? 0.25 : 0.05, 5, 0.8f); c.sx = 1; c.sz = -0.2f; }
+      };
+      snowTest.control(te);
+      input.inject(Action::Forward, snowTest.moveY > 0.5f); input.inject(Action::Back, snowTest.moveY < -0.5f); input.inject(Action::Jump, false); input.inject(Action::Sprint, false);
+      input.injectMove(-snowTest.moveX, snowTest.moveY);
+      if (snowTest.hour >= 0) hour = snowTest.hour;
+      if (snowTest.wx) weather.snap(Weather::byId(snowTest.wx));
+      if (snowTest.done) at = AT::Done;
+    }
     if (opt.autotest && at == AT::Collide) {
       if (phaseFrame == 0) {
         input.releaseInjected();
@@ -5453,6 +5471,14 @@ int runGame(const GameOptions& opt) {
       }
       if (t > 120 || (offAt >= 0 && t > offAt + 6)) { SL_INFO("[dragtest] done"); at = AT::Done; }
     }
+    if (SnowTest::wanted() && opt.autotest && at == AT::Ski) {
+      if (snowTest.camOn) {
+        cam.lookAt(snowTest.eye, snowTest.look); cam.fovY = float(snowTest.fov);
+        if (snowTest.cut) { snowTest.cut = false; terrain.update(cam.pos); scenery.finish(cam.pos); resort.update(0, cam.pos); resort.finishStreaming(cam.pos); }
+      }
+      std::string name;
+      if (pendingPng.empty() && snowTest.frame(name) && !opt.png.empty()) pendingPng = pngVariant(opt.png, name.c_str());
+    }
     // (debug) SKI_LEGACY_SHOTS="name:x,y,z,tx,ty,tz[,hour[,weather]];...": several fixed cameras in one run (heights
     // above the ground with SKI_LEGACY_SHOT_GROUND), each held SKI_LEGACY_SHOT_FRAMES frames (default 45) and written
     // to <png>_<name>.png; SKI_LEGACY_DEBUG=shotonly ends the run after the skiing phase, nohud hides the HUD
@@ -5588,7 +5614,10 @@ int runGame(const GameOptions& opt) {
     if (dvec3 podium; shopRoom.mannequin(podium, shopYaw)) rig.updateStanding(paused ? 0 : frameDt, podium, shopYaw, world);   // (your skier on the OUTFITS podium)
     else {
       rig.onChair = player.mode == PlayerMode::Sit && rideKind == Ride::None && lifts.rideLine() && !lifts.rideLine()->gondola;
+      player.towed = drags.pulled();
+      SnowCoat::falling = light.snow; rig.sheltered = rooms.inside();
       rig.update(paused ? 0 : frameDt, player, world);
+      if (player.towed && rig.rig.ready()) drags.seatMine(dvec3(rig.rig.plateSpot(three::V3(std::sin(player.heading), 0, std::cos(player.heading)))));
     }
     if (rig.bed.on) ward.setBody(dvec3(rig.rig.bedEye), dvec3(rig.rig.bedBody));
     drive.setEyeRig(rig.eyeRigOk, dvec3(rig.eyeRig));
@@ -6253,6 +6282,7 @@ int runGame(const GameOptions& opt) {
     // (transition.js: the scenes between two places, over everything; the old place stays on screen until covered)
     trans.draw(ui);
     renderer.holdFrame = trans.holdsFrame();
+    if (SnowTest::wanted() && at == AT::Ski && snowTest.holdNow && pendingPng.empty()) renderer.holdFrame = true;
     trans.update(realDt);
     if (rendered) {
     Lighting frameLight = light;
@@ -6496,6 +6526,9 @@ int runGame(const GameOptions& opt) {
     breakFx.update(paused ? 0 : frameDt, simTime, cam);
     for (const Player::TreeHit& h : player.treeHits) treeFx.hit(h.tree, h.at, h.v, h.trunk, simTime, trails, &audio);
     player.treeHits.clear();
+    for (const TreeBump& h : drive.treeHits) treeFx.hit(h.tree, h.at, h.v, h.trunk, simTime, trails, &audio, true);
+    for (const TreeBump& h : sleds.treeHits) treeFx.hit(h.tree, h.at, h.v, h.trunk, simTime, trails, &audio, true);
+    drive.treeHits.clear(); sleds.treeHits.clear();
     for (const Player::DollHit& h : player.dollHits) {   // (a body striking the snow: it goes up in a puff)
       const float k = float(std::clamp((h.v - 1.5) / 9, 0.05, 1.0));   // (it hides the body only for the blink of a hard blow)
       if (k < 0.12 && simTime - dollPuff < 0.25) continue;   // (slid along, not struck: a wisp now and then)
@@ -6600,6 +6633,11 @@ int runGame(const GameOptions& opt) {
         const dvec3& fp = folk.pos(int(i));
         double dx = fp.x - cam.pos.x, dz = fp.z - cam.pos.z;
         if (dx * dx + dz * dz < 90.0 * 90.0 && !folk.down(int(i))) trails.npc(int(i), fp, false);
+      }
+      if (player.mode == PlayerMode::Walk && rig.rig.ready() && !paused) {   // (each boot prints where the rig sets it down)
+        const RigModel& rm = rig.rig.model();
+        const int fl = rm.b[RigModel::lFoot], fr = rm.b[RigModel::rFoot];
+        if (fl >= 0 && fr >= 0) trails.feet(dvec3(rig.rig.worldMatrix(fl)[3]), dvec3(rig.rig.worldMatrix(fr)[3]), rig.state.heading, rm.ankleH, rig.state.carry);
       }
       trails.update(paused ? 0 : frameDt, renderer, player.renderPos, &world);
     }

@@ -1,6 +1,7 @@
 #include "game/treefx.h"
 #include "engine/asset_manager.h"
 #include "engine/audio.h"
+#include "engine/mesh_kit.h"
 #include "engine/renderer.h"
 #include "world/scenery.h"
 #include "world/snowtrails.h"
@@ -10,7 +11,54 @@
 
 namespace sl {
 
-void TreeFx::load(AssetManager& assets) {
+namespace {
+constexpr size_t MAX_PIECES = 420;
+const vec3 BARK = hexColor("#4d3b2f"), WOOD = hexColor("#dcb986"), WOOD2 = hexColor("#c79a63"), HEART = hexColor("#e8cfa3");
+// a pointed splinter from a to b, w wide and d thick at its foot, a little bent
+void splinter(Geo& g, vec3 a, vec3 b, float w, float d, vec3 side, const vec3& c0, const vec3& c1) {
+  const vec3 ax = glm::normalize(b - a), s = glm::normalize(side - ax * glm::dot(side, ax)), t = glm::cross(ax, s);
+  const vec3 m = glm::mix(a, b, 0.55f) + t * (d * 0.6f);
+  const vec3 q[9] = {a + s * w - t * d, a + s * w + t * d, a - s * w + t * d, a - s * w - t * d,
+                     m + s * (w * 0.62f) - t * (d * 0.7f), m + s * (w * 0.62f) + t * (d * 0.7f), m - s * (w * 0.5f) + t * (d * 0.7f), m - s * (w * 0.5f) - t * (d * 0.7f), b};
+  auto tri = [&](int i, int j, int k) {
+    const vec3 n = glm::normalize(glm::cross(q[j] - q[i], q[k] - q[i]) + vec3(1e-9f));
+    for (int e : {i, j, k}) { g.idx.push_back(uint32_t(g.pos.size())); g.pos.push_back(q[e]); g.nor.push_back(n); g.uv.push_back(vec2(0)); g.col.push_back(e > 3 ? c1 : c0); }
+  };
+  for (int i = 0; i < 4; i++) { const int j = (i + 1) % 4; tri(i, j, j + 4); tri(i, j + 4, i + 4); tri(i + 4, j + 4, 8); }
+  tri(3, 2, 1); tri(3, 1, 0);
+}
+// the end a branch (or a stem) breaks with: bark to where it gave way, the pale wood torn into long splinters. Along +z,
+// 1 long, 1 thick (scaled when drawn)
+Geo brokenEnd(int n, float body, uint32_t seed) {
+  auto rnd = [&seed] { seed = seed * 1664525u + 1013904223u; return float(seed >> 8) / 16777216.f; };
+  Geo g;
+  const int R = 9;
+  std::vector<float> end(size_t(R + 1));
+  for (int i = 0; i < R; i++) end[size_t(i)] = body * (0.80f + 0.34f * rnd());
+  end[size_t(R)] = end[0];
+  auto v = [&](float a, float r, float z, const vec3& nor, const vec3& c) { g.pos.push_back(vec3(std::cos(a) * r, std::sin(a) * r, z)); g.nor.push_back(nor); g.uv.push_back(vec2(0)); g.col.push_back(c); return uint32_t(g.pos.size() - 1); };
+  for (int i = 0; i < R; i++) {
+    const float a0 = float(TAU) * float(i) / R, a1 = float(TAU) * float(i + 1) / R;
+    const vec3 n0(std::cos(a0), std::sin(a0), 0), n1(std::cos(a1), std::sin(a1), 0);
+    const vec3 c = BARK * (0.8f + 0.4f * rnd());
+    const uint32_t A = v(a0, 0.5f, -0.05f, n0, c), B = v(a1, 0.5f, -0.05f, n1, c), C = v(a1, 0.43f, end[size_t(i + 1)], n1, c), D = v(a0, 0.43f, end[size_t(i)], n0, c);
+    for (uint32_t k : {A, B, C, A, C, D}) g.idx.push_back(k);
+    // the torn face, sloping in to the heart
+    const vec3 nf(0, 0, 1);
+    const uint32_t E = v(a0, 0.43f, end[size_t(i)], nf, WOOD2), F = v(a1, 0.43f, end[size_t(i + 1)], nf, WOOD2), H = v(0, 0, body * 0.93f, nf, HEART);
+    for (uint32_t k : {E, F, H}) g.idx.push_back(k);
+  }
+  for (int i = 0; i < n; i++) {
+    const float a = float(TAU) * (float(i) + 0.7f * rnd()) / float(n), r = 0.10f + 0.28f * rnd(), l = (1 - body) * (0.45f + 0.75f * rnd());
+    const vec3 o(std::cos(a) * r, std::sin(a) * r, body * 0.82f), e = o + vec3(std::cos(a) * 0.12f * rnd(), std::sin(a) * 0.12f * rnd(), body * 0.12f + l);
+    splinter(g, o, e, 0.07f + 0.09f * rnd(), 0.03f + 0.03f * rnd(), vec3(-std::sin(a), std::cos(a), 0), i % 3 ? WOOD : WOOD2, i % 2 ? HEART : WOOD);
+  }
+  return g;
+}
+} // namespace
+
+void TreeFx::load(gfx::Device& dev, AssetManager& assets, Scenery& scenery) {
+  dev_ = &dev; scenery_ = &scenery;
   ModelLoadOptions o;
   o.maxTextureSize = 1024;
   bough_ = assets.model("trees/bough", o);
@@ -20,79 +68,134 @@ void TreeFx::load(AssetManager& assets) {
     for (auto* mats : {&m->materials, &m->lodMaterials})
       for (Material& q : *mats) { q.shading = 1; q.lumNorm = 1.f / 0.08f; q.emissive = vec3(0); q.emissiveTex = {}; q.metallic = 0; }   // (the needles as on the trees: world/scenery)
   }
+  Material w;
+  w.roughness = 0.82f; w.metallic = 0; w.doubleSided = true; w.vertexColor = true;
+  stub_ = buildModel(dev, {{brokenEnd(8, 0.80f, 5), w}}, "branch_end");
+  snag_ = buildModel(dev, {{brokenEnd(17, 0.42f, 9), w}}, "stem_end");
+  Geo c;
+  splinter(c, vec3(0, 0, 0.12f), vec3(0, 0, -0.5f), 0.10f, 0.035f, vec3(1, 0, 0), WOOD, HEART);
+  splinter(c, vec3(0.01f, 0, 0.10f), vec3(0.04f, 0.02f, 0.5f), 0.085f, 0.03f, vec3(1, 0, 0), WOOD, WOOD2);
+  chip_ = buildModel(dev, {{c, w}}, "wood_chip");
 }
 
 void TreeFx::hit(const Tree& t, const dvec3& at, const dvec3& v, bool trunk, double now, SnowTrails& snow, Audio* audio, bool vehicle) {
-  const double sp = glm::length(v);
-  if (sp < 2.5) return;
+  const double sp = std::hypot(v.x, v.z);
+  if (sp < 1.5) return;
   const int64_t key = int64_t(std::llround(double(t.x) * 4)) * 4000037 + std::llround(double(t.z) * 4) + (trunk ? 1LL << 60 : 0);
   double& was = last_.try_emplace(key, -1e9).first->second;
-  if (now - was < (trunk ? 1.2 : 0.22)) return;
+  if (now - was < (trunk ? 1.2 : 0.16)) return;
+  const bool again = now - was < 1.0;   // (still on the way through the same crown)
   was = now;
   if (last_.size() > 400) last_.clear();
   snow_ = &snow;
-  const double hard = clamp((sp - 2) / 16, 0.12, 1.0), H = double(t.s), top = std::min(H * 0.8, vehicle ? 3.6 : 2.6);
-  const dvec3 dir = v / sp, side(dir.z, 0, -dir.x), C(double(t.x), at.y, double(t.z));
-  const double crown = std::max(0.3, double(t.crown));
-  const int nb = trunk ? 3 + int(hard * 7) : 1 + int(hard * 2.4), nt = trunk ? 8 + int(hard * 18) : 4 + int(hard * 8);
-  for (int i = 0; i < nb + nt; i++) {
-    if (P_.size() > 160) P_.erase(P_.begin());
+  const double hard = clamp((sp - 1.5) / 15, 0.12, 1.0), H = double(t.s), foot = at.y - double(t.y);
+  const double reach = vehicle ? 2.1 : 1.95, top = std::min(H * 0.82, reach);   // (how high you are)
+  const dvec3 dir = dvec3(v.x, 0, v.z) / sp, side(dir.z, 0, -dir.x), C(double(t.x), at.y, double(t.z));
+  const double crown = std::max(0.3, double(t.crown)), stem = std::max(0.05, double(t.trunk));
+  const double lat = (at.x - C.x) * side.x + (at.z - C.z) * side.z, sg = lat < 0 ? -1 : 1;
+  const dvec3 out = trunk ? -dir : side * sg;
+
+  // ---- the tree's own record: what broke out of it, how it shakes
+  TreeHurt& h = scenery_->hurt(t);
+  const bool young = t.type == 4 || H < 2.6;
+  bool fresh = false;   // (boughs that were still there)
+  {
+    const float a = float(std::atan2(out.x, out.z)), cut = float(trunk ? stem + 0.08 : std::max(stem + 0.10, std::fabs(lat) - (vehicle ? 1.0 : 0.50))), half = float(trunk ? (vehicle ? 1.05 : 0.72) : 50.0), hi = float(foot + top);
+    int use = -1;
+    for (int k = 0; k < 2; k++) if (h.cut[k].w > 0 && std::fabs(wrapPi(double(h.cut[k].x) - a)) < 0.7 && (h.cut[k].z > 10) == (half > 10)) use = k;
+    if (use < 0) { use = h.cut[0].w <= 0 ? 0 : h.cut[1].w <= 0 ? 1 : int(h.stubs.size() % 2); h.cut[use] = vec4(a, cut, half, hi); fresh = true; }
+    else {
+      if (cut < h.cut[use].y - 0.15f || hi > h.cut[use].w + 0.3f) fresh = true;
+      h.cut[use].y = std::min(h.cut[use].y, cut); h.cut[use].w = std::max(h.cut[use].w, hi); h.cut[use].z = std::max(h.cut[use].z, half);
+    }
+    if (fresh) {
+      const int n = young ? 4 : trunk ? 9 : 12;
+      for (int i = 0; i < n && h.stubs.size() < 34; i++) {
+        const double da = (rnd() - 0.5) * (trunk ? 1.3 : 2.5), y = 0.25 + (double(hi) - 0.45) * (i + rnd()) / n;
+        const double l = std::min(crown * 0.7, std::max(0.12, (double(h.cut[use].y) - stem * 0.5) / std::max(0.35, std::cos(da)) * (0.75 + 0.45 * rnd())));
+        h.stubs.push_back(vec4(float(a + da), float(y), float(l + stem * 0.6), float((young ? 0.016 : 0.026) + 0.022 * rnd())));
+      }
+    }
+    h.shaken = std::max(h.shaken, float(trunk ? H * (0.45 + 0.5 * hard) : hi + 0.9 + 1.2 * hard));
+  }
+  if (!again || trunk) {
+    h.bendDir = float(std::atan2(dir.x, dir.z)); h.bendT = 0;
+    h.bend = float(H * (trunk ? 0.028 + 0.075 * hard : 0.012 + 0.028 * hard) * (young ? 3.4 : 1));
+  }
+  const bool snap = trunk && young && sp > 4.5 && h.breakH <= 0;
+  if (snap) {
+    h.breakH = float(std::clamp(foot + 0.30 + 0.25 * rnd(), 0.25, H * 0.4)); h.fallDir = float(std::atan2(dir.x, dir.z) + (rnd() - 0.5) * 0.5);
+    const double L = (H - double(h.breakH)) * 0.7, ex = C.x + std::sin(double(h.fallDir)) * L, ez = C.z + std::cos(double(h.fallDir)) * L;
+    h.fall = 0.25f; h.fallV = float(0.8 + sp * 0.16);
+    h.fallTo = float(PI / 2 + std::atan2(double(t.y) + double(h.breakH) - 0.10 - world_.height(ex, ez), L));
+    h.shaken = float(H);
+  } else if (trunk && young && h.breakH <= 0) { h.lean = float(std::max(double(h.lean), H * 0.16)); }   // (pushed over slowly: it stays bowed)
+
+  // ---- what flies: boughs from the gap, their twigs, chips of the light wood
+  const double some = fresh ? 1 : 0.35;
+  const int nb = int(((trunk ? 5 : 4) + hard * (trunk ? 6 : 5)) * some + 0.5), nt = int((8 + hard * 14) * some), nc = int((10 + hard * 20) * some * (snap ? 1.7 : 1));
+  for (int i = 0; i < nb + nt + nc; i++) {
+    if (P_.size() >= MAX_PIECES) P_.erase(P_.begin());
     Piece e;
-    e.twig = i >= nb;
-    const double y = 0.35 + rnd() * top, w = (rnd() - 0.5) * 2;
-    // (from the side of the crown you came through; the trunk's jolt also shakes some out of the far side)
-    e.p = trunk ? C + side * (w * crown * 0.7) - dir * (crown * (0.2 + 0.5 * rnd())) : dvec3(at.x, at.y, at.z) + side * (w * 0.5) + dir * (0.4 * rnd());
-    e.p.y = at.y + y;
-    const double fw = trunk ? 0.10 + 0.35 * rnd() : 0.35 + 0.4 * rnd();
-    e.v = v * fw + side * (w * (1.2 + sp * 0.16)) + dvec3(0, 1.0 + rnd() * (1.6 + 3.2 * hard), 0);
-    e.w = dvec3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5) * (6.0 + 12 * hard);
-    e.q = glm::angleAxis(rnd() * 6.2832, dvec3(0, 1, 0)) * glm::angleAxis((rnd() - 0.5) * 1.6, dvec3(1, 0, 0));
+    e.kind = i < nb ? BOUGH : i < nb + nt ? TWIG : CHIP;
+    const double y = 0.30 + rnd() * top, w = (rnd() - 0.5) * 2, r = trunk ? stem + rnd() * crown * 0.6 : std::max(stem + 0.15, std::fabs(lat) - 0.45 + 0.7 * rnd());
+    e.p = C + out * r + (trunk ? side * (w * 0.55) : dir * (w * crown * 0.45 + 0.2));
+    e.p.y = C.y + (snap && e.kind == CHIP ? double(h.breakH) - foot + 0.1 * w : y);
+    const double fw = e.kind == CHIP ? 0.25 + 0.75 * rnd() : trunk ? 0.18 + 0.45 * rnd() : 0.45 + 0.55 * rnd();
+    e.v = dir * (sp * fw) + side * (sg * (0.4 + 1.8 * rnd()) + w * (0.8 + sp * 0.10)) + dvec3(0, 1.0 + rnd() * (1.8 + 3.0 * hard), 0);
+    e.w = dvec3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5) * ((e.kind == CHIP ? 26.0 : 7.0) + 12 * hard);
+    // (the butt still toward the stem it came from)
+    e.q = glm::angleAxis(std::atan2(out.x, out.z) + w * 0.7, dvec3(0, 1, 0)) * glm::angleAxis((rnd() - 0.5) * 0.9, dvec3(1, 0, 0));
     e.qT = e.q;
-    e.s = float(e.twig ? 0.16 + 0.22 * rnd() : clamp(crown * (0.42 + 0.4 * rnd()), 0.35, 1.5));
-    e.t = 0; e.life = 26 + rnd() * 16; e.rest = false;
+    e.s = float(e.kind == CHIP ? 0.05 + 0.15 * rnd() * rnd() : e.kind == TWIG ? 0.18 + 0.24 * rnd() : clamp(crown * (0.38 + 0.42 * rnd()), 0.4, 1.35));
+    e.t = 0; e.rest = false; e.lie = float(e.kind == BOUGH ? 0.10 * e.s : 0.012);
     P_.push_back(e);
   }
-  // the snow: a cloud where you went in, then what the shaken crown lets go, from low down up to its tip
-  const dvec3 mid(at.x, at.y + 1.1, at.z);
-  snow.burst(mid, v * 0.32, int(14 + 46 * hard * (trunk ? 1 : 0.55)), 0.26f, float(2.2 + 2.4 * hard), 1.3f);
-  if (trunk || H > 3) {
-    const int waves = trunk ? 5 + int(hard * 5) : 2;
-    for (int i = 0; i < waves; i++) falls_.push_back({dvec3(C.x + (rnd() - 0.5) * crown * 1.3, C.y + H * (0.22 + 0.62 * double(i) / double(waves)), C.z + (rnd() - 0.5) * crown * 1.3), 0.05 + 0.13 * i, float(crown * (1 - 0.6 * double(i) / double(waves))), int((trunk ? 16 : 7) * (0.5 + hard))});
+  // ---- the snow: thrown up where you went in, then what the shaken crown lets go, from low down up to its tip
+  const dvec3 mid = C + out * std::max(0.3, std::fabs(lat) * 0.8) + dvec3(0, 1.1, 0);
+  snow.burst(mid, v * 0.30, int((again ? 6 : 11) + 20 * hard * (trunk ? 1 : 0.6)), 0.20f, float(2.0 + 2.0 * hard), 1.1f);
+  if (!again && (trunk || H > 3)) {
+    const int waves = trunk ? 7 + int(hard * 7) : 4 + int(hard * 3);
+    for (int i = 0; i < waves; i++) {
+      const double f = double(i) / waves, a = rnd() * TAU, rr = crown * (1 - 0.75 * f) * (0.35 + 0.6 * rnd());
+      falls_.push_back({dvec3(C.x + std::sin(a) * rr, C.y + H * (0.16 + (trunk ? 0.66 : 0.30) * f), C.z + std::cos(a) * rr), 0.04 + 0.10 * i + 0.05 * rnd(), float(crown * (0.8 - 0.5 * f)), int((trunk ? 12 : 8) * (0.6 + hard))});
+    }
   }
-  if (audio) audio->impact("tree", float(trunk ? 0.35 + 0.65 * hard : 0.12 + 0.3 * hard));
+  if (audio && !again) audio->impact("tree", float(trunk ? 0.35 + 0.65 * hard : 0.18 + 0.4 * hard));
 }
 
 void TreeFx::update(double dt) {
   if (dt <= 0) return;
+  if (scenery_) scenery_->updateHurt(dt);
   for (size_t i = 0; i < falls_.size();) {
     Fall& f = falls_[i];
     if ((f.t -= dt) > 0) { i++; continue; }
-    if (snow_) snow_->burst(f.p, dvec3(0, -1.6, 0), f.n, 0.30f, f.r * 1.6f, 0.2f);
+    if (snow_) snow_->burst(f.p, dvec3(0, -1.4, 0), f.n, 0.22f, f.r * 1.3f, 0.15f);
     falls_[i] = falls_.back(); falls_.pop_back();
   }
-  for (size_t i = 0; i < P_.size();) {
-    Piece& e = P_[i];
+  for (Piece& e : P_) {
     e.t += dt;
-    if (e.t > e.life + 3) { P_[i] = P_.back(); P_.pop_back(); continue; }
-    const double gy = world_.groundHeight(e.p.x, e.p.z, e.p.y + 0.4);
+    if (e.rest && e.t > 1.5) continue;   // (it lies: nothing left to do)
+    const double gy = world_.groundHeight(e.p.x, e.p.z, e.p.y + 0.4), lie = double(e.lie);
     if (!e.rest) {
       e.v.y -= 9.81 * dt;
-      const double drag = std::exp(-dt * (e.twig ? 2.4 : 1.1));   // (needles catch the air)
+      const double drag = std::exp(-dt * (e.kind == TWIG ? 2.0 : e.kind == CHIP ? 0.7 : 0.9));   // (needles catch the air)
       e.v *= drag; e.w *= std::exp(-dt * 0.8);
       e.p += e.v * dt;
       const double wl = glm::length(e.w);
       if (wl > 1e-4) e.q = glm::normalize(glm::angleAxis(wl * dt, e.w / wl) * e.q);
-      if (e.p.y < gy + 0.05) {
-        e.p.y = gy + 0.05;
-        if (e.v.y < -2.2 && !e.twig) { e.v.y *= -0.22; e.v.x *= 0.6; e.v.z *= 0.6; e.w *= 0.5; }
+      if (e.p.y < gy + lie) {
+        e.p.y = gy + lie;
+        if (e.v.y < -2.6 && e.kind == BOUGH) { e.v.y *= -0.20; e.v.x *= 0.62; e.v.z *= 0.62; e.w *= 0.5; }
         else {   // it lies down flat on the slope, as it was heading
-          e.rest = true;
+          e.rest = true; e.t = 0;
           const double k = 0.5;
           const dvec3 n = glm::normalize(dvec3(world_.groundHeight(e.p.x - k, e.p.z, e.p.y + 1) - world_.groundHeight(e.p.x + k, e.p.z, e.p.y + 1), 2 * k, world_.groundHeight(e.p.x, e.p.z - k, e.p.y + 1) - world_.groundHeight(e.p.x, e.p.z + k, e.p.y + 1)));
           const dvec3 up = e.q * dvec3(0, 1, 0);
           dvec3 ax = glm::cross(up, n);
           const double sa = glm::length(ax), ang = std::atan2(sa, glm::dot(up, n));
           e.qT = (sa > 1e-6 ? glm::angleAxis(ang, ax / sa) : glm::dquat(1, 0, 0, 0)) * e.q;
+          if (e.kind == CHIP) e.qT = glm::angleAxis((rnd() - 0.5) * 1.1, e.qT * dvec3(1, 0, 0)) * e.qT;   // (some stick up out of the snow)
         }
       }
     } else {
@@ -100,19 +203,56 @@ void TreeFx::update(double dt) {
       e.v.x *= 1 - f * 0.7; e.v.z *= 1 - f * 0.7;
       e.p.x += e.v.x * dt; e.p.z += e.v.z * dt;
       e.q = glm::slerp(e.q, e.qT, f);
-      e.p.y = gy + 0.05 - std::max(0.0, e.t - e.life) * 0.16;   // (at the end the snow takes it)
+      e.p.y = gy + lie;
     }
-    i++;
   }
 }
 
-void TreeFx::submit(Renderer& r) const {
+void TreeFx::draw(Renderer& r, int b, const Model* m, std::vector<glm::dmat4>& list) {
+  if (!m || list.empty()) return;
+  if (cap_[b] < list.size()) { if (cap_[b]) batch_[b].release(*dev_); cap_[b] = uint32_t(list.size() + list.size() / 2 + 32); batch_[b].init(*dev_, *m, cap_[b]); }
+  const dvec3 o = r.camera().pos;
+  static std::vector<MatrixInstanceBatch::Inst> inst;
+  inst.clear();
+  for (const glm::dmat4& M : list) inst.push_back(MatrixInstanceBatch::pack(M, o, vec4(0.3f, 0.7f, 0, b == BOUGH || b == TWIG ? -1.f : 0.f)));   // (-1: without the snow it carried)
+  batch_[b].upload(*dev_, inst);
+  r.submitInstances(batch_[b], o, 0, b != CHIP);
+}
+
+void TreeFx::submit(Renderer& r) {
+  if (!scenery_ || !dev_) return;
+  const dvec3 eye = r.camera().pos;
+  static std::vector<glm::dmat4> L[5];
+  for (auto& l : L) l.clear();
+  auto at = [](const dvec3& p, const glm::dquat& q, const dvec3& s) { return glm::translate(glm::dmat4(1), p) * glm::mat4_cast(q) * glm::scale(glm::dmat4(1), s); };
   for (const Piece& e : P_) {
-    const Model* m = e.twig ? twig_.get() : bough_.get();
-    if (!m) continue;
-    const dvec3 ext(double(e.s));
-    r.submitModel(*m, e.p, mat4(glm::mat4_cast(e.q)) * glm::scale(mat4(1), vec3(e.s)), nullptr, !e.twig, 0, r.visible(e.p - ext, e.p + ext));
+    const double d = glm::length(e.p - eye);
+    if (d > (e.kind == BOUGH ? 140 : e.kind == TWIG ? 70 : 32)) continue;
+    const dvec3 ext(double(e.s) + 0.1);
+    if (!r.visible(e.p - ext, e.p + ext) && !(d < 40 && e.kind != CHIP)) continue;
+    L[e.kind].push_back(at(e.p, e.q, dvec3(e.s)));
+    if (e.kind == BOUGH && d < 45)   // its broken butt: the light wood
+      L[3].push_back(at(e.p + e.q * dvec3(0, 0.045 * e.s, -0.50 * e.s), e.q * glm::angleAxis(PI, dvec3(0, 1, 0)), dvec3(0.036, 0.036, 0.16 + 0.07 * e.s)));
   }
+  // the ends left on the trees, a snapped stem's two halves
+  for (const TreeHurt& h : scenery_->hurts()) {
+    const dvec3 B(double(h.tree.x), double(h.tree.y), double(h.tree.z));
+    if (std::hypot(B.x - eye.x, B.z - eye.z) > 60) continue;
+    for (const vec4& s : h.stubs) {
+      if (h.breakH > 0 && s.y > h.breakH - 0.05f) continue;   // (gone over with the top)
+      const glm::dquat q = glm::angleAxis(double(s.x), dvec3(0, 1, 0)) * glm::angleAxis(0.16 - 0.10 * std::fmod(double(s.y) * 7, 1.0), dvec3(1, 0, 0));
+      L[3].push_back(at(B + dvec3(0, s.y, 0), q, dvec3(s.w, s.w, s.z)));
+    }
+    if (h.breakH > 0) {
+      const double r2 = std::max(0.05, double(h.tree.s) * 0.030), b = double(h.breakH);
+      const glm::dquat up = glm::angleAxis(-PI / 2, dvec3(1, 0, 0));   // (+z up)
+      L[4].push_back(at(B + dvec3(0, b - 0.16, 0), up, dvec3(r2, r2, 0.42)));
+      const dvec3 ax(std::cos(double(h.fallDir)), 0, -std::sin(double(h.fallDir)));
+      const glm::dquat tip = glm::angleAxis(double(h.fall), ax);
+      L[4].push_back(at(B + dvec3(0, b, 0) + tip * dvec3(0, 0.12, 0), tip * glm::angleAxis(PI / 2, dvec3(1, 0, 0)), dvec3(r2 * 0.95, r2 * 0.95, 0.36)));
+    }
+  }
+  draw(r, 0, bough_.get(), L[0]); draw(r, 1, twig_.get(), L[1]); draw(r, 2, chip_.get(), L[2]); draw(r, 3, stub_.get(), L[3]); draw(r, 4, snag_.get(), L[4]);
 }
 
 } // namespace sl

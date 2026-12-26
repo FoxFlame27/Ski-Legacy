@@ -143,6 +143,8 @@ public:
   Tricks tricks;
   TrickResult lastTrick;             // the last judged landing with a name (a PlayerEvent::Trick says when)
   std::string trickName() const { return air ? tricks.describe() : std::string(); }
+  double towEye_ = 0;
+  bool towed = false;  // (on a button lift: the first-person eye stays over the boots)
   double fpBack = 0;   // (first person) how far the eye sits behind the posed head on skis
   double speed() const { return glm::length(vel); }
   // (the skier rig's feed, player.js update(): skier_rig / player_skier.cpp)

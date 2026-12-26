@@ -12,7 +12,7 @@ namespace sl {
 namespace {
 double wrap(double a, double m) { a = std::fmod(a, m); return a < 0 ? a + m : a; }
 double ease(double a, double b, double x) { const double t = std::clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3 - 2 * t); }
-constexpr double OUTLET = 0.62, STICK = 1.15, HIP = 0.74;   // (the cable's outlet under the rope, the stick, the plate over the snow)
+constexpr double HIP = 0.70;   // (the plate over the snow where nobody's body says better)
 
 // stand-ins for the modelled parts (public/models/lift/drag_*.glb)
 std::shared_ptr<Model> own(gfx::Device& dev, int what) {
@@ -28,7 +28,7 @@ std::shared_ptr<Model> own(gfx::Device& dev, int what) {
     for (int k = 0; k < 4; k++) { const float a = float(k) * float(PI) / 4; K.bar(0, vec3(std::cos(a) * 1.2f, 5.2f, std::sin(a) * 1.2f), vec3(-std::cos(a) * 1.2f, 5.2f, -std::sin(a) * 1.2f), 0.06f, galv); }
     if (what == 1) { K.box(0, -0.45f, 0.45f, 5.5f, 6.2f, -0.6f, 0.6f, green, &snow); K.box(0, 2.45f, 4.35f, -0.2f, 2.3f, 0.05f, 1.95f, wood); K.box(0, 2.2f, 4.6f, 2.3f, 2.6f, -0.2f, 2.2f, wood, &snow); }
   } else if (what == 3) { K.bar(0, vec3(0, 0, 0), vec3(0, -0.35f, 0), 0.05f, galv); K.bar(0, vec3(-0.08f, -0.47f, 0), vec3(0.08f, -0.47f, 0), 0.3f, dark, true); }
-  else if (what == 4) { K.bar(0, vec3(0, 0, 0), vec3(0, -1.13f, 0), 0.026f, dark, true); K.bar(0, vec3(0, -1.15f, 0), vec3(0, -1.115f, 0), 0.3f, dark, true); }
+  else if (what == 4) { K.bar(0, vec3(0, 0, 0), vec3(0, -1.08f, 0), 0.026f, dark, true); K.bar(0, vec3(0, -1.08f, 0), vec3(0, -1.2445f, -0.1237f), 0.026f, dark, true); K.bar(0, vec3(0, -1.238f, -0.119f), vec3(0, -1.251f, -0.128f), 0.33f, hexColor("#c4281c"), true); }
   else K.bar(0, vec3(0, 0, 0), vec3(0, -1, 0), 0.008f, dark, true);   // (the cable, 1 m: drawn as long as it is pulled out)
   Material m; m.name = "drag"; m.roughness = 0.6f; m.metallic = what == 5 ? 0.6f : 0.15f; m.baseColor = vec4(1); m.vertexColor = true;
   return buildModel(dev, {{K.merge(0, false), m}}, "drag_lift");
@@ -52,7 +52,7 @@ bool DragLifts::load(gfx::Device& dev, const nlohmann::json& J, World& world, As
     return m ? m : own(dev, k);
   };
   tower_ = part("tower", {0.3f, 0.08f}, 0); drive_ = part("drive", {0.25f, 0.06f}, 1); return_ = part("return", {0.3f, 0.08f}, 2);
-  box_ = part("headbox", {0.3f}, 3); plate_ = part("plate", {0.3f}, 4); string_ = own(dev, 5);
+  box_ = part("headbox", {0.3f}, 3); plate_ = part("seat", {0.3f}, 4); string_ = own(dev, 5);
   for (const auto& j : J) {
     Line l;
     l.name = j.value("name", std::string("Button lift")); l.run = j.value("run", -1);
@@ -220,11 +220,17 @@ void DragLifts::submit(Renderer& r, const dvec3& cam) {
       if (h.ext > 0.001) {
         const Tow t = tow(size_t(&l - lines_.data()), int(i));
         const double k = ease(0, 1, h.ext);
-        end = glm::mix(end, t.pos + dvec3(l.dir.x * -0.10, HIP, l.dir.y * -0.10), k);
+        end = glm::mix(end, t.pos + (h.sat ? h.seat : dvec3(l.dir.x * -0.17, HIP, l.dir.y * -0.17)), k);
       }
+      // (the stick's line passes HOOK in front of its plate: turned forward by that much, so that the disc is where it is
+      // held and the straight part runs up to the drum)
       const dvec3 v = end - out;
-      const double len = std::max(STICK + 0.02, glm::length(v));
-      const dvec3 a = v / glm::length(v);
+      const double D = std::max(STICK + 0.05, glm::length(v)), ph = std::asin(std::min(0.9, HOOK / D));
+      const dvec3 vn = v / glm::length(v), wy(w.x, 0, w.y);
+      dvec3 F = wy - vn * glm::dot(wy, vn);
+      F = glm::length(F) > 1e-6 ? glm::normalize(F) : dvec3(0, 1, 0);
+      const dvec3 a = vn * std::cos(ph) + F * std::sin(ph);
+      const double len = std::max(STICK + 0.02, D * std::cos(ph));
       // (a frame whose -y runs along the stick, its z the way of travel)
       const vec3 yy = -vec3(a), xx = glm::normalize(glm::cross(yy, vec3(float(w.x), 0.0001f, float(w.y)))), zz = glm::cross(xx, yy);
       mat4 S(vec4(xx, 0), vec4(yy, 0), vec4(zz, 0), vec4(0, 0, 0, 1));

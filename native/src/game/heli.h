@@ -276,7 +276,6 @@ private:
   double smokeAcc_ = 0, lampOn_ = 0;
   bool flareOn_ = false;
   dvec3 flareAt_{0};
-  std::shared_ptr<Model> smokeModel_[4];
   std::shared_ptr<struct RigGear> gear_;   // your skis and poles in the basket (model.js loadRack)
   bool rackOn_ = false;
   AssetManager* assets_ = nullptr;
@@ -288,8 +287,6 @@ private:
   void updateWash(double dt);
   void updateSmoke(double dt);
   double collide(double dt);
-  std::shared_ptr<Model> puffModel_[4];
-  VehicleDraw puffDraw_;
   friend class HeliRescue;
 };
 

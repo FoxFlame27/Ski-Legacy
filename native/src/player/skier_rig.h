@@ -13,6 +13,7 @@
 // The same constants, blend times, bone names and axis conventions: `--verify-poses` replays the JS reference
 // timelines (tools/ref_poses.mjs) and compares every bone.
 #pragma once
+#include "player/snow_coat.h"
 #include "player/ragdoll.h"
 #include "core/math.h"
 #include "engine/model.h"
@@ -51,6 +52,7 @@ struct RigState {
   bool hasFlipHeading = false; double flipHeading = 0;
   double grab = 0; GrabType grabType = GrabType::None;
   double spinVel = 0, charge = 0;
+  double tow = 0;                                 // (0 .. 1) on a button lift: the seat plate behind the thighs (SkierRig::towLayer)
   bool hasFall = false;
   struct Fall { double ball = 0, getUp = 0, pitch = 0, roll = 0; } fall;
   int fallSide = 1;
@@ -88,12 +90,14 @@ struct RigModel {
   std::string name;
   std::vector<int> bones;                     // three's allBones: the skin's joints in traversal order
   std::vector<std::vector<int>> below;        // per node: itself and every node under it
+  std::vector<uint8_t> coatRegion;            // per joint of the skin: the body part (B) it belongs to (player/snow_coat.h)
   int skinPrim = -1, skinMesh = -1;           // the skinned primitive the measurements read
   enum B { hips, spine0, spine1, spine2, neck, head, lSh, rSh, lArm, lFore, lHand, rArm, rFore, rHand, lUp, lLeg, lFoot, rUp, rLeg, rFoot, NB };
   int b[NB];
   // rest-pose measurements (root at the origin, unrotated)
   three::V3 hipRest{0};
   double ankleH = 0, hipDrop = 0, hipHalfW = 0.17, legLen = 0, thighLen = 0, shinLen = 0, shoulderW = 0, armLen = 0, hipWidth = 0;
+  double crotch = 0.17;   // (how far under the hip joints the trousers' legs meet)
   double upLegDrop = 0, footFwd = 0, armRaise = 0, postureFix = 0, backDepth = 0.2, seatDepth = 0.2;
   three::Q footRest[2], footRestInv[2];
   struct Hand { bool ok = false; three::V3 dir{0}, normal{0}; } hand[2];
@@ -129,6 +133,7 @@ struct RigGear {
 
 class SkierRig {
 public:
+  SnowCoat coat;   // (the snow on the clothes: written with the pose)
   using Ground = std::function<double(double x, double z, double yHint)>;
   SkierRig() = default;
   /// (skier.js constructor) a rig of `model` with `gear` (skis: may be null; poles: may be null)
@@ -179,6 +184,12 @@ public:
   bool firstPerson() const { return fp_; }
   /// the pole plants' timers (0 .. 1 over the plant, 1: none; the first-person camera and hands follow them)
   double plantT(int i) const { return plant_[i].t; }
+  /// where the seat plate of a button lift sits on this body: the middle of its disc, up against the seat of the trousers
+  three::V3 plateSpot(const three::V3& fwd) const;
+  /// ... and its stick, running up to the drum on the rope (world/drag_lifts): the point s metres up it, and its way down
+  three::V3 stickSpot(const three::V3& fwd, const three::V3& normal, double s, three::V3& down) const;
+  /// (first person on a button lift) the body from the waist up folded away: the jacket's collar stood in front of the eye
+  void foldUpper(Pose& out) const;
   /// (first person) the point a flip turns the body about (the hips, 8 cm up; skier.js fpFlipC), valid once set
   three::V3 fpFlipC{0};
   bool hasFpFlipC = false;
@@ -190,10 +201,10 @@ public:
 
   // ---- first person: the view model (skier.js buildFpView / updateFpView): the gloved hands holding their poles,
   // carried in the camera's frame. Per frame after the camera.
-  struct FpViewState { bool skiing = false, air = false; double speed = 0, absorb = 0, brake = 0, rough = 0.5; double edge = 0, tuck = 0, charge = 0; bool foot = false; };   // (foot: on foot in first person: the fists of a run)
+  struct FpViewState { bool skiing = false, air = false; double speed = 0, absorb = 0, brake = 0, rough = 0.5; double edge = 0, tuck = 0, charge = 0; bool foot = false; double tow = 0; three::V3 stick{0}, stickDown{0, -1, 0}, fwd{0, 0, 1}; };   // (tow: on a button lift, one hand on its stick, the poles in the other; foot: on foot in first person: the fists of a run)
   struct FpHand { three::V3 p{0}, v{0}, d{0}, e{0}, ev{0}, dv{0}; bool init = false; three::V3 rootP{0}, cuffP{0}; three::Q rootQ{1, 0, 0, 0}, cuffQ{1, 0, 0, 0}; };
   struct FpView {
-    bool built = false, visible = false, arms = true, poles = true;   // arms: the glove and sleeve are loaded; poles: in the fists
+    bool built = false, visible = false, arms = true, poles = true, both = false;   // arms: the glove and sleeve are loaded; poles: in the fists
     double edge = 0, tuck = 0, air = 0, load = 0, foot = 0;           // (eased)
     three::V3 pos{0}; three::Q quat{1, 0, 0, 0};       // the group: the camera
     double t = 0, raise = 0; bool init = false;
@@ -296,6 +307,8 @@ private:
   double mvPoleW_[2]{0, 0};   // (a move has the arm: the pole goes where the fist takes it, up in the air too)
   three::V3 clipPole_[2]{three::V3(0, -1, 0), three::V3(0, -1, 0)}; double clipPoleW_ = 0;   // (the poles as the clip's fists hold them)
   void skiClipLayer(const RigState& st, const SkiLayerIn& in);
+  void towLayer(const RigState& st, const V3& fwd, const V3& right);
+  const std::vector<uint8_t>& regions() const;
   void poseFootJump(double dt, const RigState& st, const V3& fwd, const V3& right);
   void placeFallen(double dt, const RigState& st);
   void flipBody(const RigState& st);
@@ -387,6 +400,9 @@ public:
   void update(double dt, Player& p, World& world);
   /// (interior.js poseMannequin) your skier on the ski shop's OUTFITS podium: standing relaxed at `pos` (the podium's
   /// top), turned to `heading`, no skis, no poles; instead of update() while you walk the shop
+  /// the snow on your clothes; sheltered: indoors or in a cabin (it melts off); coatHeld: (tests) left as set
+  void updateCoat(double dt, Player& p, World& world);
+  bool sheltered = false, coatHeld = false;
   void updateStanding(double dt, const dvec3& pos, double heading, World& world);
   /// the garment zones the outfits can recolour on this model ("jacket jacketAccent trousers ... lens")
   std::string zones() const;
@@ -434,15 +450,16 @@ private:
   std::string lookKey_;
   gfx::Device* dev_ = nullptr;
   double showT_ = 0;
-  Pose pose_;
+  Pose pose_, fpPose_;
   int gen_ = 0;
   double grabVis_ = 0, spinVis_ = 0;
   int lastTeleport_ = -1;
   int carFrames_ = 0;                  // (drive.js rigFrames: hidden until posed seated)
   OutfitLook look_;
   std::shared_ptr<class FpHands> fpHands_;
+  bool fpTow_ = false;    // (first person on a button lift: your legs, the hands on their stick)
   bool fpFoot_ = false;   // (first person on foot: only your shadow is drawn)
-  double fpBack_ = 0;
+  double fpBack_ = 0, towW_ = 0;
   std::string fpColourKey_;
 };
 

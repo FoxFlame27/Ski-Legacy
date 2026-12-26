@@ -263,8 +263,10 @@ void main() {
   vec3 drift = vec3(uSnowOff.x, -fall * uSnowOff.y, uSnowOff.z);
   vec2 fl = vec2(sin(t * (0.6 + seed) + aSeed.y * 40.0), cos(t * (0.5 + seed * 0.7) + aSeed.x * 40.0));
   drift.xz += fl * 0.8;                                  // flutter
+  float crystal = step(0.5, uSnowP.w), nearK = (1.0 - crystal) * step(fract(aSeed.w * 613.7), 0.45);
+  B *= mix(1.0, 0.5, nearK);                             // (close to two in five fall in the 23 m round you: there a snowfall looks dense)
   vec3 cell = aSeed.xyz * B;
-  float crystal = step(0.5, uSnowP.w), rank = aSeed.w * max(uSnowP.w, 1.0);
+  float rank = aSeed.w * max(uSnowP.w, 1.0);
   float rot = t * (seed - 0.5) * 3.0 + seed * 40.0;
   if (crystal > 0.5) {
     // atmosphere.js updateCrystals: the flakes closest to the camera, wet clumps tumbling in a 7 m box
@@ -292,7 +294,7 @@ void main() {
     px = clamp(size * pxPerM * 1.5, 1.5 * kRes, 26.0 * kRes);
     size = px / pxPerM;
     // strictly rank < snow: nothing at all falls when it does not snow
-    alpha = step(rank + 1e-4, uSnowP.x) * smoothstep(0.12, 0.5, d) * (1.0 - smoothstep(18.0, 23.0, d));
+    alpha = step(rank + 1e-4, uSnowP.x) * smoothstep(0.12, 0.5, d) * (1.0 - smoothstep(18.0, 23.0, d / mix(1.0, 0.5, nearK)));
   }
   if (slClipped(wp)) alpha = 0.0;   // (a window's view: no snow falls inside the house you look out of)
   float cr = cos(rot), sr = sin(rot);
@@ -329,6 +331,7 @@ void main() {
   // the snowfall reads against the sky, the far slopes and the trees; against sunlit snow its soft blue-grey edge does)
   // (the web game writes this colour straight to the canvas, past its tone mapping: there it is white by day. Here the
   // flakes go through the exposure and the tone map with the scene: lifted so they come out the same white)
+  col = mix(col, vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))) * vec3(0.98, 1.0, 1.03), 0.75 * uSnowP.x);   // (under a grey sky they are white, not the sun's yellow)
   vCol = col * (crystal > 0.5 ? 1.7 : 3.0);   // (a crystal is a lit white clump, shaded: not blown out)
   gl_Position = uViewProj * vec4(p, 1.0);
 }

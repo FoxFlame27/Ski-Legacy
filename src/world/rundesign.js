@@ -15,6 +15,9 @@ const TREES_TO = 1180;     // m: above it there is no forest to lead a lane thro
 const KIND = {
   Panorama: { lanes: 0.25, bends: 0.8 }, Gletscherpiste: { lanes: 0, bends: 0.9 }, Sonnenwiese: { lanes: 0.2, bends: 0.7 },
   'Legacy Valley Run': { lanes: 0.55, line: true }, 'Bunny Hill': { lanes: 0, bends: 0.5 }, Kandahar: { lanes: 0.4, bends: 0.7 },
+  // (the user, of the straight white strips above the village: "ugly") the last wood before the village in real bends, so
+  // that from below the trees stand in front of it: [from, to, amplitude, wavelength] in metres from the village's middle
+  Adlerflug: { sway: [190, 640, 30, 215] },
   Sonnenplatte: { lanes: 0, bends: 0.6 }, Hirschweg: { lanes: 0.4, bends: 0, hairpins: true },
 };
 
@@ -66,7 +69,7 @@ export function designRun(name, diff, pts, hw, others, lifts) {
     // the way down without its corners; it still passes the mid-stations' exits
     const hold = old.map(([x, z]) => { let h = 0; for (const l of lifts) if (l.mid) h = Math.max(h, 1 - smoothstep(35, 90, Math.hypot(l.mid.x - x, l.mid.z - z)));
       // (and it keeps its place at the village's lifts, and where the railway's bridges and tunnels were fitted to it)
-      return Math.max(h * 0.9, 1 - smoothstep(420, 640, Math.hypot(x, z)), 1 - smoothstep(60, 150, railD(x, z))); });
+      return Math.max(h * 0.9, 1 - (kind.sway ? smoothstep(kind.sway[0], kind.sway[0] + 110, Math.hypot(x, z)) : smoothstep(420, 640, Math.hypot(x, z))), 1 - smoothstep(60, 150, railD(x, z))); });
     keep0 = blur(hold.map((h) => 1 - h), 10);
     base = relax(old, 6); if (!kind.hairpins) base = relax(base, 114, hold);
     // how much longer the old way was here: the bends must win that length back, or the run gets too steep
@@ -105,6 +108,7 @@ export function designRun(name, diff, pts, hw, others, lifts) {
     const cap = Math.min(hw, WOODS + (hw - WOODS) * smoothstep(TREES_TO - 160, TREES_TO + 60, h));
     W[i] = Math.min(W[i], cap + (Math.min(cap, VILLAGE) - cap) * (1 - smoothstep(900, 1350, v)) * smoothstep(120, 260, v));
   }
+  if (kind.sway) for (let i = 0; i < n0; i++) { const v = Math.hypot(base[i][0], base[i][1]), [from, to, A, wave] = kind.sway; if (v > from && v < to) { amp[i] = A; wv[i] = wave; W[i] = Math.min(W[i], NARROW); } }
   const w1 = blur(W, 8), a1 = blur(amp, 14), l1 = blur(wv, 14);
   if (kind.line) return { pts: base, w: Array.from(w1) };
   const ds = Lb / (n0 - 1);

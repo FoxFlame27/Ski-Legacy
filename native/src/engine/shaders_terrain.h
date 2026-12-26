@@ -175,11 +175,11 @@ void main() {
     float rockT = 0.425 + farK * 0.02 + highK * 0.03 + (n2 - 0.5) * 0.12 + uSnowCover * 0.05;
     // (native) crisp snow / rock edges at every distance (terrain.js widened them to 0.17 far away: the mountains read
     // as smeared watercolour)
-    float edgeW = 0.016 + 0.019 * smoothstep(80.0, 400.0, tDist) + 0.055 * smoothstep(800.0, 4000.0, tDist);
+    float edgeW = 0.016 + 0.019 * smoothstep(80.0, 400.0, tDist) + 0.025 * smoothstep(800.0, 4000.0, tDist);
     float slopeR = max(slope, vMacro * 0.94 * smoothstep(900.0, 2200.0, tDist));
-    float bench = smoothstep(0.08, 0.18, vMacro - slope) * smoothstep(0.26, 0.36, vMacro);
+    // (no rock on the flatter benches of a wall any more: on the broad snow faces it made rows of even grey spots, and on the owner's photo snow lies there)
     float streak = 0.0, edgeN = 0.5;
-    if (slopeR + 0.085 > rockT || bench > 0.001) {
+    if (slopeR + 0.085 > rockT) {
       const vec2 kS = vec2(0.028, 0.0075);
       streak = nTexG(vWPos.zy * kS, tDx.zy * kS, tDy.zy * kS).r * sw.x + nTexG(vWPos.xy * kS + vec2(3.7, 1.3), tDx.xy * kS, tDy.xy * kS).r * sw.y;
       edgeN = nTexG(vWPos.xz * 0.23, tDx.xz * 0.23, tDy.xz * 0.23).r;
@@ -197,7 +197,7 @@ void main() {
       float fa = nTexG(vWPos.zy * kF + 1.7, tDx.zy * kF, tDy.zy * kF).r * sw.x + nTexG(vWPos.xy * kF + 4.1, tDx.xy * kF, tDy.xy * kF).r * sw.y;
       float fb = nTexG(vWPos.zy * kG + 2.9, tDx.zy * kG, tDy.zy * kG).r * sw.x + nTexG(vWPos.xy * kG + 6.3, tDx.xy * kG, tDy.xy * kG).r * sw.y;
       flute = fa * 0.6 + fb * 0.4;
-      rockT += (flute - 0.47) * 0.5 * smoothstep(0.2, 0.4, slopeR) * smoothstep(300.0, 1500.0, tDist);   // (close by they smear: the rock's own relief holds the snow there)
+      rockT += ((flute - 0.47) * 0.62 + 0.022) * smoothstep(0.2, 0.4, slopeR) * smoothstep(300.0, 1500.0, tDist);   // (close by they smear: the rock's own relief holds the snow there)
     }
     // (native) height blend: near rock the baked rock height shifts the edge, so snow fills its hollows first
     float rockHgt = 0.5;
@@ -213,10 +213,8 @@ void main() {
       rockHgt = mix(rockHgt, 0.5, smoothstep(90.0, 160.0, tDist));
     }
 #endif
-    tRock = smoothstep(rockT, rockT + edgeW, slopeR + (n1 - 0.5) * 0.1 + (edgeN - 0.5) * 0.06 + (rockHgt - 0.5) * 0.16);
-    float dash = 1.0;
-    if (bench > 0.001) dash = smoothstep(0.5, 0.6, nTexL(vec2(vWPos.x + vWPos.y * 0.7, vWPos.z - vWPos.y * 0.4) * 0.045, max(log2(32.0 * 0.045 * max(tFw, 1e-3)), 0.0)).a);
-    tRock = max(tRock, bench * (1.0 - dash) * 0.7 * (1.0 - smoothstep(0.64, 0.8, streak)) * (1.0 - uSnowCover * 0.5));
+    // (far off only the long ribs between the gullies decide: with the small noise an even slope got even round spots)
+    tRock = smoothstep(rockT, rockT + edgeW, slopeR + (n1 - 0.5) * mix(0.1, 0.02, smoothstep(350.0, 1300.0, tDist)) + (edgeN - 0.5) * mix(0.06, 0.008, smoothstep(600.0, 1700.0, tDist)) + (rockHgt - 0.5) * 0.16);
     tRock *= 1.0 - smoothstep(0.6, 0.72, streak) * cliff * 0.85 * smoothstep(300.0, 900.0, tDist);
     tGroomed = vData.y;
     tRock *= 1.0 - tGroomed;
@@ -353,7 +351,7 @@ void main() {
       // water streaks down the walls darker and cooler, the crevices darker still
       // (the owner's photo: warm grey-brown, never slate or purple)
       vec3 rock = mix(vec3(0.066, 0.063, 0.060), vec3(0.150, 0.143, 0.133), smoothstep(0.34, 0.66, faces * 0.75 + strata * 0.25));
-      rock *= mix(vec3(1.0), vec3(1.1, 1.01, 0.9), saturate(smoothstep(0.56, 0.82, strata) * 0.75 + smoothstep(0.62, 0.86, faceN.a) * 0.45));
+      rock *= mix(vec3(1.0), vec3(1.05, 1.0, 0.94), saturate(smoothstep(0.56, 0.82, strata) * 0.75 + smoothstep(0.62, 0.86, faceN.a) * 0.45));
       rock = mix(rock, vec3(0.108, 0.103, 0.096), scanK * 0.6);
       rock *= mix((0.7 + 0.6 * grain) * (0.86 + 0.28 * smoothstep(0.4, 0.6, strata)), 1.0, scanK * 0.7);
       tCav = smoothstep(0.25, 0.75, grain * 0.6 + faces * 0.4);
@@ -394,14 +392,27 @@ void main() {
         float s0 = 0.25 * exp2(-r0);
 #endif
         vec3 nA, nB; vec2 hA, hB;
-        rockTri(vWPos * s0 + fract(vec3(0.618, 0.382, 0.236) * r0), tTriW, nA, hA);
-        rockTri(vWPos * (s0 * 0.5) + fract(vec3(0.618, 0.382, 0.236) * (r0 + 1.0)), tTriW, nB, hB);
+        // (the scan's grain runs all one way: every other scale is laid mirrored, or the walls look like planed wood)
+        vec3 mA = mod(r0, 2.0) < 0.5 ? vec3(1.0) : vec3(-1.0, 1.0, -1.0), mB = vec3(-mA.x, 1.0, -mA.z);
+        rockTri(vWPos * mA * s0 + fract(vec3(0.618, 0.382, 0.236) * r0), tTriW, nA, hA);
+        rockTri(vWPos * mB * (s0 * 0.5) + fract(vec3(0.618, 0.382, 0.236) * (r0 + 1.0)), tTriW, nB, hB);
+        nA *= mA; nB *= mB;
         vec2 ha = mix(hA, hB, rf);
         vec3 nr = mix(nA, nB, rf);
+#if TERRAIN_DETAIL >= 2 || defined(SL_SCANS)
+        // (a hand's breadth away the same rock again, four times finer: edges and grain, not a smear)
+        float fineK = 1.0 - smoothstep(12.0, 45.0, tDist);
+        if (fineK > 0.0) {
+          vec3 nC; vec2 hC;
+          rockTri(vWPos * vec3(-1.0, 1.0, -1.0) * 0.37 + 0.41, tTriW, nC, hC);
+          nr += nC * vec3(-1.0, 1.0, -1.0) * (0.7 * fineK);
+          ha = mix(ha, clamp(ha + (hC - 0.5) * 0.8, 0.0, 1.0), fineK);
+        }
+#endif
         relH = ha.x;
 #ifdef SL_SCANS
         rockHa = ha;
-        rock *= (0.30 + 1.4 * ha.y) * (0.55 + 0.9 * ha.x);
+        rock *= mix((0.30 + 1.4 * ha.y) * (0.55 + 0.9 * ha.x), 0.92 * (0.78 + 0.44 * ha.y) * (0.62 + 0.76 * ha.x), smoothstep(60.0, 260.0, tDist));
         tCav *= 0.45 + 0.95 * ha.x;
         tRockN = tRockN * (1.0 - 0.4 * scanK) + nr * 3.2;
 #else
@@ -442,14 +453,21 @@ void main() {
         patches = max(patches, stuck * steepF * (1.0 - scanK));
       }
       // powder clings to every roughness of the wall: a dusting close by, and with distance snow and rock run together
-      float speck = nTexG(vWPos.xz * 0.31 + vWPos.y * vec2(0.13, 0.21), tDx.xz * 0.31 + tDx.y * vec2(0.13, 0.21), tDy.xz * 0.31 + tDy.y * vec2(0.13, 0.21)).r;
+      // (laid on the wall's own two sides: laid from above it ran into long slanting streaks on walls that face south-east)
+      const vec2 kS = vec2(0.33, 0.27);
+      float speck = nTexG(vWPos.zy * kS + 3.3, tDx.zy * kS, tDy.zy * kS).r * sw.x + nTexG(vWPos.xy * kS + 7.7, tDx.xy * kS, tDy.xy * kS).r * sw.y;
       float dust = 0.03 + 0.50 * smoothstep(0.50, 0.68, speck * 0.6 + grain * 0.25 + rockHa.x * 0.15) * (1.0 - smoothstep(0.6, 0.9, slope)) + 0.14 * smoothstep(900.0, 4000.0, tDist);
       rock = mix(rock, snow * 0.92, saturate(dust + uSnowCover * 0.2));
       // where snow and rock meet, the rock's own blocks and ribs stand out of the snow and the snow fills the cracks between
       // them, crisp at every distance (mixed evenly they made a tan smear)
-      float cov = tRock * (1.0 - max(patches, onRelief) * 0.88);
+      // (and it stands out in belts across the slope, not in specks spread evenly over it)
+      const vec2 kB = vec2(0.0052, 0.017);
+      float belt = nTexG(vec2(vWPos.x + vWPos.z * 0.6, vWPos.y) * kB + 2.6, vec2(tDx.x + tDx.z * 0.6, tDx.y) * kB, vec2(tDy.x + tDy.z * 0.6, tDy.y) * kB).r;
+      float cov = tRock * (1.0 - max(patches, onRelief) * 0.88) * mix(smoothstep(0.46, 0.60, belt), 1.0, smoothstep(0.72, 1.0, tRock));
 #if TERRAIN_DETAIL >= 1
-      cov = smoothstep(-0.10, 0.10, cov - 0.10 - 0.72 * (1.0 - teeth));
+      // (far off the small blocks no longer decide, or a whole mountainside is covered in even grey spots: there only the steep belts show)
+      float farB = smoothstep(500.0, 1500.0, tDist);
+      cov = smoothstep(-0.10, 0.10, cov - mix(0.10, 0.66, farB) - mix(0.72, 0.10, farB) * (1.0 - teeth));
 #endif
       alb = mix(snow, rock, cov);
       tRock = mix(tRock, cov, 0.7);
@@ -476,12 +494,12 @@ void main() {
       // kilometres away still looks wooded and not like smooth rock)
       float cr3 = nTexG(vWPos.xz * 0.021 + 9.1, tDx.xz * 0.021, tDy.xz * 0.021).r;
       // (single crowns near by, farther off groups of them, always a few pixels wide: a wood never turns to flat paint)
-      float gl = clamp(log2(max(tFw, 1e-3) * 0.36), 0.0, 6.0), g0 = floor(gl), gf = smoothstep(0.2, 0.8, gl - g0), q0 = 0.12 * exp2(-g0), q1 = q0 * 0.5;
+      float gl = clamp(log2(max(tFw, 1e-3) * 0.30), 0.0, 6.0), g0 = floor(gl), gf = smoothstep(0.2, 0.8, gl - g0), q0 = 0.12 * exp2(-g0), q1 = q0 * 0.5;
       float crP = mix(nTexG(vWPos.xz * q0 + 0.618 * g0, tDx.xz * q0, tDy.xz * q0).r, nTexG(vWPos.xz * q1 + 0.618 * (g0 + 1.0), tDx.xz * q1, tDy.xz * q1).r, gf);
       forestCol *= mix(1.0, mix(0.78, 1.3, smoothstep(0.36, 0.66, cr3)), smoothstep(800.0, 2200.0, tDist));
       // the wood's edge and the tree line: the crowns' own pattern eats into it, so it thins out into groups and single trees
       float grain3 = cr3 * 0.35 + crP * 0.65;
-      float cover = smoothstep(-0.05, 0.13, forestFar * 1.15 - 0.10 - (grain3 - 0.36) * 2.6 * (1.0 - smoothstep(0.45, 1.0, forestFar)));
+      float cover = smoothstep(-0.05, 0.13, forestFar * 1.15 - 0.10 - (grain3 - 0.36) * 2.6 * (1.0 - smoothstep(0.38, 0.85, forestFar)));
       // (the owner, of dark ground with pale trees on it: "a printed pattern": under the trees lies snow, in their shade)
       vec3 floorC = snow * mix(vec3(0.40, 0.46, 0.53), vec3(0.62, 0.68, 0.75), smoothstep(0.42, 0.62, crP)) * 0.9;
       forestCol *= 0.75 + 0.7 * smoothstep(0.50, 0.60, crP);
@@ -673,6 +691,7 @@ void main() {
   L.iDiff *= mix(vec3(0.95, 0.96, 0.98), mix(vec3(0.76, 0.785, 0.81), vec3(0.7, 0.79, 0.94), 1.0 - tRock), sunK);
   float tTilt = pn.y - wn.y;
   L.iDiff *= mix(1.0, (0.5 + 0.65 * tCav) * clamp(0.72 + 0.4 * pn.y + 1.4 * tTilt, 0.32, 1.3), tRock);
+  L.iDiff *= mix(vec3(1.0), vec3(1.16, 1.22, 1.24), tRock * smoothstep(150.0, 900.0, tDist));   // (snow all round it lights it up)
   // the wind relief's hollows: lit by less of the sky, and what reaches them is its blue (not a grey stain)
   L.iDiff *= mix(vec3(1.0), mix(vec3(0.84, 0.88, 0.94), vec3(1.03), smoothstep(0.15, 0.85, tRelV)), (1.0 - tRock) * (0.35 + 0.65 * tRelK) * (1.0 - 0.8 * tGroomed));
   L.iDiff *= 1.0 - 0.22 * tTrk.b;

@@ -110,6 +110,7 @@ bool RigModel::build(std::shared_ptr<Model> m, const Model* anims, const std::fu
     static const std::pair<const char*, double> LOOK[] = {{"skier_red", -14}, {"skier_black", -16}, {"skier_orange", -8}, {"skier_purple", -11}, {"skier_green", -6}, {"skier_blue", -3}, {"fan_man", -12}, {"fan_girl", -8}};
     madeLook = -4 / 57.2958;
     for (auto& [n, d] : LOOK) if (name.rfind(n, 0) == 0) madeLook = d / 57.2958;
+    if (md.findNode("own_rig") >= 0) { madeLook = 0; toe[0] = md.findNode("LeftToeBase"); toe[1] = md.findNode("RightToeBase"); }   // (our own people look straight ahead)
   }
   shoulderW = glm::distance(WP(lArm), WP(rArm));
   armLen = glm::distance(WP(lArm), WP(lFore)) + glm::distance(WP(lFore), WP(lHand));
@@ -949,6 +950,7 @@ void SkierRig::poseFootClassic(double dt, const RigState& st, const V3& fwd, con
     solveTwoBone(up, leg, foot, ankle, normalize(fwd + right * (side * 0.08)));
     Q fq = mul(axisAngle(UP, st.heading - side * lerp(0.10, 0.05, move)), axisAngle(X_AXIS, -footPos[i].pitch));
     setWorldQuat(foot, mul(fq, R.footRest[i]));
+    if (R.toe[i] >= 0 && footPos[i].pitch < -0.02) rotateWorld(R.toe[i], -right, footPos[i].pitch * 0.85);   // (the toes stay flat on the ground)
   }
   relaxShoulders(1 + 0.25 * stand);
   V3 hc = wpos(b[RigModel::hips]);

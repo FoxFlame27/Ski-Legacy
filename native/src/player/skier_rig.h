@@ -96,6 +96,7 @@ struct RigModel {
   double ankleH = 0, hipDrop = 0, hipHalfW = 0.17, legLen = 0, thighLen = 0, shinLen = 0, shoulderW = 0, armLen = 0, hipWidth = 0;
   double upLegDrop = 0, footFwd = 0, armRaise = 0, postureFix = 0, backDepth = 0.2, seatDepth = 0.2;
   three::Q footRest[2], footRestInv[2];
+  int toe[2] = {-1, -1};   // (our own people's toe joints: a boot bends over the ball of the foot as it pushes off)
   struct Hand { bool ok = false; three::V3 dir{0}, normal{0}; } hand[2];
   three::V3 eyeOffset{0, 0.08, 0.07};
   // clips (skier.js setupClips): idle, walk, run

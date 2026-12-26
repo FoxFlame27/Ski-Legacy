@@ -7,6 +7,7 @@
 #include "engine/renderer.h"
 #include "engine/ui.h"
 #include "game/economy.h"
+#include "game/people.h"
 #include "game/play_data.h"
 #include "game/shapes.h"
 #include "player/player.h"
@@ -21,6 +22,7 @@ constexpr struct { double x0 = -7.3, x1 = 7.3, z0 = -5.8, z1 = 5.8, H = 3.1; } I
 constexpr double EXIT_X = 0, EXIT_Z = IN.z1 - 0.15;
 constexpr int CAB_SIDE[4] = {1, -1, 1, -1};
 constexpr double HIPS_Z = IN.z0 + 1.0, BED_TOP = 0.61;
+constexpr double STAFF[2][4] = {{-0.10, IN.z0 + 3.30, -1.60, IN.z0 + 0.6}, {3.45, IN.z0 + 2.6, 2.0, IN.z0 + 0.8}};   // (where, looking at: x, z)
 constexpr double WAKE_S = 5.6;   // the eyes opening (hospitalroom.js wake: the lids 3.6 s, the haze 5.2 s)
 
 std::string fmtClock(double s) {
@@ -158,6 +160,7 @@ void HospitalWard::build() {
   solid(IN.x0 - T, IN.x0, IN.z0, IN.z1); solid(IN.x1, IN.x1 + T, IN.z0, IN.z1);
   // (the beds: 2.35 m long here, 45 cm shorter than the web game's)
   for (auto& q : obstacles_) solid(q[0], q[1], q[2], decor_ && q[2] < IN.z0 + 0.1 && q[3] > IN.z0 + 2.7 ? IN.z0 + 2.40 : q[3]);
+  for (auto& p : STAFF) solid(p[0] - 0.2, p[0] + 0.2, p[1] - 0.2, p[1] + 0.2);
   rooms_.rebuild();
 }
 
@@ -250,6 +253,20 @@ void HospitalWard::enterNow() {
     dvec3 w = rooms_.toWorld(EXIT_X, 0, EXIT_Z - 0.9);
     p.teleport(w.x, w.z, PI);
     p.pos.y = w.y; p.prevPos = p.renderPos = p.pos;
+  }
+}
+
+// the staff: the nurse at the foot of the bed next to yours, turned to you, the doctor by the third bed
+void HospitalWard::addPeople(People& people) const {
+  if (role_ == Role::None) return;
+  for (int i = 0; i < 2; i++) {
+    const int k = people.kind(i == 0 ? "nurse" : "doctor");
+    if (k < 0) continue;
+    Person q;
+    q.kind = k; q.pos = rooms_.toWorld(STAFF[i][0], 0, STAFF[i][1]);
+    q.yaw = std::atan2(STAFF[i][2] - STAFF[i][0], STAFF[i][3] - STAFF[i][1]);
+    q.anim = PAnim::Idle; q.speed = 0;
+    people.add(q);
   }
 }
 

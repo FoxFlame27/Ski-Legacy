@@ -280,43 +280,84 @@ void PatrolCar::drive(double dtAll, const Order& o, const RoadNet& net, World& w
     }
     if (o.pass <= 0) vt = std::min(vt, std::sqrt(2 * (o.hot ? 6.0 : 3.0) * std::max(0.0, d - std::max(0.3, o.stop))) + 0.25);
 
-    // ---- what stands in the way
+    // ---- what stands in the way: looked for along the way the car will really take (its lane through the bend, out
+    // round something), against the true footprint of what is there. (A bus at its stop across the road, its box turned
+    // by a bend, closed the road: the patrol car stood before it for good, Dec 26 2026)
     const double sx = std::sin(yaw), sz = std::cos(yaw), reach = 9 + std::fabs(v) * 1.5 + v * v / (o.hot ? 14 : 8);
-    double slowGap = 1e9, slowV = 0, slowX = 0, slowW = 1;
-    bool slowMan = false;
-    auto rel = [&](const Blocker& b, double& lx, double& lz, double& hx, double& hz, double& bv) {
-      const double dx = b.x - pos.x, dz = b.z - pos.z, q = b.yaw - yaw, c = std::fabs(std::cos(q)), s = std::fabs(std::sin(q));
-      lx = dx * sz - dz * sx; lz = dx * sx + dz * sz; hx = b.hw * c + b.hl * s; hz = b.hw * s + b.hl * c; bv = b.v * std::cos(q);
+    const dvec2 me(pos.x, pos.z);
+    dvec2 e0(0);   // (how far off that line it is now: gone after a few metres)
+    const double back = std::clamp(2.5 + std::fabs(v) * 0.6, 3.5, 12.0);
+    auto laneAt = [&](double q, dvec2& p, dvec2& dir) {
+      dvec3 a, b;
+      double vm;
+      along(q, a, vm); along(q + 1.5, b, vm);
+      dir = dvec2(b.x - a.x, b.z - a.z);
+      const double l = glm::length(dir);
+      dir = l > 0.05 ? dir / l : dvec2(sx, sz);
+      p = dvec2(a.x, a.z);
     };
-    for (const Blocker& b : near) {
-      double lx, lz, hx, hz, bv;
-      rel(b, lx, lz, hx, hz, bv);
-      if (lz < 0.5 || lz - hz - HALF_L > reach) continue;
-      const double bend = steer * lz * lz / (2 * WB) * (lz < 25 ? 1 : 0);   // (the way the wheels point)
-      if (std::fabs(lx - bend) > HALF_W + hx + (b.person ? 0.7 : 0.25)) continue;
-      const double gap = lz - hz - HALF_L;
-      if (gap < slowGap) { slowGap = gap; slowV = bv; slowX = lx; slowW = hx; slowMan = doing.man = b.person; doing.bx = b.x; doing.bz = b.z; }
+    if (lane) { dvec2 p, d; laneAt(0, p, d); e0 = me - (p + dvec2(d.y, -d.x) * side_); }
+    double slowGap = 1e9, slowV = 0, slowS = 0;
+    const Blocker* slow = nullptr;
+    dvec2 slowP(0), slowD(0, 1);
+    for (double q = HALF_L; q < reach + HALF_L && !slow; q += 1.2) {
+      dvec2 p, d(sx, sz);
+      if (lane) { laneAt(q, p, d); p += dvec2(d.y, -d.x) * side_ + e0 * std::exp(-q / back); }
+      else p = me + d * q + dvec2(sz, -sx) * (q < 25 ? steer * q * q / (2 * WB) : 0.0);
+      double nearest = 1e9;
+      for (const Blocker& b : near) {
+        const dvec2 r(b.x - me.x, b.z - me.y);
+        if (r.x * sx + r.y * sz < 0.5) continue;
+        const double bs = std::sin(b.yaw), bc = std::cos(b.yaw), dx = p.x - b.x, dz = p.y - b.z, m = HALF_W + (b.person ? 0.7 : 0.25);
+        const double ex = std::max(0.0, std::fabs(dx * bc - dz * bs) - b.hw), ez = std::max(0.0, std::fabs(dx * bs + dz * bc) - b.hl), w = std::hypot(ex, ez);
+        if (w > m || w > nearest) continue;
+        nearest = w; slow = &b; slowS = q; slowP = p; slowD = d;
+        slowV = b.v * (bs * d.x + bc * d.y);
+      }
     }
-    if (slowGap < 1e8) {
-      vt = std::min(vt, std::max(0.0, slowV) + std::sqrt(2 * (o.hot ? 6.5 : 4.0) * std::max(0.0, slowGap - (slowMan ? 3.2 : 1.6))));
-      // (somebody on foot who does not move: past at a walking pace, once there is room for it)
-      manT_ = slowMan && std::fabs(v) < 0.6 ? manT_ + dt : slowMan ? manT_ : 0;
-      // round it, if nobody comes the other way: on its left, else on its right
+    const bool slowMan = slow && slow->person;
+    if (slow) {
+      slowGap = std::max(0.0, slowS - HALF_L + (slowS > HALF_L + 0.1 ? HALF_W : 0.0));
+      doing.man = slowMan; doing.bx = slow->x; doing.bz = slow->z;
+      const bool stands = lane && slowV < 0.5 && !o.stay && o.speed > 6;
+      vt = std::min(vt, std::max(0.0, slowV) + std::sqrt(2 * (o.hot ? 6.5 : 4.0) * std::max(0.0, slowGap - (stands ? 5.5 : slowMan ? 2.5 : 1.6))));   // (room to swing out round what stands there)
+      if (stands && std::fabs(v) < 0.6 && slowGap < 7) manT_ += dt;
+      // round it, if nobody comes the other way: on its left, else on its right (measured across the lane, there)
+      if (lane) { dvec2 p, d; laneAt(slowS, p, d); slowP = p; slowD = d; }
+      const dvec2 L(slowD.y, -slowD.x);
+      auto across = [&](const Blocker& b, double& at, double& half, double& on, double& len) {
+        const double bs = std::sin(b.yaw), bc = std::cos(b.yaw), c = std::fabs(bs * slowD.x + bc * slowD.y), n = std::fabs(bs * L.x + bc * L.y);
+        const dvec2 r(b.x - slowP.x, b.z - slowP.y);
+        at = glm::dot(r, L); half = b.hw * c + b.hl * n; on = glm::dot(r, slowD); len = b.hw * n + b.hl * c;
+      };
+      double cAt, cHalf, cOn, cLen;
+      across(*slow, cAt, cHalf, cOn, cLen);
       if (!o.stay && (!slowMan || manT_ > 1.2) && slowV < o.speed - 3 && slowGap < 40) {
         for (int k = 0; k < 2; k++) {
-          const double side = k == 0 ? 1 : -1, off = side * (slowW + HALF_W + (slowMan ? 0.85 : 0.55));
+          const double off = cAt + (k == 0 ? 1 : -1) * (cHalf + HALF_W + (slowMan ? 0.85 : 0.55));
           bool clear = o.hot || k == 0;
           for (const Blocker& b : near) {
-            double lx, lz, hx, hz, bv;
-            rel(b, lx, lz, hx, hz, bv);
-            if (lz < -4 || lz > 26 + std::fabs(v) * 2 + std::max(0.0, -bv) * 2.5) continue;
-            if (std::fabs(lx - (slowX + off)) < HALF_W + hx + 0.2) { clear = false; break; }
+            double bAt, bHalf, bOn, bLen;
+            if (&b == slow) continue;
+            across(b, bAt, bHalf, bOn, bLen);
+            const double bv = b.v * (std::sin(b.yaw) * slowD.x + std::cos(b.yaw) * slowD.y);
+            if (bOn + bLen < -slowS - 1 || bOn - bLen > 16 + std::fabs(v) * 2 + std::max(0.0, -bv) * 2.5) continue;
+            if (std::fabs(bAt - off) < HALF_W + bHalf + 0.2) { clear = false; break; }
           }
-          if (clear) { sideWant_ = std::clamp(slowX + off, -4.2, 4.2); break; }
+          if (clear) { sideWant_ = std::clamp(off, -4.2, 4.2); break; }
           sideWant_ = 0;
         }
       }
-      if (slowMan && manT_ > 1.2 && slowGap < 3.4 && rev_ <= 0) { rev_ = 0.9; revSteer_ = 0; manT_ = 0.4; }   // (a little back, for the room to swing out)
+      // (no room to swing out: a little back first, with nobody behind)
+      if (manT_ > 1.4 && slowGap < 6.5 && rev_ <= 0) {
+        bool free = true;
+        for (const Blocker& b : near) {
+          const double dx = b.x - pos.x, dz = b.z - pos.z, lz = dx * sx + dz * sz, lx = dx * sz - dz * sx;
+          free = free && !(lz < 0 && lz > -HALF_L - b.hl - 4.5 && std::fabs(lx) < HALF_W + b.hw + 0.4);
+        }
+        if (free) { rev_ = slowGap < 3 ? 1.4 : 0.9; revSteer_ = 0; }
+        manT_ = free ? 0.3 : 0;
+      }
     } else { sideWant_ *= std::exp(-dt * 0.9); manT_ = 0; }
     side_ += std::clamp(sideWant_ - side_, -3.0 * dt, 3.0 * dt);
     if (std::fabs(side_) > 0.05) { at.x += sz * side_; at.z -= sx * side_; }

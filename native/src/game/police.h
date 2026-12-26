@@ -163,7 +163,7 @@ private:
   void sendRunner(Unit& u);
   dvec3 you() const;
   double yourYaw() const, yourSpeed() const;
-  bool aboard() const { return c_.riding && !c_.sledding; }   // (in a gondola, a bus, a train: nobody sees you; on a snowmobile they do)
+  bool aboard() const { return c_.riding && !c_.sledding && !c_.driving; }   // (in a gondola, a bus, a train: nobody sees you; in your own car, on a snowmobile they do)
   bool besideYou(dvec3& at, double& half) const;              // (seated in your car / on your snowmobile: where he stands, how wide it is)
   void runner(Unit& u, double dt);
   void farewell(Unit& u, double dt);
@@ -214,6 +214,8 @@ private:
   bool car1_ = false;   // car_ is car1 (police.js car1Template), not the fallback model
   /// the patrol car's fit: car1 as the web game's car template fits it (Transport::policeFit), else measured here
   glm::dmat4 carFit() const;
+  struct Hider { double x = 0, z = 0; int kind = 0; double by = 0, hw = 0, hd = 0; };
+  mutable Hider hider_;   // (the log) what came between them and you last: 1 the ground, 2 a wood, 3 a building
   std::vector<Unit> units_;
   PatrolModel model_;
   OfficerProps props_;

@@ -51,6 +51,7 @@ public:
   /// the car as it stands on its springs: nose +z, the wheels on y 0
   glm::dmat4 matrix() const;
   bool there() const { return there_; }
+  double swing() const { return side_; }   // (how far out to the left it is steering round something)
   bool stopped() const { return std::fabs(v) < 0.15; }
   double braking() const { return acc_ < -1.2 ? 1 : 0; }
   /// (the log) what it is doing: the speed it wants, the gap to what stands before it and where that is, up against a wall

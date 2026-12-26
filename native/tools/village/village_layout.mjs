@@ -109,8 +109,8 @@ function emitBuilding(id, x, z, yaw, w, o = {}) {
   const k = w / S[0];
   const d = S[2] * k, h = S[1] * k;
   props.push({ m: `village/${id}`, x: r3(x), z: r3(z), yaw: r3(yaw), s: [r3(k), r3(k), r3(k)], ground: o.ground || 'min', sink: o.sink ?? 0.35,
-    glow: o.glow ?? 3.0, col: o.col === false ? null : { k: o.colK ?? 0.42 } });
-  const b = { id, name: o.name || id, x, z, yaw, w, d, h, kind: o.kind || 'house' };
+    glow: o.glow ?? 3.0, col: o.col === false ? null : { k: o.colK ?? 0.42, ...(o.walls ? { kx: o.walls[0], kz: o.walls[1] } : {}) } });
+  const b = { id, name: o.name || id, x, z, yaw, w, d, h, kind: o.kind || 'house', apron: o.apron };
   buildings.push(b);
   const [fx, fz] = front(yaw);
   const door = { in: [r3(x + fx * (d * 0.5 * 0.84 - 0.6)), r3(z + fz * (d * 0.5 * 0.84 - 0.6))], out: [r3(x + fx * Math.max(d * 0.5 * 0.84 + 2.6, d * 0.5 + 1.8)), r3(z + fz * Math.max(d * 0.5 * 0.84 + 2.6, d * 0.5 + 1.8))] };
@@ -419,7 +419,7 @@ building('apartment_lodge', 40, 102, facing(-0.5, -0.86), 14, { name: 'Residenz 
 // south-west, toward the Silberhorn Gondola
 building('apartment_modern', -33, 76, E, 24, { name: 'Hotel Silberhorn', kind: 'hotel', weight: 1.2 });
 building('apartment_modern', -32, 112, E, 20, { name: 'Appartements Lärchenhof', kind: 'house' });
-if (MODELS.fire_station) building('fire_station', -30, 140, E, 18, { name: 'Freiwillige Feuerwehr', kind: 'civic' });
+if (MODELS.fire_station) building('fire_station', -30, 140, E, 18, { name: 'Freiwillige Feuerwehr', kind: 'civic', sink: 0.08, walls: [0.451, 0.389], apron: { x: -3.2, w: 10.4, len: 7.4 } });   // (its hall's floor clear of the snow, the ground before the gates paved)
 else building('garages', -28, 140, E, 18, { name: 'Garagen', kind: 'house' });
 // north-east by the Bergbahnstrasse, east of the Legacy Express (over its tunnel): an old Valais hotel, the ski
 // service and chalets (Nov 2026 audit: they stood on the open track by the portal)
@@ -1035,6 +1035,11 @@ for (const b of buildings) {
   const [tx, tz] = nodes[to];
   if (found === undefined && roadDist(x, z) < 9) doorPaths.push({ name: `door ${b.name}`, w: 2, pts: [[r3(sx), r3(sz)], [r3(x), r3(z)]] });
   if (found !== undefined && Math.hypot(tx - sx, tz - sz) > 2) doorPaths.push({ name: `door ${b.name}`, w: 2, pts: [[r3(sx), r3(sz)], [r3(x), r3(z)], [r3(tx), r3(tz)]] });
+}
+// (a hall with gates: the ground before them paved to the street)
+for (const b of buildings) if (b.apron) {
+  const { x: ax, w, len } = b.apron, c = Math.cos(b.yaw), sn = Math.sin(b.yaw), at = (lz) => [r3(b.x + ax * c + lz * sn), r3(b.z - ax * sn + lz * c)];
+  doorPaths.push({ name: `forecourt ${b.name}`, w, pts: [at(b.d / 2 - 1.2), at(b.d / 2 + len)] });
 }
 // the places the people use that stay (the shop's door, the gondolas' exits, the bus stop's waiting area)
 for (const [x, z] of [[-33.3, -16.7], [0, -53], [85.5, 7.8], [-58.6, 82.2], [9.6, 57.1], [13.3, -22.5], [8, -21.6], movePt(HELI, 75.64, -132.48)]) joinNearest(x, z, streetIds);

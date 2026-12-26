@@ -1057,7 +1057,7 @@ void Village::applyToPack(const std::string& pack, nlohmann::json& j, std::vecto
       const auto& k = p["col"];
       nlohmann::json col = {{"x", x}, {"z", z}};
       if (k.contains("r")) col["r"] = k["r"];
-      else { const double f = k.value("k", 0.42); col["hw"] = hw * 2 * f; col["hd"] = hd * 2 * f; col["rot"] = -yaw; }
+      else { const double f = k.value("k", 0.42); col["hw"] = hw * 2 * k.value("kx", f); col["hd"] = hd * 2 * k.value("kz", f); col["rot"] = -yaw; }
       if (k.contains("top")) col["top"] = (k["top"] == "max" ? gmax : gc) + k.value("topAdd", 0.0);
       if (k.contains("brk")) col["brk"] = k["brk"];
       if (k.value("lamp", 0) != 0) col["lamp"] = 1;

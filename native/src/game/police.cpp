@@ -345,6 +345,17 @@ void Police::think(double dt) {
       SL_INFO("police:   unit %d at (%.0f, %.0f), %.0f km/h of %.0f%s, %s", u.id, u.car.pos.x, u.car.pos.z, u.car.v * 3.6, g.want * 3.6, g.lane ? " in its lane" : "",
               g.bumped ? ("up against something at (" + std::to_string(int(std::lround(g.hx))) + ", " + std::to_string(int(std::lround(g.hz))) + ")").c_str()
               : g.gap < 60 ? (std::string(g.man ? "behind somebody on foot at (" : "behind a car at (") + std::to_string(int(std::lround(g.bx))) + ", " + std::to_string(int(std::lround(g.bz))) + "), " + std::to_string(int(g.gap)) + " m off").c_str() : "free road");
+      if (g.gap < 12 && std::fabs(u.car.v) < 1.5) {
+        blockers(u, true, near_);
+        for (const Blocker& b : near_) if (std::hypot(b.x - u.car.pos.x, b.z - u.car.pos.z) < 26)
+          SL_INFO("police:     round it: %s at (%.1f, %.1f) heading %.2f, %.1f x %.1f m, %.1f m/s (the car at (%.1f, %.1f) heading %.2f, swinging %.1f)", b.person ? "somebody" : "a vehicle", b.x, b.z, b.yaw, b.hw * 2, b.hl * 2, b.v,
+                  u.car.pos.x, u.car.pos.z, u.car.yaw, u.car.swing());
+      }
+      if (!u.sees && std::hypot(u.car.pos.x - p.x, u.car.pos.z - p.z) < 90) {
+        hider_ = {};
+        const bool clear = clearLine(u.car.pos + dvec3(0, 1.35, 0), p + dvec3(0, 1.0, 0));
+        SL_INFO("police:     cannot see you: %s at (%.1f, %.1f), %.2f m over the line, %.1f x %.1f", clear ? "nothing between, too far or behind it" : hider_.kind == 1 ? "the ground" : hider_.kind == 2 ? "trees" : "something built", hider_.x, hider_.z, hider_.by, hider_.hw * 2, hider_.hd * 2);
+      }
       g.bumped = false;
     }
   }

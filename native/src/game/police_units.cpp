@@ -46,15 +46,15 @@ bool Police::clearLine(const dvec3& a, const dvec3& b) const {
   const Tree* last = nullptr;
   for (int i = 1; i < n; i++) {
     const dvec3 q = glm::mix(a, b, double(i) / n);
-    if (c_.world->height(q.x, q.z) > q.y + 0.15) return false;
+    if (c_.world->height(q.x, q.z) > q.y + 0.15) { hider_ = {q.x, q.z, 1, c_.world->height(q.x, q.z) - q.y}; return false; }
     // a tree or two hide nobody, a wood does
     const Tree* t = c_.scenery->treeAt(q.x, q.z, 1.6, false);
-    if (t && t != last && q.y < double(t->y) + 12) { last = t; if (++veil >= 4) return false; }
+    if (t && t != last && q.y < double(t->y) + 12) { last = t; if (++veil >= 4) { hider_ = {q.x, q.z, 2, 0}; return false; } }
     if (const auto* near = c_.scenery->collidersNear(q.x, q.z)) for (int k : *near) {
       const Collider& c = c_.scenery->colliders()[size_t(k)];
       if (c.r >= 0 || c.soft || c.rail || std::min(c.hw, c.hd) < 0.9 || c.top < q.y) continue;
       const double co = std::cos(c.rot), si = std::sin(c.rot), dx = q.x - c.x, dz = q.z - c.z;   // (rot = -yaw)
-      if (std::fabs(dx * co + dz * si) < c.hw && std::fabs(-dx * si + dz * co) < c.hd) return false;
+      if (std::fabs(dx * co + dz * si) < c.hw && std::fabs(-dx * si + dz * co) < c.hd) { hider_ = {c.x, c.z, 3, c.top - q.y, c.hw, c.hd}; return false; }
     }
   }
   return true;

@@ -230,7 +230,10 @@ void TreeFx::submit(Renderer& r) {
     if (d > (e.kind == BOUGH ? 140 : e.kind == TWIG ? 70 : 32)) continue;
     const dvec3 ext(double(e.s) + 0.1);
     if (!r.visible(e.p - ext, e.p + ext) && !(d < 40 && e.kind != CHIP)) continue;
-    L[e.kind].push_back(at(e.p, e.q, dvec3(e.s)));
+    // (a chip or a twig right in front of the eye would fill half the picture: it shrinks away as it comes close)
+    const double nearK = e.kind == BOUGH ? 1 : clamp((d - 0.7) / (e.kind == CHIP ? 2.6 : 1.4), 0.0, 1.0);
+    if (nearK <= 0.02) continue;
+    L[e.kind].push_back(at(e.p, e.q, dvec3(e.s * nearK)));
     if (e.kind == BOUGH && d < 45)   // its broken butt: the light wood
       L[3].push_back(at(e.p + e.q * dvec3(0, 0.045 * e.s, -0.50 * e.s), e.q * glm::angleAxis(PI, dvec3(0, 1, 0)), dvec3(0.036, 0.036, 0.16 + 0.07 * e.s)));
   }

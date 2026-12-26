@@ -4095,6 +4095,49 @@ int runGame(const GameOptions& opt) {
     npcs.scenery = &scenery; npcs.playerVel = player.vel; npcs.bump = {};
     npcs.playerSkis = player.mode == PlayerMode::Ski && !player.air && rideKind == Ride::None && !opt.autotest;
     if (opt.autotest && off("bumptest")) npcs.playerSkis = player.mode == PlayerMode::Ski;
+    if (opt.autotest && at == AT::Ski && off("trafsim")) {   // (debug: the NPC cars alone, five minutes each round eight junctions: does one ever jump, spin on the spot, or appear in view)
+      int jumps = 0, spins = 0, pops = 0, turns = 0; double worstLat = 0, tight = 1e9;
+      std::vector<Obb> none;
+      const size_t nj = transport.junctions.size();
+      for (size_t ri = 0; ri < transport.roads.size(); ri++) {   // (kinks no car can drive round: the centre line's radius over 6 m, under 9 m)
+        const Road& r = transport.roads[ri];
+        double lastS = -100;
+        for (double s = 4; s < r.length - 4; s += 1) {
+          const RoadPoint A = roadAt(r, s - 3), B = roadAt(r, s), C = roadAt(r, s + 3);
+          const double t1 = std::atan2(B.x - A.x, B.z - A.z), t2 = std::atan2(C.x - B.x, C.z - B.z), dt2 = std::fabs(wrapPi(t2 - t1));
+          if (dt2 > 3 / 9.0 && s > lastS + 15) { SL_INFO("[trafsim] KINK: road %zu%s%s at %.0f of %.0f m (%.0f, %.0f): radius %.1f m", ri, r.access ? " access" : "", r.scenic ? " scenic" : "", s, r.length, B.x, B.z, 3 / dt2); lastS = s; }
+        }
+      }
+      for (size_t k = 0; k < 8 && nj; k++) {
+        const dvec2 j = transport.junctions[k * std::max<size_t>(1, nj / 8) % nj];
+        Camera c2 = cam; c2.pos = dvec3(j.x + 25, world.height(j.x, j.y) + 8, j.y + 25);
+        const dvec3 me = c2.pos;
+        struct Was { double x = 0, z = 0, yaw = 0; int mode = -1, road = -1; };
+        std::vector<Was> was(traffic.list.size());
+        for (int i = 0; i < 9000; i++) {
+          const double h = 1 / 30.0;
+          traffic.update(h, me, nullptr, none, c2);
+          for (size_t q = 0; q < traffic.list.size(); q++) {
+            const auto& c = traffic.list[q];
+            Was& w = was[q];
+            const bool road = c.mode == Traffic::Car::Mode::Road, near = std::hypot(c.x - me.x, c.z - me.z) < 140;
+            if (i > 60 && road && near && w.mode == int(c.mode)) {
+              const double ds = std::hypot(c.x - w.x, c.z - w.z), dy = std::fabs(wrapPi(c.yaw - w.yaw));
+              if (ds > std::max(c.v, 1.0) * h * 1.6 + 0.12) { if (jumps++ < 12) SL_INFO("[trafsim] JUMP: car %zu %.2f m in a frame at %.1f m/s (%.0f, %.0f), road %d -> %d", q, ds, c.v, c.x, c.z, w.road, c.road); }
+              if (dy > 0.02 && ds < 0.01) { if (spins++ < 12) SL_INFO("[trafsim] SPIN: car %zu turns %.1f deg standing at (%.0f, %.0f)", q, dy * 57.3, c.x, c.z); }
+              if (dy > 0.002 && ds > 0.02) { if (ds / dy < 4.6) { static int nT = 0; if (nT++ < 25) SL_INFO("[trafsim] tight: car %zu %.1f m radius at %.1f m/s (%.0f, %.0f) road %d, legs %zu at %zu%s%s, off %.2f", q, ds / dy, c.v, c.x, c.z, c.road, c.legs.size(), c.legI, c.legPark ? " parking" : "", c.legI < c.legs.size() && c.legs[c.legI].rev ? " reversing" : "", c.off); } tight = std::min(tight, ds / dy); }
+              worstLat = std::max(worstLat, c.v * dy / h);
+              if (w.road != c.road) turns++;
+            }
+            if (i > 60 && road && w.mode == int(Traffic::Car::Mode::Gone) && near) { const dvec2 d(c.x - me.x, c.z - me.z); const dvec3 f = dvec3(c2.forward()); if (glm::length(d) < 40 || (d.x * f.x + d.y * f.z) / glm::length(d) > 0) pops++; }
+            w = {c.x, c.z, c.yaw, int(c.mode), c.road};
+          }
+        }
+      }
+      SL_INFO("[trafsim] 8 junctions, 40 minutes: %d turned into another road, %d jumps, %d spins on the spot, %d appeared in view; tightest curve %.1f m, hardest %.1f m/s2 -> %s", turns, jumps, spins, pops, tight, worstLat,
+              turns > 0 && !jumps && !spins && !pops && tight > 3 && worstLat < 6 ? "PASS" : "FAIL");
+      std::fflush(stdout); std::exit(0);
+    }
     if (opt.autotest && at == AT::Ski && off("npcsim")) {   // (debug: the bots alone, ten minutes of skiing round spots on six runs, as fast as it goes: how often do they fall, and why)
       const auto& cs = npcs.paths();
       double fell = 0, secs = 0;

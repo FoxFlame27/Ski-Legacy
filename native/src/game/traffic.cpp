@@ -459,9 +459,15 @@ void Traffic::deadEnd(Car& c, const dvec3&) {
   addLeg(c, p1, y1, p2, y2, true);
   // ... and round into its new lane, where that leg ends along the road
   const Road& r = t_.roads[size_t(ri)];
-  const double s = clamp(c.s + dir * 4.0, 4, r.length - 4);
   Car t = c;
-  t.legs.clear(); t.road = ri; t.dir = dir; t.s = s; t.off = t.offQ = t.offT = 0; t.fixT = 0;
+  t.legs.clear(); t.road = ri; t.dir = dir; t.s = clamp(c.s, 1, r.length - 1); t.off = t.offQ = t.offT = 0; t.fixT = 0;
+  placeOnRoad(t);
+  // (as far back as one even arc needs: its two tangents equally long. It used to be a fixed 4 m: all the turning came at the start)
+  const dvec2 h2(std::sin(y2), std::cos(y2));
+  const double across = glm::dot(dvec2(t.x, t.z) - p2, l), tan2 = across / std::max(0.3, glm::dot(h2, l));
+  const double back = tan2 * (1 - glm::dot(h2, f)) - glm::dot(p2 - dvec2(t.x, t.z), f);
+  const double s = clamp(t.s + dir * clamp(back, 0.0, 8.0), 1, r.length - 1);
+  t.s = s;
   placeOnRoad(t);
   addLeg(c, p2, y2, {t.x, t.z}, t.yaw, false);
   c.dir = dir; c.s = s; c.nextJ = -2; c.off = c.offT = c.offQ = 0; c.pass = 0; c.fixT = 0; c.legPark = false;

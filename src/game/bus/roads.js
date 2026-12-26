@@ -244,6 +244,51 @@ export function smoothPath(pts, iters = 4, step = 4) {
   return relax(out, step);
 }
 
+// (Dec 26 2026) relax() turns a point by the angle at it alone: in a hairpin its points crept together until every angle
+// was small and the bend still only 4 m wide (the valley road at (396, 1227), the panorama road: no car got round it
+// without spinning on the spot). Here the bend's true radius counts, and the points are spaced out again each round
+// (only the stretch round the bend moves: every other point stays exactly where it was, junctions and car parks hang on them)
+function widen(pts, step, minR = 9, least = 7.5, reach = 11) {
+  const radius = (p, i) => {
+    const ax = p[i][0] - p[i - 1][0], az = p[i][1] - p[i - 1][1], bx = p[i + 1][0] - p[i][0], bz = p[i + 1][1] - p[i][1];
+    const t = Math.abs(Math.atan2(ax * bz - az * bx, ax * bx + az * bz));
+    return (Math.hypot(ax, az) + Math.hypot(bx, bz)) / 2 / Math.max(1e-6, t);
+  };
+  const tight = (p, R) => { for (let i = 1; i < p.length - 1; i++) if (radius(p, i) < R) return true; return false; };
+  const ease = (q) => { // (one bend, its two ends held)
+    let p = q;
+    for (let round = 0; round < 60 && tight(p, minR); round++) {
+      p = p.map((a) => [a[0], a[1]]);
+      for (let it = 0; it < 6; it++)
+        for (let i = 1; i < p.length - 1; i++)
+          if (radius(p, i) < minR) for (const k of [i - 1, i, i + 1]) if (k > 1 && k < p.length - 2) {
+            p[k][0] += ((p[k - 1][0] + p[k + 1][0]) / 2 - p[k][0]) * 0.4; p[k][1] += ((p[k - 1][1] + p[k + 1][1]) / 2 - p[k][1]) * 0.4;
+          }
+      let len = 0;
+      for (let i = 1; i < p.length; i++) len += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]);
+      const n = Math.max(2, Math.round(len / step)), d = len / n, out = [p[0]];
+      for (let i = 1, s = 0; i < p.length; i++) {
+        const l = Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]);
+        while (out.length < n && out.length * d <= s + l) { const t = (out.length * d - s) / l; out.push([p[i - 1][0] + (p[i][0] - p[i - 1][0]) * t, p[i - 1][1] + (p[i][1] - p[i - 1][1]) * t]); }
+        s += l;
+      }
+      out.push(p[p.length - 1]);
+      p = out;
+    }
+    return p;
+  };
+  let p = pts;
+  for (let i = 1; i < p.length - 1; i++) {
+    if (radius(p, i) >= least) continue;
+    let b = i;
+    for (let k = i; k < Math.min(p.length - 1, b + reach); k++) if (radius(p, k) < least) b = k;
+    const a = Math.max(0, i - reach), e = Math.min(p.length - 1, b + reach), q = ease(p.slice(a, e + 1));
+    p = [...p.slice(0, a), ...q, ...p.slice(e + 1)];
+    i = a + q.length - 1;
+  }
+  return p;
+}
+
 // widen the tightest bends (a bus needs ~12 m; the road strip and its banks must not fold over themselves):
 // points on a too-tight bend move toward their neighbours' midpoint until the turn per step is small enough
 function relax(pts, step, minR = 13) {
@@ -265,6 +310,7 @@ function relax(pts, step, minR = 13) {
 
 // a road: centre line every ~4 m with heights, arc lengths and headings
 export function makeRoad(pts, a, b, { y0 = null, y1 = null, maxGrade = MAX_GRADE, envelope = false } = {}) {
+  pts = widen(pts, 4);
   const n = pts.length;
   const X = new Float32Array(n), Z = new Float32Array(n), Y = new Float32Array(n), S = new Float32Array(n);
   for (let i = 0; i < n; i++) { X[i] = pts[i][0]; Z[i] = pts[i][1]; if (i) S[i] = S[i - 1] + Math.hypot(X[i] - X[i - 1], Z[i] - Z[i - 1]); }

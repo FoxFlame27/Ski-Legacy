@@ -94,7 +94,7 @@ export function planChaletVillage(O) {
   if (!r0) return;
   let J = null;
   for (let i = 0; i < r0.n; i++) { const d = Math.hypot(r0.X[i] - JUNCTION_NEAR.x, r0.Z[i] - JUNCTION_NEAR.z); if (!J || d < J.d) J = { x: r0.X[i], z: r0.Z[i], y: r0.Y[i], s: r0.S[i], d }; }
-  if (!J || J.d > 40) { console.warn('chalet village: no junction'); return; }
+  if (!J || J.d > 55) { console.warn('chalet village: no junction'); return; }
   // square off the valley road (its normal into the site), then the bend onto the lowest leg
   const jd = roadAt(r0, J.s), sg = jd.dz >= 0 ? 1 : -1, ex = jd.dz * sg, ez = -jd.dx * sg; // (pointing east, uphill)
   if (ez > -0.2) { console.warn('chalet village: the valley road runs the wrong way here'); return; }

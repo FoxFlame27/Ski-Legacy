@@ -642,6 +642,7 @@ void Races::showResults() {
   R.courseName = s.c->name;
   R.trial = s.practice;
   R.difficulty = s.practice ? "" : s.c->bus ? "Free race" : AI_LABEL[s.ai];
+  R.rating = s.c->difficulty;
   R.place = s.practice ? 0 : s.place;
   R.time = s.finalTime;
   R.pb = s.pb; R.previousBest = s.prevBest; R.penalty = s.penalty;
@@ -1488,6 +1489,7 @@ void Races::hud(Ui& ui, float) {
   RaceHudState h;
   h.course = c.name;
   h.difficulty = s.practice ? "PRACTICE" : c.bus ? "FREE RACE" : AI_LABEL[s.ai];
+  h.rating = c.difficulty;
   h.trial = s.practice || s.bots.empty();
   h.time = s.st >= Session::St::Finished ? s.finalTime : std::max(0.0, s.clock) + s.penalty;
   h.shownFor = c_.now - s.shownAt;
@@ -1517,8 +1519,10 @@ void Races::hud(Ui& ui, float) {
     es.push_back({"You", meDone ? 1e7 - s.finalTime : s.prevS, std::max(6.0, h.speed), true});
     for (auto& b : s.bots) es.push_back({b->name, b->finished ? 1e7 - b->finishTime : b->s, std::max(6.0, b->v), false});
     std::sort(es.begin(), es.end(), [](const E& p, const E& q) { return p.key > q.key; });
+    double run = 0;   // (s behind the leader, summed racer by racer: every gap at the speed of the one who has to close it)
     for (size_t i = 0; i < es.size(); i++) {
-      double gap = es[0].key > 1e6 ? (es[i].key > 1e6 ? es[0].key - es[i].key : (c.finish.s - es[i].key) / es[i].v + std::max(0.0, s.clock - (1e7 - es[0].key))) : (es[0].key - es[i].key) / es[i].v;
+      if (i > 0) run += (es[i - 1].key - es[i].key) / es[i].v;
+      double gap = es[0].key > 1e6 ? (es[i].key > 1e6 ? es[0].key - es[i].key : (c.finish.s - es[i].key) / es[i].v + std::max(0.0, s.clock - (1e7 - es[0].key))) : run;
       h.standings.push_back({es[i].name, std::max(0.0, gap), es[i].me});
       if (es[i].me) h.position = int(i) + 1;
     }

@@ -18,6 +18,12 @@ const KIND = {
   Sonnenplatte: { lanes: 0, bends: 0.6 }, Hirschweg: { lanes: 0.4, bends: 0, hairpins: true },
 };
 
+// (Dec 26 2026, the user: "make sure it's never too open, some pistes can be but not too many") the few wide ones, half-width
+// in metres, and only above the forest; every other run is at most OPEN wide, less in the woods, least above the village,
+// where from below only short pieces of it may show between the trees
+const WIDE = { Gletscherpiste: 30, Sonnenwiese: 25, Panorama: 23, Sonnenhang: 20, Ostkar: 20, 'Bunny Hill': 18, Sonnenplatte: 17 };
+const OPEN = 15, WOODS = 12.5, VILLAGE = 9.6;
+
 const _r = {}, railD = (x, z) => { const r = railNearest(x, z, _r); return r ? r.d : 1e6; };
 
 function resample(pts, spacing) {
@@ -52,6 +58,7 @@ const blur = (v, times) => { let a = Float64Array.from(v); for (let k = 0; k < t
 export function designRun(name, diff, pts, hw, others, lifts) {
   let seed = 11; for (const c of name) seed = (seed * 33 + c.charCodeAt(0)) >>> 0;
   const rnd = mulberry32(seed), kind = { lanes: 0.62, bends: 1, ...KIND[name] };
+  hw = Math.min(hw, WIDE[name] ?? OPEN);
   const old = resample(pts, STEP), L0 = lengthOf(old), n0 = old.length;
   if (L0 < 260) return { pts, w: pts.map(() => hw) };
   let base = old, keep0 = null, need = new Float64Array(n0).fill(1);
@@ -93,6 +100,11 @@ export function designRun(name, diff, pts, hw, others, lifts) {
   let ph = 0;
   const amp = new Float64Array(n0), wv = new Float64Array(n0).fill(260);
   for (const [a, b, k, A, wave] of parts) for (let i = at(a); i <= at(b); i++) { W[i] = Math.max(Math.min(hw, NARROW), hw * k); amp[i] = A; wv[i] = wave; }
+  if (name !== 'Bunny Hill') for (let i = 0; i < n0; i++) {
+    const [x, z] = base[i], v = Math.hypot(x, z), h = world.baseHeight(x, z);
+    const cap = Math.min(hw, WOODS + (hw - WOODS) * smoothstep(TREES_TO - 160, TREES_TO + 60, h));
+    W[i] = Math.min(W[i], cap + (Math.min(cap, VILLAGE) - cap) * (1 - smoothstep(900, 1350, v)) * smoothstep(120, 260, v));
+  }
   const w1 = blur(W, 8), a1 = blur(amp, 14), l1 = blur(wv, 14);
   if (kind.line) return { pts: base, w: Array.from(w1) };
   const ds = Lb / (n0 - 1);

@@ -131,48 +131,26 @@ void ShopRoom::talk(const std::string& name, const std::string& role, const std:
     Ui& ui = ui_;
     if (talkAt_ < 0) talkAt_ = now;
     const double age = now - talkAt_;
-    const float d = ui.dpr(), u = ui.cssU(), W = float(ui.width()), H = float(ui.height());
-    // #panel.talk: the shade from the left; the card bottom left, 4.5vw in, 12vh up (above the lower bar)
-    ui.pushAlpha(float(clamp(age / 0.25, 0.0, 1.0)));
-    ui.gradientGrid(0, 0, W * 0.58f, H, 29, 1, [](float fx, float) {
-      const float x = fx * 0.58f, al = x < 0.30f ? 0.74f + (0.46f - 0.74f) * x / 0.30f : 0.46f * (1 - (x - 0.30f) / 0.28f);
-      return vec4(0.016f, 0.055f, 0.133f, std::max(0.f, al));
-    });
-    ui.popAlpha();
-    const float cardW = std::min(540 * d, 0.40f * W), x = 0.045f * W + 8 * d, bottom = H - 0.12f * H - 11 * d;
-    const float in = 1 - std::pow(1 - float(clamp(age / 0.45, 0.0, 1.0)), 3.f);
-    ui.pushAlpha(in);
-    ui.pushTranslate(-26 * d * (1 - in), 0);
-    // the lines' heights, from the bottom up: the foot (54u), 26u, the line (17u x 1.45 each), 12, the role, 8, the name
-    const float sayS = std::max(14 * d, 17 * u), roleS = std::max(13 * d, 16 * u), nameS = 30 * d;
-    const std::vector<std::string> lines = uiw::wrap(ui, talkSay_, sayS, UiFont::BodyMed, std::min(720 * u, cardW - 28 * u));
-    const float bh = 54 * u, nameH = nameS * 1.15f + 12 * d;
-    float y = bottom - bh - 48 * u - float(lines.size()) * sayS * 1.45f - 12 * d - roleS * 1.3f - 8 * d - nameH;
-    {
-      const float nw = ui.textWidth(talkName_, nameS, UiFont::CondItalic, 0.03f) + 60 * d;
-      uiw::glass(ui, x, y, nw - 20 * d, nameH, 10 * d, d);
-      ui.textLH(x + 20 * d, y, nameH, nameS, UiFont::CondItalic, white, talkName_, UiAlign::Left, 0.03f);
-      y += nameH + 8 * d;
-    }
-    if (!talkRole_.empty()) {
-      ui.textShadow(x + 4 * d, y + (roleS * 1.3f - ui.lineHeight(roleS, UiFont::BodyMed)) / 2, roleS, UiFont::BodyMed, talkRole_, UiAlign::Left, 0, 0, d, 6 * d, a(hex(0x000000), 0.4f));
-      ui.textLH(x + 4 * d, y, roleS * 1.3f, roleS, UiFont::BodyMed, a(white, 0.92f), talkRole_);
-    }
-    y += roleS * 1.3f + 12 * d;
-    for (const std::string& l : lines) {
-      ui.textShadow(x, y + (sayS * 1.45f - ui.lineHeight(sayS, UiFont::BodyMed)) / 2, sayS, UiFont::BodyMed, l, UiAlign::Left, 0, 0, d, 8 * d, a(hex(0x000a1e), 0.6f));
-      ui.textLH(x, y, sayS * 1.45f, sayS, UiFont::BodyMed, white, l);
-      y += sayS * 1.45f;
-    }
-    y += 48 * u;   // (.say's 22u below it, .dlg-foot's 26u above)
-    // .dlg-sec.is-focus: THANKS, shifted 8u with the red bar; the key hint
-    const std::string label = "THANKS";
-    const float bw = ui.textWidth(label, 26 * u, UiFont::CondItalic, 0.05f) + 58 * u, dx = 8 * u;
-    uiw::glass(ui, x + dx, y, bw, bh, bh / 2, u);
-    ui.textLH(x + dx + 24 * u, y, bh, 26 * u, UiFont::CondItalic, white, label, UiAlign::Left, 0.05f);
-    uiw::hints(ui, x + bw + 18 * u, y + bh / 2 - ui.kcHeight(u) / 2, u, {{{prompts::K(*c_.input, "cancel")}, "CLOSE"}});
+    const float u = ui.cssU(), W = float(ui.width()), H = float(ui.height());
+    // the clerk's words, out of the picture's left edge: the name on white, what they do beside it, the words on a dark
+    // bar, the answer under it
+    using namespace uiw;
+    const float cardW = std::min(620 * u, 0.44f * W), sayS = 25 * u, lh = 32 * u, tx = 56 * u, nameH = 50 * u, nameS = 38 * u, bh = 50 * u;
+    const std::vector<std::string> lines = wrap(ui, talkSay_, sayS, UiFont::Cond, cardW - tx - 34 * u);
+    const float textH = 26 * u + lh * float(lines.size()), bw = 190 * u, x = 0, dx = tx, y0 = 0.86f * H - nameH - textH - bh, in = ease(age / 0.25);
+    float y = y0;
+    ui.pushTranslate(-cardW * (1 - in), 0);
+    const float nw = tx + ui.textWidth(talkName_, nameS, UiFont::CondHeavy) + 20 * u, rw = talkRole_.empty() ? 0 : ui.textWidth(talkRole_, 21 * u, UiFont::CondBold) + 34 * u;
+    strap(ui, 0, y, nameH, {{16 * u, live::red}, {nw - 16 * u, live::white}, {rw, live::ink2}});
+    ui.textLH(tx, y, nameH, nameS, UiFont::CondHeavy, live::ink, talkName_);
+    if (rw > 0) ui.textLH(nw + LEAN * nameH / 2 + 14 * u, y, nameH, 21 * u, UiFont::CondBold, white, talkRole_);
+    y += nameH;
+    slab(ui, 0, y, cardW, textH, live::ink, false, true);
+    float ty = y + 13 * u;
+    for (const std::string& l : lines) { ui.textLH(tx, ty, lh, sayS, UiFont::Cond, white, l); ty += lh; }
+    y += textH;
+    boardButton(ui, dx, y, bw, bh, 25 * u, "Thanks", true, prompts::K(*c_.input, "cancel"));
     ui.popTransform();
-    ui.popAlpha();
     const bool over = nav.mouse.x >= x && nav.mouse.x <= x + dx + bw && nav.mouse.y >= y && nav.mouse.y <= y + bh;
     bool key = false;
     if (!nav.usingPad) for (platform::Key k : nav.keys) key = key || k == platform::Key::KeyE;

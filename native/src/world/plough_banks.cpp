@@ -29,7 +29,7 @@ double clods(double x0, double z0) {
 }
 
 void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const std::function<double(double, double)>& ground,
-                        const std::function<bool(double, double)>& blocked) {
+                        const std::function<bool(double, double)>& blocked, const std::function<double(double, double)>& room) {
   std::map<std::pair<int, int>, std::pair<dvec3, Geo>> geo;
   for (const Line& ln : lines) {
     // even steps along the middle
@@ -46,6 +46,7 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
     const int n = int(P.size());
     if (n < 6) continue;
     for (int side = -1; side <= 1; side += 2) {
+      if (ln.side && side != ln.side) continue;
       std::vector<double> H(static_cast<size_t>(n));
       std::vector<dvec2> F(static_cast<size_t>(n)), D(static_cast<size_t>(n));
       for (int i = 0; i < n; i++) {
@@ -89,22 +90,19 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
           // (never finer than the mesh's own steps: finer relief is the shader's, shaders.h kind 10)
           const double lump = ln.half < 3 ? (clods(p.x * 0.55, p.y * 0.55) - 0.55) * 0.34 + (wave(p.x * 1.1 + 5, p.y * 1.1) - 0.5) * 0.12
                                           : (wave(p.x * 0.38 - p.y * 0.12, p.y * 0.38 + p.x * 0.12) - 0.5) * 0.44 + (wave(p.x * 0.74 + 5, p.y * 0.74) - 0.5) * 0.20;
-          const double up = h < 0.02 ? -0.3 : UP[j] * h + lump * rough * std::min(1.0, h * 1.25) + (j == 0 ? -0.06 : j == R - 1 ? -0.12 : 0);
+          const double may = room(p.x, p.y);
+          const double up = h < 0.02 || may <= 0 ? -0.3 : (UP[j] * h + lump * rough * std::min(1.0, h * 1.25)) * may + (j == 0 ? -0.06 : j == R - 1 ? -0.12 : 0);
           const double g = ground(p.x, p.y);
           G->second.pos.push_back(vec3(dvec3(p.x, g + up, p.y) - G->first));
           G->second.nor.push_back(vec3(0, 1, 0));
-          G->second.uv.push_back(vec2(0));
-          // the road's grit in its foot
-          const float dirt = float(j < 5 ? (0.55 - 0.11 * j) * (0.4 + 0.6 * wave(p.x * 0.8, p.y * 0.8)) * std::min(1.0, ln.half / 3.4) : 0);
-          // (its thin back edge in the ground's own tone: the two run into each other)
-          const float thin = float(j >= R - 4 ? 0.34 * (j - (R - 5)) / 4.0 * 1.0 : 0) + float(0.2 * (1 - std::min(1.0, h * 2.5)));
-          const vec3 snow = vec3(0.872f, 0.882f, 0.888f) * glm::mix(vec3(1), vec3(0.93f, 0.95f, 0.97f), std::min(1.f, thin * 2.2f));
-          G->second.col.push_back(glm::mix(snow, vec3(0.50f, 0.48f, 0.46f), dirt * 0.75f));
+          // (the road's grit in its foot; its thin back edge takes the ground's own normal: the two run into each other)
+          const double grit = j < 5 ? (1 - 0.17 * j) * (0.4 + 0.6 * wave(p.x * 0.8, p.y * 0.8)) * std::min(1.0, ln.half / 3.4) : 0, thin = std::max(0.0, double(j - (R - 5)) / 4) + (1 - std::min(1.0, h * 2.5)) * 0.6;
+          G->second.uv.push_back(vec2(float(grit), float(std::min(1.0, thin))));
           if (up > 0.03 && j > 0) {
             // (between this point and the one before it across the bank)
             const double r0 = OUT[j - 1] * wide;
             for (double s = r0; s < reach + 1e-9; s += 0.2) {
-              const double k = reach > r0 ? (s - r0) / (reach - r0) : 1, y = (UP[j - 1] + (UP[j] - UP[j - 1]) * k) * h;
+              const double k = reach > r0 ? (s - r0) / (reach - r0) : 1, y = (UP[j - 1] + (UP[j] - UP[j - 1]) * k) * h * may;
               for (double a = -step * 0.5; a <= step * 0.5; a += 0.4) {
                 const dvec2 q = f + o * s + dvec2(o.y, -o.x) * a;
                 float& v = grid_[cell(q.x, q.y)];
@@ -131,26 +129,45 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
           metres_ += step;
           for (int j = 0; j + 1 < R; j++) {
             const uint32_t p = uint32_t(row + j), q = uint32_t(now + j);
-            if (side > 0) for (uint32_t v : {p, q, p + 1, q, q + 1, p + 1}) G->second.idx.push_back(v);
-            else for (uint32_t v : {p, p + 1, q, q, p + 1, q + 1}) G->second.idx.push_back(v);
+            // (its front up: the ground is drawn from that side only)
+            if (side > 0) for (uint32_t v : {p, p + 1, q, q, p + 1, q + 1}) G->second.idx.push_back(v);
+            else for (uint32_t v : {p, q, p + 1, q, q + 1, p + 1}) G->second.idx.push_back(v);
           }
         }
         row = now;
       }
     }
   }
-  Material m;
-  m.baseColor = vec4(1); m.vertexColor = true; m.roughness = 0.82f; m.metallic = 0; m.shading = 10; m.doubleSided = true;
+  constexpr size_t FLOATS = 11;
   for (auto& kv : geo) {
+    const dvec3 at = kv.second.first;
     Geo& g = kv.second.second;
     if (g.idx.empty()) continue;
     g.smoothNormals();
-    for (vec3& v : g.nor) if (v.y < 0) v = -v;
+    std::vector<float> v(g.pos.size() * FLOATS, 0.f);
     Cell c;
-    c.at = kv.second.first;
-    for (const vec3& p : g.pos) { c.lo = glm::min(c.lo, c.at + dvec3(p)); c.hi = glm::max(c.hi, c.at + dvec3(p)); }
-    c.model = buildModel(dev, {{std::move(g), m}}, "plough_banks");
-    cells_.push_back(std::move(c));
+    c.at = dvec3(at.x, 0, at.z);
+    for (size_t k = 0; k < g.pos.size(); k++) {
+      const dvec3 p = at + dvec3(g.pos[k]);
+      vec3 n = g.nor[k].y < 0 ? -g.nor[k] : g.nor[k];
+      if (g.uv[k].y > 0) {
+        const vec3 gn = glm::normalize(vec3(float(ground(p.x - 0.8, p.z) - ground(p.x + 0.8, p.z)), 1.6f, float(ground(p.x, p.z - 0.8) - ground(p.x, p.z + 0.8))));
+        n = glm::normalize(glm::mix(n, gn, g.uv[k].y));
+      }
+      // (never as steep as it stands: from 55 degrees the ground's shader shows bare rock)
+      if (const float a = std::hypot(n.x, n.z), most = n.y * 0.80f; a > most) { n.x *= most / a; n.z *= most / a; n = glm::normalize(n); }
+      float* o = &v[k * FLOATS];
+      o[0] = g.pos[k].x; o[1] = float(p.y); o[2] = g.pos[k].z;
+      o[3] = n.x; o[4] = n.y; o[5] = n.z;
+      o[6] = 0.62f * g.uv[k].x;     // (terrain.cpp's forest: close by it only greys the snow, as under trees)
+      c.lo = glm::min(c.lo, p); c.hi = glm::max(c.hi, p);
+    }
+    const uint32_t st = FLOATS * 4;
+    const gfx::Buffer vb = dev.createBuffer(gfx::BufferUsage::Vertex, v.data(), v.size() * sizeof(float)), ib = dev.createBuffer(gfx::BufferUsage::Index, g.idx.data(), g.idx.size() * sizeof(uint32_t));
+    c.vi = dev.createVertexInput({{0, 0, 3, gfx::AttribType::Float, false, 0, st}, {1, 0, 3, gfx::AttribType::Float, false, 12, st},
+                                  {2, 0, 4, gfx::AttribType::Float, false, 24, st}, {3, 0, 1, gfx::AttribType::Float, false, 40, st}}, {vb}, ib);
+    c.count = uint32_t(g.idx.size());
+    cells_.push_back(c);
   }
 }
 
@@ -163,8 +180,8 @@ double PloughBanks::over(double x, double z) const {
 
 void PloughBanks::submit(Renderer& r, const dvec3& cam) const {
   for (const Cell& c : cells_) {
-    if (glm::length(glm::clamp(cam, c.lo, c.hi) - cam) > 420 || !r.visible(c.lo, c.hi)) continue;
-    r.submitModel(*c.model, c.at, mat4(1), nullptr, false);
+    if (glm::length(glm::clamp(cam, c.lo, c.hi) - cam) > 270 || !r.visible(c.lo, c.hi)) continue;
+    r.submitTerrain(c.vi, c.count, c.at, false, true, c.lo, c.hi);
   }
 }
 } // namespace sl

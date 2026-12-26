@@ -1,14 +1,14 @@
-// The race HUD and the results screen, in the glass family (game/ui_widgets.h): white lettering, dark glass, tabular
-// numerals.
-//   panels     top left the place (3rd of 15) over the live standings (six rows: the top six, or the podium and your
-//              neighbourhood), the clock top centre with the penalty and the checkpoint's split under it, top right the
-//              course, the checkpoints passed, the way to the next one (red for a gate) and what is left to the finish,
-//              the speed bottom right where it always is, the course's progress under it
-//   overlays   the 3-2-1-GO numerals, the centre banner (WRONG WAY, RESPAWN...), the intro's lower third (the course,
-//              its stats) under the letterbox bars
-//   results    RACE · HARD · RESULTS, the course, the place with the medal, TIME / NEW PERSONAL BEST / PERSONAL BEST /
-//              PENALTIES / PRIZE MONEY, the ranking (POS RACER TIME GAP, your row lit, DNF rows dimmed; a field over 8
-//              gets the compact rows) and the buttons (RETRY R / NEXT ENTER / MENU ESC, or the open-world races' single
+// The race HUD and the results screen: the graphics of a ski race on television (game/ui_widgets.h, the live family),
+// tight on the picture's edges, its middle free.
+//   panels     bottom left one bar: the place, the time, and what slides out from behind it: the interval at a checkpoint
+//              (green ahead, red behind) and the penalty; over it the racer ahead and the gap. Top left the course's name
+//              for the first seconds and a small tower of the standings (the leader, you between your neighbours), top
+//              centre the sign to the next gate, at the right edge the course as a rule down to the finish and the speed
+//   overlays   the start lights with 3-2-1-GO, race control's word (WRONG WAY, RESPAWN...), the intro's lower third (the
+//              course, its stats) over the letterbox bars
+//   results    the timing sheet: a dark head with the course, your place on red with the medal, time / personal best /
+//              penalties / prize money under it, the field on white (a row each, yours red, DNF rows quieter; a field over
+//              8 gets the compact rows) and the buttons (RETRY R / NEXT ENTER / MENU ESC, or the open-world races' single
 //              OK); left / right / A D choose, Enter / Space confirm, Esc, R
 #pragma once
 #include "engine/ui.h"
@@ -19,7 +19,8 @@
 namespace sl {
 
 struct RaceHudState {
-  std::string course, difficulty;
+  std::string course, difficulty;        // (difficulty: the field's)
+  std::string rating;                    // the course's own grade, its colour on the bars ("" the race red)
   bool trial = false;                    // a practice run: no position panel
   double time = 0;
   int position = 0, total = 0;
@@ -50,6 +51,9 @@ struct RaceHudState {
                  std::vector<std::string> units, signs; } third;
 };
 void drawRaceHud(Ui& ui, const RaceHudState& s, float hudScale = 1);
+/// the speed at the right edge, over its fine scale (races, skiing, driving); gear: a white block before it ("" none)
+/// limit: the road's, km/h, as its round sign beside the bar and the red end of the scale (0 none)
+void drawSpeedBar(Ui& ui, double speed, bool mph, const std::string& gear = "", int limit = 0);
 /// presentation.js sting(): a dark curtain with the label sweeps across; 0.9 s, covered 36-60 %
 void drawStinger(Ui& ui, const std::string& label, double age);
 /// presentation.js cinematic() / skipHint(): the letterbox bars (0..1 grown) and "SKIP [SPACE]" in the bottom bar (0..1)
@@ -58,7 +62,7 @@ void drawCineBars(Ui& ui, float bars, float skip, const std::string& label, cons
 void drawReplayBadge(Ui& ui, const std::string& time, bool slow, double age, double now);
 
 struct RaceResults {
-  std::string courseName, difficulty;
+  std::string courseName, difficulty, rating;
   bool trial = false;
   struct Row { std::string name; double time = 0, gap = 0; bool me = false, dnf = false; };
   std::vector<Row> rows;

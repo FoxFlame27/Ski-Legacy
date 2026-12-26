@@ -387,6 +387,7 @@ bool FanKit::build(const std::string& nm, const std::vector<uint8_t>& glb) {
   height = 0;
   for (size_t i = 0; i < geos[0].nBody; i++) height = std::max(height, double(geos[0].P[i * 3 + 1]));
   jacketBase(geos[1]);
+  measureCarriage(geos[0]);
   bakeKeyframes();
   resetPose();
   bakeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -466,7 +467,50 @@ void FanKit::solveLeg(int k, const V3& t, double s) {
   if (info.back && d > info.d - 0.012) solveTwoBone(u, l, f, t, V3(s * 0.12, 0, -1));
   else solveTwoBone(u, l, f, t, V3(s * 0.12, 0, 1), info.back ? INFINITY : info.d);
 }
+void FanKit::carriage(double& look, double& lean) const {
+  const V3 f = applyQ(V3(0, 0, 1), mul(wquat(B(Head)), conj(headRest_)));
+  look = std::atan2(f.y, f.z);
+  const V3 t = wpos(B(neck)) - wpos(B(Hips));
+  lean = std::atan2(t.z, t.y);
+}
+void FanKit::measureCarriage(const Geo& g) {
+  // the middle of the trunk's cloth, front to back, a hand over the hips and under the shoulders
+  auto middle = [&](double y0, double y1, double& y) {
+    std::vector<double> z;
+    double sy = 0;
+    for (size_t i = 0; i < g.nBody; i++) {
+      const double py = g.P[i * 3 + 1];
+      if (py < y0 || py > y1) continue;
+      int b = 0; float w = -1;
+      for (int c = 0; c < 4; c++) if (g.Wt[i * 4 + size_t(c)] > w) { w = g.Wt[i * 4 + size_t(c)]; b = int(g.Bn[i * 4 + size_t(c)]); }
+      if (b != Hips && b != Spine02 && b != Spine01 && b != Spine) continue;
+      z.push_back(g.P[i * 3 + 2]); sy += py;
+    }
+    if (z.size() < 12) return 1e9;
+    y = sy / double(z.size());
+    std::sort(z.begin(), z.end());
+    return (z[z.size() / 25] + z[z.size() - 1 - z.size() / 25]) / 2;
+  };
+  const double shY = (shL.y + shR.y) / 2, h = shY - hipY;
+  double ya = 0, yb = 0;
+  const double a = middle(hipY + h * 0.10, hipY + h * 0.30, ya), b = middle(shY - h * 0.35, shY - h * 0.10, yb);
+  madeLean_ = a < 1e8 && b < 1e8 && yb > ya + 0.05 ? std::atan2(b - a, yb - ya) : -postureFix;
+  static const std::pair<const char*, double> LOOK[] = {{"fan_man", -12}, {"fan_girl", -8}, {"fan_lady", 5}, {"fan_elder", 2}, {"fan_kid", 2}, {"fan_skier", 3}};   // (seen from the side, degrees)
+  for (auto& [n, d] : LOOK) if (name == n) madeLook_ = d / 57.2958;
+  // (a hood on the back or a round belly under the coat pulls the middle of the cloth: these by eye, from the side)
+  static const std::pair<const char*, double> LEAN[] = {{"fan_man", -3}, {"fan_teen", 0}, {"fan_elder", 8}};
+  for (auto& [n, d] : LEAN) if (name == n) madeLean_ = d / 57.2958;
+}
+void FanKit::logCarriage() {
+  double r[2], s[2], w[2];
+  resetPose(); carriage(r[0], r[1]);
+  resetPose(); pose(STAND_L); carriage(s[0], s[1]);
+  resetPose(); walk(0.25); carriage(w[0], w[1]);
+  resetPose();
+  SL_INFO("fans: %s looks / leans: made %.0f / %.0f, standing %.0f / %.0f, walking %.0f / %.0f deg (posture %.0f, the cloth leans %.0f)", name.c_str(), r[0] * 57.3, r[1] * 57.3, s[0] * 57.3, s[1] * 57.3, w[0] * 57.3, w[1] * 57.3, postureFix * 57.3, madeLean_ * 57.3);
+}
 void FanKit::measureBody() {
+  headRest_ = wquat(B(Head));
   auto P = [&](int b) { return wpos(B(b)); };
   shL = P(LeftArm); shR = P(RightArm);
   armLen = glm::length(shL - P(LeftForeArm)) + glm::length(P(LeftForeArm) - P(LeftHand));
@@ -716,7 +760,7 @@ void FanKit::hang(int side, double out, double fwd, double bend) {
   poseArm(side, t, V3(side * 0.35, 0, -1), &f, &n);
 }
 void FanKit::spine(double lean, double side, double twist) {
-  const double L = lean + postureFix;
+  const double L = lean - madeLean_;   // (as seen: 0 upright)
   const std::pair<int, double> S[3] = {{Spine02, 0.4}, {Spine01, 0.3}, {Spine, 0.3}};
   for (auto& [i, k] : S) {
     rotateWorld(B(i), X_AXIS, L * k);
@@ -725,8 +769,12 @@ void FanKit::spine(double lean, double side, double twist) {
   }
 }
 void FanKit::head(double pitch, double yaw) {
-  rotateWorld(B(neck), X_AXIS, -postureFix * 0.5 + pitch * 0.4);
-  rotateWorld(B(Head), X_AXIS, pitch * 0.6);
+  // the eyes level (or down by pitch): the neck takes up what the trunk leans, the head the rest
+  double look, lean;
+  carriage(look, lean);
+  const double c = look + madeLook_ + 0.03 + pitch * 0.9;
+  rotateWorld(B(neck), X_AXIS, c * 0.45);
+  rotateWorld(B(Head), X_AXIS, c * 0.55);
   if (yaw != 0) { rotateWorld(B(neck), Y_AXIS, yaw * 0.4); rotateWorld(B(Head), Y_AXIS, yaw * 0.6); }
 }
 // hips offset (model space) + pelvis roll / pitch, feet planted at rest
@@ -834,12 +882,10 @@ double FanKit::walkLegs(double p) {
     setWorldQuat(B(i == 0 ? LeftFoot : RightFoot), mul(axisAngle(X_AXIS, pitchK[i]), fq[i]));
   }
   rotateWorld(B(Spine02), Z_AXIS, -roll * 0.9);
-  // (the trunk a little into the walk; a rig the posture guess over-corrects - a thick coat's neck sits far behind its
-  // chest - walks upright all the same, not bent over its feet)
-  spine(0.06 + walkPosture() - postureFix, 0, 0.15 * std::cos(TAUv * p));
+  // (the trunk a little into the walk, as seen: 3 degrees)
+  spine(0.05, 0, 0.15 * std::cos(TAUv * p));
   return std::cos(TAUv * p);
 }
-double FanKit::walkPosture() const { return std::max(-0.04, std::min(0.11, postureFix)); }
 void FanKit::walk(double p) {
   const double sw = walkLegs(p);
   // arms against the legs (the left arm back while the left leg is forward): each swings from its shoulder like the
@@ -851,8 +897,7 @@ void FanKit::walk(double p) {
     V3 f(0, -std::cos(a), std::sin(a) + 0.12), n(-s, 0, 0.1);
     poseArm(s, t, V3(s * 0.35, 0, -1), &f, &n);
   }
-  head(0.04, -0.06 * sw);
-  rotateWorld(B(neck), X_AXIS, (postureFix - walkPosture()) * 0.5);
+  head(0.02, -0.06 * sw);
 }
 FanKit::CarryLine FanKit::carryLine(const V3& s) const { return {s + V3(-0.015, 0.085 + height * 0.004, -0.035), carryDir()}; }
 void FanKit::measureCarry() {

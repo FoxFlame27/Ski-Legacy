@@ -73,7 +73,7 @@ const MODELS = {
 // (the houses modelled for this village, tools/houses: made in metres, so they stand at their own size whatever width is
 // asked for; their doors, windows and storeys then match from house to house)
 const TRUE_SIZE = new Set(['chalet_classic', 'chalet_stone', 'chalet_small', 'hotel_tyrol', 'hotel_lodge', 'shop_timber',
-  ...['schirmbar', 'skischool', 'fire_station'].filter((id) => fs.existsSync(path.join(root, 'public/models/village', `${id}.glb`)))]);
+  ...['schirmbar', 'skischool', 'fire_station', 'sports_shop'].filter((id) => fs.existsSync(path.join(root, 'public/models/village', `${id}.glb`)))]);
 for (const id of [...TRUE_SIZE]) {
   const b = fs.readFileSync(path.join(root, 'public/models/village', `${id}.glb`)), J = JSON.parse(b.subarray(20, 20 + b.readUInt32LE(12)).toString());
   if (J.extensionsUsed?.includes('EXT_meshopt_compression')) { TRUE_SIZE.delete(id); continue; }   // (still the old model)
@@ -93,6 +93,13 @@ const front = (yaw) => [Math.sin(yaw), Math.cos(yaw)];
 
 /** A building: model id, centre, yaw (its front faces (sin yaw, cos yaw)), real width w (along its own x). Declared
  *  first (PENDING), then settled clear of everything (settleBuildings) and placed (emitBuilding). */
+// The potted spruces on the houses' own steps, in each model's own coordinates (metres, the front is +z): world/village.cpp
+// puts them there with the house, so they stand on the step and not on the snow beside it.
+const tub = (x, y, z, k, yaw) => ({ m: 'decor/tub_spruce', at: [x, y, z], k, yaw });
+const ON_STEPS = {
+  'village/hotel_tyrol': [tub(-2.5, 0.5, 9.35, 0.92, 0.6), tub(2.5, 0.5, 9.35, 0.86, 3.4)],
+  'village/shop_timber': [tub(-6.8, 0.15, 7.71, 0.92, 1.9), tub(6.8, 0.15, 7.71, 0.98, 5.0)],
+};
 const PENDING = [];
 function building(id, x, z, yaw, w, o = {}) {
   // (on the Oberdorf's terraces: moved up or down the hill onto the middle of its terrace, clear of the walls)
@@ -1116,6 +1123,7 @@ const out = {
   clear: { zone: VILLAGE_ZONE, keep: KEEP_ZONES, models: CLEAR_MODELS, meshMats: PATH_MAT >= 0 ? [PATH_MAT] : [], pack: 'resort' },
   pathMat: PATH_MAT,
   props,
+  onSteps: ON_STEPS,
   paths: streets.filter((s) => s.pave).map((s) => ({ name: s.name, w: s.w, pts: s.pts.map((p) => [r3(p[0]), r3(p[1])]) })).concat(doorPaths),
   places: {
     ...places,

@@ -1020,6 +1020,7 @@ void Village::applyToPack(const std::string& pack, nlohmann::json& j, std::vecto
   struct Group { std::string model; float glow; nlohmann::json rows = nlohmann::json::array(); };
   std::vector<Group> groups;
   size_t nAdd = 0, nCol = 0;
+  std::map<std::string, nlohmann::json> steps;
   placed_.clear();
   for (auto& p : V["props"]) {
     const std::string name = p["m"];
@@ -1053,6 +1054,21 @@ void Village::applyToPack(const std::string& pack, nlohmann::json& j, std::vecto
     if (!gr) { groups.push_back({name, glow}); gr = &groups.back(); }
     gr->rows.push_back(toRows34(T));
     nAdd++;
+    // what stands on the building's own steps (the potted spruces at the doors): given in the model's coordinates, so it
+    // stands exactly on the step whatever the ground does
+    if (V.contains("onSteps") && V["onSteps"].contains(name)) for (auto& o : V["onSteps"][name]) {
+      const std::string what = o["m"];
+      auto O = model(what);
+      if (!O) { SL_WARN("village: model '%s' missing", what.c_str()); continue; }
+      const dvec3 at = dvec3(T * glm::dvec4(o["at"][0].get<double>(), o["at"][1].get<double>(), o["at"][2].get<double>(), 1.0));
+      const double k = o.value("k", 1.0);
+      glm::dmat4 Q = glm::translate(glm::dmat4(1), at);
+      Q = glm::rotate(Q, yaw + o.value("yaw", 0.0), dvec3(0, 1, 0));
+      Q = glm::scale(Q, dvec3(k));
+      steps[what].push_back(toRows34(Q));
+      j["colliders"].push_back({{"x", at.x}, {"z", at.z}, {"r", o.value("r", 0.4) * k}});
+      nCol++;
+    }
     if (p.contains("col") && p["col"].is_object()) {
       const auto& k = p["col"];
       nlohmann::json col = {{"x", x}, {"z", z}};
@@ -1066,69 +1082,9 @@ void Village::applyToPack(const std::string& pack, nlohmann::json& j, std::vecto
     }
   }
   for (auto& gr : groups) j["props"].push_back({{"model", gr.model}, {"glow", gr.glow}, {"inst", gr.rows}});
-  // ---- the new paving: the exported cobble material (a 3 m strip whose sides fade into the snow, as decor.js lays it)
-  // along the streets: a wider street as overlapping 3 m strips (their faded sides blend into one another), 3 vertices
-  // across each, 1.5 m apart along, on the drawn terrain
-  const int pathMat = V.value("pathMat", -1);
-  size_t nPathTris = 0;
-  constexpr double STRIP = 3.0, PITCH = 2.2;
-  auto strip = [&](const std::vector<dvec2>& sm, double centre, double w, double lift) {
-    const dvec3 origin(sm[0].x, world.height(sm[0].x, sm[0].y), sm[0].y);
-    while (bin.size() % 4) bin.push_back(0);
-    const size_t vOff = bin.size();
-    double v = 0;
-    for (size_t i = 0; i < sm.size(); i++) {
-      dvec2 d = sm[std::min(sm.size() - 1, i + 1)] - sm[i ? i - 1 : 0];
-      d /= std::max(1e-6, glm::length(d));
-      const dvec2 r(-d.y, d.x);
-      if (i) v += glm::length(sm[i] - sm[i - 1]) / w;
-      for (int a = 0; a < 3; a++) {
-        const dvec2 q = sm[i] + r * (centre + (a - 1) * w * 0.5);
-        const double y = world.meshHeight(q.x, q.y) + 0.03 + lift;
-        const float pos[3] = {float(q.x - origin.x), float(y - origin.y), float(q.y - origin.z)};
-        const int8_t nrm[4] = {0, 127, 0, 0};
-        const float uv[2] = {float(a * 0.5), float(v)};
-        const uint8_t col[4] = {255, 255, 255, 255};
-        const size_t o = bin.size();
-        bin.resize(o + 28);
-        std::memcpy(bin.data() + o, pos, 12);
-        std::memcpy(bin.data() + o + 12, nrm, 4);
-        std::memcpy(bin.data() + o + 16, uv, 8);
-        std::memcpy(bin.data() + o + 24, col, 4);
-      }
-    }
-    const size_t verts = sm.size() * 3, iOff = bin.size();
-    size_t tris = 0;
-    for (size_t i = 0; i + 1 < sm.size(); i++)
-      for (int a = 0; a < 2; a++) {
-        const uint16_t p0 = uint16_t(i * 3 + a), p1 = uint16_t(i * 3 + a + 1), p2 = uint16_t((i + 1) * 3 + a), p3 = uint16_t((i + 1) * 3 + a + 1);
-        for (uint16_t k : {p0, p2, p1, p1, p2, p3}) { bin.push_back(uint8_t(k & 255)); bin.push_back(uint8_t(k >> 8)); }
-        tris += 2;
-      }
-    if (verts > 65535) return;
-    j["meshes"].push_back({{"mat", pathMat}, {"verts", verts}, {"tris", tris}, {"vOff", vOff}, {"iOff", iOff}, {"i16", true},
-                           {"origin", {origin.x, origin.y, origin.z}}});
-    nPathTris += tris;
-  };
-  if (pathMat >= 0) {
-    for (auto& path : V["paths"]) {
-      const double w = path["w"];
-      std::vector<dvec2> pts;
-      for (auto& q : path["pts"]) pts.push_back(dvec2(q[0].get<double>(), q[1].get<double>()));
-      if (pts.size() < 2) continue;
-      std::vector<dvec2> sm;   // resampled every 1.5 m
-      for (size_t i = 0; i + 1 < pts.size(); i++) {
-        const double L = glm::length(pts[i + 1] - pts[i]);
-        const int n = std::max(1, int(std::ceil(L / 1.5)));
-        for (int k = 0; k < n; k++) sm.push_back(pts[i] + (pts[i + 1] - pts[i]) * (double(k) / n));
-      }
-      sm.push_back(pts.back());
-      if (w <= STRIP + 0.3) { strip(sm, 0, w, 0); continue; }
-      const int n = int(std::ceil((w - STRIP) / PITCH)) + 1;
-      for (int k = 0; k < n; k++) strip(sm, -(w - STRIP) * 0.5 + (w - STRIP) * k / (n - 1), STRIP, 0.004 * k);
-    }
-  }
-  SL_INFO("village: %zu props in (%zu models), %zu colliders; %zu old path triangles out, %zu new", nAdd, groups.size(), nCol, trisOut, nPathTris);
+  for (auto& [what, rows] : steps) j["props"].push_back({{"model", what}, {"glow", 1.6f}, {"inst", rows}});
+  // (the streets' paving: world/village_paving)
+  SL_INFO("village: %zu props in (%zu models), %zu colliders; %zu old path triangles out", nAdd, groups.size(), nCol, trisOut);
 }
 
 } // namespace sl

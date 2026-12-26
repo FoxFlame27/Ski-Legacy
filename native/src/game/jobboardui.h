@@ -1,6 +1,6 @@
-// The job board up close, in the glass family (game/ui_widgets.h): the day's jobs as a list on the left (what kind, the
-// title, the pay, the time, how hard), the picked one on the right with its client, the brief, Pay / Tip / Time /
-// Difficulty and TAKE THE JOB. The job you are on stands first in the list with CANCEL JOB / KEEP GOING. A locked job
+// The job board up close, a white sheet under a dark head (game/ui_widgets.h, the live family): the day's jobs as a list
+// on the left (a pictogram of its kind, the title, the time, how hard, the pay), the picked one on the right with its
+// client, the brief, Pay / Tip / Time / Difficulty as a form's lines and TAKE THE JOB. The job you are on stands first in the list with CANCEL JOB / KEEP GOING. A locked job
 // (the taxi without a car) is dimmed and says why. Arrows / the D-pad pick a job, Enter goes to its buttons and presses
 // them, Esc goes back to the list, then closes; a click beside the board closes it.
 #pragma once
@@ -50,7 +50,7 @@ bool frameRaceStand(Ui& ui, const UiNav& nav, const Input& in, RaceStandView& v,
 /// one frame: input, then drawing; false once it closed
 bool frameJobBoard(Ui& ui, const UiNav& nav, const Input& in, JobBoardView& v, double dt, double now);
 
-/// .diff-sign: the piste-style sign of a course's level (a green disc, a blue square, a black diamond, ringed red for Expert)
+/// the sign of a course's level: a run's round marker in its colour
 void drawDiffSign(Ui& ui, float cx, float cy, const std::string& level, float u);
 
 } // namespace sl

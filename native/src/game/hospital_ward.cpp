@@ -461,25 +461,12 @@ void HospitalWard::hud(Ui& ui, float u) {
   if (role_ == Role::None) return;
   using namespace ui_color;
   float W = float(ui.width()), H = float(ui.height());
-  // ---- the stay card (bottom left, the tow yard card's place and brush style)
+  // ---- the stay, bottom left: the time left and how far it is
   if (role_ == Role::Patient) {
-    bool fit = left_ <= 0;
-    std::string head = fit ? "FIT AGAIN" : "RECOVERING", big = fit ? "" : fmtClock(left_);
-    std::string sub = fit ? "Press " + c_.K(Action::Interact) + " to get up and walk out" : "Medical centre \xC2\xB7 bed " + std::to_string(bed_ + 1) + " \xC2\xB7 rest until you are fit";
-    const float d = ui.dpr(), x = 22 * u, w = std::max(250 * u, ui.textWidth(sub, 13 * u, UiFont::BodySemi) + 36 * u), h = (fit ? 62 : 104) * u, y = H - 74 * u - h;
-    const vec4 col = fit ? hex(0x5fd39a) : hex(0xff5a47);
-    uiw::glass(ui, x, y, w, h, 12 * u, d);
-    ui.textLH(x + 18 * u, y + 13 * u, 14 * u, 10.5f * u, UiFont::BodyHeavy, col, head, UiAlign::Left, 0.16f);
-    float ty = y + 31 * u;
-    if (!fit) {
-      ui.textLH(x + 18 * u, ty, 38 * u, 38 * u, UiFont::Cond, white, big);
-      const float bx = x + 18 * u + ui.textWidth("0:00", 38 * u, UiFont::Cond) + 16 * u, bw = x + w - 18 * u - bx;
-      ui.roundRect(bx, ty + 17 * u, bw, 5 * u, 2.5f * u, hex(0xffffff, 0.16f));
-      const float k = float(std::clamp(1 - left_ / std::max(1.0, stayFull_), 0.0, 1.0));
-      if (k > 0.01f) ui.roundRect(bx, ty + 17 * u, std::max(bw * k, 5 * u), 5 * u, 2.5f * u, hex(0x5fd39a));
-      ty += 41 * u;
-    }
-    ui.textLH(x + 18 * u, ty, 18 * u, 13 * u, UiFont::BodySemi, hex(0xffffff, 0.8f), sub);
+    const bool fit = left_ <= 0;
+    uiw::statusBar(ui, uiw::liveU(ui), fit ? uiw::live::green : uiw::live::red, fit ? "Fit again" : "Recovering", fit ? "" : fmtClock(left_),
+                   fit ? "Press " + c_.K(Action::Interact) + " to get up and walk out" : "Medical centre, bed " + std::to_string(bed_ + 1) + ". Rest until you are fit.",
+                   fit ? -1 : float(std::clamp(1 - left_ / std::max(1.0, stayFull_), 0.0, 1.0)));
   }
   // ---- the eyes opening: dark lids part, blink, open; the room swims into focus
   if (wakeT_ >= 0 && wakeT_ < WAKE_S) {

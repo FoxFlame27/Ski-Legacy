@@ -31,13 +31,18 @@ public:
   void submit(Renderer& r, double shadowCastMaxSize = 512, bool coarse = false);
   int pending() const;
   size_t nodeCount() const { return active_.size(); }
+  /// (checks) the height of the ground as it is drawn right now at a place, NaN where no node is there; needs keepHeights
+  double drawnHeight(double x, double z) const;
+  bool keepHeights = false;
 
 private:
   struct Key { int64_t x, z, size; bool operator==(const Key& o) const { return x == o.x && z == o.z && size == o.size; } };
   struct KeyHash { size_t operator()(const Key& k) const { return size_t(k.x * 73856093 ^ k.z * 19349663 ^ k.size * 83492791); } };
   struct CpuNode { Key key; std::vector<float> verts; float minY, maxY; };
-  struct GpuNode { gfx::Buffer vbo; gfx::VertexInput vi; float minY = 0, maxY = 0; };
+  struct GpuNode { gfx::Buffer vbo; gfx::VertexInput vi; float minY = 0, maxY = 0; std::vector<float> h; };
 
+  struct Piece { int i, j, m; };
+  std::vector<Piece> pieces(const Key& k) const;
   void computeDesired(const dvec3& cam);
   void build(const Key& k, CpuNode& out) const;
   void upload(CpuNode& n);

@@ -85,7 +85,7 @@ export const GARAGE_MAX = 10; // (Oct 29, the user: "you also can buy more than 
 // its road end, the rental bays (lines at x, from / to z), your car's spot, the TOW bay (middle, half length / width)
 // (Oct 29: the bigger hall, 32 x 17.5 m: its glass front 0.6 m further from the road than before (the yard 12.3 m
 // deep, the bays and the TOW bay as they were), its back 16.7 m in, its sides 16.3 m out: inside the cleared site)
-const YARD = { hall: -7.9, hw: 16.0, z1: 13.2, bayLines: [-12.4, -9.4, -6.4, -3.4], bayZ: [2.6, 8.4], carX: -7.9, carZ: 5.6,
+export const YARD = { hall: -7.9, hw: 16.0, z1: 13.2, bayLines: [-12.4, -9.4, -6.4, -3.4], bayZ: [2.6, 8.4], carX: -7.9, carZ: 5.6,
   tow: { x: 7.6, zs: [3.4, 6.9, 10.4], hl: 4.6, hw: 1.75 } }; // (three TOW bays side by side, one per truck: towtruck.js TowFleet)
 const paintHex = (id) => paintOf(id).hex;
 
@@ -206,6 +206,8 @@ export class CarRental {
     // the hall (building frame: the room's), its glass clear enough to show the lit showroom (a light sheen only)
     const hall = this.hall = new THREE.Group(); hall.position.set(0, 0, BZ); g.add(hall);
     const glass = new THREE.MeshPhysicalMaterial({ color: 0xd4e4ee, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.14, envMapIntensity: 0.5, depthWrite: false });
+    const steel = new THREE.MeshStandardMaterial({ color: 0x1f2124, roughness: 0.4, metalness: 0.7 });
+    if (!globalThis.SL_HALL_MODEL) { // (the C++ version draws the hall as one modelled house: public/models/village/autohaus_out.glb)
     const sh = buildShell(hall, 'out', glass);
     this.stripMat = sh.strips; this.litMats = sh.lit; // (the sliding doors stay shut: E at them goes in, through a fade)
     // inside, seen through the glass: the pale polished floor (self-lit: the hall's lights), the backlit sign over the
@@ -236,13 +238,13 @@ export class CarRental {
     sign.position.set(0, H + 1.55, D / 2 + 0.1); hall.add(sign);
     this.signMat = sign.userData.faceMaterial;
     // lanterns on the stone piers (either side of the glass), each a dark steel box with a warm glass
-    const steel = new THREE.MeshStandardMaterial({ color: 0x1f2124, roughness: 0.4, metalness: 0.7 });
     this.lampMat = new THREE.MeshStandardMaterial({ color: 0xfff1d6, emissive: 0xffc77a, emissiveIntensity: 0.2 });
     for (const sx of [-1, 1]) {
       const x = sx * (W / 2 - LAYOUT.PIER / 2 + T / 2), zf = D / 2 + 0.05 + (T + 0.5) / 2; // (the pier's front face)
       mk(new THREE.BoxGeometry(0.1, 0.24, 0.16), steel, x, 2.75, zf + 0.08, hall);
       mk(new THREE.BoxGeometry(0.26, 0.42, 0.26), steel, x, 2.6, zf + 0.29, hall);
       mk(new THREE.BoxGeometry(0.2, 0.32, 0.2), this.lampMat, x, 2.6, zf + 0.29, hall).castShadow = false;
+    }
     }
     // the yard: a compact ploughed apron of packed snow over asphalt from the glass to the road, fading into the
     // snow at its sides, painted bays (three for rentals, the TOW bay), kerbs along its sides
@@ -303,7 +305,7 @@ export class CarRental {
       this.colliders.push({ x: p.x, z: p.z, r: 0.15 });
     }
     const potMat = new THREE.MeshStandardMaterial({ color: 0x3a3c40, roughness: 0.7 });
-    for (const dx of [-2.4, 2.4]) { // (clear of the sliding doors' bay)
+    if (!globalThis.SL_HALL_MODEL) for (const dx of [-2.4, 2.4]) { // (clear of the sliding doors' bay)
       const lx = LAYOUT.door.x + dx, lz = BZ + D / 2 + 0.9;
       mk(new THREE.CylinderGeometry(0.42, 0.34, 0.7, 20), potMat, lx, 0.35, lz);
       if (this.models.pine_tree) { const t = fitModel(this.models.pine_tree, { size: 2.3, axis: 'y' }); t.position.set(lx, 0.62, lz); t.traverse((m) => { if (m.isMesh) m.castShadow = true; }); g.add(t); }

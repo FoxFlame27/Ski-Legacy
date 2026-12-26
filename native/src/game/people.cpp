@@ -293,19 +293,85 @@ std::unique_ptr<RigInst> Npcs::takeRig(int k, int& gear) {
   r->rig.init(people_->kindOf(kind).rig, people_->gear(gear), true, true, [w](double x, double z, double y) { return w->groundHeight(x, z, y); });
   return r;
 }
-void Npcs::releaseRig(std::unique_ptr<RigInst> r) { if (r && pool_.size() < 16) pool_.push_back(std::move(r)); }
+void Npcs::releaseRig(std::unique_ptr<RigInst> r) { if (r) r->rig.setCarry(false); if (r && pool_.size() < 16) pool_.push_back(std::move(r)); }
 
 void Npcs::Skier::knock(const dvec3& dv, double spin) {
   if (rest) { rest = false; v = 0; }
   dvec2 q(std::sin(heading) * v + dv.x, std::cos(heading) * v + dv.z);
   v = glm::length(q);
   if (v > 0.3) heading = std::atan2(q.x, q.y);
+  thrown = dvec3(q.x, dv.y, q.y); fresh = true; doll.reset();
   fall = 1; ft = 0; fspin = spin; fside = spin >= 0 ? 1 : -1; cool = 6; brake = 0; rate = 0;
 }
 
 // One skier's step: where it wants to go (its own line of turns down the run, bent round whoever and whatever is in the
 // way), and what the skis let it do: the turn rate is the edge's sideways pull over the speed (as Player::turnRateAt,
 // with less of it than you can get: LAT), a tighter bend ahead is braked down for first, the slope and the air do the rest
+void Npcs::startDoll(Skier& s, const dvec3& player) {
+  int busy = 0;
+  for (const Skier& o : skiers_) busy += o.doll ? 1 : 0;
+  if (!s.R || busy >= 5 || glm::length(s.pos - player) > 90) return;
+  DollPose p;
+  s.R->rig.readDoll(p);
+  if (glm::length(p.pelvis - V3(s.pos)) > 2.5) return;   // (not posed yet)
+  s.doll = std::make_unique<Skier::Doll>();
+  s.doll->b.world = world_; s.doll->b.scenery = const_cast<Scenery*>(scenery); s.doll->b.solids = solids;
+  s.doll->b.bind(s.doll->d);
+  const double sp = glm::length(s.thrown), side = s.fside;
+  const V3 d = sp > 0.3 ? V3(s.thrown / sp) : V3(std::sin(s.heading), 0, std::cos(s.heading)), up(0, 1, 0), right = glm::cross(d, up);
+  const V3 spin = glm::cross(up, right * side) * clampd(1.2 + sp * 0.2, 1.2, 4.5) + glm::cross(up, d) * clampd(sp * 0.15, 0, 3);
+  s.doll->d.start(p, V3(s.thrown), spin, 0.7, unsigned(rnd() * 1e6) + 1);
+  s.doll->b.look(s.doll->d.centre());
+}
+
+void Npcs::moveDoll(Skier& s, double dt) {
+  Ragdoll& d = s.doll->d;
+  if (s.fall == 3 || s.fall == 4) d.follow(V3(s.pos.x, s.pos.y + 0.6, s.pos.z));
+  s.doll->acc = std::min(s.doll->acc + dt, 0.1);
+  while (s.doll->acc >= 1 / 120.0) {
+    s.doll->acc -= 1 / 120.0;
+    if (!d.on()) continue;
+    if (d.body()) s.doll->b.look(d.centre());
+    d.step(1 / 120.0);
+  }
+  if (s.fall == 1 || s.fall == 2) {
+    const V3 c = d.pose(1).pelvis;
+    s.pos = dvec3(c.x, std::max(world_->height(c.x, c.z), c.y - 0.95), c.z);
+    s.vel = dvec3(d.velocity()); s.v = glm::length(s.vel);
+    if (s.fall == 1) { if (d.quiet() > 0.2 || s.ft > 13) { s.fall = 2; s.ft = 0; } return; }
+    if (s.ft < 0.8 + s.face * 1.5) return;
+    // up: the pose of getting up lies on one side, the head to `fside`
+    const DollPose p = d.pose(1);
+    V3 h = p.chest - p.pelvis; const V3 U = three::normalize(h), R = (p.hip[1] - p.hip[0]) + (p.sh[1] - p.sh[0]);
+    h.y = 0;
+    if (glm::length(h) > 0.12) {
+      const V3 f = glm::cross(V3(0, 1, 0), three::normalize(h));
+      s.fside = glm::dot(f, glm::cross(U, R)) >= 0 ? 1 : -1;
+      s.heading = std::atan2(f.x * s.fside, f.z * s.fside);
+    }
+    s.fall = 3; s.ft = 0; s.v = 0; s.vel = dvec3(0);
+    d.letGo();
+    return;
+  }
+  s.pos.y = world_->height(s.pos.x, s.pos.z);
+  if (s.fall == 3) {
+    s.v = 0;
+    if (s.ft > 1.55) { s.ft = 0; if (d.lost[0] || d.lost[1]) s.fall = 4; else { s.fall = 0; s.lean = 0; s.doll.reset(); s.R ? s.R->rig.setCarry(false) : void(); } }
+    return;
+  }
+  // on foot to the ski, pick it up, the next one, then on again
+  int k = -1; double bd = 1e9; V3 to(0);
+  for (int i = 0; i < 2; i++) if (d.lost[i]) { const V3 q = d.skiAt(i); const double l = std::hypot(q.x - s.pos.x, q.z - s.pos.z); if (l < bd) { bd = l; k = i; to = q; } }
+  if (k < 0 || s.ft > 45) { s.fall = 0; s.ft = 0; s.v = 0; s.lean = 0; s.doll.reset(); if (s.R) s.R->rig.setCarry(false); return; }
+  if (bd < 0.7) { d.lost[k] = false; s.v = 0; return; }
+  const double want = std::atan2(to.x - s.pos.x, to.z - s.pos.z), dh = std::atan2(std::sin(want - s.heading), std::cos(want - s.heading));
+  s.heading += clampd(dh * std::min(1.0, dt * 5), -3 * dt, 3 * dt);
+  s.v = lerpd(s.v, 1.25 * std::max(0.2, std::cos(dh)), std::min(1.0, dt * 4));
+  s.pos.x += std::sin(s.heading) * s.v * dt; s.pos.z += std::cos(s.heading) * s.v * dt;
+  s.pos.y = world_->height(s.pos.x, s.pos.z);
+  s.vel = dvec3(std::sin(s.heading) * s.v, 0, std::cos(s.heading) * s.v);
+}
+
 void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
   constexpr double LAT = 8.0, TURN = 1.35, BRAKE = 4.2;
   const auto& P = paths_[size_t(s.path)];
@@ -320,6 +386,8 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
   }
   if (s.fall) {
     s.ft += dt;
+    if (s.fresh) { s.fresh = false; startDoll(s, player); }
+    if (s.doll) { moveDoll(s, dt); return; }
     if (s.fall == 1) {   // tumbling, then sliding out on its side: the snow brakes it, the slope pulls
       const double hx = std::sin(s.heading), hz = std::cos(s.heading);
       const double sl = (world_->height(s.pos.x - hx, s.pos.z - hz) - world_->height(s.pos.x + hx, s.pos.z + hz)) / 2;
@@ -361,7 +429,7 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
     // Each turns away from the other; the one uphill checks its speed too and lets the other go first)
     const dvec2 d(o.pos.x - s.pos.x, o.pos.z - s.pos.z), w(o.vel.x - s.vel.x, o.vel.z - s.vel.z);
     const double ww = glm::dot(w, w), T = 2.6;
-    if (ww < 0.5 || o.fall == 2) continue;
+    if (ww < 0.5 || o.fall == 2 || o.fall == 4) continue;
     const double t = clampd(-glm::dot(d, w) / ww, 0, T), near = glm::length(d + w * t), need = 2.6;
     if (t <= 0 || near >= need) continue;
     const double sd = glm::dot(d, rt), urge = (1 - t / T) * (need - near + 0.8);
@@ -460,7 +528,33 @@ void Npcs::moveDrag(size_t i, double dt, const dvec3& player) {
 // Somebody new on the pistes near p: most alone, many in twos and threes down the same run, now and then a ski class in
 // a snake behind its teacher, and some standing at the edge of the run, having a rest or waiting for the others
 // (filling: you have only just come here, by lift, car or travel, so the run is already busy)
-void Npcs::spawnSkier(const dvec3& p, bool filling) {
+int Npcs::runAt(const dvec3& p, double& at) const {
+  int mine = -1;
+  double best = 70;
+  for (size_t i = 0; i < paths_.size(); i++)
+    for (size_t u = 0; u < paths_[i].size(); u += 5) {
+      const double d = std::hypot(paths_[i][u].x - p.x, paths_[i][u].y - p.z);
+      if (d < best) { best = d; mine = int(i); at = double(u); }
+    }
+  return mine;
+}
+int Npcs::crowd(int mine) const {
+  auto hash = [](int k) { const double h = std::sin(k * 127.1 + 11.7) * 43758.5453; return h - std::floor(h); };
+  const int most = std::min(maxSkiers, qSkiers_);
+  double n = 3.5;   // (off the runs: whoever can be seen from here)
+  if (mine >= 0) {
+    const double kind = hash(mine), t = clock_ / 150 + kind * 40;
+    const int k = int(std::floor(t));
+    const double f = t - k, wave = lerpd(hash(k * 31 + mine * 7), hash((k + 1) * 31 + mine * 7), f * f * (3 - 2 * f));
+    if (dragOf(mine) >= 0) n = 6 + 4 * wave;          // (a beginners' hill)
+    else if (kind < 0.25) n = 1 + 2.2 * wave;         // (one or two)
+    else if (kind < 0.80) n = 3 + 4.5 * wave;         // (a few: most runs, most of the time)
+    else n = most * (0.55 + 0.45 * wave);             // (where everybody goes)
+  }
+  return std::clamp(int(std::round(n * (0.25 + 0.75 * dayFactor_))), 1, std::max(1, most));
+}
+
+void Npcs::spawnSkier(const dvec3& p, bool filling, const Where& w) {
   if (paths_.empty()) return;
   // every place on the runs round about; the run you are on yourself gets most of them, above and below you
   struct Spot { int path; size_t u; };
@@ -480,6 +574,10 @@ void Npcs::spawnSkier(const dvec3& p, bool filling) {
       if (d > least && d < 320) (int(i) == mine ? own : others).push_back({int(i), u});
     }
   }
+  if (w.path >= 0) {
+    own.clear(); others.clear();
+    for (size_t u = 14; u + 66 < paths_[size_t(w.path)].size(); u += 5) if (double(u) >= w.from && double(u) <= w.to) own.push_back({w.path, u});
+  }
   const std::vector<Spot>& from = own.empty() || (!others.empty() && rnd() > 0.62) ? others : own;
   if (from.empty()) return;
   {
@@ -489,9 +587,9 @@ void Npcs::spawnSkier(const dvec3& p, bool filling) {
     const size_t u = at.u;
     const dvec2 q = path[u];
     const double what = rnd();
-    const bool rest = what < 0.20, lesson = !rest && what < 0.30;
-    const int n = lesson ? 5 : rest ? 2 + int(rnd() * 2.5) : what < 0.62 ? 1 : what < 0.88 ? 2 : 3;
-    const double v = 3 + rnd() * 4, amp = lesson ? 6 : 4 + rnd() * 8, wave = lesson ? 34 : 26 + rnd() * 30, phase = rnd() * 6.28, maxV = lesson ? 5.5 : 7 + rnd() * 9;
+    const bool rest = what < 0.20 && w.room > 1 && w.path < 0, lesson = !rest && what < 0.30 && w.room >= 5 && w.path < 0;
+    const int n = std::min(std::max(1, w.room), lesson ? 5 : rest ? 2 + int(rnd() * 2.5) : what < 0.62 ? 1 : what < 0.88 ? 2 : 3);
+    const double v = w.pace > 0 ? w.pace * 0.8 : 3 + rnd() * 4, amp = lesson ? 6 : 4 + rnd() * 8, wave = lesson ? 34 : 26 + rnd() * 30, phase = rnd() * 6.28, maxV = w.pace > 0 ? w.pace : lesson ? 5.5 : 7 + rnd() * 9;
     const double side = rnd() < 0.5 ? -1 : 1, rw = world_->corridorAt(q.x, q.y).w, edge = rw > 4 ? std::max(3.0, rw - 1.4 - rnd() * 1.4) : 9 + rnd() * 3;
     for (int k = 0; k < n; k++) {
       Skier s;
@@ -583,7 +681,10 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
     o.u += (o.v * dt) / 2;
     if (o.u >= double(farPaths_[size_t(o.path)].size()) - 3) spawnFar(o, false);
   }
-  int want = int(std::round(std::min(maxSkiers, qSkiers_) * (0.25 + 0.75 * dayFactor)));
+  clock_ += dt;
+  double at = 0;
+  const int mine = runAt(playerPos, at);
+  const int want = crowd(mine);
   logT_ += dt;
   if (logT_ > 10) {
     logT_ = 0;
@@ -595,10 +696,25 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
   spawnTimer_ -= dt;
   if (glm::length(playerPos - fillAt_) > 400 || (skiers_.empty() && spawnTimer_ <= 0)) {
     // (come from somewhere else in one go: everybody is on the runs already)
-    for (int k = 0; k < 24 && int(skiers_.size()) < want; k++) spawnSkier(playerPos, true);
+    for (int k = 0; k < 24 && int(skiers_.size()) < want; k++) spawnSkier(playerPos, true, {want - int(skiers_.size())});
+    alone_ = 0;
   }
+  const dvec3 vel = glm::length(playerPos - fillAt_) < 20 ? (playerPos - fillAt_) / dt : dvec3(0);
   fillAt_ = playerPos;
-  if (int(skiers_.size()) < want && spawnTimer_ <= 0) { spawnTimer_ = 0.35; spawnSkier(playerPos); }
+  if (int(skiers_.size()) < want && spawnTimer_ <= 0) { spawnTimer_ = want > 9 ? 0.6 : 2.0; spawnSkier(playerPos, false, {want - int(skiers_.size())}); }
+  // nobody within sight for a while: somebody comes down the run behind you, quick enough to go past - or, when you are
+  // the quick one, is on their way down it further on
+  {
+    double nearest = 1e9;
+    for (const Skier& s : skiers_) nearest = std::min(nearest, glm::length(s.pos - playerPos));
+    alone_ = mine < 0 || nearest < 110 ? 0 : alone_ + dt;
+    if (alone_ > 7) {
+      const double v = std::hypot(vel.x, vel.z);
+      if (v > 12) spawnSkier(playerPos, false, {1 + int(rnd() * 1.6), mine, at + 130, at + 240, 0});
+      else spawnSkier(playerPos, false, {1 + int(rnd() * 1.6), mine, at - 120, at - 60, std::max(8.0, v + 4)});
+      alone_ = 0;
+    }
+  }
   for (int i = int(skiers_.size()) - 1; i >= 0; i--) {
     Skier& s = skiers_[size_t(i)];
     const auto& P = paths_[size_t(s.path)];
@@ -653,7 +769,20 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
       st.mode = RigMode::Ski; st.heading = s.heading; st.crouch = clampd(0.26 + std::fabs(s.lean) * 0.25 + s.v * 0.008 + s.brake * 0.12, 0, 0.8); st.lean = s.lean; st.speed = s.v;
       st.hasEdge = true; st.edge = clampd(s.lean * 0.8, -1, 1);
       st.skid = s.brake * sign(s.rate); if (s.v < 4.5) st.plow = s.brake;
-      if (s.fall) {
+      if (s.doll) {
+        const DollPose dp = s.doll->d.pose(clampd(s.doll->acc * 120, 0, 1));
+        s.R->rig.setCarry(s.fall == 4);
+        if (s.fall == 4) { st = RigState{}; st.mode = s.v > 0.1 ? RigMode::Walk : RigMode::Idle; st.heading = s.heading; st.speed = s.v; st.carry = true; }
+        else {
+          st.mode = RigMode::Fall; st.hasFall = true; st.fallSide = s.fside > 0 ? 1 : -1; st.fallT = 3;
+          st.fall.roll = s.fside * PI / 2; st.fall.getUp = s.fall == 3 ? clampd(s.ft / 1.5, 0, 1) : 0;
+          st.hasFallHeading = true; st.fallHeading = s.heading;
+          if (s.doll->d.body()) { st.doll = true; st.dollPose = dp; }
+        }
+        for (int i = 0; i < 2; i++) if (s.doll->d.lost[i]) {
+          st.skiLies[i] = true; st.skiLiesP[i] = (dp.tip[i] + dp.tail[i]) * 0.5; st.skiLiesF[i] = dp.tip[i] - dp.tail[i]; st.skiLiesU[i] = dp.skiUp[i];
+        }
+      } else if (s.fall) {
         const double u = s.fall == 3 ? clampd(s.ft / 1.6, 0, 1) : 0;
         st.mode = RigMode::Fall; st.hasFall = true; st.fallSide = s.fside > 0 ? 1 : -1; st.fallT = s.fall == 1 ? s.ft : 3;
         st.flail = s.fall == 1 ? clampd(s.v / 9, 0, 1) : 0;

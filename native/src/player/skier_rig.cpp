@@ -105,6 +105,12 @@ bool RigModel::build(std::shared_ptr<Model> m, const Model* anims, const std::fu
   footRest[0] = decomposeQ(R.W[size_t(b[lFoot])]);
   footRest[1] = decomposeQ(R.W[size_t(b[rFoot])]);
   footRestInv[0] = conj(footRest[0]); footRestInv[1] = conj(footRest[1]);
+  headRest = decomposeQ(R.W[size_t(b[head])]); headRestInv = conj(headRest);
+  {   // (as seen from the side, degrees)
+    static const std::pair<const char*, double> LOOK[] = {{"skier_red", -14}, {"skier_black", -16}, {"skier_orange", -8}, {"skier_purple", -11}, {"skier_green", -6}, {"skier_blue", -3}, {"fan_man", -12}, {"fan_girl", -8}};
+    madeLook = -4 / 57.2958;
+    for (auto& [n, d] : LOOK) if (name.rfind(n, 0) == 0) madeLook = d / 57.2958;
+  }
   shoulderW = glm::distance(WP(lArm), WP(rArm));
   armLen = glm::distance(WP(lArm), WP(lFore)) + glm::distance(WP(lFore), WP(lHand));
   hipWidth = std::fabs(WP(lUp).x - WP(rUp).x);
@@ -655,7 +661,15 @@ void SkierRig::update(double dt, const RigState& st) {
     airW_ = st.air ? 1 : 0;
     blend_ = 0;
   }
-  if (snapNext_) { blend_ = 1; snapNext_ = false; }
+  if (snapNext_) { blend_ = 1; snapNext_ = false; upT_ = 1; hadDoll_ = false; }
+  if (st.doll) blend_ = 1;   // (the ragdoll starts from the very pose the body had)
+  if (hadDoll_ && !st.doll) {   // up off the snow: out of the pose it came to rest in
+    wsnap_.q.assign(r_.size(), Q(1, 0, 0, 0));
+    for (int i : R.bones) wsnap_.q[size_t(i)] = wquat(i);
+    wsnap_.hips = wpos(R.b[RigModel::hips]);
+    upT_ = 0;
+  }
+  hadDoll_ = st.doll;
   if (st.fp >= 0 && bool(st.fp) != fp_) { fp_ = bool(st.fp); bodyVisible = true; }
   bool hideGear = fp_ && st.mode == RigMode::Fall;
   if (hideGear != fpGearHidden_) { fpGearHidden_ = hideGear; gearVisible = !hideGear; bodyVisible = !hideGear; }
@@ -672,6 +686,7 @@ void SkierRig::update(double dt, const RigState& st) {
   else if (mode == Mode::Foot) poseFootClassic(dt, st, fwd, right);
   else if (mode == Mode::Sit) poseSit(dt, st, fwd, right);
   else if (mode == Mode::Ski) poseSki(dt, st, fwd, right);
+  else if (st.doll) poseDoll(st);
   else poseFall(dt, st, fwd, right);
   if (mode == Mode::Move || mode == Mode::Foot) footJumpLayer(dt, st, fwd, right);   // (the jump on foot)
   else { fj_.w = 0; fj_.init = false; }
@@ -698,8 +713,25 @@ void SkierRig::update(double dt, const RigState& st) {
   eyeStable = eyeWorld();
   // "...and the point a flip turns the body about (flipBody): the first-person eye goes round it too"
   if (fp_) { fpFlipC = wpos(R.b[RigModel::hips]) + UP * 0.08; hasFpFlipC = true; }
-  if (mode == Mode::Fall) placeFallen(dt, st);
+  if (mode == Mode::Fall && !st.doll) placeFallen(dt, st);
+  if (upT_ < 1) {
+    upT_ = mode == Mode::Fall ? std::min(1.0, upT_ + dt / 0.75) : 1;
+    const double t = upT_ * upT_ * (3 - 2 * upT_);
+    if (t < 1) {
+      static thread_local std::vector<Q> to;
+      to.assign(r_.size(), Q(1, 0, 0, 0));
+      for (int i : R.bones) to[size_t(i)] = wquat(i);
+      const V3 hp = wpos(R.b[RigModel::hips]);
+      setWorldPos(R.b[RigModel::hips], vlerp(wsnap_.hips, hp, t));
+      for (int i : R.bones) setWorldQuat(i, three::slerp(wsnap_.q[size_t(i)], to[size_t(i)], t));
+    }
+  }
   updateGear(dt, st, fwd, right);
+  for (int i = 0; i < 2; i++) if (st.skiLies[i]) {
+    skis[i].p = st.skiLiesP[i];
+    const V3 f = normalize(st.skiLiesF[i]), u = normalize(st.skiLiesU[i] - f * glm::dot(f, st.skiLiesU[i]));
+    skis[i].q = glm::quat_cast(glm::dmat3(glm::cross(u, f), u, f));
+  }
   bool polesOn = !fp_ && (!hasSkis_ || skis[0].visible) && !polesHidden;
   poles[0].visible = poles[1].visible = polesOn;
   if (mode == Mode::Ski && st.flip != 0) flipBody(st);
@@ -716,6 +748,27 @@ void SkierRig::relaxShoulders(double amount) {
     if (lengthSq(axis) < 1e-6) continue;
     rotateWorld(s[0], normalize(axis), 0.3 * R.armRaise * amount);
   }
+}
+void SkierRig::carriage(const V3& fwd, double& look, double& lean) const {
+  const int* b = M_->b;
+  const V3 f = applyQ(V3(0, 0, 1), mul(wquat(b[RigModel::head]), M_->headRestInv));
+  look = std::atan2(f.y, glm::dot(f, fwd));
+  const V3 t = wpos(b[RigModel::neck]) - wpos(b[RigModel::hips]);
+  lean = std::atan2(glm::dot(t, fwd), t.y);
+}
+void SkierRig::walkTall(double dt, const V3& fwd, const V3& right, double run) {
+  double look, lean;
+  carriage(fwd, look, lean);
+  // (against the mean over a stride or so: the walk's own nodding stays)
+  const double k = tallOn_ ? 1 - std::exp(-dt * 2.5) : 1;
+  tallLook_ += (look - tallLook_) * k; tallLean_ += (lean - tallLean_) * k; tallOn_ = true;
+  const int* b = M_->b;
+  const double up = clamp(tallLean_ - lerp(-0.02, 0.10, run), 0.0, 0.16);   // (what the trunk leans more than a walker's, a runner's does)
+  rotateWorld(b[RigModel::spine1], right, up * 0.5);   // (+: back)
+  rotateWorld(b[RigModel::spine2], right, up * 0.5);
+  const double c = clamp(tallLook_ + up + M_->madeLook - lerp(-0.05, -0.03, run), -0.6, 0.3);
+  rotateWorld(b[RigModel::neck], right, -c * 0.5);
+  rotateWorld(b[RigModel::head], right, -c * 0.5);
 }
 void SkierRig::fixPosture(const V3& right) {
   rotateWorld(M_->b[RigModel::spine0], right, -M_->postureFix * 0.7);
@@ -780,6 +833,7 @@ void SkierRig::poseFootClips(double dt, const RigState& st) {
   rp.y = ground(rp.x, rp.z, rp.y - st.airY + 0.4) + st.airY;
   rootPos = rp;   // (the root's matrix follows after the blend: nothing reads it before)
   if (live()) runLive(dt, clipW_[2] / (sum != 0 ? sum : 1), st);
+  if (live()) { const V3 f(std::sin(st.heading), 0, std::cos(st.heading)); walkTall(dt, f, V3(-f.z, 0, f.x), clipW_[2] / (sum != 0 ? sum : 1)); }
   skiPosOk_ = false;
   // (debug: SKI_LEGACY_NPCFEET=1: the first walking NPC's ankles along its heading, each pose: a planted foot stays put)
   static const bool dbgFeet = std::getenv("SKI_LEGACY_NPCFEET") != nullptr;
@@ -926,6 +980,7 @@ void SkierRig::poseFootClassic(double dt, const RigState& st, const V3& fwd, con
   rotateWorld(b[RigModel::head], UP, look + pelvisYaw * 0.8 + st.lookYaw * 0.7);
   rotateWorld(b[RigModel::neck], fwd, -0.025 * w);
   if (run > 0) rotateWorld(b[RigModel::neck], right, run * 0.12 * move);
+  if (lv) walkTall(dt, fwd, right, run);
   skiPosOk_ = false;
 }
 

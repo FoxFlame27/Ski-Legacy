@@ -1,12 +1,12 @@
-// The police HUD:
-//   the wanted card top right, dark glass with a line of blue and red light: the stars, the chase clock, what to do,
-//                   what is after you (helicopter, roadblock, flat tyres), the escape bar, the radio line under it
-//                   before a chase it is no wanted card yet: how far it has come (noticed, stop, ticket), no stars
-//   the ticket      in the card's place: what you did and what each thing costs, pay or go
-//   the cell        a small card with the time left, what for, how to get out
-//   what is said    the officer's and the loudspeaker's words, a line under the picture
+// The police HUD, in the display's own language (game/ui_widgets.h, the live family), tight on the picture's right edge:
+//   the chase       the stars and its clock with a blue and a red light at their head, what to do in the colour of how
+//                   it stands, the way out of their sight as a scale, what else is out for you, their radio under it
+//                   before a chase no stars yet: how far it has come (noticed, stop, ticket)
+//   the ticket      the officer's form: what you did and what each thing costs, pay or go
+//   the cell        the time left, what for, how to get out
+//   what is said    the officer's and the loudspeaker's words, a subtitle with his name at its head
 //   the slam        a big white word for a hit (PIT!) with a red flash round the screen's edge
-//   ARRESTED        black bars, blue and red light over the edges, the word and why
+//   Arrested        a broad bar across the picture, the lights taking turns at its ends, and why
 #pragma once
 #include "engine/ui.h"
 #include <string>

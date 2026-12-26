@@ -31,7 +31,7 @@ public:
   /// stamps and spray into the renderer (focus: where the trail map is centred, usually you)
   void update(double dt, Renderer& r, const dvec3& focus, const World* world);
   /// a cloud of snow thrown up somewhere (a tree hit, a machine's plough)
-  void burst(const dvec3& at, const dvec3& vel, int n, float size, float speed, float up) { emitSpray(at, vel, n, size, speed, up); }
+  void burst(const dvec3& at, const dvec3& vel, int n, float size, float speed, float up, float low = 0) { emitSpray(at, vel, n, size, speed, up, low); }
 
 private:
   struct Track {   // one ski / foot / tyre line

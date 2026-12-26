@@ -100,6 +100,42 @@ async function build({ THREE, SRC, models, loadGLB, pack, log, r4, village, worl
     if (shop.clerkHit) hits.push({ kind: 'clerk', box: box(shop.clerkHit) });
     for (const h of shop.outfitHits || []) hits.push({ kind: 'outfits', box: box(h) });
     const bg = shop.scene.background;
+    // (Dec 26 2026: the room itself is a modelled interior, public/models/rooms/shop_*.glb, game/shop_models: what the game plays
+    // with on its wall is a model of its own: the twelve pairs of skis, a printed card in each bay's holder, the clock)
+    try {
+      const g = new THREE.Group(), kept = [];
+      shop.scene.add(g);
+      const { SKIS } = E;
+      (shop.displays || []).forEach((d) => {
+        for (const m of [...d.children]) if (m.geometry !== undefined && m.material?.visible === false) d.remove(m);
+        kept.push([d, d.parent]); g.add(d);
+        const s = SKIS.find((q) => q.id === d.userData.id), b = new THREE.Box3().setFromObject(d);
+        if (!s) return;
+        const c = document.createElement('canvas'); c.width = 480; c.height = 320;
+        const k = c.getContext('2d');
+        k.fillStyle = '#f7f6f1'; k.fillRect(0, 0, 480, 320);
+        k.fillStyle = '#173f33'; k.fillRect(0, 0, 480, 58);
+        k.fillStyle = '#f3e6c4'; k.textBaseline = 'middle'; k.textAlign = 'left'; k.font = '600 30px "Barlow Condensed", "Arial Narrow", Arial';
+        k.fillText(s.rent ? 'VERLEIH / RENTAL' : 'SKI', 22, 31);
+        k.fillStyle = '#16191b';
+        let px = 58; do { k.font = `600 ${px}px "Barlow Condensed", "Arial Narrow", Arial`; px -= 2; } while (k.measureText(s.name).width > 436);
+        k.fillText(s.name, 22, 112);
+        k.font = '700 88px "Barlow Condensed", "Arial Narrow", Arial';
+        k.fillText(`$${s.price.toLocaleString('en-US')}`, 22, 194);
+        if (s.rent) { const w = k.measureText(`$${s.price.toLocaleString('en-US')}`).width; k.font = '500 34px "Barlow Condensed", "Arial Narrow", Arial'; k.fillText('per rental', 22 + w + 16, 206); }
+        const pct = Math.round((s.speed - 1) * 100);
+        k.fillStyle = '#5b6063'; k.font = '500 32px "Barlow Condensed", "Arial Narrow", Arial';
+        k.fillText(`${pct ? `+${pct}% speed` : 'standard speed'}   ${Math.round(s.grip * 100)}% grip`, 22, 278);
+        const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+        const card = new THREE.Mesh(new THREE.PlaneGeometry(0.30, 0.20), new THREE.MeshStandardMaterial({ map: t, roughness: 0.7 }));
+        card.position.set((b.min.x + b.max.x) / 2, 1.95, -8 / 2 + 0.089); g.add(card);
+      });
+      const face = shop.clock?.hour?.parent?.parent;
+      if (face) { kept.push([face, face.parent]); g.attach(face); }
+      rooms.shop_skis = { parts: pack.localModel(g, { shadows: true }) };
+      for (const [o, p] of kept) p.attach(o);
+      shop.scene.remove(g);
+    } catch (e) { log('rooms: the shop skis skipped:', e.message); }
     rooms.shop = {
       parts: pack.localModel(shop.scene, { shadows: true }),
       W: 16, D: 8, H: 3.6, eye: 1.62, spawn: [0, 8 / 2 - 1.4, Math.PI], speed: 2.2,

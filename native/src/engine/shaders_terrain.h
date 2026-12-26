@@ -255,10 +255,27 @@ void main() {
       const vec2 k1 = vec2(0.0065), k2 = vec2(0.027);
       vec4 a1 = nTexG(vWPos.xz * k1 + 3.7, tDx.xz * k1, tDy.xz * k1), a2 = nTexG(vWPos.xz * k2 + 9.1, tDx.xz * k2, tDy.xz * k2);
       float worn = smoothstep(0.42, 0.68, a1.r * 0.65 + a2.r * 0.35), crust = smoothstep(0.56, 0.74, a1.a * 0.7 + a2.a * 0.3);
-      vec3 packedC = mix(vec3(0.93, 0.94, 0.955), vec3(0.79, 0.825, 0.875), worn * (0.6 + 0.4 * smoothstep(0.03, 0.15, slope)));
-      vec3 loose = mix(vec3(1.02, 1.015, 1.0), vec3(0.85, 0.885, 0.93), crust * 0.8);
+      // (the user: "all snow looks the exact same, not all is pure white": the kinds are told apart at a glance)
+      vec3 packedC = mix(vec3(0.915, 0.93, 0.95), vec3(0.685, 0.735, 0.805), worn * (0.55 + 0.45 * smoothstep(0.03, 0.15, slope)));
+      vec3 loose = mix(vec3(1.045, 1.04, 1.025), vec3(0.745, 0.80, 0.87), crust * 0.85);
       tCrust = crust * (1.0 - tGroomed);
-      loose = mix(loose, vec3(0.99, 0.965, 0.92), smoothstep(0.55, 0.75, a2.a) * (1.0 - crust) * 0.6);
+      // last week's snow between the drifts of the new: greyer, in patches of a slope's size with soft borders
+      const vec2 k0 = vec2(0.0017);
+      vec4 a0 = nTexG(vWPos.xz * k0 + 6.4, tDx.xz * k0, tDy.xz * k0);
+      float aged = smoothstep(0.44, 0.62, a0.r * 0.7 + a1.a * 0.3);
+      loose = mix(loose, loose * vec3(0.865, 0.88, 0.905), aged * (1.0 - crust));
+      packedC = mix(packedC, packedC * vec3(0.93, 0.945, 0.965), aged);
+      // the slopes that lie in the sun (south, +z) have a cream-coloured melt crust, the shaded ones stay cold and blue
+      vec2 fall = normalize(wn.xz + 1e-5);
+      float tilt = smoothstep(0.10, 0.40, length(wn.xz)), south = fall.y * 0.9 + fall.x * 0.25;
+      vec3 aspect = mix(vec3(1.0), south > 0.0 ? vec3(1.015, 0.965, 0.885) : vec3(0.915, 0.955, 1.01), tilt * smoothstep(0.1, 0.7, abs(south)) * (0.55 + 0.45 * a2.g));
+      loose *= aspect; packedC *= mix(vec3(1.0), aspect, 0.6);
+      loose = mix(loose, vec3(0.99, 0.945, 0.865), smoothstep(0.55, 0.75, a2.a) * (1.0 - crust) * 0.55);
+      // under the trees: needles, bark and what falls from the branches; round the village: trodden, a little grey-brown
+      float wood = smoothstep(0.25, 0.75, vData.x) * (1.0 - tGroomed);
+      loose = mix(loose, vec3(0.80, 0.785, 0.745), wood * (0.35 + 0.45 * a2.r));
+      float town = (1.0 - smoothstep(70.0, 210.0, length(vWPos.xz))) * smoothstep(0.42, 0.66, a2.r * 0.6 + a1.r * 0.4);
+      loose = mix(loose, vec3(0.80, 0.785, 0.765), town * 0.75);
       snow *= mix(vec3(1.0), mix(loose, packedC, smoothstep(0.3, 0.8, tGroomed)), 1.0 - uSnowCover);
     }
     alb = snow;
@@ -362,7 +379,16 @@ void main() {
 #endif
       float upR = normalize(wn + tRockN).y;
       float onRelief = smoothstep(0.63, 0.72, upR + (grain - 0.5) * 0.12) * (1.0 - smoothstep(0.8, 0.97, slope));
-      float patches = smoothstep(0.52, 0.72 - 0.12 * scanK, faceN.a + scanK * ((upR - wn.y) * 0.9 + (rockHa.x - 0.5) * 0.5)) * (1.0 - smoothstep(0.42, 0.78, slope)) * (1.0 - cliff * 0.6);
+      // the snow on the rock lies in its gullies, long and narrow down the fall line, and where the rock's own relief is flatter than
+      // the wall (user, Dec 26 2026: round blobs of snow all over the faces, like camouflage paint)
+      float patches;
+      {
+        const vec2 kP = vec2(0.047, 0.0095), kQ = vec2(0.17, 0.042);
+        float pa = nTexG(vWPos.zy * kP + 8.3, tDx.zy * kP, tDy.zy * kP).r * sw.x + nTexG(vWPos.xy * kP + 2.2, tDx.xy * kP, tDy.xy * kP).r * sw.y;
+        float pb = nTexG(vWPos.zy * kQ + 5.9, tDx.zy * kQ, tDy.zy * kQ).a * sw.x + nTexG(vWPos.xy * kQ + 1.4, tDx.xy * kQ, tDy.xy * kQ).a * sw.y;
+        float gully = pa * 0.6 + pb * 0.4 + (upR - wn.y) * 0.55 + (rockHa.x - 0.5) * 0.3 * scanK + (highK - 0.4) * 0.05;
+        patches = smoothstep(0.545, 0.66, gully) * (1.0 - smoothstep(0.46, 0.80, slope)) * (1.0 - cliff * 0.45);
+      }
       // (native) the snow lines on the cliffs' ledges and the flecks in their cracks out to ~1.8 km (were gone by 420 m)
       float steepF = smoothstep(0.42, 0.7, slope) * (1.0 - smoothstep(1000.0, 1800.0, tDist));
       if (steepF > 0.0) {
@@ -417,7 +443,7 @@ void main() {
         float th = 0.66 - uIcy * 0.12;
         tIce = smoothstep(th, th + 0.1, ic.r * 0.75 + ic.a * 0.25) * tGroomed * (0.3 + 0.7 * pitch) * (1.0 - uSnowCover)
           * (1.0 - smoothstep(500.0, 900.0, tDist));
-        alb = mix(alb, vec3(0.68, 0.74, 0.81), tIce * 0.20);
+        alb = mix(alb, vec3(0.56, 0.665, 0.77), tIce * 0.42);
       }
     }
 #endif

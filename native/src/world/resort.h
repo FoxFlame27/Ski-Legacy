@@ -19,6 +19,7 @@
 #include "engine/renderer.h"
 #include "world/lifts.h"
 #include "world/scenery.h"
+#include "world/solid_map.h"
 #include <future>
 #include <map>
 #include <memory>
@@ -38,6 +39,13 @@ public:
   /// Loads the resort data; false (and nothing changes) without it.
   bool load(platform::Platform& p, const AssetPaths& paths, Scenery& scenery);
   void groundCheck();   // (debug SKI_LEGACY_GROUNDCHECK)
+  /// (world/solid_map) the drawn things that reach into a square, as a source of triangles for a worker thread
+  SolidMap::Source solidSources(const dvec2& lo, const dvec2& hi) const;
+  struct Thing { std::string what; double x = 0, z = 0, r = 1; };
+  /// one standing place of each kind of placed model (debug)
+  std::vector<Thing> oneOfEach() const;
+  /// (debug standcheck, world/resort_check.cpp) every drawn wall and floor against the solid shapes and the walked ground
+  void standCheck(const std::vector<Collider>& cols, const std::function<double(double, double, double)>& walk) const;
   /// (Phase 3) transport.json's `net` and its bin (the vehicles' data: world/transport.h), null without it
   const nlohmann::json* transportNet() const;
   const std::vector<uint8_t>& transportBin() const { return tbin_; }

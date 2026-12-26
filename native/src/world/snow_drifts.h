@@ -6,6 +6,7 @@
 #include "engine/renderer.h"
 #include <functional>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 
 namespace sl {
@@ -17,9 +18,12 @@ public:
              const std::function<bool(double, double)>& free);
   void submit(Renderer& r, const dvec3& cam) const;
   size_t walls() const { return walls_; }
+  /// how high the drift lies over the ground at a place (you stand on it, not in it); 0 beside them
+  double over(double x, double z) const;
 private:
-  struct Cell { std::shared_ptr<Model> model; dvec3 at{0}, lo{1e30}, hi{-1e30}; };
+  struct Cell { gfx::Buffer vbo{}, ibo{}; gfx::VertexInput vi{}; uint32_t count = 0; dvec3 at{0}, lo{1e30}, hi{-1e30}; };
   std::vector<Cell> cells_;
+  std::unordered_map<int64_t, float> grid_;   // (its height every 0.3 m)
   size_t walls_ = 0;
 };
 } // namespace sl

@@ -578,7 +578,15 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
       op.input = dev_.createVertexInput(at, {op.vbo}, op.ibo);
       op.material = pr.material ? int(pr.material - d->materials) : 0;
       op.skinned = skinned;
-      if (opt.keepCpu) {
+      static const bool keepAll = std::getenv("SKI_LEGACY_KEEPCPU") != nullptr;   // (debug: Resort::standCheck)
+      if (opt.solid && !skinned) {
+        auto so = std::make_shared<SolidTris>();
+        so->p.resize(n);
+        for (size_t q = 0; q < n; q++) so->p[q] = vec3(P[q * 3], P[q * 3 + 1], P[q * 3 + 2]);
+        so->i.assign(idx.begin(), idx.end());
+        op.solid = std::move(so);
+      }
+      if (opt.keepCpu || (keepAll && !skinned && stride == 8)) {
         op.cpuVerts = std::make_shared<std::vector<float>>(vb);
         op.cpuIdx = std::make_shared<std::vector<uint32_t>>(idx);
       }

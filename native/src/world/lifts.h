@@ -93,6 +93,8 @@ public:
   struct Station { LiftLine* line = nullptr; bool up = true, mid = false; double dist = 1e18; };
   /// lifts.js nearestStation: the closest bottom (up) / chairlift's top (down) / gondola's mid-station (up)
   Station nearestStation(const dvec3& p);
+  /// how tall a tree on ground height `ground` may be at (x, z) without coming near a cabin, a chair, a tower or a station
+  double roomUnder(double x, double z, double ground) const;
   /// pickIdx >= 0 (multiplayer): the cabin you waited for and the seat the server gave you; the loop is not moved
   Seat board(LiftLine& line, bool up, bool atMid, int pickIdx = -1, int seat = -1);
   /// lifts.js boardTarget: the loop position a rider boards at

@@ -929,39 +929,48 @@ void Heli::draw(Renderer& r, const Camera& camera) {
   }
 }
 
-// ------------------------------------------------------------------ the flight HUD (heli/hud.js)
-void Heli::hud(Ui& ui, float u) {
+// ------------------------------------------------------------------ the flight HUD (heli/hud.js): only the keys to press
+static void drawFlightPrompt(Ui& ui, const std::string& text, const std::string& cap, bool warn) {
+  using namespace uiw;
+  const float s = liveU(ui), h = 42 * s, fs = 24 * s, ks = 30 * s;
+  const std::string t = ellipsis(ui, text, fs, UiFont::CondBold, float(ui.width()) * 0.5f);
+  const float kw = cap.empty() ? 0 : keyWidth(ui, ks, cap) + 14 * s, w = kw + LEAN * h + ui.textWidth(t, fs, UiFont::CondBold) + 28 * s;
+  const float x = float(ui.width()) / 2 - (w + LEAN * h) / 2, y = float(ui.height()) - 46 * s - h;
+  const vec4 ground = warn ? live::red : live::ink;
+  if (kw > 0) strap(ui, x, y, h, {{kw, live::white}, {w - kw, ground}}, true, true); else slab(ui, x, y, w, h, ground);
+  if (kw > 0) key(ui, x + LEAN * h / 2 + (kw - keyWidth(ui, ks, cap)) / 2, y + (h - ks) / 2, ks, cap);
+  ui.textLH(x + kw + LEAN * h * 0.5f + (kw > 0 ? 13 : 20) * s, y, h, fs, UiFont::CondBold, live::white, t);
+}
+// the controls for the first seconds of a flight: bottom left, as the board on skis; k 0..1 = how far it is in
+static void drawFlightKeys(Ui& ui, const std::vector<std::pair<std::vector<std::string>, std::string>>& rows, float k) {
+  using namespace uiw;
+  const float s = liveU(ui), foot = float(ui.height()) - 46 * s, kh = 23 * s, rh = 29 * s, fs = 19 * s, x0 = 24 * s, hh = 34 * s;
+  float c1 = 0, c2 = 0;
+  for (const auto& r : rows) {
+    float kw = 0;
+    for (const auto& kk : r.first) kw += keyWidth(ui, kh, kk) + 3 * s;
+    c1 = std::max(c1, kw); c2 = std::max(c2, ui.textWidth(r.second, fs, UiFont::Cond));
+  }
+  const float h = 16 * s + rh * float(rows.size()), w = x0 + c1 + 13 * s + c2 + 20 * s, y = foot - 56 * s - h;
+  ui.pushTranslate(-(w + LEAN * (h + hh)) * (1 - k) * (1 - k), 0);
+  slab(ui, 0, y, w, h, live::white, false, true);
+  strap(ui, 0, y - hh, hh, {{13 * s + LEAN * h, live::red}, {w - 13 * s, live::ink}});
+  ui.textLH(13 * s + LEAN * (h + hh) + 10 * s, y - hh, hh, 23 * s, UiFont::CondHeavy, live::white, "Helicopter");
+  float yy = y + 8 * s;
+  for (const auto& r : rows) {
+    float kx = x0;
+    for (const auto& kk : r.first) kx += key(ui, kx, yy + (rh - kh) / 2, kh, kk, 1, true) + 3 * s;
+    ui.textLH(x0 + c1 + 13 * s, yy, rh, fs, UiFont::Cond, live::ink, r.second);
+    yy += rh;
+  }
+  ui.popTransform();
+}
+void Heli::hud(Ui& ui, float) {
   if (!ok_ || state != State::Flying) return;
-  using namespace ui_color;
-  float W = float(ui.width()), H = float(ui.height());
-  // the prompt bottom-centre
-  if (!promptText_.empty()) {
-    float ts = 14 * u, tw = ui.textWidth(promptText_, ts, UiFont::BodyBold);
-    float kw = promptKey_.empty() ? 0 : ui.keycapWidth(26 * u, promptKey_) + 10 * u;
-    float w = tw + kw + (promptKey_.empty() ? 44 : 34) * u, h = 44 * u, x = W * 0.5f - w * 0.5f, y = H - 84 * u - h;
-    uiw::glass(ui, x, y, w, h, h / 2, u);
-    float cx = x + (promptKey_.empty() ? 22 : 12) * u;
-    if (!promptKey_.empty()) cx += ui.keycap(cx, y + 9 * u, 26 * u, promptKey_, true) + 10 * u;
-    ui.text(cx, y + (h - ui.lineHeight(ts, UiFont::BodyBold)) * 0.5f, ts, UiFont::BodyBold, promptWarn_ ? hex(0xff8a80) : white, promptText_);
-  }
-  // the controls card bottom-left for the first seconds of a flight
-  if (keysT_ > 0) {
-    const std::pair<std::string, const char*> rows[] = {
-      {c_.K(Action::Forward) + " " + c_.K(Action::Back), "Speed up \xC2\xB7 slow down"}, {c_.K(Action::Left) + " " + c_.K(Action::Right), "Turn"},
-      {c_.K(Action::Jump), "Climb"}, {c_.K(Action::Sprint), "Descend \xC2\xB7 land on flat snow"}, {"MOUSE", "Look around"},
-      {c_.K(Action::Interact), "Get out \xC2\xB7 or jump out hovering low"}};
-    float a = float(clamp(keysT_ / 0.6, 0.0, 1.0));
-    float cw = 330 * u, chh = (40 + 24 * 6) * u, cx = 22 * u - (1 - a) * 24 * u, cy = H - 92 * u - chh;
-    ui.pushAlpha(a);
-    uiw::glass(ui, cx, cy, cw, chh, 12 * u, u);
-    ui.text(cx + 20 * u, cy + 10 * u, 15 * u, UiFont::CondItalic, hex(0xffc15a), "HELICOPTER", UiAlign::Left, 0.08f);
-    for (int i = 0; i < 6; i++) {
-      float ry = cy + (36 + 24 * i) * u;
-      ui.text(cx + 20 * u, ry, 12.5f * u, UiFont::BodyHeavy, white, rows[i].first);
-      ui.text(cx + 118 * u, ry, 12.5f * u, UiFont::BodySemi, hex(0xc3cedd), rows[i].second);
-    }
-    ui.popAlpha();
-  }
+  if (!promptText_.empty()) drawFlightPrompt(ui, promptText_, promptKey_, promptWarn_);
+  if (keysT_ > 0) drawFlightKeys(ui, {{{c_.K(Action::Forward), c_.K(Action::Back)}, "Speed up, slow down"}, {{c_.K(Action::Left), c_.K(Action::Right)}, "Turn"},
+                                      {{c_.K(Action::Jump)}, "Climb"}, {{c_.K(Action::Sprint)}, "Descend, land on flat snow"}, {{"MOUSE"}, "Look around"},
+                                      {{c_.K(Action::Interact)}, "Get out, or jump out when hovering low"}}, float(clamp(keysT_ / 0.25, 0.0, 1.0)));
 }
 
 } // namespace sl

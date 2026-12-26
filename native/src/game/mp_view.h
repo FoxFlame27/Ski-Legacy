@@ -10,6 +10,7 @@
 #include "core/math.h"
 #include "player/car_seat.h"
 #include "game/people.h"
+#include "player/body_solids.h"
 #include <functional>
 #include <string>
 #include <unordered_map>
@@ -43,6 +44,7 @@ public:
   /// (hospitalroom.js patientSpot) the hospital bed a patient at world x lies in: another player lying in the ward
   /// (state fall inside the hospital) is posed on it exactly as you lie in yours (posePatient)
   std::function<dvec3(double worldX)> patientSpot;
+  World* world = nullptr; Scenery* scenery = nullptr; const SolidMap* solids = nullptr;   // (what a falling player's body meets)
   /// (net/transit.js seat) seat n of the shared vehicle v (kind k: gondola / chair / train / express / bus) as it is drawn
   /// here: the players riding it sit in it without lag; false: unknown (they are drawn where their own rows put them)
   std::function<bool(const std::string& k, const std::string& v, int n, dvec3& pos, double& yaw)> transitSeat;
@@ -89,8 +91,9 @@ public:
 private:
   struct Anim { double phase = 0; };
   mutable std::vector<std::pair<int, double>> phases_;
+  struct Doll { Ragdoll d; BodySolids b; double acc = 0, t = 0; };
   struct Av { std::string skiId, outfitKey; std::shared_ptr<Model> dressed; std::vector<gfx::Texture> tex; std::shared_ptr<RigGear> gear;
-              RigInst R; int kind = -1, skis = -1, carry = -1; bool built = false, snap = true, mHas = false; double animAcc = 0, mx = 0, mz = 0, mspd = 0, dist = 0; uint64_t frame = 0; RigState st; };
+              RigInst R; int kind = -1, skis = -1, carry = -1; bool built = false, snap = true, mHas = false; std::shared_ptr<Doll> doll; double animAcc = 0, mx = 0, mz = 0, mspd = 0, dist = 0; uint64_t frame = 0; RigState st; };
   std::unordered_map<int, Av> avs_;
   uint64_t frame_ = 1;
   struct Resc { int seq = -1; double age = 0, t = 0, rpm = 0, ambT = 0, clock = 0;

@@ -14,6 +14,7 @@
 //    the web game's crowd people (fans.js: player/fans_rig, their own keyframed walk, stances, gestures, jacket colours,
 //    LODs), coming and going between the hotels, the shop, the gondola, the market, the fire pit, the tree, the map.
 #pragma once
+#include "player/body_solids.h"
 #include "core/math.h"
 #include "engine/model.h"
 #include "engine/renderer.h"
@@ -121,6 +122,8 @@ public:
   int maxSkiers = 1 << 30;
   /// people near a point (the player's soft bumps): positions
   void near(const dvec3& p, double r, std::vector<dvec3>& out) const;
+  /// (debug npcseq) skier i is knocked over
+  void debugKnock(size_t i, const dvec3& dv) { if (i < skiers_.size() && !skiers_[i].fall) { skiers_[i].knock(dv, 1); fallen++; } }
   /// (debug npcshot) skier i on the pistes: where, which way; false past the last
   bool debugSkier(size_t i, dvec3& pos, double& heading) const { if (i >= skiers_.size()) return false; pos = skiers_[i].pos; heading = skiers_[i].heading; return true; }
 private:
@@ -134,7 +137,13 @@ private:
     int fall = 0; double ft = 0, fspin = 0, fside = 1, cool = 0, nervous = 0;   // 0 skiing, 1 tumbling / sliding, 2 lying, 3 getting up
     int drag = -1, plate = -1;                      // at a button lift: which one; its plate (-1: still queueing)
     void knock(const dvec3& dv, double spin);
+    /// the fall as a ragdoll when it happens near you (player/ragdoll); 4: on foot to a ski that came off
+    struct Doll { Ragdoll d; BodySolids b; double acc = 0; };
+    std::unique_ptr<Doll> doll;
+    dvec3 thrown{0}; bool fresh = false; double upT = 0;
   };
+  void startDoll(Skier& s, const dvec3& player);
+  void moveDoll(Skier& s, double dt);
   struct Walker {
     std::unique_ptr<RigInst> R;
     dvec3 pos{0};
@@ -153,6 +162,7 @@ public:
   /// along the slope, the edge's sideways pull setting how tight a turn may be at that speed, braking for the turn;
   /// they keep clear of each other, of you and of the trees, fall when they are hit, and get up again)
   const Scenery* scenery = nullptr;
+  const SolidMap* solids = nullptr;
   dvec3 playerVel{0};
   bool playerSkis = false;
   struct Bump { bool on = false; dvec3 push{0}; double speed = 0; } bump;   // this frame: somebody and you ran into each other
@@ -173,7 +183,15 @@ public:
 private:
   std::unique_ptr<RigInst> takeRig(int k, int& gear);
   void releaseRig(std::unique_ptr<RigInst> r);
-  void spawnSkier(const dvec3& p, bool filling = false);
+  /// (room: at most so many at once; path / from .. to: on this run and between these metres of it only, e.g. somebody
+  /// coming down behind you; pace: how fast they ski, 0: as people do)
+  struct Where { int room = 5, path = -1; double from = 0, to = 0, pace = 0; };
+  void spawnSkier(const dvec3& p, bool filling, const Where& w);
+  /// how many skiers belong round here just now: most runs a few, some nearly empty, a few of them busy, and each of them
+  /// fuller and emptier as the day goes on. mine: the run you are on (-1: none), at: how far down it
+  int crowd(int mine) const;
+  int runAt(const dvec3& p, double& at) const;
+  double clock_ = 0, alone_ = 0;   // (seconds; how long you have had nobody near you)
   dvec3 fillAt_{1e9};   // (where the player was at the last update)
   std::vector<dvec2> route(const dvec2& from, const dvec2& to);
   void ensureWalkers(const dvec3& p);

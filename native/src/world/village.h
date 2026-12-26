@@ -7,7 +7,7 @@
 //   applyToPack  the resort pack edited as it loads: the old village's eight identical hotels, its lamp ring, its cobble
 //                paths, snowmen and firewood (and their colliders) out; the new buildings (Meshy models under
 //                public/models/village), retaining walls, the church stair, lamps, trees, benches, fountains, bus
-//                shelters and snow banks in as props with colliders; the new paving as baked meshes
+//                shelters and snow banks in as props with colliders (the paving: world/village_paving)
 //   places       the hotels' doors, the buildings (the trail map), the walking network (the village's people), the spawn
 #pragma once
 #include "core/math.h"

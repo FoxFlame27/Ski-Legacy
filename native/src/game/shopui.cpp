@@ -10,15 +10,16 @@ using namespace ui_color;
 
 namespace {
 using uiw::ease;
-/// what the piece looks like, in a 38u tile: the two colours, a helmet, a lens, a kit's five, a pair of skis; the
-/// original an empty outline
-void swatch(Ui& ui, const ShopRow& r, float x, float cy, float u) {
-  const float s = 38 * u, y = cy - s / 2, rad = 9 * u, lw = std::max(1.f, 1.2f * u);
-  auto rim = [&]() { ui.roundRectStroke(x, y, s, s, rad, lw, a(white, 0.28f)); };
+/// what the piece looks like, on a square of cloth, s wide: the two colours, a helmet, a lens, a kit's five, a pair of
+/// skis; the original an empty square
+void swatch(Ui& ui, const ShopRow& r, float x, float cy, float s, float u) {
+  using namespace uiw;
+  const float y = cy - s / 2, rad = 0, lw = std::max(1.f, 1.2f * u);
+  auto rim = [&]() { ui.roundRectStroke(x, y, s, s, rad, lw, a(live::ink, 0.18f)); };
+  auto ground = [&]() { ui.rect(x, y, s, s, live::mist); };
   if (r.swatch == 0) {
-    ui.roundRect(x, y, s, s, rad, a(white, 0.06f));
-    ui.roundRectStroke(x, y, s, s, rad, lw, a(white, 0.4f));
-    ui.capsule(vec2(x + s * 0.32f, y + s * 0.68f), vec2(x + s * 0.68f, y + s * 0.32f), 2 * u, a(white, 0.55f));
+    ground();
+    ui.capsule(vec2(x + s * 0.32f, y + s * 0.68f), vec2(x + s * 0.68f, y + s * 0.32f), 2 * u, live::onWhite);
     return;
   }
   if (r.swatch == 1) {
@@ -34,7 +35,7 @@ void swatch(Ui& ui, const ShopRow& r, float x, float cy, float u) {
   }
   if (r.swatch == 2) {
     // a helmet from the side: the shell, the ear pad, a highlight
-    ui.roundRect(x, y, s, s, rad, a(white, 0.08f));
+    ground();
     const float cx = x + s * 0.5f, hy = y + s * 0.52f, hr = s * 0.32f;
     std::vector<vec2> dome;
     for (int i = 0; i <= 20; i++) { const float t = 3.14159265f * float(i) / 20; dome.push_back(vec2(cx - std::cos(t) * hr, hy - std::sin(t) * hr)); }
@@ -47,7 +48,7 @@ void swatch(Ui& ui, const ShopRow& r, float x, float cy, float u) {
   }
   if (r.swatch == 3) {
     // a goggle: the dark frame, the lens, its reflection
-    ui.roundRect(x, y, s, s, rad, a(white, 0.08f));
+    ground();
     const float w = s * 0.78f, h = s * 0.44f, gx = x + (s - w) / 2, gy = cy - h / 2;
     ui.roundRect(gx, gy, w, h, h * 0.42f, hex(0x14181f));
     ui.roundRect(gx + 2.4f * u, gy + 2.4f * u, w - 4.8f * u, h - 4.8f * u, h * 0.32f, hex(r.a));
@@ -67,10 +68,10 @@ void swatch(Ui& ui, const ShopRow& r, float x, float cy, float u) {
     return;
   }
   // a pair of skis, standing
-  ui.roundRect(x, y, s, s, rad, a(white, 0.08f));
+  ground();
   for (int i = 0; i < 2; i++) {
     const float ox = x + s * (i ? 0.62f : 0.38f);
-    ui.capsule(vec2(ox - 1.5f * u, cy + s * 0.34f), vec2(ox + 1.5f * u, cy - s * 0.34f), 6 * u, a(white, 0.35f));
+    ui.capsule(vec2(ox - 1.5f * u, cy + s * 0.34f), vec2(ox + 1.5f * u, cy - s * 0.34f), 6 * u, live::onWhite);
     ui.capsule(vec2(ox - 1.5f * u, cy + s * 0.34f), vec2(ox + 1.5f * u, cy - s * 0.34f), 4.6f * u, hex(i ? (r.b ? r.b : r.a) : r.a));
   }
 }
@@ -86,30 +87,30 @@ bool frameShop(Ui& ui, const UiNav& nav, const Input& in, ShopView& v, double dt
   const double age = now - v.openedAt;
   int n = int(v.rows.size());
   v.focus = n ? std::clamp(v.focus, 0, n - 1) : 0;
-  // ---- layout: the pane 30u from the edges, never over the right half (the skier stands there)
+  // ---- layout: a board down the picture's left side, never over the right half (the skier stands there)
   // (it slides in from its edge by moving, not by a transform: the lists' clips do not apply under one)
-  const float in0 = ease(age / 0.45), px = 30 * u - 36 * u * (1 - in0), py = 28 * u, pw = std::min(500 * u, W * 0.48f - 30 * u), ph = H - 58 * u - py, colX = px + 24 * u, colW = pw - 48 * u;
-  const float tabsY = py + 82 * u, tabH = 34 * u, listY = tabsY + tabH + 12 * u;
-  float tabFs = 13.5f * u, tabPad = 11 * u, tabsW = 0;
+  const float in0 = ease(age / 0.25), pw = std::round(std::min(500 * u, W * 0.48f)), px = std::round(-pw * (1 - in0)), colX = px + 24 * u, colW = pw - 48 * u;
+  const float tabsY = std::round(78 * u), tabH = std::round(42 * u), listY = tabsY + tabH, footH = std::round(46 * u);
+  float tabFs = 20 * u, tabPad = 10 * u, tabsW = 0;
   for (int pass = 0; pass < 2; pass++) {
     tabsW = 0;
-    for (const auto& t : v.tabs) tabsW += ui.textWidth(sentence(t.label), tabFs, UiFont::BodyBold) + 2 * tabPad;
-    if (tabsW <= colW || pass) break;
-    const float k = colW / tabsW;
+    for (const auto& t : v.tabs) tabsW += ui.textWidth(sentence(t.label), tabFs, UiFont::CondBold) + 2 * tabPad;
+    if (tabsW <= pw || pass) break;
+    const float k = pw / tabsW;
     tabFs *= k; tabPad *= k;
   }
-  const float tabSpare = v.tabs.empty() ? 0 : std::max(0.f, colW - tabsW) / float(v.tabs.size());   // (the row fills the pane)
-  auto tabWidth = [&](size_t i) { return ui.textWidth(sentence(v.tabs[i].label), tabFs, UiFont::BodyBold) + 2 * tabPad + tabSpare; };
+  const float tabSpare = v.tabs.empty() ? 0 : std::max(0.f, pw - tabsW) / float(v.tabs.size());   // (the row fills the board)
+  auto tabWidth = [&](size_t i) { return ui.textWidth(sentence(v.tabs[i].label), tabFs, UiFont::CondBold) + 2 * tabPad + tabSpare; };
   const ShopRow* cur = n ? &v.rows[size_t(v.focus)] : nullptr;
   std::vector<std::string> notes;
-  if (cur) for (const std::string& nt : cur->notes) for (const std::string& l : wrap(ui, nt, 13 * u, UiFont::BodyMed, colW)) notes.push_back(l);
-  const float btnH = 48 * u, detH = 16 * u + 18 * u + 32 * u + (notes.empty() ? 0 : 4 * u + float(notes.size()) * 19 * u) + 14 * u + btnH;
-  const float detY = py + ph - 22 * u - detH, listH = std::max(60 * u, detY - 8 * u - listY);
-  const float rowH = 56 * u, rowGap = 3 * u, contentH = float(n) * (rowH + rowGap) - rowGap;
-  const float maxScroll = std::max(0.f, contentH - listH), rowX = px + 12 * u, rowW = pw - 24 * u - (maxScroll > 0 ? 8 * u : 0);
+  if (cur) for (const std::string& nt : cur->notes) for (const std::string& l : wrap(ui, nt, 18 * u, UiFont::Cond, colW)) notes.push_back(l);
+  const float btnH = std::round(54 * u), detH = 14 * u + 36 * u + (notes.empty() ? 0 : float(notes.size()) * 22 * u) + 14 * u + btnH;
+  const float detY = std::round(H - footH - detH), listH = std::max(60 * u, detY - listY);
+  const float rowH = std::round(56 * u), rowGap = std::max(1.f, std::round(u)), contentH = float(n) * (rowH + rowGap) - rowGap;
+  const float maxScroll = std::max(0.f, contentH - listH), rowX = px, rowW = pw - (maxScroll > 0 ? 8 * u : 0);
   const bool broke = cur && !cur->owned && v.money < cur->price, ready = cur && !cur->worn && !broke;
-  const std::string actLabel = !cur ? "" : sentence(cur->worn ? cur->wornLabel : cur->owned ? cur->useLabel : cur->buyLabel) + (!cur->worn && !cur->owned ? " \xC2\xB7 $" + thousands(cur->price) : "");
-  const float btnX = colX, btnY = detY + detH - btnH, btnW = colW;
+  const std::string actLabel = !cur ? "" : sentence(cur->worn ? cur->wornLabel : cur->owned ? cur->useLabel : cur->buyLabel) + (!cur->worn && !cur->owned ? " for $" + thousands(cur->price) : "");
+  const float btnX = px, btnY = detY + detH - btnH, btnW = pw;
 
   // ---- input (outfitshop.js onKey; the key that opened the shop is not its first choice)
   auto act = [&]() {
@@ -149,7 +150,7 @@ bool frameShop(Ui& ui, const UiNav& nav, const Input& in, ShopView& v, double dt
   if (mouseOk && inside(rowX, listY, rowW, listH))
     for (int i = 0; i < n; i++) { float ry = listY + float(i) * (rowH + rowGap) - v.scroll; if (nav.mouse.y >= ry && nav.mouse.y <= ry + rowH) hoverRow = i; }
   {
-    float tx = colX;
+    float tx = px;
     for (size_t i = 0; i < v.tabs.size(); i++) { const float tw = tabWidth(i); if (mouseOk && inside(tx, tabsY, tw, tabH)) hoverTab = int(i); tx += tw; }
   }
   const bool hoverBtn = mouseOk && inside(btnX, btnY, btnW, btnH);
@@ -181,30 +182,14 @@ bool frameShop(Ui& ui, const UiNav& nav, const Input& in, ShopView& v, double dt
   v.scrollTarget = std::clamp(v.scrollTarget, 0.f, maxScroll);
   v.scroll += (v.scrollTarget - v.scroll) * float(1 - std::exp(-dt * 14));
 
-  // ---- draw: the pane sliding in from its edge
-  ui.pushAlpha(float(std::clamp(age / 0.3, 0.0, 1.0)));
-  scrim(ui, 0, W * 0.62f, 0.42f);
-  ui.pushAlpha(in0);
-  pane(ui, px, py, pw, ph, 16 * u, u);
-  // the shop's name and its line, your money on the right
+  // ---- draw: the board sliding in from the picture's edge
+  board(ui, px, pw, u, sentence(v.title), v.sub, "$" + thousands(v.money));
   {
-    const std::string m = "$" + thousands(v.money);
-    const float mw = ui.textLH(colX + colW, py + 16 * u, 34 * u, 25 * u, UiFont::CondSemiItalic, white, m, UiAlign::Right, 0.01f);
-    const std::string title = v.title.empty() ? "" : sentence(v.title);
-    float tfs = 30 * u;
-    const float tw = ui.textWidth(title, tfs, UiFont::CondItalic), room = colW - mw - 20 * u;
-    if (tw > room) tfs *= room / tw;
-    ui.textLH(colX, py + 14 * u, 36 * u, tfs, UiFont::CondItalic, white, title);
-    ui.textLH(colX, py + 49 * u, 20 * u, 13.5f * u, UiFont::BodySemi, tone::faint, ellipsis(ui, v.sub, 13.5f * u, UiFont::BodySemi, colW));
-  }
-  {
-    ui.roundRect(colX, tabsY, colW, tabH, 9 * u, a(white, 0.07f));
-    float tx = colX;
+    ui.rect(px, tabsY, pw, tabH, live::ink2);
+    float tx = px;
     for (size_t i = 0; i < v.tabs.size(); i++) {
       const float tw = tabWidth(i);
-      const bool on = int(i) == v.tab;
-      if (on) ui.roundRect(tx + 2.5f * u, tabsY + 2.5f * u, tw - 5 * u, tabH - 5 * u, 7 * u, white);
-      ui.textLH(tx + tw / 2, tabsY, tabH, tabFs, UiFont::BodyBold, on ? tone::dark : hoverTab == int(i) ? white : tone::dim, sentence(v.tabs[i].label), UiAlign::Center);
+      boardTab(ui, tx, tabsY, tw, tabH, tabFs, sentence(v.tabs[i].label), int(i) == v.tab, hoverTab == int(i));
       tx += tw;
     }
   }
@@ -212,60 +197,53 @@ bool frameShop(Ui& ui, const UiNav& nav, const Input& in, ShopView& v, double dt
   ui.pushClip(px, listY, pw, listH);
   for (int i = 0; i < n; i++) {
     const ShopRow& r = v.rows[size_t(i)];
-    const float ry = listY + float(i) * (rowH + rowGap) - v.scroll;
+    const float ry = std::round(listY + float(i) * (rowH + rowGap) - v.scroll);
     if (ry + rowH < listY || ry > listY + listH) continue;
     const bool sel = i == v.focus;
-    const float rin = ease((now - v.openedAt - 0.06 - 0.03 * double(std::min(i, 12))) / 0.4), rx = rowX - 24 * u * (1 - rin);
-    ui.pushAlpha(rin);
-    rowBack(ui, rx, ry, rowW, rowH, u, sel ? 1.f : 0.f, hoverRow == i);
-    swatch(ui, r, rx + 14 * u, ry + rowH / 2, u);
-    const float tx = rx + 66 * u, right = rx + rowW - 16 * u;
+    boardRow(ui, rowX, ry, rowW, rowH, sel ? 1.f : 0.f, hoverRow == i);
+    if (!sel) ui.rect(rowX, ry + rowH, rowW, rowGap, live::snow);
+    swatch(ui, r, rowX, ry + rowH / 2, rowH, u);
+    const float tx = rowX + rowH + 14 * u, right = rowX + rowW - 18 * u;
     const bool price = !r.worn && !r.owned;
     const std::string tag = r.worn ? sentence(r.wornLabel) : r.owned ? sentence(r.ownedLabel) : "$" + thousands(r.price);
-    const float tfs = price ? 15.5f * u : 13 * u, tagW = ui.textWidth(tag, tfs, UiFont::BodyBold), avail = right - tagW - 14 * u - tx;
-    ui.textLH(right, ry, rowH, tfs, UiFont::BodyBold, price ? (v.money < r.price ? tone::faint : tone::amber) : r.worn ? tone::green : tone::dim, tag, UiAlign::Right);
-    const float block = 20 * u + (r.sub.empty() ? 0 : 18 * u), by = ry + (rowH - block) / 2;
-    ui.textLH(tx, by, 20 * u, 15.5f * u, UiFont::BodyBold, white, ellipsis(ui, r.name, 15.5f * u, UiFont::BodyBold, avail));
-    if (!r.sub.empty()) ui.textLH(tx, by + 20 * u, 18 * u, 12.5f * u, UiFont::BodySemi, tone::faint, ellipsis(ui, r.sub, 12.5f * u, UiFont::BodySemi, avail));
-    ui.popAlpha();
+    const float tfs = price ? 24 * u : 19 * u, tagW = ui.textWidth(tag, tfs, price ? UiFont::CondItalic : UiFont::CondBold), avail = right - tagW - 14 * u - tx;
+    const vec4 c1 = sel ? live::white : live::ink, c2 = sel ? live::white : live::onWhite;
+    ui.textLH(right, ry, rowH, tfs, price ? UiFont::CondItalic : UiFont::CondBold, sel ? live::white : price ? (v.money < r.price ? live::onWhite : live::ink) : r.worn ? live::green : live::onWhite, tag, UiAlign::Right);
+    const float block = 24 * u + (r.sub.empty() ? 0 : 20 * u), by = ry + (rowH - block) / 2;
+    ui.textLH(tx, by, 24 * u, 22 * u, UiFont::CondBold, c1, ellipsis(ui, r.name, 22 * u, UiFont::CondBold, avail));
+    if (!r.sub.empty()) ui.textLH(tx, by + 24 * u, 20 * u, 17 * u, UiFont::Cond, c2, ellipsis(ui, r.sub, 17 * u, UiFont::Cond, avail));
   }
   ui.popClip();
   if (maxScroll > 0) {
     const float sh = std::max(24 * u, listH * listH / contentH), sy = listY + (listH - sh) * v.scroll / maxScroll;
-    ui.roundRect(px + pw - 13 * u, sy, 3 * u, sh, 1.5f * u, a(white, 0.28f));
+    ui.rect(px + pw - 6 * u, sy, 4 * u, sh, live::onWhite);
   }
-  // the selected item
+  // the chosen piece: its name, its notes, what it costs
   if (cur) {
-    ui.rect(colX, detY, colW, std::max(1.f, d * 0.8f), tone::line);
-    const float sw2 = ease((now - v.swapAt) / 0.3);
-    float ty = detY + 16 * u;
+    ui.rect(px, detY, pw, std::max(1.f, std::round(2 * u)), live::ink);
+    const float sw2 = ease((now - v.swapAt) / 0.2);
+    float ty = detY + 14 * u;
     ui.pushAlpha(0.35f + 0.65f * sw2);
-    const std::string kick = (v.tab < int(v.tabs.size()) ? v.tabs[size_t(v.tab)].one : std::string()) + (cur->worn ? " \xC2\xB7 " + cur->wornLabel : cur->owned ? " \xC2\xB7 " + cur->ownedLabel : "");
-    heading(ui, colX, ty, u, tone::accent, kick);
-    ty += 18 * u;
-    ui.textLH(colX, ty, 32 * u, 26 * u, UiFont::CondItalic, white, ellipsis(ui, cur->name, 26 * u, UiFont::CondItalic, colW));
-    ty += 32 * u;
-    if (!notes.empty()) { ty += 4 * u; for (const std::string& l : notes) { ui.textLH(colX, ty, 19 * u, 13 * u, UiFont::BodyMed, tone::dim, l); ty += 19 * u; } }
+    ui.textLH(colX, ty - 2 * u, 34 * u, 33 * u, UiFont::CondHeavy, live::ink, ellipsis(ui, cur->name, 33 * u, UiFont::CondHeavy, colW));
+    ty += 36 * u;
+    for (const std::string& l : notes) { ui.textLH(colX, ty, 22 * u, 18 * u, UiFont::Cond, live::onWhite, l); ty += 22 * u; }
     ui.popAlpha();
-    // the button: white when a press does something; a short swell when it did, a shake when it cannot be paid
-    float bx = btnX, sc = 1;
-    if (now - v.popAt < 0.4) sc = 1 + 0.03f * std::sin(float((now - v.popAt) / 0.4) * 3.14159265f);
+    // (a shake when it cannot be paid)
+    float bx = btnX;
     if (now - v.nopeAt < 0.38) bx += 6 * u * std::sin(float((now - v.nopeAt) / 0.38) * 4 * 3.14159265f);
-    ui.pushScale(bx + btnW / 2, btnY + btnH / 2, sc, sc);
-    button(ui, bx, btnY, btnW, btnH, 16 * u, broke ? actLabel + " \xC2\xB7 not enough money" : actLabel, ready, Btn::Plain, ready ? prompts::K(in, "confirm") : "", ready ? (hoverBtn ? 1.f : 0.94f) : 0.6f);
-    ui.popTransform();
+    boardButton(ui, bx, btnY, btnW, btnH, 25 * u, broke ? "$" + thousands(cur->price) + ", not enough money" : actLabel, ready, ready ? prompts::K(in, "confirm") : "", !ready);
+    if (ready && (hoverBtn || now - v.popAt < 0.25)) ui.rect(bx, btnY, btnW, btnH, a(white, 0.14f));
   }
-  ui.popAlpha();
-  // the hints
+  // the hints, in the board's foot
   {
+    ui.rect(px, H - footH, pw, footH, live::ink);
     std::vector<Hint> hs;
-    if (nav.usingPad) { hs.push_back({{prompts::K(in, "leftright")}, "Category"}); hs.push_back({{prompts::K(in, "updown")}, "Choose"}); }
-    else { hs.push_back({{"\xE2\x86\x90 \xE2\x86\x92"}, "Category"}); hs.push_back({{"\xE2\x86\x91 \xE2\x86\x93"}, "Choose"}); }
+    hs.push_back({{"\xE2\x86\x90 \xE2\x86\x92"}, "Category"});   // (arrows on every controller too)
+    hs.push_back({{"\xE2\x86\x91 \xE2\x86\x93"}, "Choose"});
     hs.push_back({{prompts::K(in, "cancel")}, "Close"});
     if (!v.dragHint.empty() && !nav.usingPad) hs.push_back({{}, sentence(v.dragHint)});
-    hints(ui, px + 4 * u, H - 16 * u - ui.kcHeight(u), u, hs, a(white, 0.82f), a(white, 0.5f), W - 20 * u);
+    hints(ui, colX, H - footH / 2 - ui.kcHeight(u) / 2, u, hs, a(white, 0.95f), a(white, 0.5f), px + pw - 8 * u);
   }
-  ui.popAlpha();
   return true;
 }
 

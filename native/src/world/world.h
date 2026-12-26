@@ -76,6 +76,8 @@ public:
   double meshHeight(double x, double z);
   /// world.js groundHeight: the terrain, or the highest walkable surface not far above yHint
   double groundHeight(double x, double z, double yHint = 1e30);
+  /// on foot: with the drawn floors too (a porch, a step, a platform up to 42 cm over yHint)
+  double standHeight(double x, double z, double yHint = 1e30);
   void addSurface(SampledSurface s);
   void addRamp(RampSurface r);
   vec3 groundNormal(double x, double z, double yHint = 1e30);
@@ -92,10 +94,15 @@ public:
   std::vector<ForestCut> forestCuts;
   /// scenery.cpp's trees along the pistes: is (x, z) free of roads, car parks and buildings (null: yes)
   std::function<bool(double, double)> groveFree;
+  /// how tall a tree may grow at (x, z) under a lift: metres up to the lowest thing that comes by there, less a good
+  /// margin; 0 at a tower or a station (null: the lift lanes stay bare)
+  std::function<double(double, double)> underLift;
   /// how far (x, z) is from a road's middle or a car park (world/transport.h): the runs' raised snow stops before it
   std::function<double(double, double)> roadGap;
   /// the ploughed snow beside the roads (world/plough_banks.h): its height over the ground, for whoever walks there
   std::function<double(double, double)> bankOver;
+  /// the highest drawn floor (a porch, a step, a platform) at (x, z) up to yMax, NaN: none (world/solid_map)
+  std::function<double(double x, double z, double yMax)> floorOver;
   /// the exported roads (world/transport.h roadLevel): the level of the road at (x, z) and the distance d to its middle.
   /// height() holds the ground 12 cm under it across the ribbon and its shoulders, so no snow shows through the asphalt
   std::function<bool(double, double, double& d, double& y)> roadLevel;
@@ -150,7 +157,10 @@ private:
   std::unordered_map<int64_t, std::vector<int>> corridorGrid_;  // 64 m cells
 
   struct Dem { double x0 = 0, z0 = 0, cell = 32; int nx = 0, nz = 0; std::vector<uint16_t> v; } dem_;   // (decimetres)
+  struct Relief { double x0 = 0, cell = 16; int n = 0; std::vector<int16_t> v; std::vector<uint8_t> w; } relief_;   // (decimetres; how much they count, 0.25 m steps from the ground that stays)
   double demHeight(double x, double z, double spacing) const;
+  double reliefWeight(double x, double z) const;
+  double reliefHeight(double x, double z, double spacing) const;
   struct Crag { double x0 = 0, z0 = 0, cell = 10; int nx = 0, nz = 0; std::vector<float> d; } crag_;
   struct CutTile { float scale; std::vector<int16_t> v; };
   struct RegTile { float scale; std::vector<int16_t> v; std::vector<uint8_t> f; };

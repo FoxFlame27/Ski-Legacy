@@ -95,6 +95,7 @@ private:
   std::unordered_map<const Model*, std::shared_ptr<Model>> two_;
   std::unordered_map<std::string, std::shared_ptr<Model>> parts_;
   std::shared_ptr<Model> floor_, truck_;
+  std::vector<std::shared_ptr<Model>> litHall_;   // (seen from outside)
   bool truckTried_ = false;
   VehicleDraw vd_, vdMirror_;   // (the cars; their mirror images, drawn before the floor)
 };

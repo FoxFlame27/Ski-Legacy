@@ -114,17 +114,17 @@ void Werkstatt::fillColliders(std::vector<Collider>& out) const {
   }
 }
 
-// werkstatt.js hudFrame / card (#werk-card): bottom left, the tow yard card's place and brush style
+// what the Werkstatt does for the car: a bar at the bottom left
 void Werkstatt::hud(Ui& ui, float u) {
   if (!available() || !c_.drive) return;
-  std::string head = "WERKSTATT \xC2\xB7 GARAGE", main, sub;
+  std::string main, value, sub;   // (what stands on the bar, its figure, the line under it)
   float bar = -1;
   if (job_.on) {
     const double k = std::clamp(job_.t / c_.data->werkstatt.repairS, 0.0, 1.0);
-    main = "Repairing\xE2\x80\xA6 " + std::to_string(int(std::lround(k * 100))) + "%";
-    sub = "Your " + job_.label + " \xC2\xB7 panel beating \xC2\xB7 new lamps \xC2\xB7 paint";
+    main = "Repairing"; value = std::to_string(int(std::lround(k * 100))) + "%";
+    sub = "Your " + job_.label + ": panel beating, new lamps, paint";
     bar = float(k);
-  } else if (paying_) main = "Paying\xE2\x80\xA6";
+  } else if (paying_) main = "Paying";
   else {
     const Car car = carInBay();
     const Drive& D = *c_.drive;
@@ -137,26 +137,13 @@ void Werkstatt::hud(Ui& ui, float u) {
     const std::string label = e.spec ? e.spec->label : std::string("car");
     const double frac = std::clamp(damage / 100, 0.0, 1.0);
     const int f = fee(damage);
-    const std::string how = frac <= 0 ? std::string() : "Damage " + std::to_string(std::max(1, int(std::lround(frac * 100)))) + "%";
-    if (frac <= 0) { main = "No damage"; sub = "Your " + label + " is as good as new \xC2\xB7 nothing to repair"; }
-    else if (car.idx < 0) { main = "Drive into the yellow box"; sub = "Repair: " + c_.money(f) + " \xC2\xB7 " + how; }
-    else if (c_.driving && D.speed() > 0.6) { main = "Stop the car"; sub = "Repair: " + c_.money(f) + " \xC2\xB7 " + how; }
-    else { head = "WERKSTATT \xC2\xB7 " + label; main = "Repair " + (f ? c_.money(f) : std::string("free")) + " \xC2\xB7 " + c_.K(Action::Interact) + (c_.driving ? "" : " at the workbench"); sub = how; }
+    const std::string how = frac <= 0 ? std::string() : std::to_string(std::max(1, int(std::lround(frac * 100)))) + "% damaged";
+    if (frac <= 0) { main = "No damage"; sub = "Your " + label + " is as good as new, nothing to repair"; }
+    else if (car.idx < 0) { main = "Drive into the yellow box"; sub = "Repair " + c_.money(f) + ", " + how; }
+    else if (c_.driving && D.speed() > 0.6) { main = "Stop the car"; sub = "Repair " + c_.money(f) + ", " + how; }
+    else { main = "Repair your " + label; value = f ? c_.money(f) : std::string("free"); sub = how + ". Press " + c_.K(Action::Interact) + (c_.driving ? "" : " at the workbench"); }
   }
-  // #werk-card: 430u wide, padding 12u 30u 14u 24u; head 18u amber, main 34u, sub 14.5u, the bar 10u
-  const float H = float(ui.height());
-  const float hs = 18 * u, ms = 34 * u, ss = 14.5f * u, w = 430 * u;
-  const float h = 12 * u + hs * 1.15f + ms * 1.05f + (sub.empty() ? 0 : 4 * u + ss * 1.3f) + (bar >= 0 ? 8 * u + 10 * u : 0) + 14 * u;
-  const float x = 22 * ui.dpr(), y = H - 92 * ui.dpr() - h;
-  uiw::glass(ui, x, y, w, h, 12 * u, u);
-  float ty = y + 12 * u;
-  ui.textLH(x + 24 * u, ty, hs * 1.15f, hs, UiFont::CondItalic, hex(0xffc15a), head, UiAlign::Left, 0.08f);
-  ty += hs * 1.15f;
-  Ui::Tabular tab(ui);
-  ui.textLH(x + 24 * u, ty, ms * 1.05f, ms, UiFont::CondItalic, white, main);
-  ty += ms * 1.05f;
-  if (!sub.empty()) { ty += 4 * u; ui.textLH(x + 24 * u, ty, ss * 1.3f, ss, UiFont::BodyBold, hex(0xc3cedd), sub); ty += ss * 1.3f; }
-  if (bar >= 0) { ty += 8 * u; ui.rect(x + 24 * u, ty, w - 54 * u, 10 * u, hex(0xffffff, 0.16f)); ui.rect(x + 24 * u, ty, (w - 54 * u) * bar, 10 * u, hex(0xffc15a)); }
+  uiw::statusBar(ui, uiw::liveU(ui), uiw::live::yellow, main, value, sub, bar);
 }
 
 } // namespace sl

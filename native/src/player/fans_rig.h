@@ -98,6 +98,8 @@ public:
   double bakeMs = 0;
   // GPU
   std::shared_ptr<Model> lod[3];
+  /// (debug: how the character holds itself standing and walking: the head's look over the horizon, the trunk's lean)
+  void logCarriage();
   std::shared_ptr<Model> skis[6];
 
 private:
@@ -150,7 +152,6 @@ private:
   void legs(double dx = 0, double dy = 0, double dz = 0, double roll = 0, double pitch = 0);
   void solveWalkLeg(int k, const V3& t, double s);
   double walkReach(int k) const;
-  double walkPosture() const;
   double walkLegs(double p);
   void walk(double p);
   struct CarryLine { V3 anchor, d; };
@@ -158,6 +159,12 @@ private:
   void measureCarry();
   void pose(int k);
   void bakeKeyframes();
+  void carriage(double& look, double& lean) const;
+  Q headRest_{1, 0, 0, 0};
+  /// how the body as modelled stands: the trunk's lean (its cloth, hips to chest), how far its face looks up (both
+  /// radians). Poses are given as what is seen: 0 upright, the eyes level
+  void measureCarriage(const Geo& g);
+  double madeLean_ = 0, madeLook_ = 0;
 };
 
 /// (`--verify-poses`) the fans against the JS reference (fans_ref.json from tools/ref_poses.mjs): 0 pass, 1 fail, 2 missing

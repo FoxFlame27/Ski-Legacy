@@ -78,6 +78,23 @@ function pyramid(dx, dz, h, face, ridge, n, turn, seed, spacing) {
   return Math.max(0, g);
 }
 // the height map (smooth between its points), broken rock on the high faces, finer than the map's 32 m
+// The mountains worn by water and frost (alps_dem.mjs, the C++ version's own; world.cpp reliefAt, exactly): how much of them counts here.
+function reliefWeight(x, z) {
+  const R = globalThis.SL_RELIEF;
+  if (!R || R.hold) return 0;
+  const u = (x - R.x0) / R.cell, w = (z - R.x0) / R.cell, i = Math.floor(u), j = Math.floor(w);
+  if (i < 1 || j < 1 || i > R.n - 3 || j > R.n - 3) return 0;
+  const f = u - i, g = w - j, k = j * R.n + i, W = R.w;
+  return smoothstep(4, 44, ((W[k] * (1 - f) + W[k + 1] * f) * (1 - g) + (W[k + R.n] * (1 - f) + W[k + R.n + 1] * f) * g) * 0.25);
+}
+function reliefHeight(x, z, spacing) {
+  const R = globalThis.SL_RELIEF, u = (x - R.x0) / R.cell, w = (z - R.x0) / R.cell, i = Math.floor(u), j = Math.floor(w), f = u - i, g = w - j, V = R.v;
+  const cr = (a, b, c, d, t) => b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
+  const row = (k) => { const o = k * R.n + i; return cr(V[o - 1], V[o], V[o + 1], V[o + 2], f); };
+  const q1 = row(j), q2 = row(j + 1), h = cr(row(j - 1), q1, q2, row(j + 2), g) * 0.1;
+  const steep = Math.hypot(q2 - q1, V[j * R.n + i + 1] - V[j * R.n + i]) * 0.1 / R.cell;
+  return h + (N.ridged(x * 0.0052 + 1.7, z * 0.0052 - 8.3, Math.max(1, oct(190, 4, spacing)), 2.1, 0.5, 4) - 0.55) * 20 * smoothstep(0.55, 1.05, steep);
+}
 function demHeight(x, z, spacing) {
   const D = globalThis.SL_DEM, u = (x - D.x0) / D.cell, w = (z - D.z0) / D.cell, i = Math.floor(u), j = Math.floor(w);
   if (i < 1 || j < 1 || i > D.nx - 3 || j > D.nz - 3) return 0;
@@ -250,6 +267,8 @@ class World {
   // ---------------- base terrain (no features) ----------------
   // spacing > 0 = sample band-limited for a coarse LOD mesh (drops octaves it can't represent)
   baseHeight(x, z, spacing = 0) {
+    const worn = this._noPeak ? 0 : reliefWeight(x, z);
+    if (worn >= 1) return reliefHeight(x, z, spacing);
     const d = Math.sqrt(x * x + z * z);
     // Resort zone (main mountain face) keeps the big ridges calmer so it's skiable.
     const zx = x / 900, zz = (z + 1250) / 1650;
@@ -401,6 +420,7 @@ class World {
     // Legacy Peak, the 4,000 m mountain behind the main mountain (legacypeak.js; _noPeak: the ground without it, for
     // the Legacy Express's profile, which runs straight through under it)
     if (!this._noPeak) h = legacyPeakHeight(x, z, h, spacing);
+    if (worn > 0) h = lerp(h, reliefHeight(x, z, spacing), worn);
     return h;
   }
 

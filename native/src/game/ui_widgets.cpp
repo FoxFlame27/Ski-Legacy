@@ -5,6 +5,10 @@
 namespace sl::uiw {
 using namespace ui_color;
 
+namespace { int softStyle = 0; }
+SoftStyle::SoftStyle() { softStyle++; }
+SoftStyle::~SoftStyle() { softStyle--; }
+
 std::string upper(const std::string& s) {
   std::string o;
   o.reserve(s.size());
@@ -18,6 +22,15 @@ std::string upper(const std::string& s) {
     } else o += char(std::toupper(c));
   }
   return o;
+}
+
+std::string lower(std::string s) {
+  for (size_t i = 0; i < s.size(); i++) {
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    if (c == 0xC3 && i + 1 < s.size()) { const unsigned char n = static_cast<unsigned char>(s[++i]); if (n >= 0x80 && n <= 0x9E && n != 0x97) s[i] = char(n + 0x20); }
+    else if (c < 0x80) s[i] = char(std::tolower(c));
+  }
+  return s;
 }
 
 std::string thousands(long long v) {
@@ -173,6 +186,18 @@ void medal(Ui& ui, float x, float y, float m, int kind, bool number) {
 }
 
 float hints(Ui& ui, float x, float y, float u, const std::vector<Hint>& hs, const vec4& col, const vec4& border, float maxX) {
+  if (!softStyle) {
+    const float kh = ui.kcHeight(u), fs = kh * 0.74f;
+    for (const Hint& h : hs) {
+      const std::string label = h.label.empty() ? h.label : h.label.substr(0, 1) + lower(h.label.substr(1));
+      float w = ui.textWidth(label, fs, UiFont::Cond) + 6 * u;
+      for (const std::string& c : h.caps) w += keyWidth(ui, kh, c) + 3 * u;
+      if (x + w > maxX) break;
+      for (const std::string& c : h.caps) x += key(ui, x, y, kh, c, col.w) + 3 * u;
+      x += 4 * u + edgeText(ui, x + 4 * u, y + kh / 2, fs, UiFont::Cond, a(white, col.w), label) + 20 * u;
+    }
+    return x;
+  }
   const float d = ui.dpr(), fs = std::max(11 * d, 11 * u), kh = ui.kcHeight(u), gap = std::max(4 * d, 6 * u);
   const vec4 shc = a(hex(0x000000), 0.5f);
   for (const Hint& h : hs) {
@@ -187,33 +212,227 @@ float hints(Ui& ui, float x, float y, float u, const std::vector<Hint>& hs, cons
   return x;
 }
 
+// ---------------------------------------------------------------- the live family
+void slab(Ui& ui, float x, float y, float w, float h, const vec4& c, bool leanL, bool leanR) {
+  const float y0 = std::round(y), y1 = std::round(y + h), k = LEAN * (y1 - y0);
+  if (w <= 0 || y1 <= y0 || c.w <= 0) return;
+  const float x0 = leanL ? x : std::round(x), x1 = leanR ? x + w : std::round(x + w), fl = leanL ? 0.5f : 0.f, fr = leanR ? 0.5f : 0.f;
+  const float t0 = x0 + (leanL ? k : 0), t1 = x1 + (leanR ? k : 0);
+  const vec4 z(c.x, c.y, c.z, 0);
+  UiVertex v[18];
+  int n = 0;
+  // (the leaning edges fade over a pixel; flat strips that share no pixel, so a fading bar shows no darker rim)
+  auto strip = [&](float ta, float ba, float tb, float bb, const vec4& ca, const vec4& cb) {
+    const UiVertex A{vec2(ta, y0), vec2(0), ca}, B{vec2(tb, y0), vec2(0), cb}, C{vec2(bb, y1), vec2(0), cb}, D{vec2(ba, y1), vec2(0), ca};
+    v[n++] = A; v[n++] = B; v[n++] = C; v[n++] = A; v[n++] = C; v[n++] = D;
+  };
+  if (leanL) strip(t0 - fl, x0 - fl, t0 + fl, x0 + fl, z, c);
+  strip(t0 + fl, x0 + fl, t1 - fr, x1 - fr, c, c);
+  if (leanR) strip(t1 - fr, x1 - fr, t1 + fr, x1 + fr, c, z);
+  ui.mesh(gfx::Texture{}, v, size_t(n));
+}
+
+void strap(Ui& ui, float x, float y, float h, const std::vector<Seg>& segs, bool leanL, bool leanR) {
+  float xe = x;
+  for (const Seg& s : segs) xe += std::max(0.f, s.w);
+  // from the right end, each laid over the next one's upright start: no gap shows in a leaning joint
+  for (size_t i = segs.size(); i-- > 0;) {
+    const float w = std::max(0.f, segs[i].w);
+    xe -= w;
+    if (w <= 0) continue;
+    if (i == 0) slab(ui, xe, y, w, h, segs[i].c, leanL, i + 1 < segs.size() || leanR);
+    else slab(ui, xe - 1, y, w + 1, h, segs[i].c, false, i + 1 < segs.size() || leanR);
+  }
+}
+
+void wayBoard(Ui& ui, float x, float y, float w, float h, const vec4& c, int point) {
+  const float t = h * 0.42f;
+  if (point < 0) ui.polyAA({vec2(x, y + h / 2), vec2(x + t, y), vec2(x + w, y), vec2(x + w, y + h), vec2(x + t, y + h)}, c);
+  else if (point > 0) ui.polyAA({vec2(x + w, y + h / 2), vec2(x + w - t, y + h), vec2(x, y + h), vec2(x, y), vec2(x + w - t, y)}, c);
+  else ui.rect(std::round(x), std::round(y), std::round(w), std::round(h), c);
+}
+
+void scale(Ui& ui, float x, float y, float w, float h, int n, int major, float frac, const vec4& on, const vec4& off) {
+  const float t = std::max(1.f, std::round(h * 0.16f));
+  for (int i = 0; i <= n; i++) {
+    const float th = major > 0 && i % major == 0 ? h : h * 0.55f, k = float(i) / float(n);
+    slab(ui, x + (w - t) * k, y + h - th, t, th, k <= frac + 1e-4f && frac > 0 ? on : off);
+  }
+}
+
+vec4 runColor(int diff) {
+  static const vec4 C[4] = {live::green, live::blue, live::red, live::ink};
+  return C[std::clamp(diff, 0, 3)];
+}
+
+int gradeOf(const std::string& rating) {
+  const std::string l = lower(rating);
+  return l == "easy" ? 0 : l == "medium" ? 1 : l == "hard" ? 2 : l == "expert" || l == "superhard" ? 3 : -1;
+}
+
+void wayArrow(Ui& ui, float cx, float cy, float s, float ang, const vec4& c) {
+  const float cs = std::cos(ang), sn = std::sin(ang);
+  auto P = [&](float x, float y) { return vec2(cx + (x * cs - y * sn) * s, cy + (x * sn + y * cs) * s); };
+  ui.polyAA({P(0, -0.5f), P(0.4f, -0.06f), P(-0.4f, -0.06f)}, c);
+  ui.polyAA({P(-0.135f, -0.08f), P(0.135f, -0.08f), P(0.135f, 0.5f), P(-0.135f, 0.5f)}, c);
+}
+
+float edgeText(Ui& ui, float x, float cy, float size, UiFont f, const vec4& c, const std::string& s, UiAlign al, float tracking) {
+  return ui.textHalo(x, cy - ui.lineHeight(size, f) / 2, size, f, c, a(live::ink, 0.8f * c.w), std::clamp(size * 0.045f, 1.1f * ui.dpr(), 2.6f * hudU(ui)), s, al, tracking);
+}
+
+void wipeName(Ui& ui, float cx, float cy, float size, const std::string& s, double age, double life, float maxW) {
+  const double T = 0.2;
+  if (s.empty() || age < 0 || age > life + T) return;
+  const UiFont F = UiFont::CondHeavy;
+  float w = ui.textWidth(s, size, F);
+  if (w > maxW) { size *= maxW / w; w = maxW; }
+  const float h = size * 1.04f, bw = LEAN * h + size * 0.1f, pad = size * 0.12f, x0 = cx - w / 2 - pad, run = w + 2 * pad, y = cy - h / 2;
+  const bool out = age > life;
+  const float k = ease((out ? age - life : age) / T), at = x0 + run * k;
+  ui.pushClip(out ? at : x0 - pad, y - size, out ? x0 + run + pad - at : std::max(0.f, at - x0 + pad), h + 2 * size);
+  edgeText(ui, cx, cy, size, F, white, s, UiAlign::Center);
+  ui.popClip();
+  // (the bar covers the cut, and is gone once it has run through)
+  if (k < 0.999f) slab(ui, at - bw / 2 - LEAN * h / 2, y, bw * std::min(1.f, (1 - k) * 5), h, live::red);
+}
+
+void statusBar(Ui& ui, float u, const vec4& lead, const std::string& title, const std::string& value, const std::string& sub, float frac) {
+  Ui::Tabular tab(ui);
+  const float h = (frac >= 0 ? 60 : 46) * u, sh = sub.empty() ? 0 : 30 * u, fs = 27 * u, vs = 34 * u, ss = 19 * u, lw = 13 * u, tx = lw + LEAN * (h + sh) + 10 * u;
+  const float vw = value.empty() ? 0 : ui.textWidth(value, vs, UiFont::CondHeavy) + 24 * u;
+  const float w = std::max({tx + ui.textWidth(title, fs, UiFont::CondBold) + vw + 24 * u, tx + ui.textWidth(sub, ss, UiFont::Cond) + 24 * u, 300 * u}), y = float(ui.height()) - 108 * u - h - sh, lh = frac >= 0 ? h - 16 * u : h;
+  if (sh > 0) slab(ui, 0, y + h, w, sh, live::white, false, true);
+  slab(ui, 0, y, w + LEAN * sh, h, live::ink, false, true);
+  slab(ui, 0, y, lw + LEAN * sh, h, lead, false, true);
+  if (sh > 0) slab(ui, 0, y + h, lw, sh, lead, false, true);
+  ui.textLH(tx, y, lh, fs, UiFont::CondBold, white, title);
+  if (!value.empty()) ui.textLH(w - 16 * u, y, lh, vs, UiFont::CondHeavy, white, value, UiAlign::Right);
+  if (frac >= 0) scale(ui, tx - 4 * u, y + h - 18 * u, w - 16 * u - tx, 11 * u, 40, 10, std::clamp(frac, 0.f, 1.f), lead, a(white, 0.28f));
+  if (sh > 0) ui.textLH(tx, y + h, sh, ss, UiFont::Cond, live::ink, sub);
+}
+
+float board(Ui& ui, float x, float w, float u, const std::string& title, const std::string& sub, const std::string& right, float alpha) {
+  const float H = float(ui.height()), hh = 78 * u, lead = 13 * u;
+  ui.rect(x, 0, w, H, a(live::white, alpha));
+  ui.rect(x, 0, w, hh, a(live::ink, alpha));
+  slab(ui, x, 0, lead, hh, a(live::red, alpha), false, true);
+  const float tx = x + lead + LEAN * hh + 9 * u, rx = x + w - 20 * u;
+  Ui::Tabular tab(ui);
+  const float rw = right.empty() ? 0 : ui.textWidth(right, 25 * u, UiFont::CondItalic) + 16 * u, room = rx - tx - rw;
+  float fs = 34 * u;
+  const float tw = ui.textWidth(title, fs, UiFont::CondHeavy);
+  if (tw > room) fs *= std::max(0.6f, room / tw);
+  const float ty = sub.empty() ? 0 : -9 * u;
+  ui.textLH(tx, ty + 6 * u, hh - 8 * u, fs, UiFont::CondHeavy, a(white, alpha), ellipsis(ui, title, fs, UiFont::CondHeavy, room));
+  if (!sub.empty()) ui.textLH(tx - 4 * u, hh - 29 * u, 20 * u, 16 * u, UiFont::Cond, a(live::onInk, alpha), ellipsis(ui, sub, 16 * u, UiFont::Cond, rx - tx));
+  if (!right.empty()) ui.textLH(rx, ty + 6 * u, hh - 8 * u, 25 * u, UiFont::CondItalic, a(white, alpha), right, UiAlign::Right);
+  return hh;
+}
+
+void boardRow(Ui& ui, float x, float y, float w, float h, float k, bool hov) {
+  if (hov && k < 0.99f) ui.rect(x, y, w, h, live::snow);
+  if (k > 0.01f) ui.rect(x, y, w, h, a(live::red, k));
+}
+
+void boardTab(Ui& ui, float x, float y, float w, float h, float fs, const std::string& label, bool open, bool hov) {
+  if (open) ui.rect(x, y, w, h, live::white);
+  const float tw = ui.textWidth(label, fs, UiFont::CondBold);
+  if (tw > w - 8 * hudU(ui)) fs *= (w - 8 * hudU(ui)) / tw;
+  ui.textLH(x + w / 2, y, h, fs, UiFont::CondBold, open ? live::ink : hov ? live::white : live::onInk, label, UiAlign::Center);
+}
+
+float boardLine(Ui& ui, float x, float y, float w, float h, float u, const std::string& label, const std::string& value, const vec4& c) {
+  const float lw = ui.textLH(x, y, h, 18 * u, UiFont::Cond, live::onWhite, label), l = std::max(1.f, std::round(u));
+  float fs = 21 * u;
+  const float room = w - lw - 10 * u, tw = ui.textWidth(value, fs, UiFont::CondBold);
+  if (tw > room) fs *= std::max(0.7f, room / tw);
+  const std::string t = ellipsis(ui, value, fs, UiFont::CondBold, room);
+  ui.textLH(x + w, y, h, fs, UiFont::CondBold, c, t, UiAlign::Right);
+  ui.rect(x, y + h - l, w, l, live::mist);
+  return x + w - ui.textWidth(t, fs, UiFont::CondBold);
+}
+
+void boardButton(Ui& ui, float x, float y, float w, float h, float fs, const std::string& label, bool foc, const std::string& cap, bool off) {
+  ui.rect(x, y, w, h, off ? live::snow : foc ? live::red : live::ink);
+  const vec4 c = off ? a(live::onWhite, 0.8f) : white;
+  const float kh = h * 0.5f, kw = cap.empty() || off ? 0 : keyWidth(ui, kh, cap) + h * 0.26f;
+  ui.textLH(x + h * 0.34f, y, h, fs, UiFont::CondBold, c, ellipsis(ui, label, fs, UiFont::CondBold, w - h * 0.6f - kw));
+  if (kw > 0) key(ui, x + w - h * 0.26f - keyWidth(ui, kh, cap), y + (h - kh) / 2, kh, cap);
+}
+
+// ---------------------------------------------------------------- the pieces the map shares
 void glass(Ui& ui, float x, float y, float w, float h, float r, float d, float alpha) {
+  if (!softStyle) { ui.rect(x, y, w, h, a(live::ink, 0.94f * alpha)); return; }
   ui.boxShadow(x, y, w, h, r, 0, 4 * d, 18 * d, hex(0x020814, 0.30f * alpha));
   ui.roundRect(x, y, w, h, r, hex(0x0d1828, 0.62f * alpha));
   ui.roundRectStroke(x, y, w, h, r, std::max(1.f, d * 0.8f), hex(0xffffff, 0.13f * alpha));
 }
 
 float inkLH(Ui& ui, float x, float y, float lh, float size, UiFont f, const vec4& c, const std::string& s, UiAlign al, float tracking) {
+  if (!softStyle) return edgeText(ui, x, y + lh / 2, size, f, c, s, al, tracking);
   const float ty = y + (lh - ui.lineHeight(size, f)) / 2, d = ui.dpr();
   ui.textShadow(x, ty, size, f, s, al, tracking, 0, d, 7 * d, hex(0x04101f, 0.62f * c.w));
   return ui.textLH(x, y, lh, size, f, c, s, al, tracking);
 }
 
 float hudU(const Ui& ui) { return 0.3f * ui.dpr() + 0.7f * ui.cssU(); }
+namespace { float hudSize = 1; }
+void setHudSize(float k) { hudSize = k; }
+static float footPx = 0;
+void setFootTaken(float h) { footPx = h; }
+float footTaken() { return footPx; }
+float liveU(const Ui& ui) { return hudU(ui) * hudSize; }
 
 void pane(Ui& ui, float x, float y, float w, float h, float r, float d, float alpha) {
+  if (!softStyle) {   // (the lead block at its edge, as on every bar)
+    ui.rect(x, y, w, h, a(live::ink, 0.96f * alpha));
+    ui.rect(x, y, 5 * hudU(ui), h, a(live::red, alpha));
+    return;
+  }
   ui.boxShadow(x, y, w, h, r, 0, 8 * d, 30 * d, hex(0x020814, 0.36f * alpha));
   ui.roundRect(x, y, w, h, r, hex(0x0c1626, 0.84f * alpha));
   ui.roundRectStroke(x, y, w, h, r, std::max(1.f, d * 0.8f), hex(0xffffff, 0.12f * alpha));
 }
 
 float heading(Ui& ui, float x, float y, float u, const vec4& c, const std::string& s, UiAlign al) {
+  if (!softStyle) return ui.textLH(x, y, 14 * u, 15 * u, UiFont::CondBold, c, s, al, 0.02f);
   return ui.textLH(x, y, 14 * u, std::max(10 * ui.dpr(), 10.5f * u), UiFont::BodyHeavy, c, s, al, 0.14f);
 }
 
-float keyWidth(Ui& ui, float h, const std::string& label) { return std::max(h, ui.textWidth(label, h * 0.52f, UiFont::BodyBold) + h * 0.56f); }
-float key(Ui& ui, float x, float y, float h, const std::string& label, float alpha) {
+namespace {
+bool isArrow(const std::string& l) { return l == "\xE2\x86\x90" || l == "\xE2\x86\x91" || l == "\xE2\x86\x92" || l == "\xE2\x86\x93"; }
+/// two arrows on one key (a pair): up and down, left and right
+bool isArrows(const std::string& l) { return l.size() == 7 && l[3] == ' ' && isArrow(l.substr(0, 3)) && isArrow(l.substr(4)); }
+bool isPsGlyph(const std::string& l) { return l == "\xE2\x9C\x95" || l == "\xE2\x97\x8B" || l == "\xE2\x96\xA1" || l == "\xE2\x96\xB3"; }
+/// what stands on a key: an arrow, a PlayStation button's shape, else its name
+void keyFace(Ui& ui, float cx, float cy, float h, const std::string& l, const vec4& c) {
+  if (l == "\xE2\x80\x94") return;   // (nothing bound: a blank key)
+  if (isArrows(l)) { keyFace(ui, cx - h * 0.3f, cy, h * 0.9f, l.substr(0, 3), c); keyFace(ui, cx + h * 0.3f, cy, h * 0.9f, l.substr(4), c); }
+  else if (isArrow(l)) {
+    const vec2 d = l == "\xE2\x86\x90" ? vec2(-1, 0) : l == "\xE2\x86\x91" ? vec2(0, -1) : l == "\xE2\x86\x92" ? vec2(1, 0) : vec2(0, 1), n(-d.y, d.x), m(cx, cy);
+    ui.polyAA({m + d * (h * 0.22f), m - d * (h * 0.14f) + n * (h * 0.24f), m - d * (h * 0.14f) - n * (h * 0.24f)}, c);
+  } else if (isPsGlyph(l)) {
+    const float s = h * 0.23f, lw = std::max(1.5f * ui.dpr(), h * 0.1f);
+    if (l == "\xE2\x9C\x95") { ui.capsule(vec2(cx - s, cy - s), vec2(cx + s, cy + s), lw, c, false); ui.capsule(vec2(cx - s, cy + s), vec2(cx + s, cy - s), lw, c, false); }
+    else if (l == "\xE2\x97\x8B") ui.ring(cx, cy, s * 1.2f, lw, c);
+    else if (l == "\xE2\x96\xA1") ui.roundRectStroke(cx - s, cy - s, 2 * s, 2 * s, 0, lw, c);
+    else ui.strokePath({vec2(cx, cy - s * 1.1f), vec2(cx + s * 1.15f, cy + s * 0.85f), vec2(cx - s * 1.15f, cy + s * 0.85f)}, lw, c, true);
+  } else ui.textLH(cx, cy - h / 2, h, h * 0.72f, UiFont::CondBold, c, l, UiAlign::Center);
+}
+} // namespace
+
+float keyWidth(Ui& ui, float h, const std::string& label) {
+  if (softStyle) return std::max(h, ui.textWidth(label, h * 0.52f, UiFont::BodyBold) + h * 0.56f);
+  return isArrow(label) || isPsGlyph(label) ? h : isArrows(label) ? h * 1.5f : std::max(h, ui.textWidth(label, h * 0.72f, UiFont::CondBold) + h * 0.5f);
+}
+float key(Ui& ui, float x, float y, float h, const std::string& label, float alpha, bool dark) {
   const float w = keyWidth(ui, h, label), r = h * 0.24f;
+  if (!softStyle) {
+    ui.rect(x, y, w, h, a(dark ? live::ink : white, alpha));
+    keyFace(ui, x + w / 2, y + h / 2, h, label, a(dark ? white : live::ink, alpha));
+    return w;
+  }
   ui.roundRect(x, y + h * 0.1f, w, h, r, hex(0x9fb0c6, alpha));   // (the cap's lower edge)
   ui.roundRect(x, y, w, h, r, a(white, alpha));
   ui.textLH(x + w / 2, y, h, h * 0.52f, UiFont::BodyBold, a(tone::dark, alpha), label, UiAlign::Center);
@@ -221,17 +440,36 @@ float key(Ui& ui, float x, float y, float h, const std::string& label, float alp
 }
 
 void rowBack(Ui& ui, float x, float y, float w, float h, float u, float k, bool hov) {
+  if (!softStyle) {
+    const float al = std::max(0.17f * k, hov ? 0.08f : 0.f);
+    if (al > 0.003f) ui.rect(x, y, w, h, a(white, al));
+    if (k > 0.01f) ui.rect(x, y, 5 * u * k, h, live::red);
+    return;
+  }
   const float al = std::max(0.12f * k, hov ? 0.06f : 0.f);
   if (al > 0.003f) ui.roundRect(x, y, w, h, 8 * u, a(white, al));
   if (k > 0.01f) { const float bh = (h - 18 * u) * k; ui.roundRect(x + 5 * u, y + (h - bh) / 2, 3 * u, bh, 1.5f * u, a(tone::accent, k)); }
 }
 
 float buttonWidth(Ui& ui, float minW, float h, float fs, const std::string& label, const std::string& cap) {
-  float w = ui.textWidth(label, fs, UiFont::BodyBold, 0.02f) + h * 0.9f;
+  float w = softStyle ? ui.textWidth(label, fs, UiFont::BodyBold, 0.02f) + h * 0.9f : ui.textWidth(label, fs * 1.2f, UiFont::CondBold) + h * 0.8f;
   if (!cap.empty()) w += keyWidth(ui, h * 0.52f, cap) + h * 0.24f;
   return std::max(minW, w);
 }
 void button(Ui& ui, float x, float y, float w, float h, float fs, const std::string& label, bool foc, Btn kind, const std::string& cap, float alpha) {
+  if (!softStyle) {
+    ui.pushAlpha(alpha);
+    ui.rect(x, y, w, h, foc ? (kind == Btn::Plain ? white : live::red) : a(white, 0.16f));
+    const vec4 ink = foc && kind == Btn::Plain ? live::ink : white;
+    const float kh = h * 0.52f, kw = cap.empty() ? 0 : keyWidth(ui, kh, cap) + h * 0.24f;
+    float fz = fs * 1.2f, tw = ui.textWidth(label, fz, UiFont::CondBold);
+    if (tw + kw > w - h * 0.4f) { const float k = std::max(0.6f, (w - h * 0.4f - kw) / std::max(1.f, tw)); fz *= k; tw *= k; }
+    const float tx = x + (w - tw - kw) / 2;
+    ui.textLH(tx, y, h, fz, UiFont::CondBold, ink, label);
+    if (!cap.empty()) key(ui, tx + tw + h * 0.24f, y + (h - kh) / 2, kh, cap, 1, foc && kind == Btn::Plain);
+    ui.popAlpha();
+    return;
+  }
   const float d = ui.dpr(), r = h * 0.24f;
   const vec4 c = kind == Btn::Warn ? tone::accent : kind == Btn::Main ? tone::amber : white;
   ui.pushAlpha(alpha);
@@ -255,15 +493,22 @@ void button(Ui& ui, float x, float y, float w, float h, float fs, const std::str
   ui.popAlpha();
 }
 
-float chipWidth(const Ui& ui, float h, const std::string& label) { return ui.textWidth(label, h * 0.54f, UiFont::BodyHeavy, 0.08f) + h * 0.9f; }
+float chipWidth(const Ui& ui, float h, const std::string& label) { if (!softStyle) return ui.textWidth(label, h * 0.74f, UiFont::CondBold) + h * 0.7f; return ui.textWidth(label, h * 0.54f, UiFont::BodyHeavy, 0.08f) + h * 0.9f; }
 float chip(Ui& ui, float x, float y, float h, const vec4& c, const std::string& label, bool solid) {
   const float w = chipWidth(ui, h, label);
+  if (!softStyle) {   // (lettering on the full tone: dark on the light ones, white on red)
+    const bool light = c.x * 0.3f + c.y * 0.6f + c.z * 0.1f > 0.56f;
+    ui.rect(x, y, w, h, c);
+    ui.textLH(x + h * 0.35f, y, h, h * 0.74f, UiFont::CondBold, light ? live::ink : white, label);
+    return w;
+  }
   ui.roundRect(x, y, w, h, h / 2, solid ? c : a(c, 0.2f));
   ui.textLH(x + h * 0.45f, y, h, h * 0.54f, UiFont::BodyHeavy, solid ? tone::dark : c, label, UiAlign::Left, 0.08f);
   return w;
 }
 
 void bar(Ui& ui, float x, float y, float w, float h, float frac, const vec4& c) {
+  if (!softStyle) { const float th = std::max(h, 7 * hudU(ui)); scale(ui, x, y + h / 2 - th / 2, w - LEAN * th, th, std::max(8, int(w / (4.5f * hudU(ui)))), 5, std::clamp(frac, 0.f, 1.f), c, a(white, 0.3f)); return; }
   ui.roundRect(x, y, w, h, h / 2, tone::track);
   const float fw = w * std::clamp(frac, 0.f, 1.f);
   if (fw > 0.5f) ui.roundRect(x, y, std::max(fw, h), h, h / 2, c);
@@ -280,7 +525,8 @@ void scrim(Ui& ui, int side, float reach, float alpha) {
 void runSign(Ui& ui, float cx, float cy, float r, int diff, const std::string& number) {
   static const uint32_t C[4] = {0x2fa35c, 0x2b6fe0, 0xe0342b, 0x15181d};
   ui.circle(cx, cy, r, white);
-  ui.circle(cx, cy, r * 0.86f, hex(C[std::clamp(diff, 0, 3)]));
+  ui.circle(cx, cy, r * 0.86f, softStyle ? hex(C[std::clamp(diff, 0, 3)]) : runColor(diff));
+  if (!number.empty() && !softStyle) { ui.textLH(cx, cy - r, 2 * r, r * (number.size() > 2 ? 1.05f : 1.4f), UiFont::CondBold, white, number, UiAlign::Center); return; }
   if (!number.empty()) { const float fs = r * (number.size() > 2 ? 0.86f : 1.12f); ui.textLH(cx, cy - r, 2 * r, fs, UiFont::BodyBold, white, number, UiAlign::Center); }
 }
 

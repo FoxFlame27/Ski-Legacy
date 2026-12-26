@@ -172,6 +172,7 @@ export class CourseRegion {
     const N = this.N, N2 = this.N2;
     const peakAmp = (this.o.peaks ?? 420) * (this.o.peaksK ?? 1);
     // course character (looks.js): rugged > 1 = jagged rock ribs and aretes, < 1 = soft rolling hills
+    const WORN = !!globalThis.SL_RELIEF; // the C++ version: the world's own worn mountains stand round the course, no second set on top
     const rug = this.o.rugged ?? 1, forestFar = this.o.forestFar ?? 1;
     for (let j = 0; j < h2; j++) {
       const z = b.minz + j * C2;
@@ -188,14 +189,14 @@ export class CourseRegion {
         const roll = N2.fbm(x * 0.0024 - 9.1, z * 0.0024 + 4.4, 3);
         const mMask = smoothstep(140, 900, dv);
         const near = tv + sv + (Math.pow(ridNear, 1.5) * 170 - 30) * mMask + roll * 18 * smoothstep(40, 300, dv);
-        const farH = bv + Math.pow(ridFar, 1.5) * peakAmp + (Math.pow(ridNear, 1.5) * 170 - 30) * 0.5;
-        const k = smoothstep(500, 1500, dv);
+        const farH = WORN ? bv : bv + Math.pow(ridFar, 1.5) * peakAmp + (Math.pow(ridNear, 1.5) * 170 - 30) * 0.5;
+        const k = WORN ? smoothstep(330, 900, dv) : smoothstep(500, 1500, dv);
         const c = j * w2 + i;
         let hh = lerp(near, farH, k);
         // crisp mountain relief: ribs and couloirs on the valley walls, sharp aretes and buttresses on the
         // mountains beyond (squared ridged noise, ~340 m and ~870 m), growing away from the course. Without it
         // the scenery was smooth snow domes with no rock and no edges, which read as blurry from the track.
-        const relNear = smoothstep(80, 450, dv), relFar = smoothstep(250, 1200, dv);
+        const relNear = smoothstep(80, 450, dv) * (WORN ? 1 - k : 1), relFar = smoothstep(250, 1200, dv) * (WORN ? 1 - k : 1);
         if (relNear > 0) {
           const rb = N2.ridged(wx * 0.0029 - 4.7, wz * 0.0029 + 6.2, 2, 2.0, 0.5);
           hh += (rb * rb * 75 - 26) * relNear * rug;

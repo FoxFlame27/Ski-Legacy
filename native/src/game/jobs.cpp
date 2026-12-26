@@ -3,6 +3,7 @@
 #include "core/noise.h"
 #include "engine/renderer.h"
 #include "engine/ui.h"
+#include "game/policehud.h"
 #include "game/drive.h"
 #include "game/economy.h"
 #include "game/menus.h"
@@ -648,16 +649,8 @@ std::string Jobs::objective() const {
 
 void Jobs::hud(Ui& ui, float) {
   ui_ = &ui;
-  // (what the passenger says: a glass pill over the prompt's place)
-  const double t = c_.now - sayT_;
-  if (say_.empty() || t >= 3.5) return;
-  const float s = uiw::hudU(ui), W = float(ui.width()), H = float(ui.height()), fs = 16 * s, h = 36 * s;
-  const std::string line = uiw::ellipsis(ui, "\xE2\x80\x9C" + say_ + "\xE2\x80\x9D", fs, UiFont::BodySemi, W * 0.6f);
-  const float w = ui.textWidth(line, fs, UiFont::BodySemi) + 36 * s, y = H * 0.74f;
-  ui.pushAlpha(std::min(uiw::ease(t / 0.25), uiw::ease((3.5 - t) / 0.35)));
-  uiw::glass(ui, W / 2 - w / 2, y, w, h, h / 2, s);
-  ui.textLH(W / 2, y, h, fs, UiFont::BodySemi, ui_color::white, line, UiAlign::Center);
-  ui.popAlpha();
+  // (what the passenger says: a subtitle, like the officer's words)
+  if (!say_.empty()) drawSaid(ui, fare_.name.empty() ? "Passenger" : fare_.name, say_, c_.now - sayT_, 3.5);
 }
 
 // ---------------------------------------------------------------- the taxi

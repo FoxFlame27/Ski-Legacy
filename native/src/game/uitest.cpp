@@ -1,6 +1,7 @@
 // SKI_LEGACY_DEBUG=uitest: the UI screens that need a situation to show up (a race under way, its results...), drawn
 // from sample states so they can be compared with the web game's screenshots without playing up to them.
 #include "game/uitest.h"
+#include "game/hud.h"
 #include "game/racehud.h"
 #include "game/carconfigui.h"
 #include "game/popups.h"
@@ -13,7 +14,7 @@
 namespace sl {
 
 const std::vector<std::string>& uiTestScreens() {
-  static const std::vector<std::string> names = {"racehud", "race_count3", "race_go", "race_notice", "car_paint", "car_wheels", "car_plate", "car_sum", "car_full", "race_third", "race_podium", "race_sting", "race_replay", "race_trick", "race_trick_free", "race_results", "race_results15", "race_results_dnf", "police_pursuit", "police_pullover", "police_search", "police_slam", "police_busted", "police_ticket", "police_jail", "build", "build_deny", "shop", "shop_broke", "jobboard", "jobboard_detail", "jobboard_current", "racestand", "dialog", "dialog_long", "menu_pause", "menu_controls", "menu_stats", "menu_settings", "menu_play", "menu_mp"};
+  static const std::vector<std::string> names = {"hud_free", "hud_ski", "hud_turn", "hud_lift", "hud_arrive", "hud_compass", "hud_drive", "hud_ride", "hud_controls", "hud_big", "hud_trick", "racehud", "race_start", "race_behind", "race_long", "race_trial", "race_count3", "race_go", "race_notice", "car_paint", "car_wheels", "car_plate", "car_sum", "car_full", "race_third", "race_podium", "race_sting", "race_replay", "race_trick", "race_trick_free", "race_results", "race_results15", "race_results_dnf", "police_pursuit", "police_watch", "police_pullover", "police_search", "police_slam", "police_busted", "police_ticket", "police_jail", "build", "build_deny", "shop", "shop_broke", "jobboard", "jobboard_detail", "jobboard_current", "racestand", "dialog", "dialog_long", "menu_pause", "menu_controls", "menu_stats", "menu_settings", "menu_play", "menu_mp"};
   return names;
 }
 
@@ -22,16 +23,65 @@ void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& na
   static std::string resFor;
   auto hudState = [&]() {
     RaceHudState h;
-    h.course = "Legacy World Downhill"; h.difficulty = "HARD";
+    h.course = "Legacy World Downhill"; h.difficulty = "HARD"; h.rating = "hard";
     h.time = 41.32; h.position = 3; h.total = 15; h.checkpoint = 2; h.checkpoints = 6;
     h.hasNext = true; h.nextLabel = "GATE"; h.nextDist = 184; h.nextAngle = -24;
     h.toFinish = 4820; h.progress = 0.28; h.speed = 27.4; h.penalty = 0.5;
+    h.shownFor = 10 + age;
     h.standings = {{"L. Meier", 0, false}, {"A. Brunner", 0.42, false}, {"You", 1.18, true}, {"K. Oberhofer", 2.6, false}, {"T. Sonnleitner-Hutter", 3.31, false}, {"M. Egger", 5.02, false}, {"F. Huber", 7.9, false}};
     return h;
   };
-  if (name == "racehud") {
+  if (name.rfind("hud_", 0) == 0) {
+    // the free display in each of its situations (settled: the messages a second old)
+    static Hud hud;
+    static Save sv;
+    static std::string shown;
+    static double t = 0;
+    if (shown != name) { shown = name; hud = Hud(); sv = Save(); sv.tutorial = false; t = 0; }
+    using Step = NavGuide::Step;
+    HudFrame f;
+    f.location = "Panorama"; f.runDiff = 2; f.runNumber = 14; f.hour = 12.3; f.weather = "Clear"; f.skiName = "Rental Carver"; f.promptKey = "E";
+    sv.money = 2350;
+    t += 0.05; sv.clock = t;
+    if (name == "hud_free") {
+      f.objective = "Ride the gondola up, it's free"; f.prompt = "Ride the Legacy Gondola"; f.forecast = "Snow from 15:00";
+      sv.lastDelta = 250; sv.lastDeltaAt = t - 1;
+      if (t < 0.06) hud.flash("Day pass active", Hud::Flash::Gold, 0);
+    } else if (name == "hud_ski") { f.skiing = true; f.speed = 27.4; if (t < 0.06) hud.flash("Wipeout \xC2\xB7 one more and the rescue helicopter comes", Hud::Flash::Bad, 0); }
+    else if (name == "hud_turn") { f.skiing = true; f.speed = 14.2; f.waypoint = true; f.wpLabel = "Panorama Restaurant"; f.nav = {Step::Turn, 1.1, 240, "Tannenweg", "Panorama", 1830}; f.ontoDiff = 1; f.ontoNumber = 7; }
+    else if (name == "hud_lift") { f.waypoint = true; f.wpLabel = "Gletscherblick"; f.nav = {Step::Lift, 0, 120, "Hochalm Gondola", "", 4200}; f.location = "Legacy Village"; f.runDiff = -1; }
+    else if (name == "hud_arrive") { f.waypoint = true; f.wpDist = 45; f.wpLabel = "Hotel Sonnleitner Alpenresidenz and Wellness"; f.nav.step = Step::Arrive; f.location = "Hochalmstrasse"; f.runDiff = -1; f.runNumber = 0;
+      f.prompt = "Ask Maximilian-Alexander for a ride to the upper station"; f.promptKey = "\xE2\x96\xB3"; if (t < 0.06) hud.flash("Your Mercedes-Benz G 63 was towed to the impound (Autohaus car park) \xC2\xB7 -$2,400 \xC2\xB7 repaired, available tomorrow", Hud::Flash::Bad, 0); }
+    else if (name == "hud_compass") { f.waypoint = true; f.wpDist = 1240; f.wpAngle = 0.5; f.heading = 0.4; f.wpLabel = "Medical centre"; f.location = "Backcountry"; f.runDiff = -1; }
+    else if (name == "hud_drive") { f.speed = 22.6; f.gear = "3"; f.limit = 50; f.damage = 12; f.skiName = "VW Golf GTI"; f.driving = true; f.waypoint = true; f.wpLabel = "Autohaus"; f.nav = {Step::Turn, -1.4, 80, "Panoramastrasse", "Dorfstrasse", 640}; f.location = "Dorfstrasse"; f.runDiff = -1; }
+    else if (name == "hud_ride") { f.speedo = false; f.rideHint = "Next stop Gletscher   hold SPACE x8"; f.prompt = "Get off at Hochalm"; f.promptKey = "F"; f.location = "Hochalm Gondola"; f.runDiff = -1; }
+    else if (name == "hud_controls") { sv.tutorial = true; f.objective = "Buy skis at the ski shop in Legacy Village"; f.location = "Legacy Village"; f.runDiff = -1; }
+    else if (name == "hud_big") { sv.set("hudScale", 1.3); f.waypoint = true; f.wpLabel = "Gletscherblick"; f.nav = {Step::Ahead, 0, 640, "Kaiserabfahrt", "Panorama", 2900}; f.ontoDiff = 3; f.ontoNumber = 1; f.objective = "Take the parcel to the Gletscherblick hut before 16:00"; f.prompt = "Open the locker"; sv.money = 1234567; }
+    else if (name == "hud_trick") { f.skiing = true; f.speed = 12; hud.trick("Switch Double Backflip Japan Grab", t - 0.9); }
+    hud.draw(ui, f, sv, in, t);
+  } else if (name == "racehud") {
     RaceHudState h = hudState();
     h.split = {true, 2, 6, 41.32, -0.84, true, "Ice Bridge", 0.9};
+    drawRaceHud(ui, h);
+  } else if (name == "race_start") {          // the first seconds: the course's name, the penalty just given
+    RaceHudState h = hudState();
+    h.shownFor = 2 + age; h.penalty = age > 0.2 ? 0.5 : 0; h.position = age > 0.2 ? 3 : 4; h.nextLabel = "NEXT"; h.nextAngle = 4; h.checkpoint = 0; h.progress = 0.04; h.toFinish = 6430; h.time = 4.07;
+    drawRaceHud(ui, h);
+  } else if (name == "race_behind") {         // behind at a checkpoint, with a penalty; two-digit places
+    RaceHudState h = hudState();
+    h.position = 12; h.time = 83.61; h.penalty = 2.5; h.split = {true, 4, 6, 83.61, 1.42, true, "Kaiserabfahrt upper S", 1.2}; h.nextAngle = 62; h.nextDist = 1240; h.speed = 38;
+    h.standings.clear();
+    for (int i = 0; i < 15; i++) h.standings.push_back({i == 11 ? "You" : "Racer " + std::to_string(i + 1), i * 1.37, i == 11});
+    drawRaceHud(ui, h);
+  } else if (name == "race_long") {           // long names everywhere, over an hour, in mph
+    RaceHudState h = hudState();
+    h.course = "Hochalm Gletscherblick Superhard World Championship Downhill"; h.difficulty = h.rating = "Superhard"; h.shownFor = 5; h.time = 3725.4; h.mph = true; h.speed = 41; h.position = 2;
+    h.standings = {{"Maximilian-Alexander von Sonnleitner-Hutter", 0, false}, {"You", 74.2, true}, {"Christoph Oberhofer-Brandstaetter", 81.6, false}};
+    h.total = 3;
+    drawRaceHud(ui, h);
+  } else if (name == "race_trial") {          // a practice run: no places
+    RaceHudState h = hudState();
+    h.trial = true; h.difficulty = "PRACTICE"; h.rating = "easy"; h.standings.clear(); h.penalty = 0; h.split = {true, 3, 6, 52.18, 0, false, "Old Larch", 1};
     drawRaceHud(ui, h);
   } else if (name == "race_count3" || name == "race_go") {
     RaceHudState h = hudState();
@@ -46,16 +96,23 @@ void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& na
     drawRaceHud(ui, h);
   } else if (name == "race_trick" || name == "race_trick_free") {
     static Popups pp;
+    static Save sv;
     // (always 0.7 s old: the test's frames can take longer than the lettering stays)
     pp = Popups();
-    if (name == "race_trick") pp.trick("360 Mute Grab", 1250, 4300, 0, now - 0.7);
-    else { pp.trick("Switch Double Backflip Japan Grab", 0, 0, 0, now - 0.7); pp.best("PERSONAL BEST", "Top speed", "112", "KM/H", now - 0.7); }
-    if (name == "race_trick") { RaceHudState h = hudState(); h.standings.clear(); drawRaceHud(ui, h); }
+    if (name == "race_trick") {
+      Hud hud;
+      HudFrame f;
+      f.inRace = true;
+      sv.tutorial = false;
+      hud.trick("360 Mute Grab", now - 0.7);
+      hud.draw(ui, f, sv, in, now);
+      drawRaceHud(ui, hudState());
+    } else pp.best("PERSONAL BEST", "Top speed", "112", "KM/H", now - 0.7);
     pp.draw(ui, name == "race_trick", now);
   } else if (name == "race_podium") {
     RaceHudState h = hudState();
     h.time = 70.5; h.penalty = 0;
-    h.third.on = true; h.third.bars = false; h.third.kicker = "PODIUM \xC2\xB7 HARD"; h.third.title = "Legacy World Downhill"; h.third.age = 2; h.third.left = 9;
+    h.third.on = true; h.shownFor = -10; h.third.bars = false; h.third.kicker = "PODIUM \xC2\xB7 HARD"; h.third.title = "Legacy World Downhill"; h.third.age = 2; h.third.left = 9;
     h.third.rows = {{1, "L. Meier", "1:09.32", false}, {2, "A. Brunner", "1:09.74", false}, {3, "You", "1:10.50", true}};
     drawRaceHud(ui, h);
   } else if (name == "race_sting") {
@@ -99,16 +156,16 @@ void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& na
       res = RaceResults();
       res.courseName = "Legacy World Downhill";
       if (name == "race_results") {
-        res.difficulty = "Hard"; res.place = 3; res.time = 70.5; res.medal = 2; res.pb = true; res.previousBest = 71.34; res.penalty = 0.5; res.prize = 1880; res.prizeMult = 1.5;
+        res.difficulty = res.rating = "Hard"; res.place = 3; res.time = 70.5; res.medal = 2; res.pb = true; res.previousBest = 71.34; res.penalty = 0.5; res.prize = 1880; res.prizeMult = 1.5;
         res.rows = {{"L. Meier", 69.32, 0, false, false}, {"A. Brunner", 69.74, 0.42, false, false}, {"You", 70.5, 1.18, true, false}, {"K. Oberhofer", 71.92, 2.6, false, false},
                     {"T. Sonnleitner-Hutter", 72.63, 3.31, false, false}, {"M. Egger", 74.34, 5.02, false, false}, {"F. Huber", 77.2, 7.9, false, false}, {"S. Gruber", NAN, NAN, false, true}};
       } else if (name == "race_results15") {
         static const char* nm[14] = {"L. Meier", "A. Brunner", "K. Oberhofer", "T. Sonnleitner-Hutter", "M. Egger", "F. Huber", "S. Gruber", "P. Wolf", "J. Lang", "R. Moser", "D. Hofer", "N. Bauer", "C. Pichler", "E. Steiner"};
-        res.difficulty = "Superhard"; res.place = 1; res.time = 222.7; res.medal = 1; res.previousBest = 220.1; res.prize = 11750; res.prizeMult = 2.5;
+        res.difficulty = res.rating = "Superhard"; res.place = 1; res.time = 222.7; res.medal = 1; res.previousBest = 220.1; res.prize = 11750; res.prizeMult = 2.5;
         for (int i = 0; i < 15; i++) res.rows.push_back({i == 0 ? "You" : nm[i - 1], 222.7 + i * 1.37, i * 1.37, i == 0, false});
         res.choices = {{"ok", "OK", "ENTER"}};
       } else {
-        res.difficulty = "Medium"; res.place = 0; res.time = NAN; res.dnf = true; res.previousBest = 71.34;
+        res.difficulty = res.rating = "Medium"; res.place = 0; res.time = NAN; res.dnf = true; res.previousBest = 71.34;
         res.rows = {{"L. Meier", 69.32, 0, false, false}, {"A very long racer name that will not fit the column", 69.74, 0.42, false, false}, {"You", NAN, NAN, true, true}};
       }
       res.shownAt = now - 3;
@@ -117,7 +174,7 @@ void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& na
   }
   else if (name.rfind("police_", 0) == 0) {
     PoliceHudState H;
-    H.now = now; H.t = "1:23"; H.stars = 3; H.cars = 3;
+    H.now = now; H.radioAge = 1.6; H.t = "1:23"; H.stars = 3; H.cars = 3;
     if (name == "police_pullover") {
       H.stars = 1; H.cars = 1; H.t = "0:07"; H.stage = 1; H.state = "ASKED TO STOP";
       H.msg = "Pull over and stop";
@@ -133,6 +190,11 @@ void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& na
       H.msg = "You're fleeing \xC2\xB7 escape or you'll be arrested"; H.tip = "Break their line of sight to escape.";
       H.heli = "Police helicopter is tracking you"; H.radio = "Suspect fleeing north-east on the Panoramastrasse!";
       H.esc = "0:04"; H.escOf = "/ 0:30 \xC2\xB7 out of sight"; H.frac = 0.13; H.near = "SEEN \xC2\xB7 35 M";
+    }
+    if (name == "police_watch") {   // (not stopped yet: a patrol car has seen you; what the loudspeaker says)
+      drawSpeedNotice(ui, 84, 50, false, 1, 5);
+      drawSaid(ui, "LOUDSPEAKER", "Driver of the red Golf, slow down and stay behind the patrol car until the next lay-by.", 1, 3);
+      return;
     }
     if (name == "police_ticket") {
       TicketView T;
@@ -200,7 +262,7 @@ void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& na
       JobNote c0; c0.id = "c"; c0.type = "escort"; c0.title = "Guide Yuki to Adlerhorn H\xC3\xBCtte"; c0.client = "Ski school";
       c0.brief = "Yuki is new to skiing and wants to get to Adlerhorn H\xC3\xBCtte. Lead the way and keep Yuki close: they follow your line."; c0.reward = 1190000; c0.bonus = 200; c0.minutes = "13 min"; c0.diff = 3;
       JobNote t0; t0.id = "taxi"; t0.type = "taxi"; t0.title = "Legacy Taxi \xC2\xB7 drive fares"; t0.client = "Legacy Taxi dispatch";
-      t0.brief = "Drive guests round the resort in your own car. Buy a car at the Autohaus first, then come back."; t0.payText = "$150\xE2\x80\x93" "1,500"; t0.bonus = 1; t0.tipText = "up to 25%"; t0.minutes = "per fare"; t0.diff = 1;
+      t0.brief = "Drive guests round the resort in your own car. Buy a car at the Autohaus first, then come back."; t0.payText = "$150 to 1,500"; t0.bonus = 1; t0.tipText = "up to 25%"; t0.minutes = "per fare"; t0.diff = 1;
       t0.locked = true; t0.lockText = "Buy a car at the Autohaus first"; t0.takeText = "BUY A CAR FIRST";
       v.offers = {a0, b0, c0, t0};
       if (name == "jobboard_detail") { v.detail = 1; v.detailAt = now - 2; }

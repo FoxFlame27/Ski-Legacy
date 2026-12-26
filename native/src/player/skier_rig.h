@@ -13,6 +13,7 @@
 // The same constants, blend times, bone names and axis conventions: `--verify-poses` replays the JS reference
 // timelines (tools/ref_poses.mjs) and compares every bone.
 #pragma once
+#include "player/ragdoll.h"
 #include "core/math.h"
 #include "engine/model.h"
 #include "player/car_seat.h"
@@ -72,6 +73,10 @@ struct RigState {
   bool footJump = false;
   double footWind = 0;
   bool dangle = false; // (native) seated with nothing under the feet: a chairlift, the skis on (poseSitLive)
+  /// (native) the body as the ragdoll has it (player/ragdoll): the crash poses are not used
+  bool doll = false; DollPose dollPose;
+  /// a ski lying in the snow (its binding opened): where, whatever the rest of the gear does
+  bool skiLies[2] = {false, false}; three::V3 skiLiesP[2]{}; three::V3 skiLiesF[2]{}, skiLiesU[2]{};
   bool wave = false;   // (native) standing and waving (body_polish.cpp)
   int fp = -1;   // -1: undefined (NPCs), 0 / 1 (the player)
 };
@@ -100,6 +105,8 @@ struct RigModel {
   // (the walk / run clip's arms set right, per side (l, r): a rotation (axis * angle, the model's space) of the upper arm.
   // The auto-rigger fitted the clips to each model's own bind pose, and where that was no clean T-pose the arms walk
   // held out to the sides, or in front of the body)
+  three::Q headRest{1, 0, 0, 0}, headRestInv{1, 0, 0, 0};   // (the head as the model was made, looking straight ahead)
+  double madeLook = 0;   // (how far that face looks up: a head modelled bent down, radians)
   three::V3 clipArms[4][2] = {}, clipFores[4][2] = {};   // (the upper arm; then the forearm)
   bool hasClips = false;
   /// the hand-animated clips (player/ski_clips.h) on this character: skiBase[k] = its rest pose with the limbs laid on
@@ -162,6 +169,8 @@ public:
   double clipWeight(int k) const { return clipW_[k]; }
   const char* modeName() const { static const char* n[] = {"foot", "move", "sit", "ski", "fall"}; return n[int(mode_)]; }
   double blendT() const { return blend_; }
+  /// the joints as they stand now, for a ragdoll to take over (player/rig_doll.cpp)
+  void readDoll(DollPose& o) const;
   struct GearObj { three::V3 p{0}; three::Q q{1, 0, 0, 0}; bool visible = true; };
   GearObj skis[2], poles[2];
   bool hasSkis() const { return hasSkis_; }
@@ -231,6 +240,8 @@ public:
   struct Fx { int type; three::V3 p; double amount; };
   std::vector<Fx> fx;
   enum FxType { FxLand, FxPole, FxImpact, FxCrash, FxSlide };
+  /// how the body holds itself, seen from the side: the head's look over the horizon, the trunk's lean forward (radians)
+  void carriage(const three::V3& fwd, double& look, double& lean) const;
 
 private:
   using V3 = three::V3; using Q = three::Q; using M4 = three::M4;
@@ -250,6 +261,9 @@ private:
   void solveTwoBone(int a, int b, int c, const V3& target, const V3& pole);
   double ground(double x, double z, double y) const { return ground_(x, z, y); }
 
+  /// on foot: the chest up, the eyes to the way ahead (a walker's head hung on its chest: the user, Dec 26 2026)
+  void walkTall(double dt, const V3& fwd, const V3& right, double run);
+  double tallLook_ = 0, tallLean_ = 0; bool tallOn_ = false;
   void resetPose();
   void poseFootClips(double dt, const RigState& st);
   void poseFootClassic(double dt, const RigState& st, const V3& fwd, const V3& right);
@@ -258,6 +272,10 @@ private:
   void poseBench(double dt, const RigState& st, const V3& fwd, const V3& right);
   void poseSki(double dt, const RigState& st, const V3& fwd, const V3& right);
   void poseFall(double dt, const RigState& st, const V3& fwd, const V3& right);
+  void poseDoll(const RigState& st);
+  bool hadDoll_ = false;
+  double upT_ = 1;                                     // (getting up out of the ragdoll's last pose: 0 .. 1)
+  struct WorldSnap { std::vector<Q> q; V3 hips{0}; } wsnap_;
   // (body_polish.cpp) what the body does between the animator's clips
   static constexpr V3 X_AXIS_{1, 0, 0};
   enum { WarmHands, Goggles, HandsOnHips, LookRound, Stamp, Wave };

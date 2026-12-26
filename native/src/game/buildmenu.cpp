@@ -42,23 +42,17 @@ BuildMenuLayout drawBuildMenu(Ui& ui, const BuildMenuState& s, const Input& in) 
   BuildMenuLayout L;
   const float d = ui.dpr(), u = ui.cssU(), W = float(ui.width()), H = float(ui.height());
   Ui::Tabular tab(ui);
-  // the pane: right 26u, top 24u, bottom 24u, 420u wide (at most the window less 32 px); it slides in from its edge (by
-  // moving, not by a transform: the list's clip does not apply under one)
-  const float in0 = ease(s.shownFor / 0.35);
-  const float pw = std::min(std::max(420 * u, 260 * d), W - 32 * d), px = W - 26 * u - pw + 30 * u * (1 - in0), top = 24 * u, bottom = H - 24 * u;
+  // the board: the full height of the picture's right side, 420u wide (at most the window less 32 px); it slides in from
+  // its edge (by moving, not by a transform: the list's clip does not apply under one)
+  const float in0 = ease(s.shownFor / 0.25);
+  const float pw = std::round(std::min(std::max(420 * u, 260 * d), W - 32 * d)), px = std::round(W - pw * in0), top = 0, bottom = H;
   const float x = px + 18 * u, w = pw - 36 * u;
   const vec2 p = s.pointer;
   auto inside = [&](float rx, float ry, float rw, float rh) { return p.x >= rx && p.x <= rx + rw && p.y >= ry && p.y <= ry + rh; };
   L.over = p.x >= 0 && inside(px - 8 * u, top, pw + 34 * u, bottom - top);
-  ui.pushAlpha(in0);
-  pane(ui, px, top, pw, bottom - top, 16 * u, u);
-  float y = top + 14 * u;
-  const float mw = ui.textLH(x + w, y, 36 * u, 25 * u, UiFont::CondSemiItalic, white, "$" + thousands(s.money), UiAlign::Right, 0.01f);
-  const float tw0 = ui.textLH(x, y, 36 * u, 30 * u, UiFont::CondItalic, white, "Furnish");
-  if (tw0 + 12 * u + ui.textWidth("your chalet", 14 * u, UiFont::BodySemi) + 16 * u < w - mw) ui.textLH(x + tw0 + 12 * u, y + 4 * u, 34 * u, 14 * u, UiFont::BodySemi, tone::faint, "your chalet");
-  y += 36 * u + 12 * u;
+  float y = std::round(board(ui, px, pw, u, "Furnish", "Your chalet", "$" + thousands(s.money)));
   // the list's geometry first (the tab of the room at the top of the scrolled list is the lit one)
-  const float headFs = 10.5f * u, gridGap = 10 * u, cardW = (w - gridGap) / 2, thumbH = cardW * 0.7f, cardH = thumbH + 8 * u + 19 * u + 19 * u + 9 * u;
+  const float headFs = 16 * u, gridGap = 10 * u, cardW = (w - gridGap) / 2, thumbH = cardW * 0.7f, cardH = thumbH + 54 * u;
   struct Card { int item; float cx, cy; };
   std::vector<Card> cards;
   L.itemSpan.assign(s.items.size(), {0.f, 0.f});
@@ -81,35 +75,39 @@ BuildMenuLayout drawBuildMenu(Ui& ui, const BuildMenuState& s, const Input& in) 
   const float contentH = ly + 16 * u;
   int curCat = 0;
   for (size_t c = 0; c < L.catTop.size(); c++) if (L.catTop[c] - 14 * u <= s.scroll + 8 * u) curCat = int(c);
-  // the rooms' tabs, wrapping
+  // the rooms' tabs, one row in the strip under the head
   {
-    const float th = 28 * u, fs = 13 * u;
-    float tx = x;
+    const float th = std::round(40 * u);
+    float fs = 19 * u, tw0 = 0;
+    for (const auto& c : s.categories) tw0 += ui.textWidth(c.second, fs, UiFont::CondBold);
+    const float n = float(std::max<size_t>(1, s.categories.size())), room = pw - 10 * u * n;
+    if (tw0 > room) { fs *= room / tw0; tw0 = room; }
+    const float pad = (pw - tw0) / n;
+    float tx = px;
+    ui.rect(px, y, pw, th, live::ink2);
     for (size_t c = 0; c < s.categories.size(); c++) {
       const std::string& t = s.categories[c].second;
-      const float tw = ui.textWidth(t, fs, UiFont::BodyBold) + 22 * u;
-      if (tx > x && tx + tw > x + w) { tx = x; y += th + 6 * u; }
-      const bool on = int(c) == curCat, hv = inside(tx, y, tw, th);
+      const float tw = ui.textWidth(t, fs, UiFont::CondBold) + pad;
+      const bool hv = inside(tx, y, tw, th);
       if (hv) L.tab = int(c);
-      ui.roundRect(tx, y, tw, th, th / 2, on ? white : a(white, hv ? 0.18f : 0.09f));
-      ui.textLH(tx + tw / 2, y, th, fs, UiFont::BodyBold, on ? tone::dark : hv ? white : tone::dim, t, UiAlign::Center);
-      tx += tw + 6 * u;
+      boardTab(ui, tx, y, tw, th, fs, t, int(c) == curCat, hv);
+      tx += tw;
     }
-    y += th + 8 * u;
+    y += th;
   }
   // the status strip's height (it sits under the list)
   std::vector<std::string> stL;
-  if (!s.status.empty()) stL = wrap(ui, s.status, 13.5f * u, UiFont::BodySemi, w - 28 * u);
-  const float stH = stL.empty() ? 16 * u : 10 * u + 18 * u + float(stL.size()) * 19 * u + 16 * u;
+  if (!s.status.empty()) stL = wrap(ui, s.status, 20 * u, UiFont::CondBold, w);
+  const float stH = stL.empty() ? 0 : 22 * u + float(stL.size()) * 24 * u;
   const float listY = y, listH = std::max(40 * u, bottom - stH - listY);
   L.viewH = listH; L.maxScroll = std::max(0.f, contentH - listH);
   const float scroll = std::clamp(s.scroll, 0.f, L.maxScroll);
   // the list
-  ui.pushClip(px + 2 * u, listY, pw - 4 * u, listH);
+  ui.pushClip(px, listY, pw, listH);
   for (size_t c = 0; c < s.categories.size(); c++) {
     const float hy = listY + L.catTop[c] - scroll;
     if (hy > listY + listH || hy + 14 * u < listY) continue;
-    heading(ui, x, hy, u, tone::faint, upper(s.categories[c].second));
+    ui.textLH(x, hy, headFs * 1.2f, 21 * u, UiFont::CondBold, live::ink, s.categories[c].second);
   }
   for (const Card& c : cards) {
     const auto& it = s.items[size_t(c.item)];
@@ -125,11 +123,9 @@ BuildMenuLayout drawBuildMenu(Ui& ui, const BuildMenuState& s, const Input& in) 
     const bool sel = it.id == s.hand, hv = L.over && p.y >= listY && p.y <= listY + listH && inside(cx, cy, cardW, cardH), shortM = s.money < it.price;
     if (hv) L.card = c.item;
     if (cy >= listY && cy + cardH <= listY + listH) L.cardCentre[size_t(c.item)] = vec2(cx + cardW / 2, cy + cardH / 2);
-    ui.roundRect(cx, cy, cardW, cardH, 11 * u, a(white, sel ? 0.17f : hv ? 0.13f : 0.07f));
-    // the thumbnail on a light ground (the renders are lit for one), its lower corners square under the name
-    ui.pushClip(cx, cy, cardW, thumbH);
-    ui.roundRect(cx, cy, cardW, thumbH + 12 * u, 11 * u, hex(0xdfe6ef));
-    ui.popClip();
+    // the thumbnail on a light ground (the renders are lit for one), the name and the price under it
+    ui.rect(cx, cy, cardW, cardH, sel ? live::red : hv ? live::mist : live::snow);
+    ui.rect(cx, cy, cardW, thumbH, hex(0xdfe6ef));
     if (const BuildThumbs* T = s.thumbs) {
       int k = -1;
       for (size_t i = 0; i < T->ids.size(); i++) if (T->ids[i] == it.id) { k = int(i); break; }
@@ -140,46 +136,45 @@ BuildMenuLayout drawBuildMenu(Ui& ui, const BuildMenuState& s, const Input& in) 
                  vec2((x0 + float(T->w) - 0.5f) / float(T->texW), (y0 + float(T->h) - 0.5f) / float(T->texH)));
       }
     }
-    if (sel) ui.roundRectStroke(cx, cy, cardW, cardH, 11 * u, 2 * u, tone::accent);
-    else if (deny > 0.01f) ui.roundRectStroke(cx, cy, cardW, cardH, 11 * u, 2 * u, a(tone::accent, deny));
-    const float ny = cy + thumbH + 8 * u;
-    ui.textLH(cx + 11 * u, ny, 19 * u, 13.5f * u, UiFont::BodyBold, white, ellipsis(ui, it.name, 13.5f * u, UiFont::BodyBold, cardW - 22 * u));
-    ui.textLH(cx + 11 * u, ny + 19 * u, 19 * u, 13.5f * u, UiFont::BodySemi, shortM ? tone::accent : tone::amber, "$" + thousands(it.price));
+    if (sel) ui.roundRectStroke(cx, cy, cardW, cardH, 0, 3 * u, live::red);
+    else if (deny > 0.01f) ui.roundRectStroke(cx, cy, cardW, cardH, 0, 3 * u, a(live::red, deny));
+    const float ny = cy + thumbH + 5 * u;
+    ui.textLH(cx + 11 * u, ny, 23 * u, 19 * u, UiFont::CondBold, sel ? live::white : live::ink, ellipsis(ui, it.name, 19 * u, UiFont::CondBold, cardW - 22 * u));
+    ui.textLH(cx + 11 * u, ny + 22 * u, 22 * u, 20 * u, UiFont::CondItalic, sel ? live::white : shortM ? live::red : live::onWhite, "$" + thousands(it.price));
   }
   ui.popClip();
   if (L.maxScroll > 0) {
     const float sh = std::max(24 * u, listH * listH / contentH), sy = listY + (listH - sh) * scroll / L.maxScroll;
-    ui.roundRect(px + pw - 9 * u, sy, 3 * u, sh, 1.5f * u, a(white, 0.28f));
+    ui.rect(px + pw - 6 * u, sy, 4 * u, sh, live::onWhite);
   }
   // the status strip
   if (!stL.empty()) {
-    const float sy = listY + listH + 10 * u, sh = 18 * u + float(stL.size()) * 19 * u;
-    ui.roundRect(x, sy, w, sh, 10 * u, s.statusBad ? a(tone::accent, 0.22f) : a(white, 0.1f));
-    float ty = sy + 9 * u;
-    for (const std::string& l : stL) { ui.textLH(x + 14 * u, ty, 19 * u, 13.5f * u, UiFont::BodySemi, white, l); ty += 19 * u; }
+    const float sy = listY + listH;
+    ui.rect(px, sy, pw, H - sy, s.statusBad ? live::red : live::ink);
+    float ty = sy + 11 * u;
+    for (const std::string& l : stL) { ui.textLH(x, ty, 24 * u, 20 * u, UiFont::CondBold, white, l); ty += 24 * u; }
   }
-  ui.popAlpha();
   // the mode chip and the key hints, between the money and the pane (wrapping upward)
   {
     auto K = [&](const char* id) { return prompts::K(in, id); };
-    const std::string mode = s.pad && s.vmouse ? "MOUSE" : s.pad ? "AIM" : s.look ? "LOOK AROUND" : "CURSOR";
+    const std::string mode = s.pad && s.vmouse ? "Mouse" : s.pad ? "Aim" : s.look ? "Look around" : "Cursor";
     std::vector<Hint> hs;
-    if (s.pad && s.vmouse) hs = {{{K("vmouse")}, "Mouse off"}, {{K("move")}, "Point"}, {{K("confirm")}, "Click \xC2\xB7 buy & place"}, {{K("cancel")}, "Empty hand"}, {{K("look")}, "Look"}, {{K("view")}, "Rotate"},
+    if (s.pad && s.vmouse) hs = {{{K("vmouse")}, "Mouse off"}, {{K("move")}, "Point"}, {{K("confirm")}, "Click, buy and place"}, {{K("cancel")}, "Empty hand"}, {{K("look")}, "Look"}, {{K("view")}, "Rotate"},
                                  {{K("pickup")}, "Move"}, {{K("alt")}, "Sell 50%"}, {{K("map")}, "Done"}};
     else {
       if (s.pad) hs.push_back({{K("vmouse")}, "Mouse on"});
       hs.push_back({{K("move")}, "Walk"});
       hs.push_back({{K("prevItem"), K("nextItem")}, "Browse"});
-      hs.push_back({{s.pad ? K("jump") : std::string("Click")}, "Buy & place"});
+      hs.push_back({{s.pad ? K("jump") : std::string("Click")}, "Buy and place"});
       hs.push_back({s.pad ? std::vector<std::string>{K("view")} : std::vector<std::string>{K("view"), "Wheel"}, "Rotate"});
       hs.push_back({{K("pickup")}, "Move"});
       hs.push_back({{K("alt")}, "Sell 50%"});
       hs.push_back({{K("restart")}, "Empty hand"});
       hs.push_back({{s.pad ? K("map") : K("furnish")}, "Done"});
     }
-    const float left = 250 * u, right = px - 24 * u, kh = ui.kcHeight(u), chipH = 24 * u, rowH = std::max(kh, chipH), fs = std::max(11 * d, 11 * u), gap = std::max(4 * d, 6 * u);
+    const float left = 250 * u, right = px - 24 * u, kh = ui.kcHeight(u), chipH = 24 * u, rowH = std::max(kh, chipH), fs = kh * 0.74f;
     const float chipW = chipWidth(ui, chipH, mode);
-    auto hintW = [&](const Hint& h) { float hw = ui.textWidth(h.label, fs, UiFont::BodySemi, 0.1f); for (size_t i = 0; i < h.caps.size(); i++) hw += ui.kcWidth(u, h.caps[i]) + (i + 1 < h.caps.size() ? 4 * u : gap); return hw; };
+    auto hintW = [&](const Hint& h) { float hw = ui.textWidth(h.label, fs, UiFont::Cond) + 4 * u; for (const std::string& c : h.caps) hw += keyWidth(ui, kh, c) + 3 * u; return hw; };
     // rows (flex-wrap), then drawn from the bottom row up
     std::vector<std::vector<int>> rows(1);
     float rx = left + chipW + 18 * u;
@@ -194,8 +189,7 @@ BuildMenuLayout drawBuildMenu(Ui& ui, const BuildMenuState& s, const Input& in) 
       float hx = left;
       if (r == 0) {
         const float cy = ry + (rowH - chipH) / 2;
-        ui.roundRect(hx, cy, chipW, chipH, chipH / 2, hex(0x0d1828, 0.7f));
-        chip(ui, hx, cy, chipH, s.look && !s.pad ? tone::amber : white, mode);
+        chip(ui, hx, cy, chipH, s.look && !s.pad ? live::yellow : white, mode);
         hx += chipW + 18 * u;
       }
       std::vector<Hint> rowHs;

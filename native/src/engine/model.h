@@ -41,6 +41,8 @@ struct Material {
 };
 
 /// One draw: a vertex range + index ranges per level of detail (LOD 0 = full; more from meshoptimizer's simplifier).
+/// a primitive's triangles kept on the CPU (positions in the mesh's own space): ModelLoadOptions::solid
+struct SolidTris { std::vector<vec3> p; std::vector<uint32_t> i; };
 struct Primitive {
   gfx::VertexInput input;
   gfx::Buffer vbo, ibo;
@@ -55,6 +57,7 @@ struct Primitive {
   // (Phase 7, ModelLoadOptions::keepCpu) the vertices (pos, normal, uv: 8 floats) and LOD 0 indices on the CPU
   std::shared_ptr<std::vector<float>> cpuVerts;    // 8 floats a vertex; skinned: 16 (+ joints, weights)
   std::shared_ptr<std::vector<uint32_t>> cpuIdx;
+  std::shared_ptr<const SolidTris> solid;          // (ModelLoadOptions::solid) the shape somebody on foot runs into (world/solid_map)
 };
 /// (Phase 7, keepCpu) a decoded texture kept on the CPU (RGBA8, top row first)
 struct CpuImage { int w = 0, h = 0; std::vector<uint8_t> rgba; };

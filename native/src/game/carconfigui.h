@@ -1,4 +1,4 @@
-// The AUTOHAUS configurator (the data of src/game/carconfig.js), the shop's glass pane (shopui.*) with the car's own
+// The AUTOHAUS configurator (the data of src/game/carconfig.js), the shop's white board (shopui.*) with the car's own
 // bits: the four numbered steps Paint / Wheels / Plate / Summary, the paint swatches by finish, the rim swatches, the
 // number plate you type on (Random gives a local one), the summary with every choice, the terms and My cars (take one
 // out, Sell: click twice), and at the foot the step's choice, the bill, Back and Next / Buy $N / Not enough money /

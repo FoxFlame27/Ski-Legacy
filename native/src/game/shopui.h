@@ -1,7 +1,7 @@
-// The walk-in shop's catalogue screen, in the glass family (game/ui_widgets.h): one dark pane down the left of the view,
-// the skier on the right: the shop's name and your money, the categories as a row of tabs, the catalogue (a swatch, the
-// name, a note, the price or OWNED / WEARING; the selected one lit), under it the selected item with its notes and the
-// button (Buy $N / Wear / Wearing), the key hints below.
+// The walk-in shop's catalogue screen, in the live family (game/ui_widgets.h): a white board down the left of the picture,
+// the skier on the right: a dark head with the shop's name and your money, the categories as a row of tabs, the catalogue
+// (a swatch, the name, a note, the price or Owned / Wearing; the chosen one red), under it the chosen piece with its
+// notes and the button (Buy for $N / Wear / Wearing), the key hints in the board's dark foot.
 // Left / right switch the category, up / down choose, Enter / Space / E buy or wear, Esc closes; the mouse clicks a
 // tab, a row (twice: buy / wear) or the button, the wheel / right stick scroll.
 #pragma once

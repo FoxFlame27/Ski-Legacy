@@ -393,6 +393,41 @@ void MpView::poseRig(const RemotePlayer& r, People& people, int kind, const dvec
     st.fp = 0; st.mode = RigMode::Fall; st.hasFall = true; st.fall.pitch = -PI / 2; st.fall.roll = 0; st.fall.ball = 0; st.fall.getUp = 0;
     st.fallSide = 1; st.fallAir = false; st.hasFallHeading = true; st.fallHeading = 0; st.fallT = 1; st.heading = 0; st.hasEdge = true; st.edge = 0;
   }
+  // (Dec 26 2026) their fall as a ragdoll here too: thrown out of the pose they skied in with the speed they had, led along
+  // the way their own game sends (the middle of the body), until they get up
+  const bool wasSki = a.st.mode == RigMode::Ski;
+  if (fall && !patient && !inside && world && st.fall.getUp < 0.02) {
+    if (!a.doll && wasSki && a.R.posed && d < 90) {
+      DollPose p;
+      rig.readDoll(p);
+      if (glm::length(p.pelvis - three::V3(pos)) < 3) {
+        a.doll = std::make_shared<Doll>();
+        a.doll->b.world = world; a.doll->b.scenery = scenery; a.doll->b.solids = solids;
+        a.doll->b.bind(a.doll->d);
+        a.doll->d.bindings = false;   // (whose ski came off is not sent)
+        const three::V3 v(r.vel), up(0, 1, 0);
+        const double sp = glm::length(v), side = st.fallSide;
+        const three::V3 f = sp > 0.3 ? v / sp : three::V3(std::sin(r.smYaw), 0, std::cos(r.smYaw)), right = glm::cross(f, up);
+        a.doll->d.start(p, v, glm::cross(up, right * side) * clamp(1.2 + sp * 0.2, 1.2, 4.5) + glm::cross(up, f) * clamp(sp * 0.15, 0, 3), 0.7, unsigned(std::fabs(pos.x * 31 + pos.z * 17)) + 1);
+      }
+    }
+    if (a.doll) {
+      Doll& D = *a.doll;
+      D.acc = std::min(D.acc + dt, 0.1); D.t += dt;
+      while (D.acc >= 1 / 120.0) {
+        D.acc -= 1 / 120.0;
+        D.b.look(D.d.centre());
+        const three::V3 q = D.d.pose(1).pelvis, vq = D.d.velocity();
+        three::V3 pull((pos.x - q.x) * 14 + (r.vel.x - vq.x) * 5, 0, (pos.z - q.z) * 14 + (r.vel.z - vq.z) * 5);
+        if (const double l = glm::length(pull); l > 40) pull *= 40 / l;
+        D.d.carry(pull / 120.0);
+        D.d.step(1 / 120.0);
+      }
+      const DollPose p = D.d.pose(clamp(D.acc * 120, 0, 1));
+      if (std::hypot(p.pelvis.x - pos.x, p.pelvis.z - pos.z) > 6 || std::fabs(p.pelvis.y - pos.y) > 6) a.doll.reset();
+      else { st.doll = true; st.dollPose = p; }
+    }
+  } else a.doll.reset();
   a.st = st;
   st.hasNormal = true; st.normal = three::V3(0, 1, 0);
   rig.polesHidden = patient;   // (in bed: no skis, no poles, no snow)
@@ -535,7 +570,7 @@ void MpView::hud(Ui& ui, const Multiplayer& mp, const Camera& cam, int W, int H,
   using namespace uiw;
   // (the HUD's own unit with SETTINGS - HUD size, which u holds)
   const float s = hudU(ui) * u / std::clamp(std::min(float(H) / 800.f, float(W) / 1280.f), 0.55f, 2.2f);
-  // ---- the names over the heads: slim dark glass, a little smaller far away, gone beyond 150 m; wanted stars in red;
+  // ---- the names over the heads: small dark straps, a little smaller far away, gone beyond 150 m; wanted stars in red;
   // in the pause menu two bars before the name and a quieter card
   if (nameTags) {
     Camera c = cam;
@@ -546,18 +581,17 @@ void MpView::hud(Ui& ui, const Multiplayer& mp, const Camera& cam, int W, int H,
       if (cl.w <= 0.1f) return;
       const float sx = (cl.x / cl.w * 0.5f + 0.5f) * float(W), sy = (1 - (cl.y / cl.w * 0.5f + 0.5f)) * float(H);
       if (sx < -200 * s || sx > float(W) + 200 * s || sy < -40 * s || sy > float(H) + 40 * s) return;
-      const float k = float(std::clamp(1.12 - dist / 260, 0.72, 1.08)), fs = 13.5f * s * k, h = 23 * s * k, r = h * 0.42f;
-      const std::string t = ellipsis(ui, name, fs, UiFont::BodySemi, 210 * s * k);
-      const float tw = ui.textWidth(t, fs, UiFont::BodySemi), pw = paused ? 13 * s * k : 0, sw = stars > 0 ? (4 + 11 * float(stars)) * s * k : 0;
+      const float k = float(std::clamp(1.12 - dist / 260, 0.72, 1.08)), fs = 18 * s * k, h = 23 * s * k;
+      const std::string t = ellipsis(ui, name, fs, UiFont::CondBold, 210 * s * k);
+      const float tw = ui.textWidth(t, fs, UiFont::CondBold), pw = paused ? 13 * s * k : 0, sw = stars > 0 ? (4 + 11 * float(stars)) * s * k : 0;
       const float w = 11 * s * k + pw + tw + sw + 11 * s * k, x = sx - w / 2, y = sy - h;
       const float al = float(std::clamp((TAG_FAR - dist) / 30.0, 0.0, 1.0)) * (paused ? 0.75f : 1.f);
-      ui.boxShadow(x, y, w, h, r, 0, 1.5f * s, 7 * s, hex(0x020814, 0.28f * al));
-      ui.roundRect(x, y, w, h, r, hex(0x0d1828, 0.66f * al));
-      if (stars > 0) ui.roundRectStroke(x, y, w, h, r, std::max(1.f, s), a(tone::accent, 0.8f * al));
+      slab(ui, x - LEAN * h / 2, y, w, h, a(live::ink, 0.9f * al));
+      if (stars > 0) slab(ui, x - LEAN * h / 2 - 5 * s * k, y, 5 * s * k, h, a(live::red, al));
       float tx = x + 11 * s * k;
       if (paused) { const float bh = 9 * s * k; for (int i = 0; i < 2; i++) ui.rect(tx + float(i) * 4.5f * s * k, y + (h - bh) / 2, 2.4f * s * k, bh, a(tone::dim, al)); tx += pw; }
-      tx += ui.textLH(tx, y, h, fs, UiFont::BodySemi, a(paused ? tone::dim : white, al), t);
-      for (int i = 0; i < stars; i++) star(ui, tx + (9.5f + 11 * float(i)) * s * k, y + h / 2, 5 * s * k, a(tone::accent, al));
+      tx += ui.textLH(tx, y, h, fs, UiFont::CondBold, a(paused ? live::onInk : white, al), t);
+      for (int i = 0; i < stars; i++) star(ui, tx + (9.5f + 11 * float(i)) * s * k, y + h / 2, 5 * s * k, a(live::yellow, al));
     };
     for (const Tag& t : tags_) {
       auto it = mp.players.find(t.pid);
@@ -576,81 +610,83 @@ void MpView::hud(Ui& ui, const Multiplayer& mp, const Camera& cam, int W, int H,
   {
     const std::string st = mp.statusLine();
     const bool bad = mp.net.status() == "reconnecting";
-    const float fs = 12 * s, lh = 18 * s;
-    if (inRace) inkLH(ui, 28 * s, float(H) - 44 * s, lh, fs, UiFont::BodySemi, bad ? tone::accent : tone::dim, st);
+    const float fs = 17 * s, lh = 21 * s;
+    if (inRace) inkLH(ui, 28 * s, float(H) - 44 * s, lh, fs, UiFont::CondBold, bad ? hex(0xff6a5c) : live::white, st);
     else {
       float y = float(H) - 146 * s;
       const float right = float(W) - 30 * s, maxW = float(W) * 0.4f;
       auto up = [&](const std::string& t, const vec4& c, UiFont f) { inkLH(ui, right, y, lh, fs, f, c, ellipsis(ui, t, fs, f, maxW), UiAlign::Right); y -= lh; };
-      up(st, bad ? tone::accent : tone::dim, UiFont::BodySemi);
-      if (!mp.rideInfo.empty()) up(mp.rideInfo, white, UiFont::BodySemi);   // (ui.js setSkip: your seat, who is aboard, the speed-up)
+      up(st, bad ? hex(0xff6a5c) : live::white, UiFont::CondBold);
+      if (!mp.rideInfo.empty()) up(mp.rideInfo, white, UiFont::CondBold);   // (ui.js setSkip: your seat, who is aboard, the speed-up)
       else if (!mp.guests.empty()) {
         std::string g = "Guests: ";
         for (size_t i = 0; i < mp.guests.size(); i++) g += (i ? ", " : "") + mp.guests[i];
-        up(g, tone::dim, UiFont::BodySemi);
+        up(g, live::white, UiFont::Cond);
       }
       if (!raceLine.empty()) {
-        const float ph = 26 * s, pw = std::min(maxW, ui.textWidth(raceLine, fs, UiFont::BodyBold) + 26 * s);
-        const float py = y + lh - ph - 6 * s;
-        glass(ui, right - pw, py, pw, ph, 9 * s, s);
-        ui.textFit(right - pw / 2, py + (ph - ui.lineHeight(fs, UiFont::BodyBold)) / 2, pw - 18 * s, fs, UiFont::BodyBold, tone::amber, raceLine, UiAlign::Center);
+        const float ph = 28 * s, rf = 20 * s, pw = std::min(maxW, ui.textWidth(raceLine, rf, UiFont::CondBold) + 30 * s + LEAN * ph), py = y + lh - ph - 6 * s;
+        slab(ui, float(W) - pw, py, pw, ph, live::yellow, true, false);
+        ui.textLH(float(W) - 16 * s, py, ph, rf, UiFont::CondBold, live::ink, ellipsis(ui, raceLine, rf, UiFont::CondBold, pw - 28 * s - LEAN * ph), UiAlign::Right);
       }
     }
   }
   // ---- another player asks (a seat, your chalet): over the prompt, bottom centre; the time left runs out under it
   if (!mp.asks.empty()) {
     const auto& q = mp.asks.front();
-    const float fs = 15 * s, lh = 21 * s, kh = 24 * s;
-    const std::vector<std::string> ls = wrap(ui, q.text, fs, UiFont::BodySemi, std::min(400 * s, float(W) * 0.5f));
+    const float fs = 22 * s, lh = 27 * s, kh = 26 * s, as = 20 * s;
+    const std::vector<std::string> ls = wrap(ui, q.text, fs, UiFont::CondBold, std::min(400 * s, float(W) * 0.5f));
     float tw = 0;
-    for (const auto& l : ls) tw = std::max(tw, ui.textWidth(l, fs, UiFont::BodySemi));
-    const float k0 = keyWidth(ui, kh, allowKey), k1 = keyWidth(ui, kh, denyKey), t0 = ui.textWidth("Allow", 13 * s, UiFont::BodySemi), t1 = ui.textWidth("Deny", 13 * s, UiFont::BodySemi);
-    const float row = k0 + 8 * s + t0 + 24 * s + k1 + 8 * s + t1, pw = std::max({tw, row, 220 * s}) + 40 * s, ph = 14 * s + lh * float(ls.size()) + 10 * s + kh + 20 * s;
+    for (const auto& l : ls) tw = std::max(tw, ui.textWidth(l, fs, UiFont::CondBold));
+    const float k0 = keyWidth(ui, kh, allowKey), k1 = keyWidth(ui, kh, denyKey), t0 = ui.textWidth("Allow", as, UiFont::Cond), t1 = ui.textWidth("Deny", as, UiFont::Cond);
+    const float row = k0 + 8 * s + t0 + 24 * s + k1 + 8 * s + t1, pw = std::max({tw, row, 220 * s}) + 40 * s, ph = 14 * s + lh * float(ls.size()) + 10 * s + kh + 26 * s;
     const float x = (float(W) - pw) / 2, y = float(H) - 146 * s - ph;
-    glass(ui, x, y, pw, ph, 12 * s, s);
+    slab(ui, x - LEAN * ph / 2, y, pw + LEAN * ph / 2, ph, live::white);
+    slab(ui, x - LEAN * ph / 2 - 10 * s, y, 10 * s, ph, live::blue);
     float ty = y + 14 * s;
-    for (const auto& l : ls) { ui.textLH(x + pw / 2, ty, lh, fs, UiFont::BodySemi, white, l, UiAlign::Center); ty += lh; }
+    for (const auto& l : ls) { ui.textLH(x + pw / 2, ty, lh, fs, UiFont::CondBold, live::ink, l, UiAlign::Center); ty += lh; }
     ty += 10 * s;
     float kx = x + (pw - row) / 2;
-    kx += key(ui, kx, ty, kh, allowKey) + 8 * s;
-    kx += ui.textLH(kx, ty, kh, 13 * s, UiFont::BodySemi, white, "Allow") + 24 * s;
-    kx += key(ui, kx, ty, kh, denyKey) + 8 * s;
-    ui.textLH(kx, ty, kh, 13 * s, UiFont::BodySemi, tone::dim, "Deny");
-    bar(ui, x + 20 * s, y + ph - 9 * s, pw - 40 * s, 3 * s, float(std::clamp((q.until - mp.clockSeconds()) / 30.0, 0.0, 1.0)), tone::dim);
+    kx += key(ui, kx, ty, kh, allowKey, 1, true) + 8 * s;
+    kx += ui.textLH(kx, ty, kh, as, UiFont::Cond, live::ink, "Allow") + 24 * s;
+    kx += key(ui, kx, ty, kh, denyKey, 1, true) + 8 * s;
+    ui.textLH(kx, ty, kh, as, UiFont::Cond, live::ink, "Deny");
+    scale(ui, x + 20 * s, y + ph - 16 * s, pw - 40 * s, 9 * s, 30, 5, float(std::clamp((q.until - mp.clockSeconds()) / 30.0, 0.0, 1.0)), live::ink, live::mist);
   }
-  // ---- the admin's banner: a glass card under the guide for 8 s; it fades and lifts 12u away
+  // ---- the admin's banner: a red strap over a white one under the guide for 8 s
   if (!mp.banner.empty() && mp.clockSeconds() < mp.bannerUntil + 0.4) {
-    const float fs = 19 * s, lh = fs * 1.34f, maxW = std::min(620 * s, float(W) * 0.7f);
-    const std::string head = "SERVER MESSAGE" + (mp.bannerFrom.empty() ? std::string() : " \xC2\xB7 " + upper(mp.bannerFrom));
+    const float fs = 26 * s, lh = 32 * s, maxW = std::min(620 * s, float(W) * 0.6f), hf = 20 * s, hh = 28 * s;
+    const std::string head = "Server message" + (mp.bannerFrom.empty() ? std::string() : " from " + mp.bannerFrom);
     const double left = mp.bannerUntil - mp.clockSeconds(), age = 8 - left;
-    const float out = float(std::clamp(-left / 0.4, 0.0, 1.0)), in = ease(age / 0.35);
-    const std::vector<std::string> ls = wrap(ui, mp.banner, fs, UiFont::BodySemi, maxW);
-    float tw = ui.textWidth(head, 10.5f * s, UiFont::BodyHeavy, 0.14f);
-    for (const auto& l : ls) tw = std::max(tw, std::min(maxW, ui.textWidth(l, fs, UiFont::BodySemi)));
-    const float pw = tw + 48 * s, ph = 16 * s + 14 * s + 7 * s + lh * float(ls.size()) + 16 * s, x = (float(W) - pw) / 2, y = 140 * s - 12 * s * (1 - in) - 12 * s * out;
-    ui.pushAlpha(in * (1 - out));
-    pane(ui, x, y, pw, ph, 12 * s, s);
-    heading(ui, x + pw / 2, y + 16 * s, s, tone::accent, head, UiAlign::Center);
-    float ty = y + 37 * s;
-    for (const auto& l : ls) { ui.textFit(x + pw / 2, ty + (lh - ui.lineHeight(fs, UiFont::BodySemi)) / 2, maxW, fs, UiFont::BodySemi, white, l, UiAlign::Center); ty += lh; }
+    const float k = ease(age / 0.25) * (1 - ease(-left / 0.25));
+    const std::vector<std::string> ls = wrap(ui, mp.banner, fs, UiFont::CondBold, maxW);
+    float tw = ui.textWidth(head, hf, UiFont::CondBold);
+    for (const auto& l : ls) tw = std::max(tw, std::min(maxW, ui.textWidth(l, fs, UiFont::CondBold)));
+    const float ph = 16 * s + lh * float(ls.size()), pw = tw + 48 * s + LEAN * ph, x = (float(W) - pw - LEAN * ph) / 2, y = 134 * s;
+    ui.pushAlpha(k);
+    slab(ui, x + LEAN * ph, y, ui.textWidth(head, hf, UiFont::CondBold) + 28 * s, hh, live::red);
+    ui.textLH(x + LEAN * (ph + hh / 2) + 14 * s, y, hh, hf, UiFont::CondBold, white, head);
+    slab(ui, x, y + hh, pw, ph, live::white);
+    float ty = y + hh + 8 * s;
+    for (const auto& l : ls) { ui.textLH(float(W) / 2, ty, lh, fs, UiFont::CondBold, live::ink, l, UiAlign::Center); ty += lh; }
     ui.popAlpha();
   }
   // ---- chat and server notes: lettering on the picture at the left, between the objective and the cards in the corner;
-  // the line being typed on glass under them
+  // the line being typed on a white strip under them
   {
-    const float fs = 13 * s, lh = 19 * s, x = 28 * s, maxW = std::min(360 * s, float(W) * 0.3f);
+    const float fs = 19 * s, lh = 23 * s, x = 24 * s, maxW = std::min(360 * s, float(W) * 0.3f);
     float y = float(H) * 0.58f;
     if (chatOpen) {
       const float h = 32 * s, fw = std::max(maxW, 300 * s), field = fw - 28 * s;
-      glass(ui, x - 6 * s, y, fw, h, 9 * s, s);
-      const float sw = ui.textWidth("Say  ", fs, UiFont::BodyBold), tw = ui.textWidth(chatText, fs, UiFont::BodySemi);
-      ui.textLH(x + 8 * s, y, h, fs, UiFont::BodyBold, tone::faint, "Say");
+      slab(ui, 0, y, x + fw, h, live::white, false, true);
+      slab(ui, 0, y, 8 * s, h, live::blue, false, true);
+      const float sw = ui.textWidth("Say  ", fs, UiFont::CondBold), tw = ui.textWidth(chatText, fs, UiFont::Cond);
+      ui.textLH(x + 8 * s, y, h, fs, UiFont::CondBold, live::blue, "Say");
       // (a long line slides left: its end stays in sight)
       const float room = field - sw - 4 * s, slide = std::max(0.f, tw - room), cx = x + 8 * s + sw + tw - slide + 1.5f * s;
       ui.pushClip(x + 8 * s + sw, y, room + 3 * s, h);
-      ui.textLH(x + 8 * s + sw - slide, y, h, fs, UiFont::BodySemi, white, chatText);
+      ui.textLH(x + 8 * s + sw - slide, y, h, fs, UiFont::Cond, live::ink, chatText);
       ui.popClip();
-      if (std::fmod(mp.clockSeconds(), 1.0) < 0.6) ui.rect(cx, y + 8 * s, std::max(1.f, 1.5f * s), h - 16 * s, white);
+      if (std::fmod(mp.clockSeconds(), 1.0) < 0.6) ui.rect(cx, y + 8 * s, std::max(1.f, 1.5f * s), h - 16 * s, live::ink);
     }
     y -= 8 * s;
     const double now = mp.clockSeconds();
@@ -659,13 +695,13 @@ void MpView::hud(Ui& ui, const Multiplayer& mp, const Camera& cam, int W, int H,
       const float al = chatOpen ? 1.f : float(std::clamp((20 - (now - it->at)) / 3, 0.0, 1.0));
       if (al < 0.01f) continue;
       const std::string who = it->admin ? "Server" : it->from;
-      const float nw = ui.textWidth(who + "  ", fs, UiFont::BodyBold);
+      const float nw = ui.textWidth(who + "  ", fs, UiFont::CondBold);
       // (the name in front of the first line: the rest is wrapped beside it)
-      std::vector<std::string> ls = wrap(ui, it->text, fs, UiFont::BodySemi, std::max(120 * s, maxW - nw));
+      std::vector<std::string> ls = wrap(ui, it->text, fs, UiFont::Cond, std::max(120 * s, maxW - nw));
       if (ls.size() > 4) { ls.resize(4); ls.back() += "\xE2\x80\xA6"; }
       y -= lh * float(std::max<size_t>(1, ls.size()));
-      inkLH(ui, x, y, lh, fs, UiFont::BodyBold, a(it->admin ? tone::amber : tone::sky, al), who);
-      for (size_t i = 0; i < ls.size(); i++) inkLH(ui, x + nw, y + lh * float(i), lh, fs, UiFont::BodySemi, a(white, al), ls[i]);
+      inkLH(ui, x, y, lh, fs, UiFont::CondBold, a(it->admin ? live::yellow : hex(0x9cc8ff), al), who);
+      for (size_t i = 0; i < ls.size(); i++) inkLH(ui, x + nw, y + lh * float(i), lh, fs, UiFont::Cond, a(white, al), ls[i]);
     }
   }
 }

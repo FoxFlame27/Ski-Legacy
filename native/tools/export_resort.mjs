@@ -833,6 +833,7 @@ const xtrack = await tryStep('Legacy Express line', async () => {
   return t;
 });
 await tryStep('Legacy Express lakes', async () => (await import(pathToFileURL(path.join(SRC, 'world/expressscenery.js')))).buildExpressScenery(tScene));
+globalThis.SL_HALL_MODEL = fs.existsSync(new URL('../../public/models/village/autohaus_out.glb', import.meta.url));
 await tryStep('Autohaus hall', async () => {
   const { CarRental } = await import(pathToFileURL(path.join(SRC, 'game/carrental.js')));
   const o = Object.create(CarRental.prototype);
@@ -855,6 +856,10 @@ if (process.env.SL_STATS) {
 }
 const transport = makePack('transport');
 transport.capture(tScene);
+if (globalThis.SL_HALL_MODEL && busRoads.rental) { // (the Autohaus: its hall 7.9 m back from the lot's middle, game/carrental.js YARD.hall)
+  const L = busRoads.rental, { YARD } = await import(pathToFileURL(path.join(SRC, 'game/carrental.js')));
+  transport.place('village/autohaus_out', 3, new THREE.Matrix4().makeRotationY(Math.atan2(L.dirx, L.dirz)).setPosition(L.x, L.y, L.z).multiply(new THREE.Matrix4().makeTranslation(0, 0, YARD.hall)));
+}
 if (globalThis.SL_CLINIC_MODEL && busRoads.hospital) { // (the clinic's house: a model of its own, on the lot where game/hospital.js stands its shell)
   const L = busRoads.hospital, yaw = Math.atan2(L.dirx, L.dirz), { HOUSE } = await import(pathToFileURL(path.join(SRC, 'game/hospital.js')));
   const { HOSPITAL_LOT } = await import(pathToFileURL(path.join(SRC, 'game/bus/roads.js')));

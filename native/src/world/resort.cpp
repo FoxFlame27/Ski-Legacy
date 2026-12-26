@@ -258,7 +258,7 @@ std::vector<glm::dmat4> instList(const nlohmann::json& e, const std::vector<uint
 }
 
 std::shared_ptr<Model> modelFromBin(gfx::Device& dev, const uint8_t* bin, size_t binSize, const nlohmann::json& m, const Material& mat,
-                                    dvec3* bmin = nullptr, dvec3* bmax = nullptr) {
+                                    dvec3* bmin = nullptr, dvec3* bmax = nullptr, bool solid = false) {
   size_t verts = m["verts"], tris = m["tris"], vOff = m["vOff"], iOff = m["iOff"];
   bool i16 = m.value("i16", false);
   if (vOff + verts * 28 > binSize || iOff + tris * 3 * (i16 ? 2 : 4) > binSize || !verts || !tris) return nullptr;
@@ -273,6 +273,13 @@ std::shared_ptr<Model> modelFromBin(gfx::Device& dev, const uint8_t* bin, size_t
   std::vector<uint32_t> idx(tris * 3);
   if (i16) { const uint16_t* s16 = reinterpret_cast<const uint16_t*>(bin + iOff); for (size_t i = 0; i < idx.size(); i++) idx[i] = s16[i]; }
   else std::memcpy(idx.data(), bin + iOff, idx.size() * 4);
+  if (solid) {
+    auto so = std::make_shared<SolidTris>();
+    so->p.resize(verts);
+    for (size_t i = 0; i < verts; i++) std::memcpy(&so->p[i], bin + vOff + i * 28, 12);
+    so->i = idx;
+    p.solid = std::move(so);
+  }
   p.stride = 28; p.hasColor = true; p.packed = true;
   p.vbo = dev.createBuffer(gfx::BufferUsage::Vertex, bin + vOff, verts * 28);
   p.ibo = dev.createBuffer(gfx::BufferUsage::Index, idx.data(), idx.size() * 4);
@@ -302,6 +309,7 @@ bool Resort::load(platform::Platform& plat, const AssetPaths& paths, Scenery& sc
   { std::vector<uint8_t> f; if (plat.readFile(paths.data("fonts/barlow-condensed-700.ttf"), f)) fonts_.bold.load(std::move(f)); }
   std::vector<Collider> cols;
   size_t nSurf = 0;
+  struct Keep { Keep() { keepSolid = true; } ~Keep() { keepSolid = false; } } keep;   // (the stations and towers built here are solid: world/solid_map)
   if (!loadPack(plat, paths, "resort", cols, nSurf)) return false;
   size_t nResort = nProps_;
   if (!loadPack(plat, paths, "transport", cols, nSurf)) SL_WARN("transport: native/data/transport.json missing (Phase 3 data; node native/tools/export_resort.mjs)");
@@ -429,19 +437,21 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
   // four of them; everything else stays in the 1024 px budget)
   auto optFor = [mo, this](const std::string& name) {
     ModelLoadOptions o = mo;
+    o.solid = true;
     if (name == "rental_shop" || name == "hotel_chalet" || name == "ticket_booth" || name == "market_stall") o.colorTextureSize = 2048;
     // (Nov 17, the user: "all buildings glitch and overlap when you're far away") the native village's Meshy houses:
     // their far copy at 8% fell to the sloppy simplifier (the UV seams stop the clean one) and melted into shards;
     // a gentler copy by the clean simplifier only
     if (name.rfind("trees/", 0) == 0) { ModelLoadOptions t; t.maxTextureSize = 2048; return t; }   // (as world/scenery loads them)
-    if (name == "village/clinic") { o.lodSloppy = false; o.lodRatios = {0.3f, 0.08f, 0.025f}; o.colorTextureSize = 4096; }   // (modelled, baked at 4096)
+    if (name == "village/clinic" || name == "village/autohaus_out") { o.lodSloppy = false; o.lodRatios = {0.3f, 0.08f, 0.025f}; o.colorTextureSize = 4096; }   // (modelled, baked at 4096)
+    if (name == "decor/tub_spruce") { o.lodSloppy = false; o.lodRatios = {0.45f, 0.18f, 0.07f}; o.colorTextureSize = 2048; }
     for (const VillageBuilding& b : world_.village().buildings())
       if ("village/" + b.id == name) {   // (it compared without the folder: no house ever got these, all stood in 1024 px with a melted far copy)
         o.lodRatios = {0.4f, 0.12f, 0.03f}; o.lodSloppy = false;
         // (Nov 19, the user: "big models from Meshy look not HD") their 2048 px maps were cut to 1024 px: a 20 m
         // house got 50 px a metre; full size now (under the preset's own cap)
         o.colorTextureSize = 2048;
-        if (name == "village/chalet_classic" || name == "village/skischool" || name == "village/fire_station" || name == "village/schirmbar" || name == "village/hotel_tyrol" || name == "village/chalet_small" || name == "village/chalet_stone" || name == "village/shop_timber") { o.lodRatios = {0.3f, 0.08f, 0.025f}; o.colorTextureSize = 4096; }   // (modelled, baked at 4096)
+        if (name == "village/sports_shop" || name == "village/chalet_classic" || name == "village/skischool" || name == "village/fire_station" || name == "village/schirmbar" || name == "village/hotel_tyrol" || name == "village/chalet_small" || name == "village/chalet_stone" || name == "village/shop_timber") { o.lodRatios = {0.3f, 0.08f, 0.025f}; o.colorTextureSize = 4096; }   // (modelled, baked at 4096)
         break;
       }
     return o;
@@ -711,7 +721,7 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
   std::vector<int> instSet;   // (the pack's instanced set k -> props_ index, -1: not drawn)
   for (auto& m : j["instanced"]) {
     const size_t n0 = props_.size();
-    addSet(modelFromBin(dev_, bin.data(), bin.size(), m, matAt(m["mat"])), instList(m, bin), 0, true);
+    addSet(modelFromBin(dev_, bin.data(), bin.size(), m, matAt(m["mat"]), nullptr, nullptr, true), instList(m, bin), 0, true);
     instSet.push_back(props_.size() > n0 ? int(n0) : -1);
   }
 

@@ -60,6 +60,8 @@ private:
 };
 
 /// Upload: one primitive per (geometry, material); vertex colours always present (white where unused).
+/// (Resort::load) the models built while it is on keep their triangles as solid shapes (world/solid_map)
+extern bool keepSolid;
 std::shared_ptr<Model> buildModel(gfx::Device& dev, const std::vector<std::pair<Geo, Material>>& parts, const std::string& name = "kit");
 
 } // namespace sl

@@ -340,6 +340,17 @@ bool World::load(platform::Platform& p, const AssetPaths& paths) {
       for (size_t i = 0; i < dem_.v.size(); i++) dem_.v[i] = uint16_t(b[i * 2] | (b[i * 2 + 1] << 8));
     } else SL_WARN("the mountains' height map is missing");
   }
+  if (j.contains("relief")) {   // the mountains worn by water and frost
+    auto& c = j["relief"];
+    relief_.x0 = c["x0"]; relief_.cell = c["cell"]; relief_.n = c["n"];
+    std::vector<uint8_t> b;
+    const size_t n = size_t(relief_.n) * relief_.n;
+    if (paths.readData(p, c["file"].get<std::string>(), b) && b.size() >= n * 3) {
+      relief_.v.resize(n);
+      for (size_t i = 0; i < n; i++) relief_.v[i] = int16_t(uint16_t(b[i * 2] | (b[i * 2 + 1] << 8)));
+      relief_.w.assign(b.begin() + long(n * 2), b.begin() + long(n * 3));
+    } else { relief_.n = 0; SL_WARN("the worn mountains' map is missing"); }
+  }
   // cuts
   {
     std::vector<uint8_t> b;
@@ -465,7 +476,32 @@ double World::demHeight(double x, double z, double spacing) const {
   return h + (N_.ridged(x * 0.0052 + 1.7, z * 0.0052 - 8.3, std::max(1.0, oct(190, 4, spacing)), 2.1, 0.5, 4) - 0.55) * 26 * smoothstep(0.35, 0.95, steep) * smoothstep(80, 420, h);
 }
 
+/// The mountains worn by water and frost (world.js reliefWeight / reliefHeight, exactly): how much of them counts here, and their height.
+double World::reliefWeight(double x, double z) const {
+  const Relief& R = relief_;
+  if (R.n < 4) return 0;
+  const double u = (x - R.x0) / R.cell, w = (z - R.x0) / R.cell, fi = std::floor(u), fj = std::floor(w);
+  if (fi < 1 || fj < 1 || fi > R.n - 3 || fj > R.n - 3) return 0;
+  const double f = u - fi, g = w - fj;
+  const uint8_t* W = &R.w[size_t(fj) * size_t(R.n) + size_t(fi)];
+  return smoothstep(4, 44, ((W[0] * (1 - f) + W[1] * f) * (1 - g) + (W[R.n] * (1 - f) + W[R.n + 1] * f) * g) * 0.25);
+}
+double World::reliefHeight(double x, double z, double spacing) const {
+  const Relief& R = relief_;
+  const double u = (x - R.x0) / R.cell, w = (z - R.x0) / R.cell, fi = std::floor(u), fj = std::floor(w), f = u - fi, g = w - fj;
+  const int i = int(fi), j = int(fj);
+  auto cr = [](double a, double b, double c, double d, double t) { return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a))); };
+  double q[4];
+  for (int k = -1; k < 3; k++) { const int16_t* o = &R.v[size_t(j + k) * size_t(R.n) + size_t(i)]; q[k + 1] = cr(o[-1], o[0], o[1], o[2], f); }
+  const double h = cr(q[0], q[1], q[2], q[3], g) * 0.1;
+  const int16_t* o = &R.v[size_t(j) * size_t(R.n) + size_t(i)];
+  const double steep = std::hypot(q[2] - q[1], double(o[1]) - double(o[0])) * 0.1 / R.cell;
+  return h + (N_.ridged(x * 0.0052 + 1.7, z * 0.0052 - 8.3, std::max(1.0, oct(190, 4, spacing)), 2.1, 0.5, 4) - 0.55) * 20 * smoothstep(0.55, 1.05, steep);
+}
+
 double World::baseHeight(double x, double z, double spacing) const {
+  const double worn = reliefWeight(x, z);
+  if (worn >= 1) return reliefHeight(x, z, spacing);
   const Simplex& N = N_;
   const Simplex& N2 = N2_;
   double d = std::sqrt(x * x + z * z);
@@ -582,6 +618,7 @@ double World::baseHeight(double x, double z, double spacing) const {
   double vf = smoothstep(VILLAGE_R * 0.7, VILLAGE_R * 3.4, d);
   h = lerp(N2.noise(x * 0.01, z * 0.01) * 0.6, h, vf);
   h = legacyPeakHeight(x, z, h, spacing);
+  if (worn > 0) h = lerp(h, reliefHeight(x, z, spacing), worn);
   return h;
 }
 
@@ -647,9 +684,15 @@ double World::groomedRise(double x, double z) const {
     for (int id : is->second) d = islandDist(islands_[size_t(id)], x, z, d, nullptr);
   if (d > 36) return 0;
   const double lane = 1 - smoothstep(10.5, 16, W), n1 = N_.noise(x * 0.012 + 4.1, z * 0.012 - 8.7), n2 = N2_.noise(x * 0.045 + 3.3, z * 0.045);
-  const double top = (0.85 + 0.55 * lane) * (1 + 0.45 * n1), foot = -1.2 + 0.9 * n2;   // (how high the bank stands, where it begins)
+  const double top = (1.15 + 0.80 * lane) * (1 + 0.45 * n1), foot = -1.2 + 0.9 * n2;   // (how high the bank stands, where it begins)
   double r = top * smoothstep(foot, foot + 5.5 + 2.5 * n1, d) * (1 - 0.55 * smoothstep(12, 30, d));
   if (d > -5 && d < 3) { const double w = (d + 1.9) / 1.1; r += 0.13 * std::exp(-w * w) * (0.6 + 0.4 * N2_.noise(x * 0.05, z * 0.05)); }
+  // (here and there a big heap beside the run, where the snowcat has pushed the snow together or the wind has dropped it:
+  // two to three metres high, ten to fifteen long; it starts outside the edge, so the run itself stays clear)
+  if (d > 0.8 && d < 17) {
+    const double m = smoothstep(0.30, 0.72, N2_.noise(x * 0.034 + 17.3, z * 0.034 - 4.9)), at = 6.0 + 1.5 * n1;
+    r += m * (1.9 + 0.8 * n1) * smoothstep(0.8, at, d) * (1 - smoothstep(at + 0.5, at + 8.5, d));
+  }
   if (d > 1) r += (n2 * 0.30 + N_.noise(x * 0.13, z * 0.13 + 6.1) * 0.10) * smoothstep(1, 7, d);
   r *= 1 - smoothstep(26, 36, d);
   const double pad = padInfluence(x, z);
@@ -770,6 +813,12 @@ void World::addSurface(SampledSurface s) {
     for (int64_t cz = int64_t(std::floor(s.z0 / 64)); cz <= int64_t(std::floor(z1 / 64)); cz++)
       surfGrid_[(cx << 32) ^ (cz & 0xffffffff)].push_back(idx);
   surfaces_.push_back(std::move(s));
+}
+
+double World::standHeight(double x, double z, double yHint) {
+  double h = groundHeight(x, z, yHint);
+  if (floorOver) { const double f = floorOver(x, z, yHint > 1e8 ? h + 0.42 : std::max(yHint, h) + 0.42); if (!std::isnan(f) && f > h) h = f; }
+  return h;
 }
 
 double World::groundHeight(double x, double z, double yHint) {
@@ -971,7 +1020,13 @@ double World::groves(double x, double z, double h, double slope, const CorridorH
     const double m = N2_.fbm(x * 0.0019 + 71, z * 0.0019 - 23, 3) * 0.5 + 0.5, lane = N_.noise(x * 0.011 + 9, z * 0.011) * 0.5 + 0.5;
     g = smoothstep(0.27, 0.40, m) * (0.6 + 0.4 * smoothstep(0.20, 0.38, lane)) * (0.55 + 0.45 * smoothstep(0.04, 0.16, slope)) * 0.96;   // (as on the Bavarian and Tyrolean mountains: closed spruce forest, the runs are lanes cut into it)
   }
-  if (c.any && c.kind == CorridorKind::Lift) g *= smoothstep(6, 14, c.d);   // (the lift line's own lane)
+  if (c.any && c.kind == CorridorKind::Lift) {
+    // (the lift line's own lane: cut just wide enough for the cabins, its edge in and out as the wood has grown back;
+    // the user, of the broad straight strip up the mountain: "looks unrealistic")
+    const double in = 1.5 + 9 * smoothstep(0.35, 0.75, N_.noise(x * 0.021 + 5, z * 0.021 - 3) * 0.5 + 0.5);
+    g = std::max(g, 0.9 * (1 - smoothstep(20, 40, c.d)) * smoothstep(0.24, 0.36, N2_.fbm(x * 0.006 + 31, z * 0.006, 2) * 0.5 + 0.5)) * (underLift ? 1.0 : smoothstep(in - 1.5, in + 2.5, c.d));
+    // (as today's gondolas are built: high over the tree tops, the wood goes on underneath)
+  }
   if (c.any && c.kind != CorridorKind::Lift && c.d <= 95) {
     const double n = N2_.fbm(x * 0.009 + 11, z * 0.009 + 5, 2) * 0.5 + 0.5, w = 45 + 60 * n;
     g = std::max(g, (1 - smoothstep(w * 0.55, w, c.d)) * smoothstep(0.20, 0.38, n) * 0.96);

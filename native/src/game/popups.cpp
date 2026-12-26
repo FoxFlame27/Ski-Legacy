@@ -13,19 +13,11 @@ constexpr double KMH = 3.6, SPEED_MIN = 50 / KMH, SPEED_STEP = 2 / KMH, SPEED_SE
 const int MILESTONES_KM[] = {5, 10, 25, 50, 100, 250, 500, 1000};
 }
 
-// (Dec 25 2026, the user: "remove the score message when you do a trick, just say 360 degree switch"): the trick's name
-// alone; a trick that ended in a fall says nothing
-void Popups::trick(const std::string& name, int, int, int landed, double now) {
-  trickN_++;
-  if (landed >= 2 || name.empty()) return;
-  trick_ = Card();
-  trick_.name = name; trick_.q = std::max(0, landed);
-  trick_.at = now; trick_.life = 1.9;
-}
+void Popups::trick(const std::string&, int, int, int, double) { trickN_++; }
 
 void Popups::best(const std::string& kicker, const std::string& title, const std::string& value, const std::string& unit, double now) {
   Card c;
-  c.kicker = kicker; c.name = uiw::upper(title); c.value = value; c.tag = unit; c.q = 3; c.best = true;
+  c.kicker = kicker; c.name = title; c.value = value; c.tag = unit; c.q = 3; c.best = true;
   c.at = now; c.life = 2.8; c.seed = 360 + (trickN_++ % 9);
   best_ = c;
 }
@@ -86,54 +78,35 @@ bool Popups::updateBests(double dt, bool skiing, double speed, bool airIn, doubl
   return shown;
 }
 
-// the trick's name: large white lettering in the upper middle of the picture, settling into place as you land
-void Popups::drawTrick(Ui& ui, float top, double now) const {
-  const double age = now - trick_.at;
-  if (trick_.name.empty() || age < 0 || age > trick_.life + 0.4) return;
-  const float u = ui.cssU(), W = float(ui.width()), in = float(std::clamp(age / 0.22, 0.0, 1.0)), out = float(std::clamp((age - trick_.life) / 0.4, 0.0, 1.0));
-  const float e = 1 - (1 - in) * (1 - in) * (1 - in), al = std::min(1.f, in * 1.6f) * (1 - out);
-  const UiFont F = UiFont::CondItalic;
-  float fs = 50 * u * (1.16f - 0.16f * e);
-  const float w0 = ui.textWidth(trick_.name, fs, F, 0.01f);
-  if (w0 > W * 0.8f) fs *= W * 0.8f / w0;
-  const float w = ui.textWidth(trick_.name, fs, F, 0.01f), cy = top + 34 * u - out * 14 * u;
-  ui.pushAlpha(al);
-  uiw::inkLH(ui, W / 2, cy - fs * 0.6f, fs * 1.2f, fs, F, vec4(1), trick_.name, UiAlign::Center, 0.01f);
-  // a thin line under it that runs out from the middle
-  const float lw = w * 0.5f * std::min(1.f, float(age / 0.45)), ly = cy + fs * 0.56f;
-  ui.rect(W / 2 - lw / 2, ly + 1.5f * u, lw, 2.5f * u, vec4(0.02f, 0.05f, 0.1f, 0.25f));
-  ui.rect(W / 2 - lw / 2, ly, lw, 2.5f * u, vec4(1, 1, 1, 0.9f));
-  ui.popAlpha();
+namespace {
+/// "TOP SPEED" as a sentence starts
+std::string say(const std::string& t) { return t.empty() ? t : uiw::upper(t.substr(0, 1)) + uiw::lower(t.substr(1)); }
 }
 
-// a personal best: a glass card at the right, what it is over its value
+// a personal best, out of the picture's right edge: what it is on green, the figure on white under it
 void Popups::drawCard(Ui& ui, const Card& c, float top, double now) const {
+  using namespace uiw;
   const double age = now - c.at;
-  if (age < 0 || age > c.life + 0.45) return;
-  const float d = ui.dpr(), u = ui.cssU(), W = float(ui.width()), xs = std::max(11 * d, 11 * u);
-  const float in = float(std::clamp(age / 0.35, 0.0, 1.0)), out = float(std::clamp((age - c.life) / 0.4, 0.0, 1.0)), e = 1 - (1 - in) * (1 - in) * (1 - in);
+  if (age < 0 || age > c.life + 0.25) return;
+  const float u = liveU(ui), W = float(ui.width()), k = ease(age / 0.25) * (1 - ease((age - c.life) / 0.25));
   Ui::Tabular tab(ui);
-  const vec4 dim = uiw::tone::dim;
-  const float valFs = 38 * u, unitFs = 16 * u, head = 15 * u;
-  const float valW = ui.textWidth(c.value, valFs, UiFont::CondItalic), unitW = ui.textWidth(c.tag, unitFs, UiFont::BodySemi);
-  const float w = std::max({ui.textWidth(c.kicker, xs, UiFont::BodyHeavy, 0.12f), ui.textWidth(c.name, head, UiFont::BodySemi), valW + 7 * u + unitW}) + 40 * u;
-  const float h = 14 * u + xs * 1.3f + 4 * u + head * 1.3f + valFs * 1.1f + 12 * u, x = W - 28 * u - w + 40 * u * (1 - e) + 30 * u * out, y = top;
-  ui.pushAlpha(std::min(1.f, in * 2) * (1 - out));
-  uiw::glass(ui, x, y, w, h, 12 * u, d);
-  float ty = y + 14 * u;
-  ui.textLH(x + 20 * u, ty, xs * 1.3f, xs, UiFont::BodyHeavy, uiw::tone::amber, c.kicker, UiAlign::Left, 0.12f); ty += xs * 1.3f + 4 * u;
-  ui.textLH(x + 20 * u, ty, head * 1.3f, head, UiFont::BodySemi, dim, c.name); ty += head * 1.3f;
-  ui.textLH(x + 20 * u, ty, valFs * 1.1f, valFs, UiFont::CondItalic, white, c.value);
-  ui.textLH(x + 20 * u + valW + 7 * u, ty + valFs * 0.42f, unitFs * 1.2f, unitFs, UiFont::BodySemi, dim, c.tag);
-  ui.popAlpha();
+  const std::string head = say(c.kicker), name = say(c.name), unit = lower(c.tag);
+  const float h1 = 30 * u, h2 = 60 * u, vf = 52 * u, uf = 23 * u, nf = 22 * u, edge = 24 * u, pad = 16 * u;
+  const float vw = ui.textWidth(c.value, vf, UiFont::CondHeavy), uw = ui.textWidth(unit, uf, UiFont::CondBold), nw = ui.textWidth(name, nf, UiFont::CondBold);
+  const float w2 = LEAN * h2 + pad + nw + 18 * u + vw + 6 * u + uw + edge, w1 = std::max(w2 - LEAN * h2, ui.textWidth(head, 21 * u, UiFont::CondBold) + 2 * pad + edge);
+  ui.pushTranslate((w2 + 20 * u) * (1 - k), 0);
+  slab(ui, W - w1, top, w1, h1, live::green, true, false);
+  slab(ui, W - w2, top + h1, w2, h2, live::white, true, false);
+  ui.textLH(W - w1 + LEAN * h1 + pad * 0.7f, top, h1, 21 * u, UiFont::CondBold, white, head);
+  ui.textLH(W - w2 + LEAN * h2 + pad, top + h1, h2, nf, UiFont::CondBold, live::ink, name);
+  const float ux = W - edge - uw;
+  ui.textLH(ux - 6 * u, top + h1, h2, vf, UiFont::CondHeavy, live::ink, c.value, UiAlign::Right);
+  ui.textLH(ux, top + h1 + 7 * u, h2, uf, UiFont::CondBold, live::onWhite, unit);
+  ui.popTransform();
 }
 
 void Popups::draw(Ui& ui, bool inRace, double now) {
-  // (the trick under the guide and a flash, in a race under its clock, split and flash; the card between the police card
-  // and the speed)
-  const float u = ui.cssU(), H = float(ui.height());
-  drawTrick(ui, inRace ? 212 * u : 150 * u, now);
-  if (!inRace) drawCard(ui, best_, H * 0.5f, now);
+  if (!inRace) drawCard(ui, best_, float(ui.height()) * 0.5f, now);   // (between the police and the speed)
 }
 
 } // namespace sl

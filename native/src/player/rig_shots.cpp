@@ -398,7 +398,10 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
     return 0;
   }
   // ---- your skier through the poses
+  const char* part = std::getenv("SKI_LEGACY_RIGSHOTS");
+  const bool walksOnly = part && std::string(part) == "walks";   // (only how everybody walks)
   for (const char* ch : {"skier_red", "skier_blue"}) {
+    if (walksOnly) break;
     auto M = rigModel(assets, ch, ground);
     auto G = rigGear(assets, "ski_rental", true);
     if (!M) continue;
@@ -470,7 +473,7 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
     }
   }
   // ---- everyone else
-  {
+  if (!walksOnly) {
     const char* names[] = {"skier_blue", "skier_red", "skier_green", "skier_orange", "skier_black", "skier_purple", "fan_man", "fan_woman", "fan_elder", "fan_girl", "fan_kid", "fan_lady", "fan_teen", "fan_skier", "police_officer"};
     auto G = rigGear(assets, "ski_rental", false);
     std::vector<RigInst> R;
@@ -533,6 +536,9 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
           x.rig.rootPos = at + fw * (st.speed * (f - nf + 1) / 60.0);
           x.rig.update(1 / 60.0, st);
         }
+        double look, lean;
+        x.rig.carriage(V3(std::sin(st.heading), 0, std::cos(st.heading)), look, lean);
+        if (a >= 8) SL_INFO("rig-shots: %s walking, phase %d: looks %.0f deg up, leans %.0f deg forward", names[c], a - 8, look * 57.3, lean * 57.3);
         x.pose_();
         R.push_back(std::move(x));
       }
@@ -598,9 +604,12 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
           if (F.skis) r.submitModel(*F.skis, F.at, F.local, &F.pose, true);
         }
       };
+      if (walksOnly) for (size_t i = 0; i < kits.size(); i++) kits[i]->logCarriage();
+      else {
       shot("townsfolk", dvec3(0, 6.5, 13), dvec3(0, 0.5, -6), [&](Renderer& r) { drawRow(r, -1); });
       for (int row = 0; row < int(kits.size()); row++)
         shot("townsfolk_" + kits[size_t(row)]->name, dvec3(0, 1.6, 6.2 - row * 1.8), dvec3(0, 0.85, -row * 1.8), [&](Renderer& r) { drawRow(r, row); });
+      }
     }
     // ---- their walk: eight phases of the cycle from the side (walking to the right) and from the front, per character
     if (!kits.empty()) {

@@ -85,7 +85,7 @@ bool PlayerSkier::load(AssetManager& assets, const std::string& colour, const st
 // player.js update(): the rig state, every frame
 void PlayerSkier::update(double dt, Player& p, World& world) {
   if (!rig.ready()) return;
-  rig.setGround([&world](double x, double z, double y) { return world.groundHeight(x, z, y); });
+  rig.setGround([&world](double x, double z, double y) { return world.standHeight(x, z, y); });
   if (cine.on) {   // (cinecam.js poseRig: the cinematic's pose, the head shown, the gear in world space)
     if (cine.ground) rig.setGround(cine.ground);
     rig.setCarry(false);
@@ -100,6 +100,15 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
     rig.writePose(pose_);
     return;
   }
+  if (!p.dollPose) p.dollPose = [this, &p](DollPose& o) {
+    if (!rig.ready() || bed.on || cine.on || showcase || p.fpRig.ok == false) return false;
+    rig.readDoll(o);
+    const V3 d = V3(p.pos) - rig.rootPos;   // (the picture runs a step behind the physics)
+    if (glm::length(d) > 3) return false;
+    for (V3* q : {&o.pelvis, &o.chest, &o.head}) *q += d;
+    for (int i = 0; i < 2; i++) for (V3* q : {&o.hip[i], &o.knee[i], &o.ankle[i], &o.toe[i], &o.sh[i], &o.el[i], &o.hand[i], &o.tip[i], &o.tail[i]}) *q += d;
+    return true;
+  };
   RigState& st = state;
   st = RigState{};
   const double sp = p.speed();
@@ -146,6 +155,13 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
   st.hasFall = p.mode == PlayerMode::Fall;
   st.fall.ball = p.fall.ball; st.fall.getUp = p.fall.getUp; st.fall.pitch = p.fall.pitch; st.fall.roll = p.fall.roll;
   st.hasFallHeading = true; st.fallHeading = p.fall.axisHeading;
+  if (p.doll.on()) {
+    const DollPose dp = p.doll.pose(p.renderAlpha);
+    if (st.hasFall && p.doll.body()) { st.doll = true; st.dollPose = dp; }
+    for (int i = 0; i < 2; i++) if (p.skiOut[i]) {
+      st.skiLies[i] = true; st.skiLiesP[i] = (dp.tip[i] + dp.tail[i]) * 0.5; st.skiLiesF[i] = dp.tip[i] - dp.tail[i]; st.skiLiesU[i] = dp.skiUp[i];
+    }
+  }
   st.fallAir = p.mode == PlayerMode::Fall && p.fallAir();
   st.fp = fp ? 1 : 0;
   rig.setHeadHidden(bed.on ? bed.hideHead : fp || (seatHeadHidden && p.mode == PlayerMode::Sit));
@@ -196,7 +212,7 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
 
 void PlayerSkier::updateStanding(double dt, const dvec3& pos, double heading, World& world) {
   if (!rig.ready()) return;
-  rig.setGround([&world](double x, double z, double y) { return world.groundHeight(x, z, y); });
+  rig.setGround([&world](double x, double z, double y) { return world.standHeight(x, z, y); });
   RigState& st = state;
   st = RigState{};
   st.mode = RigMode::Idle;

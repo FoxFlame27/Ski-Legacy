@@ -8,6 +8,7 @@
 // slam, slide, lie, get up). On foot: walking with grade limits (30 / 50 degrees), sprint, jump.
 // Freestyle tricks (spins, flips, grabs, their scoring): player/tricks. Simplifications: no park features; colliders are the village buildings, lamp posts and tree trunks / crowns.
 #pragma once
+#include "player/body_solids.h"
 #include "core/math.h"
 #include "engine/renderer.h"
 #include "player/tricks.h"
@@ -18,6 +19,7 @@
 namespace sl {
 class World;
 class Scenery;
+class SolidMap;
 
 /// Controls sampled for one fixed tick.
 struct PlayerControls {
@@ -40,7 +42,7 @@ struct PlayerFrameControls {
 
 enum class PlayerMode : uint8_t { Walk, Ski, Fall, Sit };   // Sit: riding a lift (lifts.js / player.js sitOn)
 
-struct PlayerEvent { enum class Type : uint8_t { Crash, Bump, Land, Pop, Step, TooSteep, SkisOn, SkisOff, Spin, Trick, Reckless } type; float amount = 0; };
+struct PlayerEvent { enum class Type : uint8_t { Crash, Bump, Land, Pop, Step, TooSteep, SkisOn, SkisOff, Spin, Trick, Reckless, SkiGone, SkiMissing } type; float amount = 0; };
 
 /// Crash state (player.js `fall`): drives the body's tumble in the rig.
 struct FallState {
@@ -48,7 +50,7 @@ struct FallState {
   enum class Kind : uint8_t { Slam, Tumble, Roll } kind = Kind::Slam;
   double axisHeading = 0, pitch = 0, pitchVel = 0, roll = 0, rollVel = 0;
   bool hasPitchTarget = false, hasRollTarget = false;
-  double pitchTarget = 0, rollTarget = 0, rollRest = 0, ball = 0, getUp = 0, lieT = 0;
+  double pitchTarget = 0, rollTarget = 0, rollRest = 0, ball = 0, getUp = 0, lieT = 0, upTime = 0;
   bool belly = false;   // sliding head first on the belly, till it has slowed down
 };
 
@@ -87,9 +89,12 @@ public:
   void knockDown(int side, const dvec3& v, int kind, bool strike);
   /// somebody skied into you: pushed, knocked over by a hard one
   void bumped(const dvec3& push, bool hard) { vel += dvec3(push.x, 0, push.z); if (hard && mode == PlayerMode::Ski && !air) crash(push.x * std::cos(heading) - push.z * std::sin(heading) > 0 ? 1 : -1, FallState::Kind::Slam, true); }
+  void debugCrash(int kind) { crash(rnd() < 0.5 ? -1 : 1, FallState::Kind(kind), true); }
   void debugWipeout() { crash(1, FallState::Kind::Tumble, true); }   // (debug: a ski wipeout at whatever speed it is going)
   /// (heli.js jumpOut) dropped from the helicopter's skid: in the air at height y over where you stand, falling
   void dropFrom(double y);
+  /// (world/solid_map) what is drawn as what stops you: the whole body stays out of every wall, the feet on every step
+  const SolidMap* solids = nullptr;
   /// (Phase 5) the camera shake / FOV punch of a hit
   void shake(double amount) { shake_ = std::max(shake_, amount); }
 
@@ -114,6 +119,19 @@ public:
   double footWindK() const { return footWind_ > 0 ? 1 - footWind_ / footWind0_ : 0; }
   bool footAirborne() const { return footAir_; }
   FallState fall;
+  // the fall as a ragdoll (player_fall.cpp)
+  Ragdoll doll;
+  std::function<bool(DollPose&)> dollPose;   // the body as it stands now, in the world (player_skier.cpp)
+  struct DollHit { dvec3 at; double v; };
+  std::vector<DollHit> dollHits;             // where it struck the snow (puffs), drained by the game
+  double renderAlpha = 1;                    // (between the last two physics steps: the frame's)
+  bool canLoseSkis = true;                   // (a race: they stay on)
+  bool skiOut[2] = {false, false};           // off its binding, lying somewhere (skiAt)
+  bool missingSki() const { return skiOut[0] || skiOut[1]; }
+  dvec3 skiAt(int s) const;
+  int skiNear(double reach) const;           // the lost ski in reach (-1: none)
+  bool pickUpSki(int s);
+  void skisBack();                           // (a ride, a teleport: nobody stays without)
   int fallSide = 1;
   double distance = 0, topSpeed = 0;
   enum class View : uint8_t { Third, First } view = View::Third;
@@ -164,11 +182,22 @@ private:
   // crashes
   void crash(int side, FallState::Kind kind, bool ski, double flipAngle = 0, double pitchVel = 0);
   void fallTick(double h);
+  bool startDoll(const dvec3& v, FallState::Kind kind, int side, double pitchVel);
+  void dollTick(double h);
+  void dollUp(const DollPose& p);
+  void looseSkis(double h);
+  static double rnd() { return double(std::rand()) / (double(RAND_MAX) + 1); }
+  static three::V3 V3d(const dvec3& a) { return three::V3(a); }
+  BodySolids bodies_;
+  double lastBlow_ = -1;
+  dvec3 before_{0}; bool hasBefore_ = false;   // (the speed before a bounce took it)
   // walking
   void walkTick(double h, const PlayerControls& c);
   // collisions
   void collide(double speed, double feetY, double above = 0);
   void bounce(double nx, double nz, double speed, bool soft);
+  void wallsOnFoot(const dvec3& was);
+  double stepY_ = 0; bool stepInit_ = false;
   // camera
   void updateCamera(double dt, const PlayerFrameControls& f);
   void updateFirstPerson(double dt, const PlayerFrameControls& f, double sp);

@@ -290,6 +290,7 @@ Geo MeshKit::merge(int kind, bool mirror) const {
 }
 
 // ---------------------------------------------------------------- upload
+bool keepSolid = false;
 std::shared_ptr<Model> buildModel(gfx::Device& dev, const std::vector<std::pair<Geo, Material>>& parts, const std::string& name) {
   auto m = std::make_shared<Model>();
   m->name = name;
@@ -323,6 +324,12 @@ std::shared_ptr<Model> buildModel(gfx::Device& dev, const std::vector<std::pair<
     p.input = dev.createVertexInput({{0, 0, 3, gfx::AttribType::Float, false, 0, st}, {1, 0, 3, gfx::AttribType::Byte, true, 12, st},
                                      {2, 0, 2, gfx::AttribType::Float, false, 16, st}, {7, 0, 3, gfx::AttribType::UByte, true, 24, st}},
                                     {p.vbo}, p.ibo);
+    if (keepSolid) {
+      auto so = std::make_shared<SolidTris>();
+      so->p = g.pos;
+      so->i.assign(g.idx.begin(), g.idx.begin() + (g.lods.empty() ? g.idx.size() : size_t(g.lods[0])));
+      p.solid = std::move(so);
+    }
     p.material = int(m->materials.size());
     m->materials.push_back(mat);
     m->materials.back().colorSqrt = true;

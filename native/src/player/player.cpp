@@ -2,6 +2,7 @@
 #include "player/three_math.h"
 #include "core/log.h"
 #include "world/scenery.h"
+#include "world/solid_map.h"
 #include "world/world.h"
 #include <cstdlib>
 #include <algorithm>
@@ -74,6 +75,7 @@ const char* Player::modeName() const {
 }
 
 void Player::teleport(double x, double z, double h) {
+  stepInit_ = false;
   teleportCount++;
   pos = dvec3(x, world_.groundHeight(x, z), z);
   prevPos = renderPos = pos;
@@ -83,6 +85,7 @@ void Player::teleport(double x, double z, double h) {
   if (mode == PlayerMode::Fall) mode = skisOn ? PlayerMode::Ski : PlayerMode::Walk;
   fall = FallState{};
   fallAir_ = false;
+  doll.stop(); skiOut[0] = skiOut[1] = false;
   camPos_ = pos + dvec3(-std::sin(h) * 5, 3, -std::cos(h) * 5);
   camFocusInit_ = false; camLook_ = dvec3(0); travelYaw_ = h; camDip_ = camDipV_ = 0;
   shake_ = fovKick_ = airBlend_ = 0; fpSlope_ = 0;
@@ -98,6 +101,7 @@ void Player::teleport(double x, double z, double h) {
 }
 
 void Player::sitOn(const dvec3& seat, const dvec3& fwd) {
+  doll.stop(); skiOut[0] = skiOut[1] = false;
   mode = PlayerMode::Sit;
   vel = dvec3(0);
   air = ballistic = false; airTime = 0; charging = false; charge = 0; flip = yawFx = yawFxV = airSteer_ = 0;
@@ -133,6 +137,7 @@ void Player::scriptTo(const dvec3& p, double h, double speed, bool ski) {
 
 void Player::setSkisOn(bool on) {
   if (on && !hasSkis) return;
+  if (on && missingSki()) skisBack();
   if (on && !skisOn) { parked = true; vel = dvec3(0); }
   skisOn = on;
   if (mode == PlayerMode::Walk || mode == PlayerMode::Ski) mode = on ? PlayerMode::Ski : PlayerMode::Walk;
@@ -150,6 +155,7 @@ double Player::turnRateAt(double sp, bool tk, bool brake) const {
 void Player::fixedUpdate(double h, const PlayerControls& c) {
   time_ += h;
   prevPos = pos;
+  looseSkis(h);
   if (mode == PlayerMode::Sit) return;   // (the seat is moved by the lift)
   if (mode == PlayerMode::Ski) skiTick(h, c);
   else if (mode == PlayerMode::Walk) walkTick(h, c);
@@ -532,6 +538,9 @@ void Player::crash(int side, FallState::Kind kind, bool ski, double flipAngle, d
   flip = yawFx = yawFxV = airSteer_ = 0;
   absorb = absorbV = 0;
   shake_ = 1;
+  lastBlow_ = -1;
+  if (startDoll(hasBefore_ ? before_ : vel, kind, fallSide, kind == FallState::Kind::Tumble ? pitchVel : 0)) { vel = dvec3(doll.velocity()); fallAir_ = false; }
+  hasBefore_ = false;
   events.push_back({bad ? PlayerEvent::Type::Reckless : bump ? PlayerEvent::Type::Bump : PlayerEvent::Type::Crash, float(clamp(sp / 25, 0.2, 1))});
 }
 
@@ -554,6 +563,7 @@ void Player::knockDown(int side, const dvec3& v, int kind, bool strike) {
 
 void Player::fallTick(double dt) {
   FallState& F = fall;
+  if (doll.body()) { dollTick(dt); return; }
   dvec3& v = vel; dvec3& p = pos;
   F.t += dt;
   if (fallAir_) {
@@ -640,11 +650,12 @@ void Player::fallTick(double dt) {
     F.pitch *= std::exp(-dt * 5);
     if ((F.lieT > 0.55 && sp < 0.6) || F.lieT > 2.5) { F.state = FallState::State::GetUp; F.getUp = 0; }
   } else if (F.state == FallState::State::GetUp) {
-    F.getUp = std::min(1.0, F.getUp + dt / GETUP_TIME);
+    F.getUp = std::min(1.0, F.getUp + dt / (F.upTime > 0 ? F.upTime : GETUP_TIME));
     F.ball = lerp(F.ball, 0, 1 - std::exp(-dt * 6));
     F.pitch *= std::exp(-dt * 6);
     F.roll = F.rollRest * (1 - smoothstep(0, 0.62, F.getUp));
     if (F.getUp >= 1) {
+      if (missingSki()) { skisOn = false; events.push_back({PlayerEvent::Type::SkiMissing, 0}); }
       mode = skisOn ? PlayerMode::Ski : PlayerMode::Walk;
       vel = dvec3(0);
       air = ballistic = false; steer = edge = lean = 0;
@@ -665,6 +676,7 @@ void Player::walkTick(double dt, const PlayerControls& c) {
   dvec3 dir = cf * fw + cr * sd;
   dvec3& p = pos;
   double feetY = p.y - footJumpY;
+  const dvec3 was = p;
   double gx = (world_.height(p.x + 1, p.z) - world_.height(p.x - 1, p.z)) / 2;
   double gz = (world_.height(p.x, p.z + 1) - world_.height(p.x, p.z - 1)) / 2;
   double slope = std::hypot(gx, gz);
@@ -707,19 +719,44 @@ void Player::walkTick(double dt, const PlayerControls& c) {
     footWind0_ = footWind_ = lerp(0.15, 0.075, smoothstep(0.8, 3.0, std::hypot(vel.x, vel.z)));
   }
   if (footWind_ > 0 && !footAir_ && (footWind_ -= dt) <= 0) { footWind_ = 0; footJumpV_ = 4.4; footAir_ = true; }
-  double ground = world_.groundHeight(p.x, p.z, feetY);
+  const double ground = world_.standHeight(p.x, p.z, feetY);
   if (footAir_) {
     footJumpY += footJumpV_ * dt;
     footJumpV_ -= 9.81 * dt;
     if (footJumpY <= 0) { footJumpY = 0; footAir_ = false; shake_ = 0.15; events.push_back({PlayerEvent::Type::Step, 1}); }
   }
-  p.y = ground + footJumpY;
+  // (up a step the body rises over a few frames, not in one)
+  if (solids) {
+    if (!stepInit_ || std::fabs(ground - stepY_) > 0.6 || footAir_) stepY_ = ground;
+    else if (ground > stepY_ + 0.03) stepY_ = std::min(ground, stepY_ + std::max(2.6, 1.6 * std::hypot(vel.x, vel.z)) * dt);
+    else stepY_ = std::max(ground, stepY_ - 4.0 * dt);
+    stepInit_ = true;
+    p.y = stepY_ + footJumpY;
+  } else p.y = ground + footJumpY;
   collide(0, p.y + 0.02);
+  wallsOnFoot(was);
   footT_ += std::hypot(vel.x, vel.z) * dt;
   if (footT_ > 1.3) { footT_ = 0; events.push_back({PlayerEvent::Type::Step, 0.5f}); }
 }
 
 // ---------------------------------------------------------------- collisions
+// On foot: out of everything drawn that stands at body height (the collider boxes leave many walls out), sliding along it
+void Player::wallsOnFoot(const dvec3& was) {
+  if (!solids) return;
+  constexpr double R = 0.36;
+  dvec3& p = pos;
+  double x = p.x, z = p.z;
+  dvec2 n{0};
+  if (!solids->push(x, z, p.y, R, false, n)) return;
+  const double before = solids->dist(was.x, was.z, p.y);
+  if (solids->dist(x, z, p.y) < R - 0.06) {   // (no room there: in a corner you stop; set down inside something you may walk out)
+    if (before >= R - 0.08) { x = was.x; z = was.z; } else return;
+  } else if (before < 0.12 && std::hypot(x - p.x, z - p.z) > 0.25) return;
+  p.x = x; p.z = z;
+  const double vn = vel.x * n.x + vel.z * n.y;
+  if (vn < 0) { vel.x -= n.x * vn; vel.z -= n.y * vn; }
+}
+
 void Player::collide(double speed, double feetY, double above) {
   if (!scenery_) return;
   dvec3& p = pos;
@@ -764,6 +801,12 @@ void Player::collide(double speed, double feetY, double above) {
       bounce(dx / d, dz / d, speed, false);
     }
   }
+  // (on skis) the buildings' own walls where no box stands
+  if (solids && mode == PlayerMode::Ski && above < 2.5) {
+    double x = p.x, z = p.z;
+    dvec2 nw{0};
+    if (solids->push(x, z, feetY, R, true, nw) && std::hypot(x - p.x, z - p.z) < 0.6) { p.x = x; p.z = z; bounce(nw.x, nw.y, speed, false); }
+  }
   // trees: the trunk stops you; the boughs are a soft bump (player.js)
   if (above < 2.5) {
     if (const Tree* t = scenery_->treeAt(p.x, p.z, R, false)) {
@@ -795,6 +838,7 @@ void Player::collide(double speed, double feetY, double above) {
 
 void Player::bounce(double nx, double nz, double speed, bool soft) {
   double vn = vel.x * nx + vel.z * nz;
+  const dvec3 v0 = vel;
   if (vn < 0 && soft) {
     double hard = -vn;
     vel.x -= nx * vn * 1.25; vel.z -= nz * vn * 1.25;
@@ -807,6 +851,7 @@ void Player::bounce(double nx, double nz, double speed, bool soft) {
       double hard = -vn;
       vel.x -= nx * vn * 1.3; vel.z -= nz * vn * 1.3;
       vel *= 0.3;
+      before_ = v0; hasBefore_ = true;
       crash(rnd01() < 0.5 ? -1 : 1, hard > 12 ? FallState::Kind::Roll : FallState::Kind::Slam, true);
     } else { vel.x -= nx * vn; vel.z -= nz * vn; }
   }
@@ -890,8 +935,10 @@ void Player::animateSki(double dt) {
 
 void Player::frameUpdate(double dt, double alpha, const PlayerFrameControls& f, const PlayerControls& c) {
   if (f.toggleView) view = view == View::Third ? View::First : View::Third;
-  if (f.toggleSkis && !c.frozen && hasSkis && (mode == PlayerMode::Walk || (mode == PlayerMode::Ski && !air && speed() < 2)))
-    setSkisOn(!skisOn);
+  if (f.toggleSkis && !c.frozen && hasSkis && (mode == PlayerMode::Walk || (mode == PlayerMode::Ski && !air && speed() < 2))) {
+    if (missingSki()) events.push_back({PlayerEvent::Type::SkiMissing, 1});
+    else setSkisOn(!skisOn);
+  }
   const double sens = 0.0022;
   if (view == View::First) {
     lookYaw_ -= f.lookX * sens;
@@ -902,6 +949,7 @@ void Player::frameUpdate(double dt, double alpha, const PlayerFrameControls& f, 
     camPitch_ = clamp(camPitch_ - f.lookY * sens, -1.2, 0.6);
     camDist_ = clamp(camDist_ - f.wheel * 0.5, 2.2, 12);
   }
+  renderAlpha = alpha;
   renderPos = mode == PlayerMode::Sit ? pos : glm::mix(prevPos, pos, alpha);
   if (mode == PlayerMode::Ski) animateSki(dt);
   updateCamera(dt, f);

@@ -14,6 +14,8 @@ double wave(double x, double z) {   // (by the place on the map, so two walls me
   auto H = [&](double a, double b) { return h1(a + b * 57.31); };
   return (H(i, j) * (1 - u) + H(i + 1, j) * u) * (1 - v) + (H(i, j + 1) * (1 - u) + H(i + 1, j + 1) * u) * v;
 }
+constexpr double RASTER = 0.3;
+int64_t cell(double i, double j) { return (int64_t(i) << 32) ^ (int64_t(j) & 0xffffffff); }
 bool inBox(const Collider& c, double x, double z, double pad) {
   if (c.r >= 0) return false;
   const double dx = x - c.x, dz = z - c.z, cs = std::cos(c.rot), sn = std::sin(c.rot);
@@ -47,10 +49,16 @@ void SnowDrifts::build(gfx::Device& dev, const std::vector<Collider>& cols, cons
         const dvec2 foot = at((a + t * s).x, (a + t * s).y);
         const dvec2 p = at((a + t * s + n * 0.5).x, (a + t * s + n * 0.5).y), q = at((a + t * s + n * 1.3).x, (a + t * s + n * 1.3).y);
         bool no = free(p.x, p.y) || free(q.x, q.y);
-        for (size_t o = 0; o < houses.size() && !no; o++) no = o != hi && inBox(*houses[o], p.x, p.y, 0.1);
+        double room = 9;   // (how far to the next house: in a narrow gap the bank stays low and narrow)
+        for (size_t o = 0; o < houses.size() && !no; o++) {
+          if (o == hi || std::hypot(houses[o]->x - foot.x, houses[o]->z - foot.y) > 60) continue;
+          no = inBox(*houses[o], p.x, p.y, 0.1);
+          for (double m = 1.0; m < room && !no; m += 0.5) { const dvec2 k = at((a + t * s + n * m).x, (a + t * s + n * m).y); if (inBox(*houses[o], k.x, k.y, 0)) room = m; }
+        }
         // never quite even: long, soft swells along the wall
         H[size_t(i)] = no ? 0 : 0.14 + 0.30 * wave(foot.x * 0.21, foot.y * 0.21);
-        W[size_t(i)] = 1.1 + 1.1 * wave(foot.x * 0.17 + 40, foot.y * 0.17);
+        W[size_t(i)] = std::min(1.1 + 1.1 * wave(foot.x * 0.17 + 40, foot.y * 0.17), std::max(0.3, room * 0.5));
+        if (room < 4) H[size_t(i)] *= 0.35 + 0.65 * room / 4;
       }
       // (it runs out softly towards a free place)
       for (int pass = 0; pass < 4; pass++) for (int i = 0; i <= N; i++) {
@@ -64,12 +72,11 @@ void SnowDrifts::build(gfx::Device& dev, const std::vector<Collider>& cols, cons
         const double lean = i == 0 ? -1 : i == N ? 1 : 0;
         for (int j = 0; j < R; j++) {
           const double o = out[j] * W[size_t(i)];
-          const dvec2 l = a + t * (s + lean * std::max(0.0, o)) + n * o, w = at(l.x, l.y);
+          const dvec2 l = a + t * (s + lean * std::max(0.0, o) * std::min(1.0, H[size_t(i)] / 0.14)) + n * o, w = at(l.x, l.y);
           const double g = ground(w.x, w.y), y = H[size_t(i)] < 0.02 ? g - 0.25 : g + up[j] * H[size_t(i)] - (j == R - 1 ? 0.05 : 0.0);
           G.second.pos.push_back(vec3(dvec3(w.x, y, w.y) - G.first));
           G.second.nor.push_back(vec3(0, 1, 0));
-          G.second.uv.push_back(vec2(0));
-          G.second.col.push_back(vec3(0.90f, 0.888f, 0.87f));
+          G.second.uv.push_back(vec2(j == R - 1 ? 1.f : j == R - 2 ? 0.75f : j == R - 3 ? 0.4f : 0.f, 0));
         }
       }
       for (int i = 0; i < N; i++) {
@@ -82,25 +89,60 @@ void SnowDrifts::build(gfx::Device& dev, const std::vector<Collider>& cols, cons
       walls_++;
     }
   }
-  Material m;
-  m.baseColor = vec4(1); m.vertexColor = true; m.roughness = 0.82f; m.metallic = 0; m.shading = 10; m.doubleSided = true;
+  // (drawn as pieces of the ground itself, terrain.cpp's vertices: the same snow, light and shadow as what lies beside
+  // them; at the outer edge the ground's own normal, so no line shows where they end)
+  constexpr size_t FLOATS = 11;
   for (auto& kv : geo) {
+    const dvec3 at0 = kv.second.first;
     Geo& g = kv.second.second;
     if (g.idx.empty()) continue;
     g.smoothNormals();
-    for (vec3& n : g.nor) if (n.y < 0) n = -n;
+    for (size_t t = 0; t + 2 < g.idx.size(); t += 3) {
+      const dvec3 A = at0 + dvec3(g.pos[g.idx[t]]), B = at0 + dvec3(g.pos[g.idx[t + 1]]), C = at0 + dvec3(g.pos[g.idx[t + 2]]);
+      const int n = std::max(1, int(std::ceil(std::max(glm::length(B - A), std::max(glm::length(C - A), glm::length(C - B))) / 0.15)));
+      for (int i = 0; i <= n; i++) for (int j = 0; i + j <= n; j++) {
+        const dvec3 p = A + (B - A) * (double(i) / n) + (C - A) * (double(j) / n);
+        const double h = p.y - ground(p.x, p.z);
+        if (h < 0.01) continue;
+        float& v = grid_[cell(std::floor(p.x / RASTER), std::floor(p.z / RASTER))];
+        v = std::max(v, float(h));
+      }
+    }
+    std::vector<float> v(g.pos.size() * FLOATS, 0.f);
     Cell c;
-    c.at = kv.second.first;
-    for (const vec3& p : g.pos) { c.lo = glm::min(c.lo, c.at + dvec3(p)); c.hi = glm::max(c.hi, c.at + dvec3(p)); }
-    c.model = buildModel(dev, {{std::move(g), m}}, "snow_drifts");
-    cells_.push_back(std::move(c));
+    c.at = dvec3(at0.x, 0, at0.z);
+    for (size_t k = 0; k < g.pos.size(); k++) {
+      const dvec3 p = at0 + dvec3(g.pos[k]);
+      const double hl = ground(p.x - 0.8, p.z), hr = ground(p.x + 0.8, p.z), hd = ground(p.x, p.z - 0.8), hu = ground(p.x, p.z + 0.8);
+      const vec3 gn = glm::normalize(vec3(float(hl - hr), 1.6f, float(hd - hu)));
+      vec3 n = g.nor[k].y < 0 ? -g.nor[k] : g.nor[k];
+      n = glm::normalize(glm::mix(n, gn, g.uv[k].x));
+      float* o = &v[k * FLOATS];
+      o[0] = g.pos[k].x; o[1] = float(p.y); o[2] = g.pos[k].z;
+      o[3] = n.x; o[4] = n.y; o[5] = n.z;
+      c.lo = glm::min(c.lo, p); c.hi = glm::max(c.hi, p);
+    }
+    const uint32_t st = FLOATS * 4;
+    c.vbo = dev.createBuffer(gfx::BufferUsage::Vertex, v.data(), v.size() * sizeof(float));
+    c.ibo = dev.createBuffer(gfx::BufferUsage::Index, g.idx.data(), g.idx.size() * sizeof(uint32_t));
+    c.vi = dev.createVertexInput({{0, 0, 3, gfx::AttribType::Float, false, 0, st}, {1, 0, 3, gfx::AttribType::Float, false, 12, st},
+                                  {2, 0, 4, gfx::AttribType::Float, false, 24, st}, {3, 0, 1, gfx::AttribType::Float, false, 40, st}}, {c.vbo}, c.ibo);
+    c.count = uint32_t(g.idx.size());
+    cells_.push_back(c);
   }
+}
+
+double SnowDrifts::over(double x, double z) const {
+  if (grid_.empty()) return 0;
+  const double fx = x / RASTER - 0.5, fz = z / RASTER - 0.5, i = std::floor(fx), j = std::floor(fz), u = fx - i, v = fz - j;
+  auto at = [&](double a, double b) { auto it = grid_.find(cell(a, b)); return it == grid_.end() ? 0.0 : double(it->second); };
+  return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v;
 }
 
 void SnowDrifts::submit(Renderer& r, const dvec3& cam) const {
   for (const Cell& c : cells_) {
     if (glm::length(glm::clamp(cam, c.lo, c.hi) - cam) > 260 || !r.visible(c.lo, c.hi)) continue;
-    r.submitModel(*c.model, c.at, mat4(1), nullptr, false);
+    r.submitTerrain(c.vi, c.count, c.at, false, true, c.lo, c.hi);
   }
 }
 } // namespace sl

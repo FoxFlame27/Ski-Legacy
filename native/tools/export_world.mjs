@@ -27,7 +27,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeData, filterGrid } from './datafile.mjs';
 globalThis.SL_FOREST_RUNS = true;   // (layout.js: this version's narrower runs, without fences where they lead through the woods)
-import { DEM } from './alps_dem.mjs';   // (SL_ALPS: this version's mountains)
+import { DEM, RELIEF } from './alps_dem.mjs';   // (SL_ALPS: this version's mountains)
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.resolve(HERE, '../../src');
@@ -78,6 +78,7 @@ const cm = world.cragMask;
   for (let i = 0; i < cm.nx * cm.nz; i++) buf.writeUInt16LE(Math.min(65535, Math.max(0, Math.round(cm.d[i] * 10))), i * 2);
 writeData(OUT, 'alps.bin', DEM.v);
   writeData(OUT, 'crag.bin', buf);
+  writeData(OUT, 'relief.bin', Buffer.concat([Buffer.from(RELIEF.v.buffer, RELIEF.v.byteOffset, RELIEF.v.byteLength), Buffer.from(RELIEF.w)]));
 }
 log('crag mask', cm.nx, 'x', cm.nz);
 
@@ -265,6 +266,7 @@ const out = {
   seed: 7331,
   massifs: MASSIFS.map((m) => m.id),
   alps: { x0: DEM.x0, z0: DEM.z0, cell: DEM.cell, nx: DEM.nx, nz: DEM.nz, file: 'alps.bin' },
+  relief: { x0: RELIEF.x0, cell: RELIEF.cell, n: RELIEF.n, file: 'relief.bin' },
   crag: { x0: cm.x0, z0: cm.z0, cell: cm.cell, nx: cm.nx, nz: cm.nz, file: 'crag.bin' },
   cuts: { file: 'cuts.bin', cell: CELL, tile: TILE, tiles: kept },
   trough: WOLKENSPITZE.trough,

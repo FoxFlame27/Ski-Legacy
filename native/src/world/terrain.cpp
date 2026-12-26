@@ -2,6 +2,7 @@
 #include "core/jobs.h"
 #include "engine/renderer.h"
 #include "world/world.h"
+#include <future>
 #include <algorithm>
 #include <cmath>
 #include <thread>
@@ -12,6 +13,15 @@ namespace sl {
 
 static constexpr int V = Terrain::SEG + 1;
 static constexpr int FLOATS = 11; // pos3 normal3 data4 macro1
+static_assert((Terrain::SEG & (Terrain::SEG - 1)) == 0, "the grid's cells are laid out quarter by quarter");
+
+/// Where the cell (i, j) lies in the index buffer: quarter by quarter, so that every half, quarter, eighth ... of a node
+/// is one run of indices and can be drawn on its own (Terrain::pieces)
+static uint32_t cellAt(uint32_t i, uint32_t j) {
+  uint32_t m = 0;
+  for (int b = 0; b < 12; b++) m |= ((i >> b) & 1u) << (2 * b) | ((j >> b) & 1u) << (2 * b + 1);
+  return m;
+}
 
 Terrain::Terrain(gfx::Device& dev, World& world, JobSystem& jobs, float lodK)
   : dev_(dev), world_(world), jobs_(jobs), lodK_(lodK), alive_(std::make_shared<int>(1)) {
@@ -20,12 +30,13 @@ Terrain::Terrain(gfx::Device& dev, World& world, JobSystem& jobs, float lodK)
   for (int j = 1; j < V; j++) ring_.push_back(j * V + V - 1);           // i = V-1
   for (int i = V - 2; i >= 0; i--) ring_.push_back((V - 1) * V + i);    // j = V-1
   for (int j = V - 2; j >= 1; j--) ring_.push_back(j * V);              // i = 0
-  std::vector<uint32_t> idx;
+  std::vector<uint32_t> idx(size_t(Terrain::SEG) * Terrain::SEG * 6);
   // the same triangulation as world.meshHeight: the diagonal runs from (i+1, j) to (i, j+1); up-facing winding
   for (int j = 0; j < Terrain::SEG; j++)
     for (int i = 0; i < Terrain::SEG; i++) {
       uint32_t a = uint32_t(j * V + i), b = a + 1, c = a + V, d = c + 1;
-      idx.insert(idx.end(), {a, c, b, b, c, d});
+      const uint32_t q[6] = {a, c, b, b, c, d};
+      std::copy(q, q + 6, idx.begin() + size_t(cellAt(uint32_t(i), uint32_t(j))) * 6);
     }
   uint32_t base = uint32_t(V * V), R = uint32_t(ring_.size());
   for (uint32_t k = 0; k < R; k++) {
@@ -35,10 +46,12 @@ Terrain::Terrain(gfx::Device& dev, World& world, JobSystem& jobs, float lodK)
   indexCount_ = uint32_t(idx.size());
   // (the coarse grid after it: every other line, the skirts along every other ring vertex)
   coarseFirst_ = indexCount_;
+  idx.resize(size_t(coarseFirst_) + size_t(Terrain::SEG / 2) * (Terrain::SEG / 2) * 6);
   for (int j = 0; j < Terrain::SEG; j += 2)
     for (int i = 0; i < Terrain::SEG; i += 2) {
       uint32_t a = uint32_t(j * V + i), b = a + 2, c = a + 2 * V, d = c + 2;
-      idx.insert(idx.end(), {a, c, b, b, c, d});
+      const uint32_t q[6] = {a, c, b, b, c, d};
+      std::copy(q, q + 6, idx.begin() + coarseFirst_ + size_t(cellAt(uint32_t(i / 2), uint32_t(j / 2))) * 6);
     }
   for (uint32_t k = 0; k < R; k += 2) {
     uint32_t t0 = uint32_t(ring_[k]), t1 = uint32_t(ring_[(k + 2) % R]), s0 = base + k, s1 = base + (k + 2) % R;
@@ -117,7 +130,7 @@ void Terrain::build(const Key& k, CpuNode& out) const {
       // (the closed woods along the runs too, less the runs and lift lanes themselves: the far slopes' dark canopy)
       const double grove = world_.groves(wx, wz, h, std::sqrt(std::max(0.0, 1 - ny * ny)) / std::max(ny, 0.05), CorridorHit{});
       if (grove > forest) forest = grove;
-      if (!near && forest > 0.05) { const CorridorHit c = world_.corridorAt(wx, wz); if (c.any && c.d < 5) forest = 0; }
+      if (!near && forest > 0.05) { const CorridorHit c = world_.corridorAt(wx, wz); if (c.any && c.kind == CorridorKind::Lift && c.w > 6) { if (c.d < 2) forest *= 0.45; } else if (c.any && c.d < 3) forest = 0; }
       double g = 0, dx = 0, dz = 0;
       if (near) {
         CorridorHit c = world_.corridorAt(wx, wz);
@@ -126,7 +139,7 @@ void Terrain::build(const Key& k, CpuNode& out) const {
           forest *= 1 - g;
           double m = 4 + std::max(-100.0, std::min(100.0, c.lat)) / 50;
           dx = c.dx * m; dz = c.dz * m;
-        } else if (c.any && c.d < 4) forest = 0;
+        } else if (c.any && c.d < 4) forest *= c.kind == CorridorKind::Lift && c.w > 6 ? 0.45 : 0.0;
         double pad = world_.padInfluence(wx, wz);
         if (pad > 0.02 && pad > g) { g = std::min(1.0, pad * 1.5); forest = 0; if (dx == 0 && dz == 0) dx = 1; }
       }
@@ -157,6 +170,7 @@ void Terrain::upload(CpuNode& n) {
   g.vi = dev_.createVertexInput({{0, 0, 3, gfx::AttribType::Float, false, 0, st}, {1, 0, 3, gfx::AttribType::Float, false, 12, st},
                                  {2, 0, 4, gfx::AttribType::Float, false, 24, st}, {3, 0, 1, gfx::AttribType::Float, false, 40, st}}, {g.vbo}, ibo_);
   g.minY = n.minY; g.maxY = n.maxY;
+  if (keepHeights) { g.h.resize(size_t(V) * V); for (size_t i = 0; i < g.h.size(); i++) g.h[i] = n.verts[i * FLOATS + 1]; }
   active_[n.key] = g;
 }
 
@@ -171,6 +185,22 @@ void Terrain::update(const dvec3& cam, int maxUploads) {
   if (std::hypot(cam.x - lastCenter_.x, cam.z - lastCenter_.z) > 24) {
     lastCenter_ = cam;
     computeDesired(cam);
+    // after a jump (a teleport, out of a room, off a lift) the ground under the camera is built here and now: the coarse
+    // far node that would stand in for it lies up to a metre off, and whoever stands there is in it up to the hips
+    // (whole blocks of one cell of the coarsest node, 256 m: what is left of its stand-in then ends on their edges)
+    constexpr int64_t BLOCK = int64_t(ROOT_SIZE) / SEG;
+    std::vector<Key> now;
+    for (const Key& k : desired_) {
+      if (active_.count(k) || k.size > BLOCK) continue;
+      const double bx = std::floor(double(k.x) / double(BLOCK)) * double(BLOCK), bz = std::floor(double(k.z) / double(BLOCK)) * double(BLOCK);
+      const double dx = std::max({bx - cam.x, cam.x - bx - double(BLOCK), 0.0}), dz = std::max({bz - cam.z, cam.z - bz - double(BLOCK), 0.0});
+      if (std::hypot(dx, dz) <= 45) now.push_back(k);
+    }
+    if (!now.empty()) {
+      std::vector<std::future<std::unique_ptr<CpuNode>>> work;
+      for (const Key& k : now) work.push_back(std::async(std::launch::async, [this, k] { auto n = std::make_unique<CpuNode>(); n->key = k; build(k, *n); return n; }));
+      for (auto& w : work) upload(*w.get());
+    }
   }
   // queue builds, nearest first, a few ahead of the workers
   int inFlight = int(queued_.size());
@@ -198,7 +228,7 @@ void Terrain::update(const dvec3& cam, int maxUploads) {
   }
   for (auto& n : ready) {
     queued_.erase(n->key);
-    if (desiredSet_.count(n->key)) upload(*n);
+    if (desiredSet_.count(n->key) && !active_.count(n->key)) upload(*n);
   }
   if (queued_.empty()) prune();
 }
@@ -215,6 +245,54 @@ void Terrain::finish(const dvec3& cam) {
   prune();
 }
 
+// An old node stands in where its replacements are not built yet, and only there: drawn whole it would lie over (and up
+// to metres above) the new ground beside them, and whoever stands on that would be in the snow up to the hips.
+// Returns the parts of it to draw (first cell i, j, cells across m); the whole node: one part of SEG cells
+std::vector<Terrain::Piece> Terrain::pieces(const Key& k) const {
+  std::vector<Piece> out;
+  std::vector<Key> built, missing;
+  for (const Key& q : desired_)
+    if (k.x < q.x + q.size && q.x < k.x + k.size && k.z < q.z + q.size && q.z < k.z + k.size) (active_.count(q) ? built : missing).push_back(q);
+  if (missing.empty()) return out;
+  const double cell = double(k.size) / SEG;
+  auto any = [&](const std::vector<Key>& v, int i, int j, int m) {
+    const double x0 = double(k.x) + i * cell, z0 = double(k.z) + j * cell, w = m * cell;
+    for (const Key& q : v) if (x0 < double(q.x + q.size) && double(q.x) < x0 + w && z0 < double(q.z + q.size) && double(q.z) < z0 + w) return true;
+    return false;
+  };
+  std::function<void(int, int, int)> split = [&](int i, int j, int m) {
+    if (!any(missing, i, j, m)) return;
+    if (!any(built, i, j, m)) { out.push_back({i, j, m}); return; }
+    if (m == 1) return;
+    const int h = m / 2;
+    split(i, j, h); split(i + h, j, h); split(i, j + h, h); split(i + h, j + h, h);
+  };
+  split(0, 0, SEG);
+  return out;
+}
+
+double Terrain::drawnHeight(double x, double z) const {
+  double top = std::nan("");
+  for (const auto& [k, n] : active_) {
+    if (n.h.empty() || x < double(k.x) || z < double(k.z) || x >= double(k.x + k.size) || z >= double(k.z + k.size)) continue;
+    const double st = double(k.size) / SEG, fx = (x - double(k.x)) / st, fz = (z - double(k.z)) / st;
+    const int i = std::min(SEG - 1, int(fx)), j = std::min(SEG - 1, int(fz));
+    if (!desiredSet_.count(k)) {   // (standing in for its replacements, as in submit)
+      bool cover = false;
+      for (const Piece& q : pieces(k)) if (i >= q.i && i < q.i + q.m && j >= q.j && j < q.j + q.m) { cover = true; break; }
+      if (!cover) continue;
+    }
+    const double tx = fx - i, tz = fz - j;
+    auto at = [&](int a, int b) { return double(n.h[size_t(b) * V + size_t(a)]); };
+    const double hb = at(i + 1, j), hc = at(i, j + 1);
+    double y;
+    if (tx + tz <= 1) { const double ha = at(i, j); y = ha + (hb - ha) * tx + (hc - ha) * tz; }
+    else { const double hd = at(i + 1, j + 1); y = hd + (hc - hd) * (1 - tx) + (hb - hd) * (1 - tz); }
+    if (std::isnan(top) || y > top) top = y;
+  }
+  return top;
+}
+
 int Terrain::pending() const {
   int n = 0;
   for (const Key& k : desired_) if (!active_.count(k)) n++;
@@ -222,21 +300,28 @@ int Terrain::pending() const {
 }
 
 void Terrain::submit(Renderer& r, double shadowMax, bool coarse) {
-  auto overlaps = [](const Key& a, const Key& b) {
-    return a.x < b.x + b.size && b.x < a.x + a.size && a.z < b.z + b.size && b.z < a.z + a.size;
-  };
-  std::vector<Key> missing;
-  for (const Key& k : desired_) if (!active_.count(k)) missing.push_back(k);
+  bool missing = false;
+  for (const Key& k : desired_) if (!active_.count(k)) { missing = true; break; }
+  std::vector<Piece> part;
   for (auto& [k, n] : active_) {
-    bool want = desiredSet_.count(k) > 0;
-    if (!want) { // an old node stands in where its replacements are not built yet
-      bool cover = false;
-      for (const Key& m : missing) if (overlaps(k, m)) { cover = true; break; }
-      if (!cover) continue;
-    }
+    const bool want = desiredSet_.count(k) > 0;
+    if (!want && !missing) continue;
     dvec3 bmin(double(k.x), n.minY, double(k.z)), bmax(double(k.x + k.size), n.maxY, double(k.z + k.size));
     bool vis = r.visible(bmin, bmax), cast = double(k.size) <= shadowMax && r.castsShadow(bmin, bmax);
     if (!vis && !cast) continue;
+    if (!want) {   // (an old node: only where its replacements are not built yet)
+      part = pieces(k);
+      if (part.empty()) continue;
+      if (part[0].m < SEG) {
+        for (const Piece& q : part) {
+          const int c = coarse ? 2 : 1;
+          if (q.m < c) continue;
+          const uint32_t first = (coarse ? coarseFirst_ : 0) + cellAt(uint32_t(q.i / c), uint32_t(q.j / c)) * 6, count = uint32_t(q.m / c) * uint32_t(q.m / c) * 6;
+          r.submitTerrain(n.vi, count, dvec3(double(k.x), 0, double(k.z)), cast, vis, bmin, bmax, first);
+        }
+        continue;
+      }
+    }
     r.submitTerrain(n.vi, coarse ? coarseCount_ : indexCount_, dvec3(double(k.x), 0, double(k.z)), cast, vis, bmin, bmax, coarse ? coarseFirst_ : 0);
   }
 }

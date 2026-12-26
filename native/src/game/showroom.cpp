@@ -170,6 +170,11 @@ void Showroom::draw(Renderer& r, SceneFx& sfx, gfx::Device& dev, const Camera& c
   const glm::dmat4 O = glm::translate(glm::dmat4(1), o);
   // the floor's reflection: everything once more, upside down under the floor (only with the floor's own tiles to lay
   // over it; from upstairs the mezzanine hides most of it, the same)
+  const auto made = rooms_.made();
+  if (!floor_ && made && made->floor) {   // (its own floor, polished: 82 % of it over the hall mirrored in it)
+    floor_ = std::make_shared<Model>(*made->floor);
+    for (auto* mats : {&floor_->materials, &floor_->lodMaterials}) for (Material& q : *mats) { q.alpha = Material::Alpha::Blend; q.baseColor.w = 0.82f; }
+  }
   if (!floor_ && !d->floorModel.empty()) floor_ = part(d->floorModel);
   const bool mirror = bool(floor_);
   const glm::dmat4 FLIP = O * glm::scale(glm::dmat4(1), dvec3(1, -1, 1));
@@ -222,6 +227,7 @@ void Showroom::draw(Renderer& r, SceneFx& sfx, gfx::Device& dev, const Camera& c
     vdMirror_.submit(r, dev, cam.pos);
     win_.draw(r, o, true);
     if (auto room = twoSided(rooms_.roomMesh())) r.submitModel(*room, o, glm::scale(mat4(1), vec3(1, -1, 1)), nullptr, false);
+    if (made) for (const auto& m : made->parts) r.submitModel(*twoSided(m), o, glm::scale(mat4(1), vec3(1, -1, 1)), nullptr, false);
     if (rooms_.decor && rooms_.decor->model) r.submitModel(*rooms_.decor->model, o, glm::scale(mat4(1), vec3(1, -1, 1)), nullptr, false);
     r.blendLayer = -1;
     r.submitModel(*floor_, o, mat4(1), nullptr, false);
@@ -280,6 +286,13 @@ void Showroom::drawOutside(Renderer& r, gfx::Device& dev, const dvec3& cam) {
     for (const RoomDef::Car& c : d->cars)
       if (const VehicleModel* vm = models_.dressed(models_.car(c.id), carPaintOf(c.paintId).finish, "orig")) vd_.addCar(*vm, H * c.M, dist < 70 ? 0 : 1, c.paint);
     vd_.submit(r, dev, cam);
+    // (the hall behind its glass: its rooms by the light of its lamps, a little of their own)
+    if (dist < 160)
+      if (const auto made = rooms_.made(false)) {
+        if (litHall_.empty()) { for (const auto& m : made->parts) litHall_.push_back(ShopModels::lit(m, 0.42f)); litHall_.push_back(ShopModels::lit(made->floor, 0.42f)); }
+        const dvec3 at(H * glm::dvec4(0, 0.045, 0, 1));
+        for (const auto& m : litHall_) r.submitModel(*m, at, glm::rotate(mat4(1), float(std::atan2(fx0, fz0)), vec3(0, 1, 0)), nullptr, false);
+      }
   }
   if (!truckTried_) { truckTried_ = true; truck_ = c_.roomModel ? c_.roomModel("towtruck") : nullptr; if (!truck_) SL_WARN("Autohaus: no tow truck model in the play pack"); }
   if (!truck_) return;

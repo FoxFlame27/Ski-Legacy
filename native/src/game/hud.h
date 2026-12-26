@@ -1,13 +1,15 @@
-// The HUD: quiet white lettering on the picture and slim dark glass, so that the mountain stays the main thing.
-//   top left      where you are, clock and weather; the objective card under it
-//   top centre    the way to the mark: the next turn's arrow, how far, the street, run or lift it takes you on to
-//                 (game/navguide.h); without such a way the compass strip with the mark's diamond, its name and
-//                 distance. The flash messages below it
-//   bottom left   money (the last change beside it), the controls hint card above it (once per save)
-//   bottom right  the speed in big thin figures, the unit, the skis / car you are on
-//   bottom centre the interaction prompt with its keycap (the key or button in use), the ride hint
+// The HUD, drawn like the race's graphics and the resort's signs (game/ui_widgets.h, the live family), tight on the
+// picture's edges.
+//   top left      where you are as a piste marker: the run's colour and number, its name on white; clock and weather
+//                 under it, then what there is to do
+//   top centre    the way to the mark as a sign that points: the next turn, how far, the street, run or lift it takes you
+//                 on to (game/navguide.h); without such a way a compass tape with the mark on it. The messages under it
+//   bottom left   the money, a change sliding out beside it; the controls board above it (once per save)
+//   bottom right  the speed over its scale; the gear and the road's limit when you drive; the skis / car over it
+//   bottom centre what the key does here, the ride hint
+//   upper middle  a trick's name as you land it
 // On the piste it empties itself: moving on skis leaves the speed and the way; the place's name comes up when you turn
-// on to another run, the objective when it changes, the money when it does. Standing still brings the rest back.
+// on to another run, what there is to do when it changes, the money when it does. Standing still brings the rest back.
 // SETTINGS: HUD full / minimal / off (showSpeedo, showInfo, showMoney, showForecast), HUD size, speed unit, 12 / 24 h
 // clock, show FPS.
 #pragma once
@@ -24,6 +26,10 @@ struct HudFrame {
   double speed = 0;                 // m/s
   bool speedo = true;               // (hidden while riding a lift / train)
   std::string location, weather = "Clear", forecast, skiName;
+  int runDiff = -1, runNumber = 0;  // the location is a run: its grade and number (else -1)
+  std::string gear;                 // driving: what the gear lever says ("3", "R"), the road's limit (km/h, 0 none), the damage (%)
+  int limit = 0;
+  double damage = 0;
   double hour = 10;
   std::string prompt, promptKey;    // promptKey: the keycap label (K('interact'))
   std::string objective;
@@ -32,6 +38,8 @@ struct HudFrame {
   double heading = 0;               // the view's compass heading (rad, 0 = north, + = clockwise)
   std::string wpLabel;
   NavGuide::State nav;              // the way there (step None: by the compass)
+  int ontoDiff = -1, ontoNumber = 0;   // it takes you on to a run: its grade and number
+  bool driving = false;             // (the way's sign is a road's blue one)
   bool skiing = false;              // on your skis, on the snow: the HUD clears itself while you move
   std::string rideHint;
   float fps = 0;
@@ -39,17 +47,22 @@ struct HudFrame {
   bool onlyFlash = false;           // body.outfit-open (a full-screen shop): everything but the flash is hidden
   bool hideHint = false;            // body.wanted: the controls card gives its corner to the WANTED box
   bool hidePrompt = false;          // a card dialog is up
+  bool cinema = false;              // a race's intro, podium or replay runs: no messages, no trick names over it
 };
 
 class Hud {
 public:
   enum class Flash { Good, Bad, Gold };
   void flash(const std::string& text, Flash kind, double now, double ms = 1800);
-  /// the controls hint card (hud.js controlsHint): up for `secs`, fades once you set off
+  /// a trick landed: its name alone, wiped in and out in the upper middle of the picture
+  void trick(const std::string& name, double now) { trick_ = name; trickAt_ = now; }
+  /// the controls board (hud.js controlsHint): up for `secs`, gone once you set off
   void controlsHint(double now, double secs = 15);
   void draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double now);
   std::string lastFlash() const { return flashText_; }
 private:
+  std::string trick_;
+  double trickAt_ = -10;
   std::string flashText_;
   Flash flashKind_ = Flash::Good;
   double flashUntil_ = -1, flashAt_ = -1, hintAt_ = -1, hintUntil_ = -1;

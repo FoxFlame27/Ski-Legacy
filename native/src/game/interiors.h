@@ -10,6 +10,7 @@
 #include "engine/ui.h"
 #include "game/play.h"
 #include "game/play_data.h"
+#include "game/shop_models.h"
 #include "world/scenery.h"
 #include <cmath>
 #include <functional>
@@ -57,7 +58,10 @@ public:
   const RoomDef* def() const { return def_; }
   bool upstairs() const { return level_ == 2; }
   /// (game/showroom) the exported room's model (the floor's reflection draws it a second time)
-  std::shared_ptr<Model> roomMesh() const { return def_ ? mesh_ : nullptr; }
+  std::shared_ptr<Model> roomMesh() const { return def_ && !made_ ? mesh_ : nullptr; }
+  /// (game/shop_models) the modelled interior of the ski shop or the Autohaus; made once, also asked for from outside its glass
+  std::shared_ptr<ShopModels> made(bool skiShop);
+  std::shared_ptr<ShopModels> made() const { return made_; }
   // ---- inside a chalet as chaletroom.js builds it (interiors_chalet.cpp)
   bool chaletExported() const { return ch_ != nullptr; }
   /// per frame: the floor you are on (the stair between them), the doors swinging, a shut door you walk into opens
@@ -113,6 +117,8 @@ private:
   dvec3 origin_{-21000, 0, -21000};
   double floorY_ = 0;
   std::shared_ptr<Model> mesh_;
+  std::shared_ptr<ShopModels> made_;  // (game/shop_models) the ski shop's / the Autohaus's modelled interior, in place of mesh_
+  std::array<std::shared_ptr<ShopModels>, 2> madeOf_;
   std::shared_ptr<Model> meshLit_;   // (an exported room's parts that cast no shadow: the shop's walls, floor, ceiling)
   const RoomDef* def_ = nullptr;         // an exported room's data while you are in it
   const RoomDef* look_ = nullptr;        // a room walked on the C++'s own walls, drawn as the web game's exported model

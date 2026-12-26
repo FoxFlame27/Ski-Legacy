@@ -492,6 +492,11 @@ void main() {
   vRel = p.xyz;
   vNormal = n;
   vUV = aUV;
+#ifndef SL_PINE
+  // (the village's streets lie on the finest ground: from afar, where the ground is drawn coarser, they come towards the
+  // eye along the line of sight, by 40 cm at 100 m, and stay in the same place on the screen)
+  if (uFlags3.y > 12.5 && uFlags3.y < 13.5) { float far = length(p.xyz); p.xyz *= 1.0 - max(0.0, far - 12.0) * 0.0045 / max(far, 1.0); }
+#endif
   gl_Position = uViewProj * vec4(p.xyz, 1.0);
 }
 )GLSL";
@@ -766,6 +771,52 @@ void main() {
     base.rgb *= mix(vec3(0.93, 0.955, 0.985), vec3(1.05, 1.035, 1.01), smoothstep(0.3, 0.7, tone.x)) * (0.96 + 0.08 * tone.y);
     rough = 0.86;
   }
+  float lying = 0.0;   // (kind 13: how much of what you see is snow)
+#ifndef SL_PINE
+  if (kind == 13) {
+    // the village's streets (world/village_paving.h): granite setts under what the day has left of the snow. It fills the
+    // joints first, lies in trodden patches and is gone soonest along the middle, where everybody walks: there the stone is
+    // wet. From the sides the ground's own snow grows in over it in tongues (nothing of the street is drawn there: what you
+    // see is the ground). vUV: x metres inside the paving's edge, y half the way's width; vColor: x how much of it is kept
+    // clear, y 0 where it has run out onto a road
+    vec2 Wp = vRel.xz + uCamPos.xz;
+    float px = max(length(dFdx(Wp)), length(dFdy(Wp))), inside = vUV.x, broad = max(vUV.y, 0.6), mouth = vColor.y;
+    vec4 a = texture(uNoise, Wp * 0.029 + 0.21), b = texture(uNoise, mat2(0.8, -0.6, 0.6, 0.8) * Wp * 0.113 + 0.4);
+    vec4 c = texture(uNoise, Wp * 0.67), f = texture(uNoise, mat2(0.6, -0.8, 0.8, 0.6) * Wp * 2.3 + 0.1);
+    float tongue = (b.r - 0.5) * 1.1 + (c.r - 0.5) * 0.5;
+    float walk = smoothstep(0.20, 0.85, inside / broad + (a.a - 0.5) * 1.1 + (b.a - 0.5) * 0.4);
+    float side = 1.0 - smoothstep(0.0, 0.26 + 0.22 * broad, inside + tongue * (0.30 + 0.18 * broad));
+    float lie = 0.33 + 0.30 * smoothstep(0.46, 0.68, a.r * 0.55 + b.a * 0.45) - 0.15 * walk + 0.35 * side + 0.55 * (1.0 - vColor.x)
+              + 1.6 * mouth * (1.0 - mouth) + 0.34 * uMisc.y * (1.0 - 0.6 * walk) + (c.a - 0.5) * 0.25;
+    // the setts, laid in arcs as in the Alps; each stone its own shade, so no tile comes back
+    const mat2 TURN = mat2(0.891, 0.454, -0.454, 0.891);
+    vec2 q = TURN * Wp;
+    float bay = fract(q.x / 1.56) - 0.5;
+    vec2 st = vec2(q.x, q.y + 0.62 * bay * bay) / 1.3;
+    vec4 sett = texture(uBase, st), surf = texture(uMR, st);
+    float seen = 1.0 - smoothstep(0.012, 0.05, px), own = (1.0 - smoothstep(0.008, 0.02, px)) * step(0.003, surf.a);
+    float shade = fract(surf.a * 255.0 * 0.61803 + tHash(ivec2(floor(st))) * 7.0);
+    vec3 stone = sett.rgb * mix(1.0, 0.70 + 0.60 * shade, own);
+    // (from where the single setts no longer show, the patches keep ragged borders instead of running out like mist)
+    float ragged = 0.5 + ((c.r - 0.5) * 1.1 + (f.r - 0.5) * 0.8) * (1.0 - smoothstep(0.12, 0.5, px));
+    float high = mix(ragged, sett.a, seen), soft = mix(0.26, 0.12, seen) + 0.2 * smoothstep(0.12, 0.5, px);
+    float ground = max(smoothstep(high - soft, high + soft, side * 1.35 - 0.12), 1.0 - smoothstep(-0.10, 0.10, inside + (c.r - 0.5) * 0.3));
+    lying = smoothstep(high - soft, high + soft, lie);
+    float damp = clamp(0.30 + 0.60 * walk * smoothstep(0.32, 0.64, a.g * 0.4 + b.r * 0.6) + 0.3 * side, 0.0, 1.0);
+    stone = mix(stone, vec3(0.33, 0.325, 0.32), 0.16 * (1.0 - damp)) * mix(1.06, 0.58, damp);
+    // (trodden snow: a little dirty, grey where it is only a film; the ground's tone comes through it)
+    vec3 packedS = mix(vec3(0.83, 0.84, 0.85), vec3(0.66, 0.645, 0.625), smoothstep(0.38, 0.66, b.r * 0.55 + a.a * 0.45)) * (0.93 + 0.14 * c.a);
+    packedS *= mix(vec3(0.72, 0.725, 0.74), vec3(1.0), smoothstep(0.1, 0.85, lying));
+    base.rgb = mix(stone, packedS, lying);
+    base.a = mix(1.0, 0.74, lying) * (1.0 - ground) * smoothstep(0.0, 1.0, mouth + (b.r - 0.5) * 1.4 * mouth * (1.0 - mouth));
+    rough = mix(mix(surf.b * 0.95, 0.30, damp), 0.74, lying);
+    metallic = 0.0;
+    float near1 = 1.0 - smoothstep(18.0, 60.0, dist), near2 = 1.0 - smoothstep(6.0, 20.0, dist);
+    vec2 tiltS = ((surf.rg * 2.0 - 1.0) * TURN) * 0.85 * (1.0 - lying) * seen;
+    tiltS -= ((b.gb - 0.5) * 0.30 + ((c.gb - 0.5) * 0.55 + (f.gb - 0.5) * 0.40 * near2) * near1) * lying;
+    n = normalize(gn + vec3(tiltS.x, 0.0, tiltS.y));
+  }
+#endif
   if (kind == 1) {
     // pine: dark green needles, snow on needles facing the sky
     vec3 pineTex = base.rgb;
@@ -868,6 +919,14 @@ void main() {
     L.dDiff *= mix(vec3(1.0), mix(vec3(0.82, 0.91, 1.04), vec3(1.0), smoothstep(0.15, 1.0, ndl)) * vec3(0.90, 0.885, 0.86), sunK);
     L.dSpec *= 0.35; L.iSpec *= 0.55;
     L.dDiff += L.sunE * (saturate((ndl + 0.4) / 1.4) - saturate(ndl)) * vec3(0.66, 0.82, 1.0) * 0.5 * base.rgb * RECIPROCAL_PI;
+  }
+  if (kind == 13) {
+    // (the snow on the streets: lit as the ground's, shaders_terrain.h)
+    float sunK = smoothstep(0.4, 2.8, dot(uSunColor.rgb / max(uHemiGround.w, 0.05), vec3(0.3333)) * uHemiGround.w), ndl = dot(n, uSunDir.xyz);
+    L.iDiff *= mix(vec3(1.0), mix(vec3(0.95, 0.96, 0.98), vec3(0.7, 0.79, 0.94), sunK) * vec3(0.94, 0.955, 0.985), lying);
+    L.dDiff *= mix(vec3(1.0), mix(vec3(1.0), mix(vec3(0.84, 0.92, 1.035), vec3(1.0), smoothstep(0.12, 1.0, ndl)) * vec3(0.90, 0.885, 0.86), sunK), lying);
+    L.dSpec *= 1.0 - 0.65 * lying; L.iSpec *= 1.0 - 0.45 * lying;
+    L.dDiff += L.sunE * (saturate((ndl + 0.4) / 1.4) - saturate(ndl)) * vec3(0.66, 0.82, 1.0) * 0.5 * base.rgb * RECIPROCAL_PI * lying;
   }
   if (kind == 1) {
     // crown self-shadow, the sky hardly reaching into the crown, translucent needles against the sun

@@ -563,6 +563,7 @@ export function planBusRoads(stops) {
   try { planChaletStop(); } catch (e) { console.warn('chalet village bus stop', e); } // (the chalet village's stop: the valley road split at its junction for the bus)
   try { planScenicBus(); } catch (e) { console.warn('mountain bus stops', e); } // (the bus up the scenic roads: its stops and legs)
   try { planWestgratBus(); } catch (e) { console.warn('Westgrat bus stop', e); } // (and up the Westgratstrasse)
+  if (globalThis.SL_RELIEF) { globalThis.SL_RELIEF.hold = false; world.clearMeshCache(); } // (the C++ version's worn mountains: from here on)
   busRoads.ready = true;
   busRoads.ms = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
   return busRoads;

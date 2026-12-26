@@ -107,7 +107,10 @@ void Weather::apply(Lighting& L, double sunH) const {
   double whiteout = std::min(1.0, mist * 0.55 + snow * 0.5) * lightLevel;
   L.fog = glm::mix(L.fog, MIST_FOG * grey, float(whiteout * 0.6));
   double night = 1 - smoothstep(-0.18, 0.02, sunH);
-  L.fogDensity = float((lerp(0.000060, 0.0013, snow * snow) + mist * mist * 0.0016 + night * 0.00003 + wind * snow * 0.00025 + frost * 0.0006 + under * 0.0005) * (1 - clearAir * 0.45));
+  // (mist you ski into: the trees across the run pale at 60 m, the bend at 250 m is a shadow; thick snowfall closes the
+  // view half as much. Only the real thing: the thin veil of the other weathers stays as it was)
+  const double thick = 0.0052 * smoothstep(0.45, 1.0, mist) + 0.0021 * smoothstep(0.55, 1.0, snow);
+  L.fogDensity = float((lerp(0.000060, 0.0013, snow * snow) + mist * mist * 0.0016 + thick + night * 0.00003 + wind * snow * 0.00025 + frost * 0.0006 + under * 0.0005) * (1 - clearAir * 0.45));
   L.fogFalloff = float(lerp(0.00045, 0.00025, overcast));
   L.sunIntensity *= float(lerp(1, 0.17, overcast));
   float sl = glm::length(L.sky);

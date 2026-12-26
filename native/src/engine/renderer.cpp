@@ -572,7 +572,7 @@ bool Renderer::init(gfx::Device& dev, const RenderSettings& s) {
     partVbo_ = dev.createBuffer(gfx::BufferUsage::Vertex, nullptr, 48 * 4096, true);
     if (snow_) {   // the flakes' seeds (quality.js flakes: 2500 .. 26000 by preset)
       // (quality.js flakes / crystals: super 2500 / 0, performance 18000 / 160, balanced 16000 / 320, high and up 26000 / 520)
-      snowN_ = set_.lowShaders ? 2500 : set_.fx >= 2 ? 26000 : set_.fx >= 1 ? 16000 : 18000;
+      snowN_ = set_.lowShaders ? 7000 : set_.fx >= 2 ? 34000 : set_.fx >= 1 ? 24000 : 18000;
       crystalN_ = set_.lowShaders ? 0 : set_.fx >= 2 ? 520 : set_.fx >= 1 ? 320 : 160;
       std::vector<float> seeds(size_t(snowN_) * 4);
       uint32_t st = 0x2545F491u;

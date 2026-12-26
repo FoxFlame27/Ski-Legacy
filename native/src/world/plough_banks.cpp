@@ -78,14 +78,17 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
       // it runs down to its openings and to its own ends, round like a heap, not in a straight ramp
       H[0] = H[size_t(n - 1)] = 0;
       std::vector<double> gap(static_cast<size_t>(n), 1e9), tip(static_cast<size_t>(n), 0.0);   // (tip: how wide it is there, round in plan at its ends)
+      std::vector<double> full0 = H;   // (its height before the ends: how broad it is goes by that, or the ends draw out into a sharp ridge)
       for (int i = 0; i < n; i++) gap[size_t(i)] = H[size_t(i)] <= 0 ? 0 : i ? gap[size_t(i - 1)] + S[size_t(i)] - S[size_t(i - 1)] : 0;
       for (int i = n - 2; i >= 0; i--) gap[size_t(i)] = std::min(gap[size_t(i)], gap[size_t(i + 1)] + S[size_t(i + 1)] - S[size_t(i)]);
       for (int i = 0; i < n; i++) if (H[size_t(i)] > 0) {
         const double run = (2.4 + 2.6 * H[size_t(i)]) * (0.8 + 0.5 * wave(F[size_t(i)].x * 0.11, F[size_t(i)].y * 0.11 + 70)), k = std::min(1.0, gap[size_t(i)] / run);
         tip[size_t(i)] = std::sqrt(std::max(0.0, 1 - (1 - k) * (1 - k)));
-        H[size_t(i)] *= 0.55 * k * k * (3 - 2 * k) + 0.45 * std::sin(k * 1.5707963);
+        H[size_t(i)] *= k * (2 - k);
       }
       for (int pass = 0; pass < 3; pass++) for (int i = 1; i + 1 < n; i++) if (H[size_t(i)] > 0) H[size_t(i)] = 0.25 * H[size_t(i - 1)] + 0.5 * H[size_t(i)] + 0.25 * H[size_t(i + 1)];
+      for (int i = 1; i < n; i++) if (full0[size_t(i)] <= 0) full0[size_t(i)] = full0[size_t(i - 1)];
+      for (int pass = 0; pass < 3; pass++) for (int i = 1; i + 1 < n; i++) full0[size_t(i)] = 0.25 * full0[size_t(i - 1)] + 0.5 * full0[size_t(i)] + 0.25 * full0[size_t(i + 1)];
       // (a scrap left between two openings: the plough took that along)
       for (int i = 0; i < n;) {
         if (H[size_t(i)] <= 0.02) { i++; continue; }
@@ -103,7 +106,7 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
         const double h = H[size_t(i)], w0 = tip[size_t(i)];
         const int base = int(G->second.pos.size());
         // (each push of the plough leaves it a little wider or narrower)
-        const double full = 0.30 + (0.62 + 0.70 * wave(f.x * 0.16 - 11, f.y * 0.16) + 0.35 * wave(f.x * 0.47 + 21, f.y * 0.47)) * h, wide = std::max(0.02, full * w0);
+        const double full = 0.30 + (0.62 + 0.70 * wave(f.x * 0.16 - 11, f.y * 0.16) + 0.35 * wave(f.x * 0.47 + 21, f.y * 0.47)) * std::max(h, full0[size_t(i)]), wide = std::max(0.02, full * w0);
         f += o * ((full - wide) * OUT[R - 1] * 0.42);
         const double slid = smoothstep(0.30, 0.72, 0.65 * wave(f.x * 0.12 + 51, f.y * 0.12 - 8) + 0.35 * wave(f.x * 0.41 - 3, f.y * 0.41 + 29)), along = S[size_t(i)], far = i ? S[size_t(i)] - S[size_t(i - 1)] : step;
         double prof[R], face = 0;

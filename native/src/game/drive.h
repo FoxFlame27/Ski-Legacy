@@ -99,6 +99,7 @@ public:
   double damage() const;
   std::string label() const;
   bool cockpit() const { return view_ == View::Cockpit; }
+  double lookDown() const { return -lookPitch_; }   // (inside: how far below the level you look, rad)
   void setCockpit(bool c) { view_ = c ? View::Cockpit : View::Chase; camReady_ = false; }   // (debug cockpittest)
   void setLook(double yaw, double pitch) { lookYaw_ = yaw; lookPitch_ = pitch; }             // (debug cockpittest: the mouse look)
   dvec3 debugEye() const { return eyeRigOk_ ? eyeRig_ : dvec3(0); }

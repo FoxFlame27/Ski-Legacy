@@ -4493,7 +4493,7 @@ int runGame(const GameOptions& opt) {
       const int per = 260, k = cf / per, f = cf % per, n = want ? 1 : int(sizeof ALL / sizeof ALL[0]);
       cf++;
       // (SKI_LEGACY_QUICK: only the frames round each picture)
-      if (std::getenv("SKI_LEGACY_QUICK")) for (int q = cf % per; !(q <= 6 || (q >= 57 && q <= 180 && (q % 30 == 0 || q % 30 >= 27)) || (q >= 204 && q <= 215) || q >= 246); q = cf % per) cf++;
+      if (std::getenv("SKI_LEGACY_QUICK")) for (int q = cf % per; !(q <= 17 || (q >= 57 && q <= 180 && (q % 30 == 0 || q % 30 >= 27)) || (q >= 204 && q <= 215) || q >= 246); q = cf % per) cf++;
       if (k >= n && std::getenv("SKI_LEGACY_QUICK")) running = false;
       if (k < n) {
         const std::string model = want ? want : ALL[k], tag = model.rfind("car_", 0) == 0 ? model.substr(4) : model;
@@ -4514,8 +4514,8 @@ int runGame(const GameOptions& opt) {
           }
         }
         struct V { int at; const char* name; double yaw, pitch; };
-        static const V VIEWS[] = {{30, "low", 0, -0.98}, {60, "fwd", 0, -0.05}, {90, "down", 0, -0.7}, {120, "left", 1.3, -0.15}, {150, "right", -1.3, -0.15}, {180, "back", 2.09, -0.1}, {212, "steer", 0, -0.45}};
-        if (drive.active() && drive.cockpit()) for (const V& v : VIEWS) if (f > v.at - 30 && f <= v.at) drive.setLook(v.yaw, v.pitch);
+        static const V VIEWS[] = {{8, "in1", 0, -0.05}, {11, "in2", 0, -0.05}, {16, "in3", 0, -0.05}, {30, "low", 0, -0.98}, {60, "fwd", 0, -0.05}, {90, "down", 0, -0.7}, {120, "left", 1.3, -0.15}, {150, "right", -1.3, -0.15}, {180, "back", 2.09, -0.1}, {212, "steer", 0, -0.45}};
+        if (drive.active() && drive.cockpit()) for (const V& v : VIEWS) if (f > v.at - 30 && f <= v.at) { drive.setLook(v.yaw, v.pitch); break; }
         // (parked, as the reference shots: no throttle, the wheel turned to the left for the "steer" view)
         cockpitHold = f > 182 && f <= 212 ? 1 : 0;
         if (f == 60 && drive.active()) { const dvec3 e = drive.debugEye(); SL_INFO("[cockpittest] %s: eyeRig (%.3f, %.3f, %.3f), steer %.2f", model.c_str(), e.x, e.y, e.z, drive.debugSteer()); }
@@ -5578,7 +5578,7 @@ int runGame(const GameOptions& opt) {
     // (drive.js placeRig) you at the wheel: posed in the seat in the car's frame; your eyes are the cockpit camera's
     rig.car.on = rideKind == Ride::Car && drive.active();
     rig.car.passenger = false;
-    if (rig.car.on) { rig.car.g = drive.carMatrix(); rig.car.t = drive.carTemplate(); rig.car.steer = drive.steerAngle(); rig.car.inside = drive.cockpit(); }
+    if (rig.car.on) { rig.car.g = drive.carMatrix(); rig.car.t = drive.carTemplate(); rig.car.steer = drive.steerAngle(); rig.car.inside = drive.cockpit(); rig.car.down = drive.lookDown(); }
     else if (rideKind == Ride::Passenger && mp.active() && mp.ride.on) {   // (carride.js: your legs in the car's footwell)
       double roll = 0;
       rig.car.on = rig.car.passenger = mpCarFrame(mp, vmodels, mp.ride.owner, rig.car.g, rig.car.t, roll) && rig.car.t.S;

@@ -1,5 +1,6 @@
 // The player's body: player.js's feed of the skier rig (update(): the rig state from the controller, every frame),
 // the models (main.js makeRig: your character's _rigged / _anims, the equipped skis, the poles) and drawing.
+#include "player/driver_view.h"
 #include "player/skier_rig.h"
 #include "player/fp_hands.h"
 #include "player/outfits.h"
@@ -117,6 +118,7 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
   bool skisShown = p.hasSkis && !bed.on && (p.mode != PlayerMode::Sit || skisInRide || sled);
   rig.setSkisVisible(skisShown);
   if (!car.on) carFrames_ = 0;
+  else if (carFrames_ == 0) rig.snapPose();   // (seated from the first picture on: half way down from standing, the camera hung over your own collar)
   if (p.teleportCount != lastTeleport_) { lastTeleport_ = p.teleportCount; rig.snapPose(); }
   switch (p.mode) {
     case PlayerMode::Walk: st.mode = sp > 0.1 ? RigMode::Walk : RigMode::Idle; break;
@@ -234,6 +236,10 @@ std::string PlayerSkier::zones() const { return model_ ? outfitZonesInfo(*model_
 
 // player.js fpViewState + skier.js updateFpView / syncFpArms
 void PlayerSkier::updateFpView(double dt, const Camera& cam, const Player& p, gfx::Device& dev, AssetManager& assets) {
+  if (car.on && car.inside && !car.passenger && model_) {
+    if (!driver_) driver_ = std::make_shared<DriverView>();
+    driver_->make(dev, dressed_ ? *dressed_ : *model_->body, *model_);
+  }
   if (!rig.ready()) return;
   SkierRig::FpViewState o;
   fpBack_ = rig.firstPerson() ? p.fpBack : 0;
@@ -284,7 +290,18 @@ void PlayerSkier::submit(Renderer& r, bool hideBody) const {
   // (on foot, too: with the arms folded away the jacket's shoulders and collar stood in front of the eye as black jagged
   // pieces when you looked down. Dec 25 2026, the user's picture from the medical centre: "this is bad")
   const bool shadowOnly = fpBack_ > 0.14 || fpFoot_ || seatBodyHidden;
-  if (!hideBody && !(bed.on && bed.hideBody) && rig.bodyVisible && (!car.on || car.passenger || carFrames_ > 3)) r.submitModel(body, o, B, &pose_, true, 0, !shadowOnly);
+  if (!hideBody && !(bed.on && bed.hideBody) && rig.bodyVisible && (!car.on || car.passenger || carFrames_ > 3)) {
+    if (car.on && car.inside && !car.passenger && driver_ && driver_->ok()) {
+      // (ahead: sleeves and hands only; your chest and lap once you look down. The shadow is always the whole figure's)
+      const float k = DriverView::share(car.down);
+      r.submitModel(body, o, B, &pose_, true, 0, false);
+      r.submitModel(*driver_->arms, o, B, &pose_, false, 0, true);
+      if (k > 0) {
+        for (Material& m : driver_->body->materials) m.fanCol = vec4(-1, 0, 0, k);
+        r.submitModel(*driver_->body, o, B, &pose_, false, 0, true);
+      }
+    } else r.submitModel(body, o, B, &pose_, true, 0, !shadowOnly);
+  }
   if (fpHands_ && !hideBody) fpHands_->submit(r, rig.fpView, gear_.get());
   if (!rig.gearVisible || seated) return;
   if (rig.hasSkis())

@@ -6129,12 +6129,12 @@ int runGame(const GameOptions& opt) {
     }
     if (started && !off("nohud") && !tmap.isOpen() && !tmap.travelOpen() && !(uiTest && uiT.step >= 10) && (!menus.isOpen() || menus.dialogOpen()) && !admin.hidesHud()) {   // (a card dialog: over the HUD, as the web's modal; the route picker: the HUD steps aside)
       HudFrame hf;
-      // (main.js hud.frame: a vehicle shows its own speed; on foot the speedometer reads 0, indoors too; it is hidden on
+      // (main.js hud.frame: a vehicle shows its own speed; on foot and indoors there is none; it is hidden on
       // chairs and gondolas (seated, no vehicle); its label is the vehicle, else the skis ("(off)" when carried))
       hf.speed = rideKind == Ride::Car ? drive.speed() : rideKind == Ride::Bus ? buses.rideSpeed() : rideKind == Ride::Rail ? railway.ride().speed
                : rideKind == Ride::Express ? express.ride().speed : rideKind == Ride::Sled ? sleds.speed()
                : player.mode == PlayerMode::Walk || rooms.inside() ? 0.0 : player.speed();
-      hf.speedo = (player.mode != PlayerMode::Sit && !rooms.inside()) || rideKind == Ride::Car || rideKind == Ride::Sled || rideKind == Ride::Bus || rideKind == Ride::Rail || rideKind == Ride::Express;
+      hf.speedo = (player.mode != PlayerMode::Sit && player.mode != PlayerMode::Walk && !rooms.inside()) || rideKind == Ride::Car || rideKind == Ride::Sled || rideKind == Ride::Bus || rideKind == Ride::Rail || rideKind == Ride::Express;
       hf.hour = hour;
       hf.fps = float(fps);
       hf.prompt = menus.isOpen() ? std::string() : prompt;

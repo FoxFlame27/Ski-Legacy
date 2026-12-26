@@ -1,5 +1,6 @@
 #include "game/window_view.h"
 #include "core/log.h"
+#include "engine/asset_manager.h"
 #include "engine/mesh_kit.h"
 #include <algorithm>
 #include <cmath>
@@ -71,6 +72,18 @@ void WindowView::build() {
   Material m;
   m.baseColor = vec4(0, 0, 0, 1); m.roughness = 1; m.metallic = misty ? 1.f : 0.f; m.doubleSided = true;
   m.shading = 9; m.emissive = tint_;
+  if (misty && c_.assets) {   // (the village outside, out of focus behind the mist)
+    std::string p = c_.assets->modelPath("x");
+    std::vector<uint8_t> file, px;
+    int w = 0, h = 0;
+    if (const size_t q = p.rfind("models"); q != std::string::npos && c_.assets->readBytes(p.substr(0, q) + "textures/window_village.webp", file) && decodeImageRGBA(file, w, h, px) && w > 1 && h > 1) {
+      gfx::TextureDesc td;
+      td.width = w; td.height = h; td.format = gfx::TexFormat::SRGBA8; td.wrap = gfx::Wrap::Repeat;
+      skyTex_ = c_.dev->createTexture(td, px.data());
+      m.emissiveTex = skyTex_;
+    }
+  }
+  m.baseColor.w = misty && skyTex_ ? 1.f : 0.f;
   mesh_ = buildModel(*c_.dev, {{all, m}}, "window_view");
   if (misty) { flip_ = buildModel(*c_.dev, {{back, m}}, "window_view_mirror"); return; }
   // (the plain sky: the bright snow at the foot of the pane, the haze over it, the blue above)
@@ -217,7 +230,8 @@ void WindowView::draw(Renderer& r, const dvec3& origin, bool mirror) {
     const std::shared_ptr<Model>& model = mirror ? flip_ : mesh_;
     if (!model) return;
     const vec3 c = mistyLight(c_.hour, c_.night) * gain * (mirror ? 0.6f : 1.f);
-    for (Material& m : model->materials) m.emissive = c;
+    const float n16 = float(std::round(std::clamp(double(c_.night), 0.0, 1.0) * 16) / 16);
+    for (Material& m : model->materials) { m.emissive = c; m.baseColor = vec4(n16, gain * (mirror ? 0.6f : 1.f), mirror ? 1 : 0, m.baseColor.w); }
     r.submitModel(*model, origin, M, nullptr, false);
     return;
   }

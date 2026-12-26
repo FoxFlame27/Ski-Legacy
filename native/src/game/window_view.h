@@ -11,8 +11,8 @@
 // the windows' part of the view, the firs past ~150 m as impostors, the coarse terrain grid (the forest round a chalet,
 // tens of millions of triangles uncut, made this pass cost 60-100 ms of GPU time). That is the High, Ultra and Super
 // Ultra presets; below them
-// (misty) no world is drawn for the glass: it is a grey, misty pane seen from inside, the soft light of the hour
-// coming through it, brighter at the top, a little frost round its edges.
+// (misty) no world is drawn for the glass: behind a thin mist and a little frost round its edges stands a soft all-round
+// photo of our own village, by day and by night (textures/window_village.webp, made by tools/village_panorama.py).
 #pragma once
 #include "core/math.h"
 #include "engine/renderer.h"

@@ -117,6 +117,7 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
   bool skisShown = p.hasSkis && !bed.on && (p.mode != PlayerMode::Sit || skisInRide || sled);
   rig.setSkisVisible(skisShown);
   if (!car.on) carFrames_ = 0;
+  else if (carFrames_ == 0) rig.snapPose();   // (into the seat at once: no standing up out of the roof while the poses blend)
   if (p.teleportCount != lastTeleport_) { lastTeleport_ = p.teleportCount; rig.snapPose(); }
   switch (p.mode) {
     case PlayerMode::Walk: st.mode = sp > 0.1 ? RigMode::Walk : RigMode::Idle; break;
@@ -248,8 +249,9 @@ void PlayerSkier::updateFpView(double dt, const Camera& cam, const Player& p, gf
   }
   // the arms in your colours: the sleeve your jacket (the outfit's jacket colour, else the character's own sleeve),
   // the gloves the character's own; follows the shop
-  if ((o.skiing || o.foot) && rig.firstPerson() && !fpHands_) {
-    fpHands_ = std::make_shared<FpHands>();
+  if ((o.skiing || o.foot) && rig.firstPerson() && !(fpHands_ && fpHands_->loaded())) {
+    if (!fpHands_) fpHands_ = std::make_shared<FpHands>();
+    fpColourKey_.clear();
     fpHands_->load(dev, assets);
   }
   if (fpHands_ && fpHands_->armsLoaded()) {
@@ -267,6 +269,24 @@ void PlayerSkier::updateFpView(double dt, const Camera& cam, const Player& p, gf
       fpHands_->setColours(glove, sleeve);
     }
   }
+  // at the wheel of your car, seen from its seat: your own arms, lap and legs (player/cabin_driver.h), in your outfit
+  const bool drv = car.on && !car.passenger && car.inside && p.mode == PlayerMode::Sit;
+  if (drv && !fpHands_) { fpHands_ = std::make_shared<FpHands>(); fpColourKey_.clear(); }
+  if (drv && !fpHands_->driver.loaded()) fpHands_->driver.load(dev, assets);
+  if (fpHands_) fpHands_->driving = drv && fpHands_->driver.ok();
+  if (fpHands_ && fpHands_->driving) {
+    const std::string key = std::to_string(gen_) + "|" + lookKey_;
+    if (key != fpHands_->driverKey) {
+      fpHands_->driverKey = key;
+      auto hex = [](uint32_t c) { char hx[8]; std::snprintf(hx, sizeof hx, "#%06x", unsigned(c & 0xffffff)); return hexColor(hx); };
+      vec3 glove = hexColor("#2a2d33"), jacket = hexColor("#1f6fd1"), trousers = hexColor("#23262b"), c;
+      if (fpRigColour(*model_, model_->b[RigModel::lHand], c)) glove = c;
+      if (look_.jacket) jacket = hex(look_.jBase); else if (fpRigColour(*model_, model_->b[RigModel::lFore], c)) jacket = c;
+      if (look_.trousers) trousers = hex(look_.tBase); else if (fpRigColour(*model_, model_->b[RigModel::lUp], c)) trousers = c;
+      fpHands_->driver.setColours(jacket, trousers, glove);
+    }
+    fpHands_->driver.pose(dt, car.g, car.t, std::clamp(-car.steer * 3, -1.75, 1.75), 0);
+  }
   const glm::dquat cq = glm::dquat(glm::quat_cast(cam.basis));
   rig.updateFpView(dt, V3(cam.pos), cq, o, fpHands_ && fpHands_->armsLoaded());
 }
@@ -283,8 +303,11 @@ void PlayerSkier::submit(Renderer& r, bool hideBody) const {
   // shadow is drawn. Looking down, the eye is over the boots again and the body is there)
   // (on foot, too: with the arms folded away the jacket's shoulders and collar stood in front of the eye as black jagged
   // pieces when you looked down. Dec 25 2026, the user's picture from the medical centre: "this is bad")
-  const bool shadowOnly = fpBack_ > 0.14 || fpFoot_ || seatBodyHidden;
+  // (at the wheel, seen from the seat: player/cabin_driver.h is the body you see)
+  const bool driving = fpHands_ && fpHands_->driving && !hideBody;
+  const bool shadowOnly = fpBack_ > 0.14 || fpFoot_ || seatBodyHidden || driving;
   if (!hideBody && !(bed.on && bed.hideBody) && rig.bodyVisible && (!car.on || car.passenger || carFrames_ > 3)) r.submitModel(body, o, B, &pose_, true, 0, !shadowOnly);
+  if (driving && carFrames_ > 3) fpHands_->driver.submit(r, true);
   if (fpHands_ && !hideBody) fpHands_->submit(r, rig.fpView, gear_.get());
   if (!rig.gearVisible || seated) return;
   if (rig.hasSkis())

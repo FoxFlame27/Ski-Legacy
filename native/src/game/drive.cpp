@@ -1,4 +1,5 @@
 #include "game/drive.h"
+#include "game/cabin.h"
 #include "game/carconfigui.h"
 #include "game/scenefx.h"
 #include "core/log.h"
@@ -905,6 +906,19 @@ void Drive::pose(double dt) {
   if (!d.air) d.y = std::max(d.y, (hFL + hFR + hRL + hRR) / 4);
 }
 
+// The driver's eye in the car's frame: over the seat's cushion, under the headlining (game/cabin). It used to be taken
+// from the body's pose: for the first third of a second in a car the body was still sitting down, its head in the roof,
+// and the picture looked past the headlining from above
+dvec3 Drive::eyeAt(const CarTemplate& T, double lookYaw, double lookPitch, double lat, double along) {
+  dvec3 e = T.S ? dvec3(cabinEye(T.S->name, vec3(T.steerC), T.steering)) : dvec3(T.steerC.x, std::min(T.sizeY - 0.24, T.steerC.y + 0.27), T.steerC.z - 0.6);
+  e += dvec3(clamp(-lat * 0.002, -0.03, 0.03), 0, clamp(-along * 0.003, -0.03, 0.03));
+  // looking down, the head comes forward over the chest; looking round, it turns about the neck
+  const double nod = smoothstep(0.30, 0.90, -lookPitch);
+  e += dvec3(std::sin(lookYaw) * 0.05, -0.02, std::max(0.0, std::cos(lookYaw)) * 0.12) * nod;
+  e += dvec3(std::sin(lookYaw) * 0.06, 0, (std::cos(lookYaw) - 1) * 0.03) * (1 - nod);
+  return e;
+}
+
 void Drive::placeCamera(double dt, const DriveFrameInput& in) {
   D& d = d_;
   double sp = speed();
@@ -921,17 +935,7 @@ void Drive::placeCamera(double dt, const DriveFrameInput& in) {
     // over them (COCKPIT_RAISE: more road over the bonnet), never into the headlining; looking about in the car's frame
     const CarTemplate T = carTemplate();
     const glm::dmat4 G = carMatrix();
-    dvec3 eyeL;
-    if (eyeRigOk_) eyeL = eyeRig_;
-    else if (T.steering) eyeL = dvec3(T.steerC.x, std::min(T.sizeY - 0.24, T.steerC.y + 0.27), T.steerC.z - 0.6);   // (cars.js driverEye)
-    else { dvec3 sp, fw; seat(sp, fw); eyeL = dvec3(glm::inverse(G) * glm::dvec4(sp, 1)) + dvec3(0, SEAT_EYE_Y, SEAT_EYE_Z); }
-    eyeL += dvec3(clamp(-d.lat * 0.002, -0.03, 0.03), 0, clamp(-d.la * 0.003, -0.03, 0.03));
-    const double COCKPIT_RAISE = 0.1 - SEAT_LIFT;
-    eyeL.y = std::min(eyeL.y + COCKPIT_RAISE, T.sizeY - 0.17);
-    // looking down, the head comes forward over the chest (it turned on the spot: the collar and the folded neck under it
-    // came into view)
-    const double nod = smoothstep(0.30, 0.90, -lookPitch_);
-    eyeL += dvec3(std::sin(ly) * 0.09, -0.015, std::max(0.0, std::cos(ly)) * 0.19) * nod;
+    dvec3 eyeL = eyeAt(T, ly, lookPitch_, d.lat, d.la);
     dvec3 eye = dvec3(G * glm::dvec4(eyeL, 1));
     dvec3 dir = glm::normalize(dvec3(G * glm::dvec4(std::sin(ly) * std::cos(lookPitch_), std::sin(lookPitch_), std::cos(ly) * std::cos(lookPitch_), 0)));
     camPos_ = eye; camLook_ = eye + dir;
@@ -1026,6 +1030,7 @@ void Drive::addDraw(VehicleDraw& draw, const dvec3& cam) const {
     // (cardamage.js: every look of it, the parked one and the full-detail one you drive, carries its dents)
     const VehicleModel* vm = mine && fullVm_ ? fullVm_ : e.vm;
     if (!e.dents.empty() && dist < 70) vm = models_.dented(vm, e.uid, e.dents);
+    if (mine && view_ == View::Cockpit) vm = models_.cabinView(vm, e.name);
     // (drive.js updateBody: the steering wheel ~100 degrees either way at full lock: -steer x 3 about its column)
     draw.addCar(*vm, M, dist < 70 ? 0 : 1, e.paint, mine ? wheelSpin_ : 0, mine ? d_.steer : 0, mine ? clamp(-d_.steer * 3, -WHEEL_TURN, WHEEL_TURN) : 0);
   }

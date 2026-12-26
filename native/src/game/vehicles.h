@@ -49,6 +49,9 @@ struct VehicleModel {
   // (Phase 7, cars.js splitWheels) the body without its wheels (in the fitted space: nose +z, wheels on y 0) and the
   // four wheels as their own pieces centred on their axles (they roll; the front ones steer), for the near LOD
   std::shared_ptr<Model> body;
+  // the body for where a car is small in the picture (from about 14 m), only on a preset with a triangle budget: near by
+  // a car is always whole, never thinned to a budget (that made shards of its chrome and its cabin)
+  std::shared_ptr<Model> bodyMid;
   struct Wheel { std::shared_ptr<Model> model; vec3 c{0}; float r = 0.33f; bool front = false; };
   std::vector<Wheel> wheels;
   bool split() const { return body && wheels.size() == 4; }
@@ -78,6 +81,9 @@ vec4 rimColor(const std::string& id);
 class VehicleModels {
 public:
   void load(gfx::Device& dev, AssetManager& assets, Transport& t, Resort& resort);
+  /// (load, one car at a time; also the car viewer, game/car_shots, which has no world)
+  void init(gfx::Device& dev, AssetManager& assets, Transport& t, const FontSet& fonts);
+  bool loadCar(const CarSpec& s);
   const VehicleModel* car(const std::string& name) const;
   /// (game/cockpit) what the instruments are made with
   gfx::Device* device() const { return dev_; }
@@ -100,6 +106,8 @@ public:
   /// (cardamage.js applyDents) a car's model with its dents in the body: a copy of the body with its own vertices
   /// pushed in (built when the dents change, kept per owner and model); the model itself without dents or where the
   /// body is not split off (the far LOD stays whole)
+  /// (game/cabin) the car you sit in as it looks from its seat (the model itself where no cabin is described)
+  const VehicleModel* cabinView(const VehicleModel* vm, const std::string& car) const;
   const VehicleModel* dented(const VehicleModel* vm, uint64_t owner, const std::vector<Dent>& dents) const;
   /// once a frame: the dented copies nobody drew for a while, and the replaced ones, freed (a few frames late: never
   /// while a batch still holds one)
@@ -123,17 +131,20 @@ private:
   struct DentEntry { uint64_t sig = 0; DentCopy c; uint64_t used = 0; };
   mutable std::map<std::pair<uint64_t, const VehicleModel*>, DentEntry> dented_;
   mutable std::vector<DentCopy> dentGrave_;   // (at: the frame it was let go)
+  struct CabinCopy { std::shared_ptr<Model> body, steer; std::unique_ptr<VehicleModel> vm; uint64_t used = 0; };
+  mutable std::vector<CabinCopy> cabins_;
   uint64_t frameNo_ = 0;
   void freeDented(DentCopy& c);
   gfx::Device* dev_ = nullptr;
   const FontSet* fonts_ = nullptr;
   AssetManager* assets_ = nullptr;
   const Transport* t_ = nullptr;
+  size_t nPlate_ = 0;
 };
 
 class VehicleDraw {
 public:
-  void begin() { for (auto& [m, b] : batches_) for (auto& l : b.inst) l.clear(); }
+  void begin() { mid_.clear(); for (auto& [m, b] : batches_) for (auto& l : b.inst) l.clear(); }
   /// One instance this frame (world matrix incl. the model's fit). lod 0: near, 1: far
   void add(const Model* m, const glm::dmat4& M, int lod = 0, const vec4& tint = vec4(1, 1, 1, 0));
   /// (Phase 7) a car: M its pose (without the model's fit); near (lod 0) with its wheels turning (spin: the roll angle,
@@ -145,6 +156,7 @@ public:
 private:
   struct Batch { std::vector<std::pair<glm::dmat4, vec4>> inst[2]; MatrixInstanceBatch gpu[2]; uint32_t cap[2] = {0, 0}; };
   std::unordered_map<const Model*, Batch> batches_;
+  std::unordered_map<const Model*, const Model*> mid_;   // (this frame's bodies and their lighter ones)
 };
 
 /// A collision box for vehicles (drive.js obb): centre, heading, half width / half length

@@ -190,6 +190,28 @@ int verifyHeights(platform::Platform& p, const AssetPaths& paths, World& world) 
   for (auto& r : j["refs"]) if (world.village().inRelief(r[0].get<double>(), r[1].get<double>())) nVillage++;
   world.ownLayers = false;   // (as the village's relief: the snow's levels, the split runs and the lanes' trees are this version's own)
   world.setVillageRelief(false);
+  if (const char* q = std::getenv("SKI_LEGACY_HDUMP")) {   // (dev: "file,x0,cell,n": the ground as float grids for native/tools/massif: base, height, what the cuts and the courses change, how far a run is, pads)
+    std::string s = q; double x0 = 0, cell = 16; int n = 0;
+    const size_t c = s.find(',');
+    if (c != std::string::npos && std::sscanf(s.c_str() + c + 1, "%lf,%lf,%d", &x0, &cell, &n) == 3 && n > 0) {
+      const size_t N = size_t(n) * size_t(n);
+      std::vector<float> o(N * 6);
+      std::vector<std::thread> T;
+      std::atomic<int> row{0};
+      for (int k = 0; k < 3; k++) T.emplace_back([&world, &o, &row, n, N, x0, cell] {
+        for (int j; (j = row++) < n;)
+          for (int i = 0; i < n; i++) {
+            const double x = x0 + i * cell, z = x0 + j * cell; const size_t q0 = size_t(j) * size_t(n) + size_t(i);
+            o[q0] = float(world.baseHeight(x, z, 0)); o[N + q0] = float(world.height(x, z, 0));
+            o[N * 2 + q0] = float(world.cutDelta(x, z)); o[N * 3 + q0] = float(world.regionDelta(x, z));
+            const CorridorHit h = world.corridorAt(x, z); o[N * 4 + q0] = h.any ? float(h.d) : 1e9f; o[N * 5 + q0] = float(world.padInfluence(x, z));
+          }
+      });
+      for (auto& t : T) t.join();
+      if (FILE* f = std::fopen(s.substr(0, c).c_str(), "wb")) { std::fwrite(o.data(), 4, o.size(), f); std::fclose(f); }
+      return 0;
+    }
+  }
   double e[6] = {0}, eReg[3] = {0}, sumReg = 0;
   int nReg = 0, nOff = 0, nBank = 0;
   const char* names[6] = {"baseHeight(spacing 0)", "baseHeight(spacing 8)", "baseHeight(spacing 64)", "height", "meshHeight", "forest"};
@@ -287,7 +309,7 @@ Lighting timeOfDay(double hour, const Lighting& day) {
   static const vec3 FOG[7] = {{0.0240f, 0.0400f, 0.0980f}, {0.0402f, 0.0541f, 0.1289f}, {0.1188f, 0.1224f, 0.2646f}, {0.2309f, 0.2254f, 0.4413f}, {0.2708f, 0.3673f, 0.8300f}, {0.2162f, 0.4526f, 1.2098f}, {0.1633f, 0.4992f, 1.6117f}};
   static const vec3 SUN[7] = {{1, 0.4f, 0.2f}, {1, 0.4f, 0.2f}, {1, 0.42f, 0.2f}, {1.0f, 0.48f, 0.24f}, {1.0f, 0.68f, 0.42f}, {1.0f, 0.84f, 0.64f}, {1.0f, 0.93f, 0.82f}};
   static const float SUNI[7] = {0, 0, 0, 1.4f, 4.0f, 5.4f, 6.0f};
-  static const vec3 AMB[7] = {{0.10f, 0.14f, 0.28f}, {0.18f, 0.22f, 0.45f}, {0.42f, 0.36f, 0.62f}, {0.52f, 0.48f, 0.78f}, {0.46f, 0.56f, 0.92f}, {0.40f, 0.58f, 1.0f}, {0.38f, 0.58f, 1.0f}};
+  static const vec3 AMB[7] = {{0.070f, 0.175f, 0.52f}, {0.15f, 0.23f, 0.56f}, {0.42f, 0.36f, 0.62f}, {0.52f, 0.48f, 0.78f}, {0.46f, 0.56f, 0.92f}, {0.40f, 0.58f, 1.0f}, {0.38f, 0.58f, 1.0f}};
   Lighting L = day;
   double t = (hour - 12) / 12 * PI, elev = sunElev(hour);
   vec3 sun = glm::normalize(vec3(float(std::sin(t) * std::cos(elev)), float(std::sin(elev)), float(std::cos(t) * std::cos(elev))));
@@ -307,10 +329,10 @@ Lighting timeOfDay(double hour, const Lighting& day) {
   float moonK = float(1 - smoothstep(-0.12, 0.0, h));
   if (moonK > 0 && moon.y > 0.05f && L.sunIntensity < 0.3f) {
     L.sunDir = moon;
-    L.sunColor = vec3(0.68f, 0.77f, 1.0f);   // (cool moonlight, less saturated than sky.js's navy (0.5, 0.64, 1))
-    L.sunIntensity = 0.35f * moonK;
+    L.sunColor = vec3(0.50f, 0.69f, 1.0f);   // (cool moonlight, less saturated than sky.js's navy (0.5, 0.64, 1))
+    L.sunIntensity = 0.86f * moonK;   // (a winter night over snow is bright: 0.35 left it dark grey)
   }
-  float level = float(lerp(0.035, 1, smoothstep(-0.2, 0.3, h)));
+  float level = float(lerp(0.115, 1, smoothstep(-0.2, 0.3, h)));
   vec3 amb = mix3(AMB) / AMB[6];
   L.sky = day.sky * amb * level;
   L.ground = day.ground * level * (0.4f + 0.6f * float(smoothstep(-0.1, 0.2, h)));

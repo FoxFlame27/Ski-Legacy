@@ -149,6 +149,17 @@ if(SL_EXPORT_DATA)
   endif()
 endif()
 
+# the massifs (tools/massif/*.png, made by tools/massif/*.py: World::rangeHeight), into the data folder as they are
+set(SL_MASSIF_OUTPUTS)
+foreach(f massif_near.png massif_far.png)
+  add_custom_command(OUTPUT ${SL_DATA_DIR}/${f}
+    COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/tools/massif/${f} ${SL_DATA_DIR}/${f}
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/massif/${f} VERBATIM)
+  list(APPEND SL_MASSIF_OUTPUTS ${SL_DATA_DIR}/${f})
+endforeach()
+add_custom_target(sl_massif ALL DEPENDS ${SL_MASSIF_OUTPUTS})
+add_dependencies(ski_legacy sl_massif)
+
 # ---------------------------------------------------------------- (Phase 7) the sounds: public/audio -> native/data/audio
 # The web game's recordings are AAC (.m4a); the native build decodes Ogg Vorbis (stb_vorbis), so the build converts them
 # with ffmpeg (cmake/ConvertAudio.cmake: only new / changed files; ~1 min the first time). Without ffmpeg the game still

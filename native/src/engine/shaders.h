@@ -333,7 +333,7 @@ vec3 applyFog(vec3 col, vec3 rel) {
   float kv = abs(xv) > 1e-4 ? (1.0 - exp(-xv)) / xv : 1.0;
   amount += uFogParams.x * 0.3 * dist * min(kv, 7.0);
   // (the reference video) kilometres of cold air: each range behind stands paler than the one before it
-  amount += 0.34 * smoothstep(700.0, 9000.0, dist) + 0.000022 * max(dist - 500.0, 0.0);
+  amount += 0.34 * smoothstep(700.0, 9000.0, dist) + 0.000022 * max(dist - 500.0, 0.0) + 0.045 * smoothstep(500.0, 2400.0, dist);
   float f = clamp(1.0 - exp(-amount), 0.0, 1.0);
   float farK = smoothstep(6000.0, 14000.0, dist);
   if (farK > 0.0) {

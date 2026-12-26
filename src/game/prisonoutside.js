@@ -64,7 +64,14 @@ export function polizeiSign(w = 4.2, h = 1.05, sub = 'LEGACY VILLAGE') {
     c.fillStyle = '#ffffff'; c.textAlign = 'center'; c.textBaseline = 'middle';
     c.font = `bold ${Math.round(ch * (sub ? 0.46 : 0.6))}px Georgia, "Times New Roman", serif`;
     c.fillText('POLIZEI', cw / 2, sub ? ch * 0.42 : ch / 2 + 4);
-    if (sub) { c.font = `600 ${Math.round(ch * 0.15)}px Georgia, serif`; c.fillStyle = '#dfe7f2'; c.fillText(sub.split('').join(' '), cw / 2, ch * 0.77); }
+    if (sub) { // (as wide as the room between the two badges)
+      const txt = sub.split('').join(' '), room = cw - 2 * (40 + 2 * r + 12) - 24;
+      let px = Math.round(ch * 0.15);
+      const setPx = () => { c.font = `600 ${px}px Georgia, serif`; return c.measureText(txt).width; };
+      const wide = setPx();
+      if (wide > room) { px = Math.floor(px * room / wide); setPx(); }
+      c.fillStyle = '#dfe7f2'; c.fillText(txt, cw / 2, ch * 0.77);
+    }
   });
   const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, emissiveMap: tex, emissive: 0xffffff, emissiveIntensity: 0.05 });
   const wood = new THREE.MeshStandardMaterial({ color: 0x3a2716, roughness: 0.85 });

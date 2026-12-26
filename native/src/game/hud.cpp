@@ -289,8 +289,12 @@ void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double no
     ui.popAlpha();
   }
 
-  // ---- the ride hint (bottom centre, no box)
-  if (!f.rideHint.empty() && !aside) inkLH(ui, W / 2, H - 46 * s, 20 * s, 13.5f * s, UiFont::BodySemi, white, f.rideHint, UiAlign::Center);
+  // ---- the ride hint (bottom centre: on the same glass as the prompt; bare white text was lost on the snow)
+  if (!f.rideHint.empty() && !aside) {
+    const float fs = 13.5f * s, w = ui.textWidth(f.rideHint, fs, UiFont::BodySemi) + 32 * s, h = 32 * s, x = W / 2 - w / 2, y = H - 52 * s;
+    glass(ui, x, y, w, h, 10 * s, s);
+    ui.textLH(x + 16 * s, y, h, fs, UiFont::BodySemi, white, f.rideHint);
+  }
 
   // ---- #fps-counter (top 6px, centred): white 700 11px on a dark rounded chip
   if (save.settingOn("showFps")) {

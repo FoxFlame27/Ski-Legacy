@@ -115,6 +115,7 @@ public:
   void submit(Renderer& r, const dvec3& cam);
   bool off = false;            // (multiplayer: nobody but real players)
   size_t skiers() const { return skiers_.size(); }
+  const auto& paths() const { return paths_; }
   size_t walkers() const { return walkers_.size(); }
   size_t drawn() const { return drawn_; }
   int maxSkiers = 1 << 30;
@@ -155,7 +156,7 @@ public:
   dvec3 playerVel{0};
   bool playerSkis = false;
   struct Bump { bool on = false; dvec3 push{0}; double speed = 0; } bump;   // this frame: somebody and you ran into each other
-  int fallen = 0, bumps = 0; double worstLat = 0;   // (autotest)
+  int fallen = 0, bumps = 0, hitTree = 0, hitSkier = 0; double worstLat = 0;   // (autotest)
   /// (debug shots) the walker ("gear": the skis on the back, "plain": none) or skier ("ski") nearest `ref`
   bool debugFind(const std::string& what, const dvec3& ref, double within, dvec3& pos, double& yaw) const {
     double bd = within; bool ok = false;

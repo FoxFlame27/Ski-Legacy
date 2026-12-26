@@ -4095,6 +4095,38 @@ int runGame(const GameOptions& opt) {
     npcs.scenery = &scenery; npcs.playerVel = player.vel; npcs.bump = {};
     npcs.playerSkis = player.mode == PlayerMode::Ski && !player.air && rideKind == Ride::None && !opt.autotest;
     if (opt.autotest && off("bumptest")) npcs.playerSkis = player.mode == PlayerMode::Ski;
+    if (opt.autotest && at == AT::Ski && off("npcsim")) {   // (debug: the bots alone, ten minutes of skiing round spots on six runs, as fast as it goes: how often do they fall, and why)
+      const auto& cs = npcs.paths();
+      double fell = 0, secs = 0;
+      for (int k = 0; k < 6 && !cs.empty(); k++) {
+        const auto& pts = cs[size_t(k) * 7 % cs.size()];
+        const dvec2 q = pts[pts.size() / 2];
+        const dvec3 me(q.x, world.height(q.x, q.y), q.y);
+        const int f0 = npcs.fallen, t0 = npcs.hitTree, s0 = npcs.hitSkier;
+        for (int i = 0; i < 3000; i++) npcs.update(1 / 30.0, me + dvec3(0, 60, 0), me, 1);
+        SL_INFO("[npcsim] at (%.0f, %.0f): %zu skiers, 100 s: %d fell (%d into a tree, %d into each other), hardest turn %.1f m/s2", q.x, q.y, npcs.skiers(), npcs.fallen - f0, npcs.hitTree - t0, npcs.hitSkier - s0, npcs.worstLat);
+        fell += npcs.fallen - f0; secs += 100;
+      }
+      SL_INFO("[npcsim] %.0f falls in %.0f s -> %s", fell, secs, fell <= secs / 40 ? "PASS" : "FAIL");
+      // (and you, straight into one of them at 40 km/h: both of you go down, it gets up again)
+      dvec3 np; double nh = 0;
+      for (size_t i = 0; i < npcs.skiers(); i++) {
+        if (!npcs.debugSkier(i, np, nh)) break;
+        npcs.playerSkis = true; npcs.playerVel = dvec3(-std::sin(nh), 0, -std::cos(nh)) * 11.0; npcs.bump = {};
+        const int f0 = npcs.fallen;
+        npcs.update(1 / 60.0, np, np, 1);
+        const bool hit = npcs.bump.on, down = npcs.fallen > f0;
+        const double sp = npcs.bump.speed;
+        npcs.playerSkis = false; npcs.playerVel = dvec3(0);
+        if (!hit) continue;
+        for (int k = 0; k < 360; k++) npcs.update(1 / 60.0, np + dvec3(0, 60, 0), np, 1);
+        dvec3 n2; double h2 = 0;
+        const bool on = npcs.debugSkier(i, n2, h2);
+        SL_INFO("[npcsim] you into skier %zu at %.1f m/s: it fell %s, 6 s later it is %.1f m further -> %s", i, sp, down ? "yes" : "no", on ? glm::length(n2 - np) : 0.0, down ? "PASS" : "FAIL");
+        break;
+      }
+      std::fflush(stdout); std::exit(0);
+    }
     { HitchScope hs(hitch, "npcs"); npcs.update(paused ? 0 : frameDt, worldPos, viewCam.pos, 1 - light.night); }
     if (npcs.bump.on) player.bumped(npcs.bump.push, npcs.bump.speed > 7);   // (you ran into another skier)
     perf.add("gameplay (races, jobs, police, people)", perfMs() - pt0);

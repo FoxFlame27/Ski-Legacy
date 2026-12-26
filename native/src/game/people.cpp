@@ -344,7 +344,7 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
   };
   const dvec2 p(s.pos.x, s.pos.z), f(std::sin(s.heading), std::cos(s.heading)), rt(f.y, -f.x);   // (rt: toward +heading)
   // whoever is downhill has right of way: slow down behind them and pass wide
-  double away = 0, room = 1e9;
+  double away = 0, room = 1e9, ease = 0;   // (ease: how much of its speed it takes off to let somebody pass)
   auto avoid = [&](const dvec2& q, const dvec2& qv, double r) {
     const dvec2 d = q - p;
     const double ahead = glm::dot(d, f), side = glm::dot(d, rt), look = 5 + s.v * 1.5;
@@ -357,6 +357,17 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
   for (const Skier& o : skiers_) {
     if (&o == &s || std::fabs(o.pos.x - s.pos.x) > 32 || std::fabs(o.pos.z - s.pos.z) > 32) continue;
     avoid(dvec2(o.pos.x, o.pos.z), dvec2(o.vel.x, o.vel.z), 1.1);
+    // (two side by side swinging toward each other: where they come closest in the next seconds, not only what is ahead.
+    // Each turns away from the other; the one uphill checks its speed too and lets the other go first)
+    const dvec2 d(o.pos.x - s.pos.x, o.pos.z - s.pos.z), w(o.vel.x - s.vel.x, o.vel.z - s.vel.z);
+    const double ww = glm::dot(w, w), T = 2.6;
+    if (ww < 0.5 || o.fall == 2) continue;
+    const double t = clampd(-glm::dot(d, w) / ww, 0, T), near = glm::length(d + w * t), need = 2.6;
+    if (t <= 0 || near >= need) continue;
+    const double sd = glm::dot(d, rt), urge = (1 - t / T) * (need - near + 0.8);
+    away += (sd >= 0 ? -1 : 1) * urge * 2.4;
+    const bool yields = std::fabs(o.u - s.u) > 0.5 ? s.u < o.u : &s > &o;
+    if (yields) ease = std::max(ease, clampd(1.3 * (1 - t / T), 0, 1));
   }
   avoid(dvec2(player.x, player.z), dvec2(playerVel.x, playerVel.z), 1.5);
   if (scenery)
@@ -376,6 +387,7 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
   double vt = s.maxV;
   const double k = std::fabs(ask) / std::max(2.0, s.v);
   if (k > 0.01) vt = std::min(vt, std::sqrt(LAT * 0.85 / k));
+  if (ease > 0) vt = std::min(vt, std::max(2.0, s.v * (1 - 0.55 * ease)));
   if (room < 1e8) vt = std::min(vt, std::sqrt(2 * BRAKE * 0.7 * std::max(0.0, room - 1.0)));
   const double sl = (world_->height(s.pos.x - f.x, s.pos.z - f.y) - world_->height(s.pos.x + f.x, s.pos.z + f.y)) / 2;
   const double g = 9.81 * sl / std::sqrt(1 + sl * sl) - 0.04 * 9.81 - 0.0032 * s.v * s.v - 0.012 * s.v * std::fabs(s.rate);
@@ -398,7 +410,7 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
       const double c = meet(o.pos, o.vel, 0.75);
       if (c < 0) continue;
       const dvec3 dv = (o.vel - s.vel) * 0.5;
-      if (c > 4) { o.knock(-dv, -2.5); s.knock(dv, 2.5); fallen += 2; return; }
+      if (c > 5) { o.knock(-dv, -2.5); s.knock(dv, 2.5); fallen += 2; hitSkier++; if (std::getenv("SKI_LEGACY_NPCFALL")) SL_INFO("[npcfall] two skiers: %.1f m/s, u %.0f / %.0f of path %d / %d, rest %d / %d", c, s.u, o.u, s.path, o.path, int(s.rest), int(o.rest)); return; }
       s.v *= std::exp(-dt * 5);
     }
     if (const double c = meet(player, playerVel, 0.85); c >= 0 && playerSkis) {
@@ -406,7 +418,7 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
       bump = {true, (s.vel - playerVel) * 0.4, c};
       if (c > 3) { s.knock((playerVel - s.vel) * 0.55, rnd() < 0.5 ? 3 : -3); fallen++; return; }
     }
-    if (scenery && s.v > 3) if (scenery->treeAt(s.pos.x, s.pos.z, 0.35, false)) { s.knock(-s.vel * 0.9, 2); fallen++; }
+    if (scenery && s.v > 3) if (scenery->treeAt(s.pos.x, s.pos.z, 0.35, false)) { if (std::getenv("SKI_LEGACY_NPCFALL")) SL_INFO("[npcfall] a tree: %.1f m/s at (%.0f, %.0f), half width %.1f, u %.0f of path %d", s.v, s.pos.x, s.pos.z, rw, s.u, s.path); s.knock(-s.vel * 0.9, 2); fallen++; hitTree++; }
   }
 }
 
@@ -491,7 +503,15 @@ void Npcs::spawnSkier(const dvec3& p, bool filling) {
       s.path = pi; s.u = std::max(1.0, double(u) - k * (lesson ? 5.0 : rest ? 1.7 : 6 + rnd() * 7)); s.v = v; s.amp = amp; s.wave = wave; s.maxV = maxV;
       s.phase = lesson ? phase : phase + (rnd() - 0.5) * 2.2;   // (a class follows its teacher's own line)
       s.rest = rest; s.side = side * (edge + (rnd() - 0.5) * 1.6); s.face = rnd();
-      s.pos = dvec3(q.x, world_->height(q.x, q.y), q.y);
+      {   // (each at its own place on its own line, already under way: the whole group used to start on one spot and fell over each other)
+        const int i = std::clamp(int(s.u), 0, int(path.size()) - 2);
+        const dvec2 pa = path[size_t(i)], pb = path[size_t(i + 1)], t = pb - pa;
+        const double l = std::max(1e-6, glm::length(t)), room = rw > 4 ? std::min(amp, std::max(1.5, rw - 4.5)) : amp;
+        const dvec2 at0 = pa + t * clampd(s.u - i, 0, 1) + dvec2(-t.y, t.x) / l * (std::sin(s.u / s.wave * 6.283 + s.phase) * room);
+        s.pos = dvec3(at0.x, world_->height(at0.x, at0.y), at0.y);
+        s.heading = std::atan2(t.x, t.y);
+        s.vel = dvec3(std::sin(s.heading) * s.v, 0, std::cos(s.heading) * s.v);
+      }
       if (const int dl = dragOf(pi); dl >= 0) {   // (a beginners' hill: gentle and slow, and half of them are on their way up)
         s.maxV = std::min(s.maxV, 5.2); s.amp = std::min(s.amp, 6.5); s.v = std::min(s.v, 3.5);
         if (!rest && rnd() < 0.55) if (const int h = drags->freeOnTheWay(size_t(dl), p, least); h >= 0) {

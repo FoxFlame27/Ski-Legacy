@@ -200,7 +200,7 @@ def weights(P, kind):
                 sd = 1 if i == 0 else -1
                 du = cap(P, SH[i], EL[i], 0.06, 0.05); df = cap(P, EL[i], WR[i], 0.05, 0.04); arm = np.minimum(du, df); tr = torso(P)
                 out = V(sd * 0.75, -0.25, 0.60); out /= np.linalg.norm(out)
-                k = sm(-0.055, 0.050, (P - SH[i]) @ out) * sm(0.03, -0.03, arm - tr) * (P[:, 0] * sd > 0)
+                k = sm(-0.10, 0.16, (P - SH[i]) @ out) * sm(0.12, -0.12, arm - tr) * sm(0, 0.10, P[:, 0] * sd)   # (wide: the cloth never folds over at the front of the shoulder)
                 b = EL[i]; bis = (WR[i] - b) / FA - (SH[i] - b) / UA; bis /= np.linalg.norm(bis); f = sm(-0.055, 0.055, (P - b) @ bis)
                 W[:, 0] -= k; W[:, 1 + 2 * i] = k * (1 - f); W[:, 2 + 2 * i] = k * f
     else:

@@ -18,20 +18,21 @@ const lin = (c) => c.map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055
 
 // ---- the materials: colour (sRGB), roughness, metallic, texture (its size in metres), light of its own
 const M = {
-  leather_black: { c: [0.196, 0.196, 0.200], r: 0.56, m: 0 },
-  leather_seat: { c: [0.178, 0.178, 0.181], r: 0.50, m: 0 },
+  leather_black: { c: [0.262, 0.262, 0.266], r: 0.56, m: 0 },
+  leather_seat: { c: [0.240, 0.240, 0.244], r: 0.50, m: 0 },
   tartan: { c: [1, 1, 1], r: 0.92, m: 0, tex: 'tartan', size: [0.12, 0.12] },
+  thread_red: { c: [0.420, 0.105, 0.095], r: 0.80, m: 0 },
   piping: { c: [0.640, 0.632, 0.615], r: 0.60, m: 0 },
   leather_perforated: { c: [1, 1, 1], r: 0.55, m: 0, tex: 'perforated', size: [0.056, 0.056] },
-  leather_dash: { c: [0.190, 0.192, 0.197], r: 0.64, m: 0 },
-  leather_wheel: { c: [0.150, 0.150, 0.152], r: 0.50, m: 0 },
+  leather_dash: { c: [0.250, 0.252, 0.257], r: 0.64, m: 0 },
+  leather_wheel: { c: [0.205, 0.205, 0.208], r: 0.50, m: 0 },
   wood_walnut: { c: [1, 1, 1], r: 0.56, m: 0, tex: 'walnut', size: [0.60, 0.15] },
   silver_satin: { c: [0.80, 0.805, 0.81], r: 0.27, m: 1 },
   silver_bright: { c: [0.88, 0.885, 0.89], r: 0.18, m: 1 },
   speaker_plate: { c: [1, 1, 1], r: 0.50, m: 0, tex: 'grille', size: [0.060, 0.060] },
   black_gloss: { c: [0.075, 0.075, 0.080], r: 0.16, m: 0 },
-  black_satin: { c: [0.095, 0.095, 0.098], r: 0.55, m: 0 },
-  black_soft: { c: [0.120, 0.120, 0.124], r: 0.78, m: 0 },
+  black_satin: { c: [0.135, 0.135, 0.139], r: 0.55, m: 0 },
+  black_soft: { c: [0.165, 0.165, 0.170], r: 0.78, m: 0 },
   wood_ash: { c: [1, 1, 1], r: 0.70, m: 0, tex: 'ash', size: [0.60, 0.15] },
   fabric_light: { c: [0.640, 0.640, 0.635], r: 0.95, m: 0 },
   honeycomb: { c: [1, 1, 1], r: 0.52, m: 0, tex: 'honeycomb', size: [0.12, 0.12] },
@@ -42,8 +43,8 @@ const M = {
   alu_brushed: { c: [0.70, 0.705, 0.71], r: 0.40, m: 1 },
   alu_pedal: { c: [0.72, 0.72, 0.73], r: 0.34, m: 1 },
   fabric_roof: { c: [0.200, 0.200, 0.206], r: 0.95, m: 0 },
-  fabric_belt: { c: [0.105, 0.105, 0.108], r: 0.85, m: 0 },
-  carpet_black: { c: [0.110, 0.110, 0.113], r: 1, m: 0 },
+  fabric_belt: { c: [0.135, 0.135, 0.139], r: 0.85, m: 0 },
+  carpet_black: { c: [0.160, 0.160, 0.164], r: 1, m: 0 },
   light_strip: { c: [0.62, 0.56, 0.52], r: 0.40, m: 0, e: [0.085, 0.048, 0.030] },
 };
 // ---- which piece is what: (palette key "material.colour", its middle in the car: x to the left, y up, z ahead)
@@ -58,7 +59,7 @@ const CARS = {
     }
     return null;
   },
-  car_audi_rs6_full: (k, x, y, z, nx) => {   // (Valcona leather with sewn honeycombs, an Alcantara wheel, dark aluminium, gloss black console)
+  car_audi_rs6_full: (k, x, y, z, nx, tone) => {   // (Valcona leather with sewn honeycombs, an Alcantara wheel, dark aluminium, gloss black console)
     const ax = Math.abs(x), cabin = ax < 0.86 && y > 0.25 && z > -2.2 && z < 1.05, wheel = Math.hypot(x - 0.3805, y - 0.9151, z - 0.4681) < 0.25;
     if (!cabin) return null;
     switch (k.split('.')[0]) {
@@ -68,6 +69,7 @@ const CARS = {
       case '14': return 'silver_satin';               // (the sills)
       case '21': return y > 1.12 ? 'alcantara' : 'leather_dash';   // (pillars and belt guides; doors and dash)
       case '3': return wheel ? 'leather_wheel' : y < 0.42 ? 'carpet_black' : 'black_satin';
+      case '20': return tone > 0.5 ? 'thread_red' : null;   // (the seams: were white dashes that broke up)
     }
     return null;
   },
@@ -98,6 +100,36 @@ const CARS = {
       case '32': return 'black_satin';
       case '39': return 'black_soft';                 // (the doors' seals)
       case '26': return nx * Math.sign(x) < -0.05 && Math.abs(x) < 0.95 ? 'black_satin' : null;   // (the sills' and frames' inner faces)
+    }
+    return null;
+  },
+  car_toyota_gr_yaris: (k, x, y, z, nx, tone) => {   // (satin silver round the vents, on the wheel, the doors' pulls and round the gear lever)
+    if (k.split('.')[0] !== '14' || tone < 0.5) return null;
+    return z < 0.12 && y > 0.45 && Math.abs(x) > 0.12 && Math.abs(x) < 0.64 ? 'leather_seat' : 'silver_satin';
+  },
+  car_audi_etron_gt: (k, x, y, z, nx) => {   // (black leather with sewn honeycombs, an Alcantara roof, a strip of carbon across the dash)
+    const ax = Math.abs(x), wheel = Math.hypot(x - 0.365, y - 0.87, z - 0.40) < 0.25;
+    if (ax > 0.96 || y < 0.15 || z > 1.30 || z < -1.9) return null;
+    switch (k.split('.')[0]) {
+      case '6': return 'honeycomb';                   // (the seats' middles)
+      case '9': return z < 0.10 && ax < 0.66 ? 'leather_seat' : 'leather_black';   // (bolsters and headrests; arm rests, the tunnel's edge)
+      case '1': return wheel ? 'leather_wheel' : y < 0.50 && z > -0.20 ? 'carpet_black' : 'leather_seat';   // (the rim; the footwells; the seats' shoulders)
+      case '3': return 'leather_wheel';               // (the airbag under the rings)
+      case '4': return !wheel && y > 0.70 && y < 0.97 && ((x < -0.30 && z > 0.35) || ax > 0.64) ? 'carbon' : null;   // (the strip across the dash and along the doors; keys, screens and lettering keep their picture)
+      case '7': if (wheel) return 'black_satin';
+        if (y > 0.985) return 'alcantara';            // (roof and pillars)
+        if (ax > 0.62) return y > 0.80 ? 'leather_dash' : y > 0.52 ? 'alcantara' : 'black_soft';   // (the doors: ledge, middle, pocket)
+        return y > 0.72 ? 'leather_dash' : y < 0.34 ? 'carpet_black' : 'leather_black';
+    }
+    return null;
+  },
+  car_lamborghini_huracan: (k, x, y, z, nx) => {   // (Alcantara, visible carbon on vents, console and seat shells)
+    const ax = Math.abs(x);
+    if (ax > 0.93 || y < 0.15 || z > 1.10 || z < -0.75) return null;
+    switch (k.split('.')[0]) {
+      case '26': return y > 0.90 && nx * Math.sign(x) < 0.05 ? 'alcantara' : ax < 0.86 && nx * Math.sign(x) < -0.05 ? 'leather_dash' : null;   // (roof and pillars; the doors' inner side)
+      case '23': case '14': return 'carbon';          // (the vents' hoods, the console's rails; the seats' shells)
+      case '30': return nx * Math.sign(x) < 0.05 ? 'black_satin' : null;   // (the windows' inner frames)
     }
     return null;
   },
@@ -143,13 +175,34 @@ const CARS = {
   },
 };
 const rule = CARS[car];
+// a picture stored upside down (KHR_texture_transform, which the game does not read): the corners' places in it are turned instead
+{
+  const turned = new Map();
+  for (const m of root.listMaterials()) {
+    const infos = [m.getBaseColorTextureInfo(), m.getMetallicRoughnessTextureInfo(), m.getNormalTextureInfo(), m.getOcclusionTextureInfo(), m.getEmissiveTextureInfo()].filter(Boolean), T = infos.map((i) => i.getExtension('KHR_texture_transform'));
+    const t = T.find(Boolean); if (!t) continue;
+    turned.set(m, { s: t.getScale(), o: t.getOffset() }); infos.forEach((i) => i.setExtension('KHR_texture_transform', null));
+  }
+  let n = 0;
+  for (const mesh of root.listMeshes()) for (const p of mesh.listPrimitives()) {
+    const t = turned.get(p.getMaterial()), U = p.getAttribute('TEXCOORD_0'); if (!t || !U) continue;
+    const a = new Float32Array(U.getCount() * 2), e = [0, 0];
+    for (let i = 0; i < U.getCount(); i++) { U.getElement(i, e); a[i * 2] = e[0] * t.s[0] + t.o[0]; a[i * 2 + 1] = e[1] * t.s[1] + t.o[1]; }
+    p.setAttribute('TEXCOORD_0', doc.createAccessor().setType('VEC2').setArray(a).setBuffer(buffer)); n++;
+  }
+  if (n) console.log(`pictures turned the right way up on ${n} pieces`);
+}
 // the materials whose own picture says what a piece is: how light it is there (0..1; 0 if it has a hue of its own)
-const LOOK = { car_vw_golf_gti_full: [1] };
+const LOOK = { car_vw_golf_gti_full: [1], car_toyota_gr_yaris: [14] };
+const CHIPS = { car_toyota_gr_yaris: 0.952 };   // (the plain colours lie below there in its picture; above are letters, white on nothing)
+const SEAMS = { car_audi_rs6_full: [20, 0.104] };   // (the material whose picture has the sewn seams along its top edge, down to there)
 const looks = new Map();
+if (SEAMS[car]) looks.set(SEAMS[car][0], (u, v) => (v - Math.floor(v) < SEAMS[car][1] ? 1 : 0));
 for (const i of LOOK[car] || []) {
   const { data, info } = await sharp(Buffer.from(root.listMaterials()[i].getBaseColorTexture().getImage())).removeAlpha().raw().toBuffer({ resolveWithObject: true });
   looks.set(i, (u, v) => {
     const x = Math.min(info.width - 1, Math.floor((u - Math.floor(u)) * info.width)), y = Math.min(info.height - 1, Math.floor((v - Math.floor(v)) * info.height)), o = (y * info.width + x) * info.channels;
+    if (CHIPS[car] && v - Math.floor(v) < CHIPS[car]) return 0;
     const c = [data[o], data[o + 1], data[o + 2]], hi = Math.max(...c), lo = Math.min(...c);
     return hi - lo > 40 ? 0 : (hi + lo) / 510;
   });
@@ -306,6 +359,13 @@ for (const node of root.listNodes()) {
     mesh.removePrimitive(prim); prim.dispose();
   }
 }
-await doc.transform(prune({ keepAttributes: true, keepLeaves: true, keepSolidTextures: true }));
+// (every material keeps its place in the list: the cabins name their mirrors, leather and trim by number, game/cabin; one that
+// nothing wears any more only gives its pictures back)
+const worn = new Set(doc.getRoot().listMeshes().flatMap((m) => m.listPrimitives()).map((p) => p.getMaterial()));
+for (const m of doc.getRoot().listMaterials()) if (!worn.has(m)) {
+  m.setBaseColorTexture(null).setMetallicRoughnessTexture(null).setNormalTexture(null).setOcclusionTexture(null).setEmissiveTexture(null);
+  for (const x of m.listExtensions()) m.setExtension(x.extensionName, null);
+}
+await doc.transform(prune({ propertyTypes: ['Accessor', 'Buffer', 'Mesh', 'Primitive', 'Texture'], keepAttributes: true, keepLeaves: true, keepSolidTextures: true }));
 await io.write(dst, doc);
 console.log(`triangles ${before} -> ${after} + ${cord}`, count, `${(fs.statSync(dst).size / 1e6).toFixed(2)} MB (was ${(fs.statSync(src).size / 1e6).toFixed(2)})`);

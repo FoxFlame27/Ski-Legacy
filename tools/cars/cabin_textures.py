@@ -53,9 +53,9 @@ def grille(name, metal, n=20, px=512):
     c = np.array(metal)[None, None] * (1 + .03 * noise(px, px, .7, 24, 5))[..., None]
     save(c * (1 - hole[..., None]) + .02 * hole[..., None], name)
 
-walnut('walnut', (.300, .200, .135), (.610, .440, .310), 11)
+walnut('walnut', (.262, .182, .130), (.520, .382, .280), 11)
 walnut('ash', (.330, .235, .160), (.600, .465, .335), 23)
-perforated('perforated', (.115, .114, .116))
+perforated('perforated', (.240, .239, .243))
 grille('grille', (.66, .665, .67))
 
 def tartan(name, px=1024):

@@ -28,6 +28,7 @@
 #include <nlohmann/json_fwd.hpp>
 
 namespace sl {
+class Transport;
 class World;
 class AssetManager;
 class AssetPaths;
@@ -39,6 +40,10 @@ public:
   /// Loads the resort data; false (and nothing changes) without it.
   bool load(platform::Platform& p, const AssetPaths& paths, Scenery& scenery);
   void groundCheck();   // (debug SKI_LEGACY_GROUNDCHECK)
+  /// (world/road_surface.cpp) the exported road strips, junctions and car parks joined into one surface: Transport::inside
+  /// and ownLane packed into their vertices for the road shader, the junctions' rounded corners laid anew
+  void layRoads(const Transport& roads);
+  void roadCheck(const Transport& roads);   // (debug SKI_LEGACY_ROADCHECK)
   /// (world/solid_map) the drawn things that reach into a square, as a source of triangles for a worker thread
   SolidMap::Source solidSources(const dvec2& lo, const dvec2& hi) const;
   struct Thing { std::string what; double x = 0, z = 0, r = 1; };

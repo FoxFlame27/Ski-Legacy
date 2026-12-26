@@ -585,6 +585,12 @@ int runGame(const GameOptions& opt) {
     if (d > 11 && transport.rail.ok) d = std::min(d, transport.rail.line.nearest(x, z, 12).d);
     if (d > 11 && transport.express.ok) d = std::min(d, transport.express.line.nearest(x, z, 12).d);
     return d; }; world.setVillageRelief(world.village().reliefOn); }   // (and the heights kept so far go)
+  if (transport.loaded()) { world.village().roundPeaks(world); world.setVillageRelief(world.village().reliefOn); }
+  if (const char* e = std::getenv("SKI_LEGACY_ROADCHECK")) {   // ("before": as exported; "stay": and then the game as usual)
+    if (std::strcmp(e, "before")) resort.layRoads(transport);
+    resort.roadCheck(transport); std::fflush(stdout);
+    if (std::strcmp(e, "stay")) std::_Exit(0);
+  } else resort.layRoads(transport);   // (the roads, junctions and car parks one surface, on the ground just cut for them)
   if (std::getenv("SKI_LEGACY_GROUNDCHECK")) { resort.groundCheck(); std::fflush(stdout); std::_Exit(0); }
   world.underLift = [&lifts, &world](double x, double z) { return lifts.roomUnder(x, z, world.height(x, z)); };
   world.groveFree = [&transport](double x, double z) { return transport.laneDistance(x, z) > Transport::ROAD_HALF + 7 && !transport.onTarmac(x, z); };

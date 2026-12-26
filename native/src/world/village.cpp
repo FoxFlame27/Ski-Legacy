@@ -7,6 +7,10 @@
 
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <unordered_map>
+#include <cstdlib>
+#include <future>
+#include <chrono>
 #include <cstring>
 #include <map>
 #include <queue>
@@ -323,7 +327,67 @@ double Village::roadCut(double x, double z, double h) const {
     const double t = std::min(1.0, std::hypot(ex, lz > Y.z1 ? 0.0 : ez) / 3.5), w = 1 - t * t * (3 - 2 * t);
     if (w > 0) h += (yardGround(Y, std::clamp(lx, -Y.hw, Y.hw), std::clamp(lz, Y.z0, Y.z1)) - h) * w;
   }
-  return h;
+  return peaks_.empty() ? h : h - peak(x, z);
+}
+
+double Village::peak(double x, double z) const {
+  const double fx = x * 0.5, fz = z * 0.5, i = std::floor(fx), j = std::floor(fz), u = fx - i, v = fz - j;
+  auto at = [&](double a, double b) { const auto it = peaks_.find((int64_t(a) << 32) ^ (int64_t(b) & 0xffffffff)); return it == peaks_.end() ? 0.0 : double(it->second); };
+  return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v;
+}
+
+void Village::roundPeaks(const World& world) {
+  peaks_.clear();
+  if (!reliefOn) return;
+  const auto began = std::chrono::steady_clock::now();
+  constexpr double MAY = 0.16;   // (how far a point may stand over the higher of the two beside it, in any direction)
+  struct Box { int x0, z0, x1, z1; };
+  std::unordered_map<int64_t, float> found;
+  double most = 0; dvec2 where{0}; size_t n = 0;
+  for (const Box& b : {Box{-150, -150, 150, 150}, Box{150, 470, 310, 605}}) {
+    const int w = b.x1 - b.x0 + 1, d = b.z1 - b.z0 + 1;
+    std::vector<double> H(size_t(w) * size_t(d));
+    std::vector<std::future<void>> work;
+    for (int k = 0; k < 4; k++) work.push_back(std::async(std::launch::async, [&, k]() {
+      for (int j = k; j < d; j += 4) for (int i = 0; i < w; i++) H[size_t(j) * size_t(w) + size_t(i)] = world.height((b.x0 + i) * 2.0, (b.z0 + j) * 2.0);
+    }));
+    for (auto& f : work) f.get();
+    std::vector<double> h = H;
+    // (what stands on a levelled place keeps its corners)
+    std::vector<char> held(H.size(), 0);
+    for (int j = 0; j < d; j++) for (int i = 0; i < w; i++) {
+      const double x = (b.x0 + i) * 2, z = (b.z0 + j) * 2;
+      bool in = world.roadGap && world.roadGap(x, z) < 4.5;
+      for (const BuildingPad& P : pads_) {
+        if (in || x < P.lo.x || z < P.lo.y || x > P.hi.x || z > P.hi.y) continue;
+        const double c = std::cos(P.yaw), s = std::sin(P.yaw), dx = x - P.x, dz = z - P.z;
+        in = std::fabs(dx * c - dz * s) < P.hw + 1.2 && std::fabs(dx * s + dz * c) < P.hd + 1.2;
+      }
+      for (const Yard& Y : yards_) { const dvec2 q = dvec2(x, z) - Y.m->to; const double lz = glm::dot(q, Y.dir); in |= std::fabs(glm::dot(q, Y.side)) < Y.hw + 1.2 && lz > Y.z0 - 1.2 && lz < Y.z1 + 1.2; }
+      held[size_t(j) * size_t(w) + size_t(i)] = in;
+    }
+    for (int pass = 0; pass < 4; pass++) {
+      const std::vector<double> o = h;
+      for (int j = 1; j + 1 < d; j++) for (int i = 1; i + 1 < w; i++) {
+        auto at = [&](int a, int c) { return o[size_t(j + c) * size_t(w) + size_t(i + a)]; };
+        const double y = at(0, 0);
+        double cap = 1e30;
+        for (const auto& s : {std::pair<int, int>{1, 0}, {0, 1}, {1, 1}, {1, -1}}) cap = std::min(cap, std::max(at(s.first, s.second), at(-s.first, -s.second)) + MAY * (s.first && s.second ? 1.3 : 1.0));
+        // (a wall of snow two points wide is one; a lone corner is not)
+        if (y > cap && !held[size_t(j) * size_t(w) + size_t(i)]) h[size_t(j) * size_t(w) + size_t(i)] = y + (cap - y) * 0.85;
+      }
+    }
+    for (int j = 0; j < d; j++) for (int i = 0; i < w; i++) {
+      const double off = H[size_t(j) * size_t(w) + size_t(i)] - h[size_t(j) * size_t(w) + size_t(i)];
+      if (off < 0.02) continue;
+      found[(int64_t(b.x0 + i) << 32) ^ (int64_t(b.z0 + j) & 0xffffffff)] = float(off);
+      n++;
+      if (off > most) { most = off; where = dvec2((b.x0 + i) * 2, (b.z0 + j) * 2); }
+      if (off > 0.45 && std::getenv("SKI_LEGACY_PEAKS")) SL_INFO("[peaks] %.2f m taken off at (%d, %d)", off, (b.x0 + i) * 2, (b.z0 + j) * 2);
+    }
+  }
+  peaks_ = std::move(found);
+  SL_INFO("village: %zu points of the ground that stuck out taken down (up to %.2f m at %.0f, %.0f), %.2f s", n, most, where.x, where.y, std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count());
 }
 
 double Village::roadTop(double x, double z) const {

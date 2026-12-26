@@ -655,11 +655,6 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
           tr.n[k] = glm::normalize(N * vec3(v[3], v[4], v[5]) + vec3(1e-9f));
           tr.uv[k] = vec2(v[6], v[7]);
         }
-        // (the e-tron GT's file has the badge on its steering wheel turned upside down on its picture: buttons' signs instead of the rings)
-        if (mi == 0 && steerSpec && steerSpec->name == "car_audi_etron_gt" && tr.uv[0].y > 1.66f && tr.uv[1].y > 1.66f && tr.uv[2].y > 1.66f) {
-          const vec3 c = (tr.p[0] + tr.p[1] + tr.p[2]) / 3.f;
-          if (c.x > 0.33f && c.x < 0.405f && c.y > 0.86f && c.y < 0.89f && c.z > 0.34f && c.z < 0.38f) for (vec2& u : tr.uv) u = vec2(1 - u.x, 2 - u.y);
-        }
         tris.push_back(tr);
       }
     }

@@ -80,7 +80,7 @@ private:
   void path(int layer, Col c, const std::vector<vec2>& pts, float t0, float t1, float w);
   void limitSign(vec2 p, float r);
   void lamps(vec2 p, float size, float gap);
-  void map(float a0, float b0, float a1, float b1, float across, float w);
+  void map(float a0, float b0, float a1, float b1, float across, float w, Col edge = Dark, Col me = Accent);
   void gatherMap(double dt);
   std::string gearText() const;
 

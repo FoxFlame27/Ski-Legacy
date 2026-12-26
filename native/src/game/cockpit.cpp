@@ -333,7 +333,7 @@ void Cockpit::gatherMap(double) {
   segs_.swap(next_); mapC_ = nextC_;
 }
 // heading up, you in the lower third; `across`: metres over its width; w: the roads' width on the glass
-void Cockpit::map(float a0, float b0, float a1, float b1, float across, float w) {
+void Cockpit::map(float a0, float b0, float a1, float b1, float across, float w, Col edge, Col me) {
   const float k = (a1 - a0) / across, ca = (a0 + a1) / 2, cb = b0 + (b1 - b0) * 0.33f;
   const float sy = float(std::sin(s_.yaw)), cy = float(std::cos(s_.yaw));
   auto to = [&](float x, float z) { const float dx = float(double(x) - s_.pos.x), dz = float(double(z) - s_.pos.z); return vec2(ca + (-dx * cy + dz * sy) * k, cb + (dx * sy + dz * cy) * k); };
@@ -358,10 +358,10 @@ void Cockpit::map(float a0, float b0, float a1, float b1, float across, float w)
     vec2 d = q - p;
     const float l = glm::length(d);
     if (l > 1e-6f) d *= ww * 0.35f / l;   // (the bends' outsides closed)
-    line(0, Dark, p - d, q + d, ww * 1.7f);
+    line(0, edge, p - d, q + d, ww * (edge == Dark ? 1.7f : 1.35f));
     line(1, s.kind == 3 ? Main : Road, p - d, q + d, ww);
   }
-  disc(2, Main, {ca, cb}, w * 2.3f); icon(3, kind_ == Tesla ? Red : Accent, Arrow, {ca, cb}, w * 3.0f);
+  disc(2, Main, {ca, cb}, w * 2.3f); icon(3, kind_ == Tesla ? Red : me, Arrow, {ca, cb}, w * 3.0f);
   const vec2 n = vec2(a1, b1) - vec2(w * 3.4f);
   icon(2, Grey, Arrow, n, w * 2.6f, float(s_.yaw) + float(PI));
 }
@@ -400,28 +400,25 @@ void Cockpit::update(double dt, const State& s) {
   const std::string deg = std::to_string(temp_) + "\xC2\xB0";
   const bool hot = rf > 0.94f && s.gear == 'D' && blink_ < 0.3;
   switch (kind_) {
-    case Golf: {
+    case Golf: {   // (after photographs of the real one: two ringed dials, the pale map beside its tiles)
       on(L.s[0]);
-      const vec2 m(0, -0.001f);
-      const float t0 = -128 * DEGF, t1 = 128 * DEGF, t = t0 + (t1 - t0) * sat(rk / 8000);
-      arc(1, rk > 6500 ? Red : Accent, m, 0.0322f, 0.0338f, t0, t);
-      needle(3, Red, m, t, 0.0265f, 0.0395f, 0.0011f, 0.0005f);
-      number(2, White, shown_, {0, 0.0055f}, 0.0265f);
-      text(2, Grey, "km/h", {0, -0.0105f}, 0.0066f, 1, 0);
-      text(2, hot ? Red : White, gear, {0, -0.0215f}, 0.0115f);
-      limitSign({-0.0835f, 0.0135f}, 0.0095f);
-      text(2, White, clock, {-0.106f, 0.0355f}, 0.0066f, -1, 0); text(2, White, deg + "C", {0.106f, 0.0355f}, 0.0066f, 0, 0);
-      std::snprintf(buf, sizeof buf, "%.1f bar", boost_ * 1.4); text(2, White, buf, {-0.0835f, -0.0075f}, 0.0085f);
-      rect(2, Accent, -0.1035f, -0.0168f, -0.1035f + 0.04f * float(sat(float(boost_))), -0.0150f);
-      std::snprintf(buf, sizeof buf, "%.1f km", trip_); text(2, White, buf, {-0.0835f, -0.0256f}, 0.0074f);
-      map(0.0545f, -0.0275f, 0.1125f, 0.0285f, 420, 0.0017f);
-      lamps({-0.0790f, -0.0368f}, 0.0066f, 0.0095f);
+      const vec2 A(-0.0785f, 0.0055f), B(0.0785f, 0.0055f);
+      const float t0 = -138 * DEGF, t1 = 138 * DEGF, ta = t0 + (t1 - t0) * sat(rk / 8000), tb = t0 + (t1 - t0) * sat(v / 280);
+      arc(1, Accent, A, 0.0270f, 0.0358f, t0, ta); needle(3, White, A, ta, 0.0262f, 0.0366f, 0.0008f, 0.0005f); needle(3, White, B, tb, 0.0262f, 0.0366f, 0.0008f, 0.0005f);
+      icon(2, White, Pump, {A.x, A.y + 0.0110f}, 0.0085f);
+      std::snprintf(buf, sizeof buf, "%.1f", use_); text(2, White, buf, {A.x, A.y - 0.0055f}, 0.0088f);
+      text(2, White, gear, {B.x, B.y + 0.0095f}, 0.0135f); std::snprintf(buf, sizeof buf, "%.1f bar", boost_ * 1.4); text(2, White, buf, {B.x, B.y - 0.0155f}, 0.0056f, 1, 0);
+      rect(2, Accent, B.x - 0.0140f, B.y - 0.0095f, B.x - 0.0140f + 0.0280f * float(sat(float(boost_))), B.y - 0.0078f);
+      number(2, White, shown_, {0, 0.0315f}, 0.0150f); limitSign({0.0225f, 0.0312f}, 0.0062f);
+      text(2, White, clock, {-0.0375f, 0.0385f}, 0.0056f, 0, 0); text(2, White, deg + "C", {0.0375f, 0.0385f}, 0.0056f, -1, 0);
+      std::snprintf(buf, sizeof buf, "%.1f km", trip_); text(2, White, buf, {-0.0165f, 0.0060f}, 0.0058f, 1, 0);
+      std::snprintf(buf, sizeof buf, "%d m", int(s.pos.y)); text(2, White, buf, {0.0165f, 0.0060f}, 0.0058f, 1, 0);
+      text(2, White, clock, {-0.0165f, -0.0100f}, 0.0058f, 1, 0); std::snprintf(buf, sizeof buf, "%.1f x1000", rk / 1000); text(2, hot ? Red : White, buf, {0.0165f, -0.0100f}, 0.0058f, 1, 0);
+      lamps({A.x + 0.0060f, -0.0375f}, 0.0060f, 0.0090f);
       on(L.s[1]);
-      map(-0.1295f, -0.0560f, 0.0480f, 0.0330f, 900, 0.0026f);
-      text(2, White, clock, {-0.1295f, 0.0400f}, 0.0075f, -1); text(2, White, deg + "C", {0.114f, 0.0400f}, 0.0075f, 0);
-      number(2, White, shown_, {0.083f, 0.0185f}, 0.0225f); text(2, Grey, "km/h", {0.083f, 0.0050f}, 0.0065f, 1, 0);
-      std::snprintf(buf, sizeof buf, "%d m", int(s.pos.y)); text(2, White, buf, {0.083f, -0.0165f}, 0.0115f);
-      std::snprintf(buf, sizeof buf, "%.1f km", trip_); text(2, White, buf, {0.083f, -0.0435f}, 0.0115f);
+      map(-0.1290f, -0.0477f, 0.0155f, 0.0302f, 800, 0.0024f, Dim, Accent2);
+      limitSign({-0.1190f, -0.0060f}, 0.0058f);
+      text(2, White, clock, {-0.1270f, 0.0382f}, 0.0066f, -1, 0); text(2, White, deg + "C", {-0.0075f, 0.0382f}, 0.0066f, 1, 0);
       break;
     }
     case Rs6: {
@@ -565,17 +562,16 @@ void Cockpit::update(double dt, const State& s) {
     }
     default: {   // the GLS
       on(L.s[0]);
-      const vec2 A(-0.2620f, 0), B(-0.0980f, 0);
+      const vec2 A(-0.2650f, -0.0010f), B(-0.0950f, -0.0010f);
       const float t0 = -128 * DEGF, t1 = 128 * DEGF, ta = t0 + (t1 - t0) * sat(v / 260), tb = t0 + (t1 - t0) * sat(rk / 7000);
-      arc(1, Accent, A, 0.0350f, 0.0375f, t0, ta); arc(1, rk > 6000 ? Red : Accent2, B, 0.0350f, 0.0375f, t0, tb);
-      needle(3, White, A, ta, 0.0300f, 0.0500f, 0.0013f, 0.0005f); needle(3, White, B, tb, 0.0300f, 0.0500f, 0.0013f, 0.0005f);
-      number(2, White, shown_, {-0.2620f, 0.0030f}, 0.0260f); text(2, Grey, "km/h", {-0.2620f, -0.0135f}, 0.0066f, 1, 0);
-      text(2, hot ? Red : White, gear, {-0.0980f, 0.0030f}, 0.0240f); std::snprintf(buf, sizeof buf, "%.1f", rk / 1000); text(2, Grey, buf, {-0.0980f, -0.0135f}, 0.0075f, 1, 0);
-      limitSign({-0.1800f, 0.0215f}, 0.0100f);
-      text(2, White, deg + "C", {-0.1800f, 0}, 0.0085f, 1, 0); std::snprintf(buf, sizeof buf, "%.1f km", trip_); text(2, White, buf, {-0.1800f, -0.0130f}, 0.0085f, 1, 0); text(2, White, clock, {-0.1800f, -0.0260f}, 0.0085f, 1, 0);
-      lamps({-0.1800f, 0.0530f}, 0.0075f, 0.0105f);
-      map(0.0350f, -0.0440f, 0.3320f, 0.0500f, 1150, 0.0030f);
-      text(2, White, clock, {0.3300f, 0.0585f}, 0.0085f, 0); std::snprintf(buf, sizeof buf, "%d m", int(s.pos.y)); text(2, White, buf, {0.0370f, 0.0585f}, 0.0085f, -1);
+      needle(3, Accent2, A, ta, 0.0120f, 0.0555f, 0.0013f, 0.0004f); needle(3, rk > 6000 ? Red : Accent2, B, tb, 0.0120f, 0.0555f, 0.0013f, 0.0004f);
+      number(2, White, shown_, {-0.1800f, 0.0400f}, 0.0210f); text(2, Grey, "km/h", {-0.1800f, 0.0250f}, 0.0062f, 1, 0);
+      limitSign({-0.2060f, 0.0400f}, 0.0080f);
+      std::snprintf(buf, sizeof buf, "%.1f km", trip_); text(2, White, buf, {-0.1800f, -0.0025f}, 0.0080f, 1, 0); text(2, White, clock, {-0.1800f, -0.0135f}, 0.0080f, 1, 0); text(2, White, deg + "C", {-0.1800f, -0.0245f}, 0.0080f, 1, 0);
+      text(2, hot ? Red : White, gear, {-0.1800f, -0.0480f}, 0.0150f); std::snprintf(buf, sizeof buf, "%.1f", rk / 1000); text(2, White, buf, B, 0.0125f, 1, 0); text(2, White, deg + "C", {-0.2650f, -0.0010f}, 0.0085f, 1, 0);
+      lamps({-0.1800f, 0.0620f}, 0.0065f, 0.0100f);
+      map(0.0020f, -0.0480f, 0.3440f, 0.0470f, 1250, 0.0030f);
+      text(2, White, clock, {0.0050f, 0.0585f}, 0.0088f, -1); std::snprintf(buf, sizeof buf, "%d m", int(s.pos.y)); text(2, White, buf, {0.0330f, 0.0585f}, 0.0075f, -1);
       break;
     }
   }
@@ -697,22 +693,55 @@ Cockpit::Look Cockpit::build(const std::string&, const VehicleModel* vm) {
   switch (kind_) {
     case Golf: {
       L.s[0] = screen({0.3509f, 0.9475f, 0.5648f}, {0, 0.145f, -0.989f}); L.s[1] = screen({0.0031f, 0.9672f, 0.5036f}, {0.204f, 0.146f, -0.968f});
-      Face f(-0.121f, -0.0455f, 0.121f, 0.0455f, 4000, fonts);
-      f.bg("#0b0c10", "#050608"); f.glow(0, 0, 0.060f, "#7a0014", 0.55f);
-      const vec2 m(0, -0.001f);
-      f.disc(m, 0.0425f, "#08090b"); f.arc(m, 0.0425f, -140 * D, 140 * D, 0.0006f, "#8b0018");
-      f.scale(m, 0.0400f, -128 * D, 128 * D, 0, 8, 1, 0.25f, 6.45f, 0.0297f, 0.0066f, "#f4f6f8", "#77808a", "#ff2a22");
-      f.arc(m, 0.0330f, -128 * D, 128 * D, 0.0016f, "#1c1f25");
-      f.arc(m, 0.0235f, 0, 6.283f, 0.0004f, "#2a2e35");
-      for (float q : {-1.f, 1.f}) { f.poly({{0.0500f * q, 0.030f}, {0.0465f * q, 0.012f}, {0.0465f * q, -0.014f}, {0.0500f * q, -0.030f}}, 0.0005f, "#b0001f"); f.line(0.0500f * q, 0.030f, 0.1130f * q, 0.030f, 0.0004f, "#3b4048"); f.line(0.0500f * q, -0.030f, 0.1130f * q, -0.030f, 0.0004f, "#3b4048"); }
-      f.text("BOOST", -0.0835f, -0.0010f, 0.0050f, "#8b939c"); f.rect(-0.1035f, -0.0168f, -0.0635f, -0.0150f, 0.0008f, "#23272d"); f.text("TRIP", -0.0835f, -0.0198f, 0.0046f, "#8b939c");
-      f.text("GTI", 0, -0.0355f, 0.0062f, "#e4002b", "center", true);
-      f.text("1/min x 1000", 0, 0.0220f, 0.0040f, "#6d757e");
+      L.col[Accent] = hexColor("#f0142d"); L.col[Accent2] = hexColor("#1696e6"); L.col[Dim] = hexColor("#8d949d"); L.col[Road] = hexColor("#ffffff"); L.col[Line] = hexColor("#b9bec6");
+      Face f(-0.121f, -0.0455f, 0.121f, 0.0455f, 4400, fonts);
+      f.bg("#07080f", "#04050a"); f.glow(0, 0.010f, 0.075f, "#1a1c3a", 0.55f);
+      for (float q : {-1.f, 1.f}) {
+        const vec2 m(0.0785f * q, 0.0055f);
+        f.glow(m.x, m.y, 0.0560f, "#a30a1c", 0.55f);
+        f.disc(m, 0.0372f, "#0a0b10");
+        const char* halo[4] = {"#3a0610", "#6d0a18", "#c01026", "#ff4a58"}; const float hw[4] = {0.0030f, 0.0019f, 0.0011f, 0.0004f};
+        for (int k = 0; k < 4; k++) f.arc(m, 0.0374f, -141 * D, 141 * D, hw[k], halo[k]);
+        f.arc(m, 0.0316f, -138 * D, 138 * D, 0.0088f, "#24262d");
+        for (int i = 0; i <= 138; i++) { const float t = (-138.f + 2.f * float(i)) * D; const vec2 p = pol(m, 0.0359f, t), u = pol(m, 0.0274f, t); f.line(p.x, p.y, u.x, u.y, 0.00016f, "#33363f"); }
+        const int steps = q < 0 ? 32 : 28;
+        for (int i = 0; i <= steps; i++) {
+          const float t = (-138.f + 276.f * float(i) / float(steps)) * D; const bool big = i % 4 == 0, hot = q < 0 && i >= 26;
+          const vec2 p = pol(m, 0.0272f, t), u = pol(m, big ? 0.0252f : 0.0262f, t); f.line(p.x, p.y, u.x, u.y, big ? 0.0005f : 0.0003f, hot ? "#ff3a3a" : "#e6e9ee");
+          if (big) { const vec2 n = pol(m, 0.0316f, t); f.text(std::to_string(q < 0 ? i / 4 : i * 10), n.x, n.y, q < 0 ? 0.0064f : 0.0052f, hot ? "#ff5a5a" : "#ffffff"); }
+        }
+        f.disc(m, 0.0250f, "#05060a"); f.arc(m, 0.0251f, -138 * D, 138 * D, 0.0003f, "#4a4e58");
+      }
+      f.text("rpm x1000", -0.0785f, -0.0265f, 0.0036f, "#aab0ba"); f.text("km/h", 0.0785f, -0.0265f, 0.0040f, "#aab0ba");
+      f.disc({-0.0785f, 0.0165f}, 0.0068f, "#1b1d24"); f.line(-0.0985f, 0.0070f, -0.0585f, 0.0070f, 0.0003f, "#6d727c"); f.text("l/100 km", -0.0785f, -0.0080f, 0.0042f, "#c6cad1"); f.text("Consumption", -0.0785f, -0.0140f, 0.0046f, "#ffffff");
+      f.line(0.0585f, 0.0060f, 0.0985f, 0.0060f, 0.0003f, "#6d727c"); f.text("Boost", 0.0785f, 0.0015f, 0.0046f, "#ffffff"); f.rect(0.0645f, -0.0040f, 0.0925f, -0.0023f, 0.0008f, "#2a2d35");
+      f.text("km/h", 0, 0.0205f, 0.0046f, "#ffffff");
+      f.poly({{-0.0275f, 0.0285f}, {-0.0250f, 0.0345f}}, 0.0006f, "#c6cad1"); f.poly({{-0.0175f, 0.0285f}, {-0.0200f, 0.0345f}}, 0.0006f, "#c6cad1"); f.poly({{-0.0250f, 0.0300f}, {-0.0245f, 0.0325f}, {-0.0205f, 0.0325f}, {-0.0200f, 0.0300f}, {-0.0250f, 0.0300f}}, 0.0005f, "#c6cad1");   // (the lane keeper)
+      f.arc({-0.0190f, 0.0125f}, 0.0017f, 0, 6.283f, 0.0004f, "#c6cad1"); f.arc({-0.0140f, 0.0125f}, 0.0017f, 0, 6.283f, 0.0004f, "#c6cad1"); f.line(-0.0173f, 0.0125f, -0.0157f, 0.0125f, 0.0004f, "#c6cad1");   // (the way so far)
+      f.poly({{0.0125f, 0.0105f}, {0.0155f, 0.0150f}, {0.0170f, 0.0130f}, {0.0180f, 0.0142f}, {0.0205f, 0.0105f}, {0.0125f, 0.0105f}}, 0.0005f, "#c6cad1");   // (the height above the sea)
+      f.arc({-0.0165f, -0.0035f}, 0.0026f, 0, 6.283f, 0.0005f, "#c6cad1"); f.poly({{-0.0165f, -0.0018f}, {-0.0165f, -0.0035f}, {-0.0153f, -0.0035f}}, 0.0004f, "#c6cad1");
+      f.arc({0.0165f, -0.0040f}, 0.0028f, -120 * D, 120 * D, 0.0005f, "#c6cad1"); f.line(0.0165f, -0.0040f, 0.0180f, -0.0025f, 0.0005f, "#c6cad1");
+      f.text("Since start", 0, -0.0180f, 0.0046f, "#c6cad1");
+      f.glow(0, -0.0400f, 0.0200f, "#9aa0ae", 0.28f); f.text("GTI", 0, -0.0305f, 0.0062f, "#f0142d", "center", true, 0.15f);
       put(L.s[0], soften({{-0.1200f, -0.0435f}, {0.1200f, -0.0435f}, {0.1165f, 0.028f}, {0.1000f, 0.0435f}, {-0.1000f, 0.0435f}, {-0.1165f, 0.028f}}, 0.006f), f);
-      Face g(-0.1360f, -0.0615f, 0.1210f, 0.0470f, 3800, fonts);
-      g.bg("#14161b", "#0a0b0e"); g.rect(-0.1295f, -0.0560f, 0.0480f, 0.0330f, 0.002f, "#10151b");
-      g.rect(0.0525f, -0.0030f, 0.1140f, 0.0330f, 0.002f, "#1c1f26"); g.rect(0.0525f, -0.0275f, 0.1140f, -0.0060f, 0.002f, "#1c1f26"); g.rect(0.0525f, -0.0560f, 0.1140f, -0.0305f, 0.002f, "#1c1f26");
-      g.text("ALTITUDE", 0.083f, -0.0095f, 0.0046f, "#8b939c"); g.text("TRIP", 0.083f, -0.0345f, 0.0046f, "#8b939c"); g.line(-0.1295f, 0.0355f, 0.1140f, 0.0355f, 0.0003f, "#31363e"); g.text("NAVIGATION", -0.0080f, 0.0400f, 0.0062f, "#c9ced4");
+      Face g(-0.1360f, -0.0615f, 0.1210f, 0.0470f, 4400, fonts);
+      g.bg("#05070c", "#04050a"); g.glow(0.066f, -0.0170f, 0.0650f, "#a30a1c", 0.75f);
+      g.rect(-0.1290f, -0.0477f, 0.0155f, 0.0302f, 0.0016f, "#dfe1e5");
+      g.rect(-0.1265f, 0.0170f, -0.0800f, 0.0278f, 0.0014f, "#ffffff"); g.disc({-0.1205f, 0.0224f}, 0.0036f, "#1696e6"); g.poly({{-0.1222f, 0.0225f}, {-0.1205f, 0.0242f}, {-0.1188f, 0.0225f}}, 0.0006f, "#ffffff"); g.text("Home", -0.1150f, 0.0246f, 0.0050f, "#14161a", "left"); g.text("Legacy Village", -0.1150f, 0.0195f, 0.0040f, "#5a6068", "left");
+      g.disc({-0.1190f, 0.0085f}, 0.0052f, "#ffffff"); g.text("3D", -0.1190f, 0.0085f, 0.0044f, "#14161a");
+      g.disc({0.0075f, -0.0400f}, 0.0052f, "#ffffff"); g.arc({0.0068f, -0.0393f}, 0.0017f, 0, 6.283f, 0.0005f, "#14161a"); g.line(0.0080f, -0.0405f, 0.0096f, -0.0421f, 0.0006f, "#14161a");
+      g.rect(0.0190f, -0.0157f, 0.1150f, 0.0302f, 0.0018f, "#090a0f"); g.rect(0.0190f, -0.0477f, 0.0655f, -0.0190f, 0.0018f, "#090a0f"); g.rect(0.0690f, -0.0477f, 0.1150f, -0.0190f, 0.0018f, "#090a0f");
+      g.poly({{0.0230f, 0.0235f}, {0.0245f, 0.0247f}, {0.0260f, 0.0235f}, {0.0275f, 0.0224f}, {0.0290f, 0.0238f}}, 0.0005f, "#ffffff"); g.text("Hi, I'm", 0.0335f, 0.0257f, 0.0044f, "#c6cad1", "left"); g.text("IDA", 0.0335f, 0.0203f, 0.0056f, "#ffffff", "left"); g.poly({{0.1065f, 0.0255f}, {0.1085f, 0.0235f}, {0.1065f, 0.0215f}}, 0.0006f, "#ffffff");
+      g.rect(0.0220f, -0.0010f, 0.1120f, 0.0150f, 0.0016f, "#15171e"); g.poly({{0.0255f, 0.0050f}, {0.0265f, 0.0085f}, {0.0305f, 0.0085f}, {0.0315f, 0.0050f}, {0.0255f, 0.0050f}}, 0.0005f, "#ffffff"); g.disc({0.0262f, 0.0040f}, 0.0014f, "#35c46a"); g.text("Have a good journey!", 0.0355f, 0.0097f, 0.0052f, "#ffffff", "left", true); g.text("No vehicle reports", 0.0355f, 0.0040f, 0.0048f, "#c6cad1", "left");
+      g.rect(0.0220f, -0.0135f, 0.1120f, -0.0030f, 0.0016f, "#15171e"); g.arc({0.0285f, -0.0075f}, 0.0017f, 0, 6.283f, 0.0005f, "#ffffff"); g.poly({{0.0270f, -0.0085f}, {0.0285f, -0.0110f}, {0.0300f, -0.0085f}}, 0.0005f, "#ffffff"); g.text("Where to?", 0.0355f, -0.0082f, 0.0050f, "#ffffff", "left");
+      g.text("Radio", 0.0422f, -0.0228f, 0.0044f, "#c6cad1"); g.rect(0.0330f, -0.0430f, 0.0515f, -0.0262f, 0.0008f, "#ffffff"); g.text("LEGACY", 0.0422f, -0.0305f, 0.0046f, "#14161a", "center", true); g.rect(0.0355f, -0.0410f, 0.0490f, -0.0345f, 0.0005f, "#d5122a"); g.text("FM 98.4", 0.0422f, -0.0378f, 0.0042f, "#ffffff", "center", true);
+      g.poly({{0.0893f, -0.0262f}, {0.0885f, -0.0300f}, {0.0905f, -0.0340f}, {0.0940f, -0.0352f}}, 0.0010f, "#ffffff"); g.text("Connect phone?", 0.0920f, -0.0420f, 0.0048f, "#ffffff");
+      for (int k = 0; k < 6; k++) g.rect(0.1050f + 0.0030f * float(k % 3), 0.0388f - 0.0030f * float(k / 3), 0.1070f + 0.0030f * float(k % 3), 0.0408f - 0.0030f * float(k / 3), 0.0003f, "#1696e6");   // (the menu)
+      g.poly({{0.0850f, 0.0360f}, {0.0860f, 0.0400f}, {0.0915f, 0.0400f}, {0.0925f, 0.0360f}, {0.0850f, 0.0360f}}, 0.0005f, "#ffffff"); g.arc({0.0700f, 0.0382f}, 0.0028f, 0, 6.283f, 0.0004f, "#ffffff"); g.text("A", 0.0700f, 0.0382f, 0.0036f, "#ffffff", "center", true); g.poly({{0.0480f, 0.0362f}, {0.0485f, 0.0402f}, {0.0535f, 0.0402f}, {0.0540f, 0.0362f}}, 0.0005f, "#35a7ea"); g.text("ASSIST", 0.0510f, 0.0343f, 0.0026f, "#35a7ea");
+      for (float q : {-1.f, 1.f}) { const float x = 0.0070f * -1 + 0.0430f * q; g.poly({{x - 0.0020f * q, -0.0510f}, {x - 0.0010f * q, -0.0552f}, {x + 0.0025f * q, -0.0556f}}, 0.0011f, "#e6e9ee"); for (int k = 0; k < 3; k++) g.rect(x - 0.0170f * q - 0.0012f, -0.0518f - 0.0018f * float(k), x - 0.0170f * q + 0.0012f, -0.0511f - 0.0018f * float(k), 0, k == 2 ? "#ff3a30" : "#5a1a18"); }
+      g.frame(-0.0098f, -0.0562f, -0.0042f, -0.0508f, 0.0008f, 0.0005f, "#ff5a68");
+      g.poly({{-0.1040f, -0.0515f}, {-0.0985f, -0.0515f}, {-0.1000f, -0.0550f}}, 0.0005f, "#e6e9ee"); g.poly({{-0.0880f, -0.0550f}, {-0.0870f, -0.0525f}, {-0.0830f, -0.0520f}, {-0.0815f, -0.0550f}, {-0.0880f, -0.0550f}}, 0.0005f, "#e6e9ee");
+      g.text("AUTO", 0.0640f, -0.0534f, 0.0040f, "#ffffff"); g.text("CLIMA", 0.0790f, -0.0534f, 0.0040f, "#ffffff"); g.text("21.0", 0.1020f, -0.0534f, 0.0082f, "#ffffff"); g.text("21.0", -0.1210f, -0.0534f, 0.0082f, "#ffffff");
       put(L.s[1], box(-0.1350f, -0.0605f, 0.1200f, 0.0462f, 0.004f), g, 0.0016f);
       L.ambient = {1.0f, 0.12f, 0.10f};
       break;
@@ -897,20 +926,32 @@ Cockpit::Look Cockpit::build(const std::string&, const VehicleModel* vm) {
       L.ambient = {0.72f, 0.34f, 1.0f};
       break;
     }
-    default: {   // the GLS: two screens under one glass
+    default: {   // the GLS (from photographs of the real one): two 12.3 inch screens under one pane of black glass; behind the wheel two
+      // round instruments of fine rays with the trip between them in blue, beside them the map with the search field and the climate
       L.s[0] = screen({0.2093f, 1.2108f, 0.8065f}, {0.007f, 0.108f, -0.994f});
-      L.col[Accent] = hexColor("#4fd0ff"); L.col[Accent2] = hexColor("#a67bff"); L.col[Line] = hexColor("#31426a"); L.col[Main] = hexColor("#dfe8ff"); L.col[Road] = hexColor("#6d7da8");
+      L.col[Accent] = hexColor("#6fb4ff"); L.col[Accent2] = hexColor("#ff3f78"); L.col[Line] = hexColor("#2c3a5c"); L.col[Main] = hexColor("#eef2ff"); L.col[Road] = hexColor("#7f90b8");
       Face f(-0.3485f, -0.0712f, 0.3520f, 0.0702f, 2850, fonts);
-      f.bg("#070a16", "#04050c"); f.glow(-0.2620f, 0, 0.0850f, "#0d4a78", 0.7f); f.glow(-0.0980f, 0, 0.0850f, "#3a1f78", 0.7f); f.glow(0.1800f, 0.0100f, 0.1500f, "#131c44", 0.6f);
+      f.bg("#030409", "#020206");
+      f.glow(-0.1800f, -0.0050f, 0.0900f, "#1657e0", 0.85f); f.glow(-0.1800f, -0.0100f, 0.0460f, "#4a9bff", 0.55f);
       for (int k = 0; k < 2; k++) {
-        const vec2 m(k ? -0.0980f : -0.2620f, 0);
-        f.arc(m, 0.0545f, 0, 6.283f, 0.0010f, k ? "#7a5ad0" : "#3aa5d6"); f.arc(m, 0.0362f, -128 * D, 128 * D, 0.0028f, "#141a30");
-        if (k) f.scale(m, 0.0520f, -128 * D, 128 * D, 0, 7, 1, 0.25f, 6.2f, 0.0402f, 0.0074f, "#f2f5ff", "#7c88a8", "#ff4438");
-        else f.scale(m, 0.0520f, -128 * D, 128 * D, 0, 260, 20, 5, 1e9f, 0.0400f, 0.0058f, "#f2f5ff", "#7c88a8", "#ff4438");
+        const vec2 m(k ? -0.0950f : -0.2650f, -0.0010f);
+        f.disc(m, 0.0580f, "#04060d"); f.glow(m.x, m.y, 0.0560f, "#16305f", 0.55f);
+        for (int i = 0; i <= 172; i++) { const float t = (-129.f + 1.5f * float(i)) * D; const vec2 p = pol(m, 0.0545f, t), q = pol(m, i % 2 ? 0.0290f : 0.0225f, t); f.line(p.x, p.y, q.x, q.y, 0.00022f, i % 2 ? "#26344f" : "#3a4c70"); }
+        f.disc(m, 0.0215f, "#04060d");
+        f.arc(m, 0.0566f, -140 * D, 140 * D, 0.0011f, "#dfe5f2");
+        if (k) { f.scale(m, 0.0552f, -128 * D, 128 * D, 0, 7, 1, 0.25f, 6.2f, 0.0418f, 0.0088f, "#ffffff", "#93a0bd", "#ff3a3a"); f.text("x1000/min", m.x, m.y + 0.0270f, 0.0050f, "#c9d2e6"); }
+        else { f.scale(m, 0.0552f, -128 * D, 128 * D, 0, 260, 20, 5, 1e9f, 0.0418f, 0.0068f, "#ffffff", "#93a0bd", "#ff3a3a"); f.text("km/h", m.x, m.y + 0.0270f, 0.0050f, "#c9d2e6"); }
       }
-      f.rect(-0.0060f, -0.0712f, 0.0010f, 0.0702f, 0, "#020308");
-      f.rect(0.0350f, -0.0440f, 0.3320f, 0.0500f, 0.003f, "#0b1226"); f.text("Navigation", 0.1835f, 0.0585f, 0.0085f, "#cfd8f0");
-      f.text("21.0\xC2\xB0", 0.0600f, -0.0560f, 0.0115f, "#ffffff"); f.text("21.0\xC2\xB0", 0.3080f, -0.0560f, 0.0115f, "#ffffff"); { const char* M[] = {"Home", "Radio", "Phone", "Comfort", "Seat"}; for (int i = 0; i < 5; i++) { const float x = 0.1035f + 0.0400f * float(i); f.rect(x - 0.0180f, -0.0635f, x + 0.0180f, -0.0490f, 0.0035f, "#161f3c"); f.text(M[i], x, -0.0562f, 0.0068f, "#c5cfea"); } }
+      f.rect(-0.2080f, -0.0330f, -0.1520f, 0.0165f, 0.0050f, "#0c2f7c"); f.glow(-0.1800f, 0.0100f, 0.0300f, "#2f7cf0", 0.45f); f.frame(-0.2080f, -0.0330f, -0.1520f, 0.0165f, 0.0050f, 0.0006f, "#7fb0ff");
+      f.text("From start", -0.1800f, 0.0105f, 0.0058f, "#dbe8ff"); f.line(-0.2040f, 0.0055f, -0.1560f, 0.0055f, 0.0003f, "#4a7fd6");
+      f.rect(-0.0165f, -0.0712f, -0.0157f, 0.0702f, 0, "#000000");
+      f.rect(0.0020f, -0.0480f, 0.3440f, 0.0470f, 0.0045f, "#0a1020");
+      f.rect(0.1130f, 0.0510f, 0.2330f, 0.0660f, 0.0075f, "#141d33"); f.frame(0.1130f, 0.0510f, 0.2330f, 0.0660f, 0.0075f, 0.0004f, "#56688f");
+      f.arc({0.1540f, 0.0592f}, 0.0024f, 0, 6.283f, 0.0006f, "#e8eefc"); f.line(0.1557f, 0.0575f, 0.1575f, 0.0557f, 0.0007f, "#e8eefc"); f.text("Search", 0.1760f, 0.0585f, 0.0078f, "#e8eefc");
+      f.poly({{0.3270f, 0.0585f}, {0.3320f, 0.0628f}, {0.3370f, 0.0585f}}, 0.0009f, "#ffffff"); f.poly({{0.3285f, 0.0585f}, {0.3285f, 0.0540f}, {0.3355f, 0.0540f}, {0.3355f, 0.0585f}}, 0.0009f, "#ffffff");
+      f.text("21.0\xC2\xB0", 0.0230f, -0.0590f, 0.0105f, "#ffffff"); f.text("21.0\xC2\xB0", 0.3230f, -0.0590f, 0.0105f, "#ffffff");
+      for (int k = 0; k < 2; k++) { const float x = k ? 0.3060f : 0.0400f; f.poly({{x - 0.0022f, -0.0575f}, {x, -0.0548f}, {x + 0.0022f, -0.0575f}}, 0.0007f, "#ff6a5a"); f.poly({{x - 0.0022f, -0.0605f}, {x, -0.0632f}, {x + 0.0022f, -0.0605f}}, 0.0007f, "#6fb4ff"); }
+      for (int i = 0; i < 4; i++) f.disc({0.1670f + 0.0040f * float(i), -0.0590f}, 0.0009f, i == 1 ? "#ff3f78" : "#5b6a8c");
       put(L.s[0], box(-0.3470f, -0.0702f, 0.3505f, 0.0692f, 0.0110f), f);
       L.ambient = {0.35f, 0.45f, 1.0f};
       break;

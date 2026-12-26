@@ -786,6 +786,11 @@ void main() {
     vec3 tn = vec3(texture(uNormalMap, vUV).xy * 2.0 - 1.0, 0.0);
     tn.z = sqrt(max(1.0 - dot(tn.xy, tn.xy), 0.0));
     tn.xy *= uMat.z;
+#ifndef SL_LOW
+    // (the jacket's weave, 8 texels to a thread: gone before its threads are finer than the picture's own dots, or the two beat in rings)
+    vec2 wt = fwidth(vUV) * 128.0;
+    if (textureSize(uNormalMap, 0).x == 128) tn.xy *= 1.0 - smoothstep(1.1, 2.4, max(wt.x, wt.y));
+#endif
     n = perturbNormal(n, vRel, vUV, normalize(tn));
   }
   float snowA = 0.0;
@@ -1110,7 +1115,7 @@ void main() {
       k *= vec4(0.62 / (1.0 + max(zf - P.z, 0.0) * 0.55), 0.50 / (1.0 + max(uCabA.x - P.x, 0.0) * 1.3), 0.50 / (1.0 + max(uCabA.x + P.x, 0.0) * 1.3), 0.30 / (1.0 + max(P.z - uCabB.w, 0.0) * 0.5));
       vec3 E = (Ef * k.x + El * k.y + Er * k.z + Eb * k.w) * hi;
       vec3 Em = (Ef + El + Er + Eb) * 0.25;
-      E += Em * (0.105 + 0.045 * uCabD.w * saturate(no.y));
+      E += Em * (0.15 + 0.045 * uCabD.w * saturate(no.y));
       E *= uCabA.w * selfAo;
       // the sun through the windows, its edge soft; what stands between the car and the sun from the shadow map above the car
       vec3 sl3 = vec3(dot(uSunDir.xyz, aX), dot(uSunDir.xyz, aY), dot(uSunDir.xyz, aZ));
@@ -1120,7 +1125,7 @@ void main() {
       // what the surfaces mirror: the bright windows and the dark cabin between them, as sharp as they are smooth
       vec3 rw = reflect(-v, n), rc = vec3(dot(rw, aX), dot(rw, aY), dot(rw, aZ));
       float op = cabOpen(P, rc, 0.05 + rough * 0.45);
-      vec3 dark = Em * uCabA.w * RECIPROCAL_PI * mix(0.05, 0.30, smoothstep(-0.2, 0.7, rc.y)) * mix(vec3(1.0), uCabC.rgb * 2.0, 0.6);
+      vec3 dark = Em * min(uCabA.w, 1.3) * RECIPROCAL_PI * mix(0.05, 0.30, smoothstep(-0.2, 0.7, rc.y)) * mix(vec3(1.0), uCabC.rgb * 2.0, 0.6);
       vec3 rad = mix(dark, envRadiance(rw, max(rough, 0.22)) * 0.62, op);
       float nv = saturate(dot(n, v));
       vec3 f0 = mix(vec3(0.04), max(alb, vec3(0.42)), metal);

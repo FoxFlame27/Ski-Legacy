@@ -9,7 +9,8 @@ namespace sl {
 namespace {
 CabinShape shape(float halfW, float belt, float roof, float wsLow, float wsTop, float rwTop, float rwLow, float bPillar, vec3 head = vec3(0.34f, 0.335f, 0.325f), float glassRoof = 0) {
   CabinShape s;
-  s.a = vec4(halfW, belt, roof, 1.4f); s.b = vec4(wsLow, wsTop, rwTop, rwLow); s.c = vec4(head, bPillar); s.d = vec4(0, 0, 0, glassRoof);
+  s.a = vec4(halfW, belt, roof, 2.1f);   // (.w: the eye gets used to the shade in a car: at 1 every cabin was a black hole beside the snow outside)
+  s.b = vec4(wsLow, wsTop, rwTop, rwLow); s.c = vec4(head, bPillar); s.d = vec4(0, 0, 0, glassRoof);
   return s;
 }
 // the two outer mirrors (the left one's box, its twin mirrored) and the one under the roof
@@ -28,7 +29,7 @@ const std::vector<CabinSpec>& specs() {
     {"car_toyota_gr_yaris", shape(0.75f, 0.90f, 1.37f, 1.05f, 0.05f, -1.25f, -1.65f, -0.50f, DARK), {{14, P}, {9, F}, {4, N}, {5, P}, {21, P}, {10, F}, {23, N}}, glasses(5, vec3(0.803f, 0.983f, 0.439f), vec3(0.966f, 1.115f, 0.531f), 5, vec3(-0.118f, 1.195f, 0.308f), vec3(0.130f, 1.255f, 0.376f))},
     {"car_audi_rs6", shape(0.79f, 0.95f, 1.42f, 1.04f, 0.34f, -1.70f, -2.08f, -0.40f, DARK), {{15, A}, {20, P}, {13, P}, {19, F}, {18, F}, {3, P}}, glasses(15, vec3(0.846f, 0.963f, 0.525f), vec3(1.058f, 1.102f, 0.607f), 15, vec3(-0.121f, 1.199f, 0.468f), vec3(0.124f, 1.264f, 0.505f))},
     {"car_audi_rs6_full", shape(0.79f, 0.95f, 1.42f, 1.04f, 0.34f, -1.70f, -2.08f, -0.40f, DARK), {{15, A}, {20, P}, {13, P}, {19, F}, {18, F}, {3, P}}, glasses(15, vec3(0.846f, 0.963f, 0.525f), vec3(1.058f, 1.102f, 0.607f), 15, vec3(-0.121f, 1.199f, 0.468f), vec3(0.124f, 1.264f, 0.505f))},
-    {"car_mercedes_gls", shape(0.80f, 1.17f, 1.76f, 1.22f, 0.32f, -2.05f, -2.30f, -0.45f), {{7, L}, {0, A}, {3, A}, {4, A}, {5, A}, {13, N}, {11, N}}, glasses(0, vec3(0.868f, 1.194f, 0.720f), vec3(1.048f, 1.342f, 0.794f), 3, vec3(-0.113f, 1.488f, 0.652f), vec3(0.110f, 1.551f, 0.695f))},
+    {"car_mercedes_gls", shape(0.80f, 1.17f, 1.76f, 1.22f, 0.32f, -2.05f, -2.30f, -0.45f, DARK), {{7, L}, {0, A}, {3, A}, {4, A}, {5, A}, {13, N}, {11, N}}, glasses(0, vec3(0.868f, 1.194f, 0.720f), vec3(1.048f, 1.342f, 0.794f), 3, vec3(-0.113f, 1.488f, 0.652f), vec3(0.110f, 1.551f, 0.695f))},
     {"car_audi_etron_gt", shape(0.80f, 0.95f, 1.36f, 0.96f, 0.20f, -1.05f, -1.78f, -0.48f, vec3(0.24f, 0.242f, 0.25f)), {{7, L}, {4, P}, {9, L}, {1, P}, {6, F}, {5, G}, {23, P}, {14, P}, {0, P}, {3, G}, {19, P}}, glasses(14, vec3(0.875f, 0.936f, 0.461f), vec3(1.059f, 1.029f, 0.525f), 4, vec3(-0.117f, 1.157f, 0.414f), vec3(0.095f, 1.220f, 0.478f))},
     {"car_porsche_taycan", shape(0.80f, 0.88f, 1.27f, 1.05f, 0.40f, -1.35f, -1.96f, -0.48f, DARK), {{6, P}, {5, N}, {0, P}, {8, P}}, glasses(0, vec3(0.889f, 0.883f, 0.452f), vec3(1.066f, 1.001f, 0.525f), 6, vec3(-0.097f, 1.144f, 0.362f), vec3(0.113f, 1.210f, 0.438f)), {}, true},
     {"car_mercedes_sls", shape(0.80f, 0.76f, 1.20f, 0.45f, -0.11f, -1.12f, -1.45f, -0.80f, DARK), {{23, P}, {39, P}, {28, P}, {26, N}, {7, N}, {38, M}, {18, M}, {21, M}, {10, P}, {20, L}, {6, P}}, glasses(42, vec3(0.863f, 0.911f, -0.144f), vec3(1.023f, 1.027f, -0.074f), 42, vec3(-0.110f, 1.048f, -0.038f), vec3(0.109f, 1.108f, -0.032f)), {{38, vec4(0.52f, 0.525f, 0.54f, 0.36f)}, {39, vec4(0.03f, 0.03f, 0.032f, 0.7f)}}, false, 34},
@@ -194,6 +195,7 @@ std::shared_ptr<Model> cabinModel(gfx::Device& dev, const Model& src, const std:
     if (c == CabClass::Auto || c == CabClass::Paint || c == CabClass::Plastic || c == CabClass::Leather || c == CabClass::Fabric || c == CabClass::Carpet) {
       m.detailTex = grain(dev, c);
       m.cab.z = c == CabClass::Leather ? 0.55f : c == CabClass::Carpet ? 0.8f : c == CabClass::Fabric ? 0.6f : 0.35f;
+      if (const std::string n = lower(m.name); n.find("wood") != std::string::npos || n.find("plate") != std::string::npos) m.cab.z = 0;   // (veneer has its own picture, not moulded plastic's pebbles)
     }
   }
   return out;

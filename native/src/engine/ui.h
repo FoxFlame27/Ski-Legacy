@@ -76,6 +76,8 @@ public:
   void line(vec2 a, vec2 b, float width, const vec4& c);
   void polyline(const std::vector<vec2>& pts, float width, const vec4& c, bool dashed = false, float dash = 8);
   void image(gfx::Texture t, float x, float y, float w, float h, vec2 uv0 = vec2(0), vec2 uv1 = vec2(1), const vec4& tint = vec4(1));
+  /// a picture whose colours are premultiplied by its alpha (sheen that only adds light has alpha 0); clips as image()
+  void imagePremul(gfx::Texture t, float x, float y, float w, float h, vec2 uv0 = vec2(0), vec2 uv1 = vec2(1), const vec4& tint = vec4(1));
   /// an anti-aliased line with round (or butt) caps: a capsule in screen space (clipped to the clip rectangle)
   void capsule(vec2 a, vec2 b, float width, const vec4& c, bool round = true);
   /// a stroked path as the 2D canvas draws it (round joins and caps); closed: back to the first point

@@ -5,8 +5,9 @@
 //                      facing away from the shop
 //   the podium         your own skier stands on the OUTFITS podium, dressed as equipped, turned a little to the room
 //                      (poseMannequin); the outfit shop tries its rows on it
-//   the outfit view    the camera swings from your eyes to a framing of the podium (outfitCameraPose: the skier at
-//                      ~68 % of the width, the catalogue on the left) and back; a drag turns the skier
+//   the outfit view    the camera swings from your eyes to a framing of the podium (the skier free between the shop's
+//                      board and its placard, over the clothes rail, as close as the department asks) and back; a drag
+//                      turns the skier
 //   the clerk          E: the conversation look (talkView: a portrait across the counter, cinema bars, the card on the
 //                      left: the name on a brush stroke, the role, the line, THANKS), the clerk turns to you
 //   the crosshair      the white dot in the middle of the view (index.html #crosshair) while you walk the room
@@ -33,6 +34,8 @@ public:
   /// the views (the outfit shop / the conversation have the camera: no walking, nothing to aim at)
   void outfitView(bool on);
   void spin(double d) { view_.spin += d; }
+  /// the outfit shop's department: 0 jackets, 1 trousers, 2 helmets, 3 goggles, 4 the whole kit (how close the camera stands)
+  void outfitPart(int part) { part_ = part; }
   void talk(const std::string& name, const std::string& role, const std::string& say);
   bool viewing() const { return view_.kind != 0; }
   /// going in (the fade, the windows' photograph) or a view has the camera: you stand still
@@ -64,6 +67,8 @@ private:
   Interiors& rooms_;
   WindowView& win_;
   Ui& ui_;
+  int part_ = 0;
+  double partY_ = 1.06, partD_ = 2.35;   // the outfit view: the height it looks at, how far off it stands (they follow the department)
   bool pending_ = false;
   double mannequinYaw_ = PI / 2 + 0.3, clerkYaw_ = -PI / 2, bars_ = 0;
   dvec3 camPos_{0};               // the camera this frame (the podium skier turns to it in the outfit view)

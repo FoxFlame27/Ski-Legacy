@@ -37,6 +37,8 @@
 #include "game/ui_widgets.h"
 #include "game/shopui.h"
 #include "game/trailmap.h"
+#include "game/uikit.h"
+#include "game/uionly.h"
 #include "game/uitest.h"
 #include "game/play.h"
 #include "game/play_data.h"
@@ -390,7 +392,8 @@ int runGame(const GameOptions& opt) {
   if (!opt.autotest && !mptest && !opt.verifyHeights) save.load(*plat);
 
   World world;
-  if (opt.rigShots.empty()) world.load(*plat, paths);   // (the characters on their own need no world)
+  const bool uiOnlyRun = opt.autotest && std::getenv("SKI_LEGACY_UIONLY");   // (debug: the panels over a still picture: game/uionly.h)
+  if (opt.rigShots.empty() && !uiOnlyRun) world.load(*plat, paths);   // (the characters on their own need no world)
   if (opt.verifyHeights) return verifyHeights(*plat, paths, world);
   if (opt.autotest) save.write(*plat);   // (a fresh autotest save on disk)
   if (mptest) { save.money = 1234; save.characterChosen = true; save.write(*plat); }   // (the single-player save the test checks comes back)
@@ -439,6 +442,8 @@ int runGame(const GameOptions& opt) {
   // (Phase 4) the 2D layer (menus, HUD, trail map) and a loading screen while the world builds
   Ui ui;
   ui.init(*dev, *plat, paths);
+  kit::load(dev.get(), plat.get());
+  if (uiOnlyRun) { Input uiIn; return runUiOnly(*plat, *dev, ui, save, uiIn, opt.png); }
   auto loadingFrame = [&](const char* what, const std::function<void()>& over = {}) {
     if (!over) dev->memTag(what);
     if (!over) SL_INFO("loading: %s (GPU so far: textures %.0f MB, buffers %.0f MB; RSS %.0f MB)", what, dev->textureBytes() / 1048576.0, dev->bufferBytes() / 1048576.0, plat->memoryBytes() / 1048576.0);
@@ -1419,6 +1424,7 @@ int runGame(const GameOptions& opt) {
   };
   CarCfgView carCfg;   // the AUTOHAUS configurator (ui/carrental.js)
   Popups popups;   // the trick popup and the personal-best card (racehud.js trick() / best(), game/bests.js)
+  pc.bill = [&](const std::string& what, int fee, int next) { popups.bill(what, fee, next, save.money, simTime); };
   auto openSkiShop = [&]() {
     Dialog d;
     d.tab = skiShopTab;
@@ -1523,6 +1529,7 @@ int runGame(const GameOptions& opt) {
     shopView.title = "Ski Shop"; shopView.sub = "Skis and outfits \xC2\xB7 make your skier yours";
     shopView.tabs = {{"SKIS", "SKIS"}, {"JACKETS", "JACKET"}, {"TROUSERS", "TROUSERS"}, {"HELMETS", "HELMET"}, {"GOGGLES", "GOGGLE LENS"}};
     if (bootsTab) shopView.tabs.insert(shopView.tabs.begin() + 1, {"BOOTS", "SKI BOOTS"});
+    shopView.who = save.character == "skier_red" ? "drip" : "blue";
     shopView.rebuild = [&, bootsTab, oT](ShopView& v) {
       shopDlg.tab = v.tab;
       shopDlg.rebuild(shopDlg);
@@ -1532,7 +1539,7 @@ int runGame(const GameOptions& opt) {
         ShopRow r;
         r.name = o.label; r.sub = o.sub; r.price = std::max(0, o.price);
         r.owned = !o.state.empty(); r.worn = o.state == "Equipped" || o.state == "Wearing";
-        if (v.tab == 0) { r.swatch = 4; r.a = 0x1546c8; r.b = 0xff4d3d; r.wornLabel = "EQUIPPED"; r.useLabel = "EQUIP"; const SkiDef* k = nullptr; for (size_t i = 0; i < kSkiCount; i++) if (o.label == kSkis[i].name) k = &kSkis[i]; if (k && k->desc && *k->desc) r.notes.push_back(k->desc); if (k && k->rent) r.buyLabel = "RENT"; }
+        if (v.tab == 0) { r.swatch = 4; for (size_t i = 0; i < kSkiCount; i++) if (o.label == kSkis[i].name) r.pic = kSkis[i].model; r.wornLabel = "EQUIPPED"; r.useLabel = "EQUIP"; const SkiDef* k = nullptr; for (size_t i = 0; i < kSkiCount; i++) if (o.label == kSkis[i].name) k = &kSkis[i]; if (k && k->desc && *k->desc) r.notes.push_back(k->desc); if (k && k->rent) r.buyLabel = "RENT"; }
         else if (bootsTab && v.tab == 1) { r.swatch = o.label == "Original" ? 0 : 2; r.a = 0x2a2d33; if (r.swatch) r.notes.push_back("Worn over your skier's boots, on and off the skis"); }
         else if (o.swatch == 0) r.swatch = 0;
         else { r.swatch = v.tab - oT == 2 ? 2 : v.tab - oT == 3 ? 3 : 1; r.a = o.swatch; r.b = o.swatch2; }
@@ -6878,24 +6885,7 @@ int runGame(const GameOptions& opt) {
           // the menus' own screens and a card dialog, opened for their shot
           const std::string& nm = uiTestScreens()[size_t(uiT.step - nSteps)];
           if (menus.isOpen()) menus.close();
-          menus.inGame = true;
-          if (nm == "menu_pause") menus.open(Menus::Screen::Pause);
-          else if (nm == "menu_controls") menus.open(Menus::Screen::Controls);
-          else if (nm == "menu_stats") menus.open(Menus::Screen::Stats);
-          else if (nm == "menu_settings") menus.open(Menus::Screen::Settings);
-          else if (nm == "menu_play") { menus.inGame = false; menus.open(Menus::Screen::PlayMode); }
-          else if (nm == "menu_mp") { menus.inGame = false; menus.open(Menus::Screen::Multiplayer); }
-          else if (nm == "dialog" || nm == "dialog_long") {
-            Dialog dd;
-            dd.kicker = "Ticket office \xC2\xB7 Legacy Village"; dd.title = "Lift tickets"; dd.say = "Day pass: every lift, all day. Single rides are sold at the gate too.";
-            DialogOption o1; o1.label = "Day pass"; o1.sub = "every lift until the lifts close"; o1.price = 120;
-            DialogOption o2; o2.label = "Single ride"; o2.sub = "one ride on any lift"; o2.price = 50;
-            DialogOption o3; o3.label = nm == "dialog" ? "Ten rides" : "Sonnenkopf H\xC3\xBCtte season ticket"; o3.sub = "ten single rides, no expiry"; o3.price = nm == "dialog" ? 4000 : 4000000; o3.disabled = true;
-            DialogOption o4; o4.label = "Not now"; o4.secondary = true;
-            dd.options = {o1, o2, o3, o4};
-            if (nm == "dialog_long") { DialogOption o5; o5.label = "Owned pass"; o5.sub = "your pass is good until midnight, enjoy the mountain"; o5.state = "Day pass active"; dd.options.insert(dd.options.begin() + 3, o5); }
-            menus.openDialog(dd);
-          }
+          uiTestOpen(menus, nm);
         }
         uiT.f++;
         if (uiT.step >= nSteps && uiT.f < 12) uiT.f = 12;

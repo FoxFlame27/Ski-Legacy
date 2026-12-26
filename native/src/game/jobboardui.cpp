@@ -1,48 +1,17 @@
 #include "game/jobboardui.h"
 #include "core/prompts.h"
+#include "game/uikit.h"
 #include "game/ui_widgets.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 
 namespace sl {
-using namespace ui_color;
 
 namespace {
 const char* DIFF_LABEL[4] = {"Medium", "Easy", "Medium", "Hard"};
 const char* kindName(const std::string& t) { return t == "delivery" ? "Delivery" : t == "rescue" ? "Rescue" : t == "escort" ? "Guide" : t == "taxi" ? "Taxi" : "Job"; }
 
-/// the kinds' pictograms, solid like the ones on piste signs, in a 24-unit box of side s at (x, y); what is cut out of
-/// them shows the ground
-void kindIcon(Ui& ui, const std::string& t, float x, float y, float s, const vec4& c, const vec4& ground) {
-  const float k = s / 24;
-  auto P = [&](float px, float py) { return vec2(x + px * k, y + py * k); };
-  auto R = [&](float px, float py, float w, float h, const vec4& q) { ui.polyAA({P(px, py), P(px + w, py), P(px + w, py + h), P(px, py + h)}, q); };
-  auto B = [&](float ax, float ay, float bx, float by, float w) { ui.capsule(P(ax, ay), P(bx, by), w * k, c); };
-  if (t == "delivery") {          // a parcel, its lid and its tape
-    R(1.5f, 4, 21, 6, c); R(3, 11.6f, 18, 9.4f, c);
-    R(10, 4, 4, 6, ground); R(11, 4, 2, 6, c); R(10, 11.6f, 4, 4.4f, ground); R(11, 11.6f, 2, 3.4f, c);
-  } else if (t == "rescue") {     // the mountain rescue's cross
-    R(8.2f, 1.6f, 7.6f, 20.8f, c); R(1.6f, 8.2f, 20.8f, 7.6f, c);
-  } else if (t == "escort") {     // a guide and the guest behind
-    ui.circle(P(16.4f, 4.2f).x, P(16.4f, 4.2f).y, 2.5f * k, c);
-    B(15, 8.6f, 12.4f, 13.2f, 4.2f); B(12.6f, 13.6f, 16.4f, 15.6f, 3.2f); B(16.4f, 15.6f, 14.4f, 19.4f, 2.8f); B(15.6f, 9.4f, 20, 11.6f, 2);
-    B(8.6f, 19.2f, 22.4f, 22, 1.8f); B(20, 11, 21, 18.4f, 1.1f);
-    ui.circle(P(6.2f, 7.4f).x, P(6.2f, 7.4f).y, 1.9f * k, c);
-    B(5.2f, 11, 3.8f, 14, 3.1f); B(4, 14.2f, 6.6f, 15.6f, 2.4f); B(6.6f, 15.6f, 5.2f, 18, 2); B(1, 17.6f, 9.4f, 19.3f, 1.4f);
-  } else if (t == "taxi") {       // a car from the front, its sign on the roof
-    R(8, 1.6f, 8, 4, c);
-    ui.polyAA({P(6, 6.4f), P(18, 6.4f), P(20.4f, 12.2f), P(3.6f, 12.2f)}, c);
-    ui.polyAA({P(7.5f, 8), P(16.5f, 8), P(18, 11.8f), P(6, 11.8f)}, ground);
-    R(2.4f, 12, 19.2f, 6.6f, c); R(3, 18, 4.4f, 4, c); R(16.6f, 18, 4.4f, 4, c);
-    ui.circle(P(6, 15.2f).x, P(6, 15.2f).y, 1.5f * k, ground); ui.circle(P(18, 15.2f).x, P(18, 15.2f).y, 1.5f * k, ground); R(9.4f, 14.4f, 5.2f, 1.6f, ground);
-  }
-}
-/// a kind's pictogram: white on a square, like the signs in the lift stations
-void kindSign(Ui& ui, const std::string& t, float x, float y, float w, float h, float s, const vec4& ground) {
-  ui.rect(x, y, w, h, ground);
-  kindIcon(ui, t, x + (w - s) / 2, y + (h - s) / 2, s, white, ground);
-}
 std::string money(long long v) { return "$" + uiw::thousands(v); }
 /// (a range as "$150 to 1,500")
 std::string payOf(const JobNote& o) {
@@ -53,324 +22,313 @@ std::string payOf(const JobNote& o) {
 /// "TAKE THE JOB" -> "Take the job"
 std::string sentence(std::string s) { for (size_t k = 1; k < s.size(); k++) s[k] = char(std::tolower(static_cast<unsigned char>(s[k]))); return s; }
 
-/// the sheet both screens share: a dark head with the title, the list down its left, the picked thing on white at the right
-struct Pane { float x, y, w, h, lx, lw, rx, rw, cy, ch, u; };
-Pane paneLayout(const Ui& ui, float in0, float tall = 560) {
-  const float u = ui.cssU(), W = float(ui.width()), H = float(ui.height());
-  Pane P;
-  P.u = u;
-  P.w = std::round(std::min(1060 * u, W * 0.94f)); P.h = std::round(std::min(tall * u, H * 0.8f));
-  P.x = std::round((W - P.w) / 2); P.y = std::round((H - P.h) / 2 - 12 * u + 18 * u * (1 - in0));
-  P.cy = P.y + std::round(72 * u); P.ch = P.y + P.h - P.cy;
-  P.lx = P.x; P.lw = std::round(P.w * 0.43f);
-  P.rx = P.lx + P.lw + 28 * u; P.rw = P.x + P.w - 28 * u - P.rx;
-  return P;
+/// a kind's picture (public/ui, uikit.h): what you will carry, tow, guide or drive
+const char* kindPicture(const JobNote& o) {
+  const std::string t = uiw::lower(o.title);
+  if (o.type == "rescue") return "sled";
+  if (o.type == "escort") return "guide";
+  if (o.type == "taxi") return "taxi";
+  if (t.find("cheese") != std::string::npos || t.find("fondue") != std::string::npos) return "cheese";
+  if (t.find("mail") != std::string::npos || t.find("letter") != std::string::npos || t.find("post") != std::string::npos || t.find("paper") != std::string::npos) return "bag";
+  return "pack";
 }
-void drawPane(Ui& ui, const Pane& P, const std::string& title, const std::string& sub) {
-  using namespace uiw;
-  const float u = P.u, hh = P.cy - P.y, lead = 9 * u, lx = P.x + BOARD_IN * u;
-  ui.rect(0, 0, float(ui.width()), float(ui.height()), a(live::ink, 0.45f));
-  ui.rect(P.x, P.y, P.w, hh, live::ink);
-  slab(ui, P.x, P.y, lead, hh, live::red, false, true);
-  ui.rect(P.lx, P.cy, P.lw, P.ch, live::snow);
-  ui.rect(P.lx + P.lw, P.cy, P.w - P.lw, P.ch, live::white);
-  const float tw = ui.textLH(lx, P.y, hh, 42 * u, UiFont::CondHeavy, white, title);
-  if (!sub.empty()) ui.textLH(P.x + P.w - 28 * u, P.y, hh, 22 * u, UiFont::CondBold, live::onInk, ellipsis(ui, sub, 22 * u, UiFont::CondBold, P.x + P.w - 28 * u - lx - tw - 24 * u), UiAlign::Right);
-}
-void paneHints(Ui& ui, const Pane& P, const std::vector<uiw::Hint>& hs) {
-  uiw::hints(ui, P.x + 14 * P.u, P.y + P.h + 14 * P.u, P.u, hs, a(white, 0.95f), a(white, 0.5f), P.x + P.w);
+/// how hard, on an enamel tag in that run's colour; returns its width
+float hardTag(Ui& ui, float x, float y, float h, int diff, const std::string& label) {
+  static const vec4 C[4] = {kit::blue, kit::blue, uiw::live::red, vec4(0.09f, 0.11f, 0.15f, 1)};
+  const float fs = h * 0.72f, w = ui.textWidth(label, fs, UiFont::CondItalic) + h * 0.9f, l = h * uiw::LEAN;
+  ui.polyAA({vec2(x + l, y), vec2(x + w + l, y), vec2(x + w, y + h), vec2(x, y + h)}, C[std::clamp(diff, 0, 3)]);
+  ui.textLH(x + (w + l) / 2, y, h, fs, UiFont::CondItalic, kit::white, label, UiAlign::Center);
+  return w + l;
 }
 } // namespace
 
-bool frameJobBoard(Ui& ui, const UiNav& nav, const Input& in, JobBoardView& v, double, double now) {
-  using namespace uiw;
-  const float u = ui.cssU();
+bool frameJobBoard(Ui& ui, const UiNav& nav, const Input& in, JobBoardView& v, double dt, double now) {
+  using namespace kit;
+  const float k = unit(ui), W = float(ui.width()), H = float(ui.height());
   Ui::Tabular tab(ui);
   if (v.openedAt < 0) v.openedAt = now;
   const double age = now - v.openedAt;
-  const int nOff = int(v.offers.size()), base = v.hasCurrent ? 2 : 0, nFocus = base + nOff, nRows = nOff + (v.hasCurrent ? 1 : 0);
-  const bool busy = v.hasCurrent;
-  if (v.focus < 0 || v.focus >= nFocus) v.focus = nFocus ? (v.hasCurrent ? 1 : 0) : -1;
-  if (v.detail >= nOff) v.detail = -1;
-  if (v.detail >= 0) v.focus = base + v.detail;
-  const float in0 = ease(age / 0.32);
-  const Pane P = paneLayout(ui, in0, std::clamp(72.f + 100.f * float(nRows), 500.f, 560.f));
-  // ---- the rows (your job first), as tall as there is room for
+  const int nOff = int(v.offers.size()), base = v.hasCurrent ? 2 : 0, nRows = nOff + (v.hasCurrent ? 1 : 0);
+  // (focus counts the job you are on twice, as its two buttons did: 1 is it, then the notes)
+  if (v.detail >= 0 && v.detail < nOff) { v.focus = base + v.detail; v.detail = -1; }
+  if (v.focus < 0 || v.focus >= base + nOff) v.focus = nRows ? (v.hasCurrent ? 1 : 0) : -1;
   auto noteOf = [&](int row) -> const JobNote& { return v.hasCurrent ? (row == 0 ? v.current : v.offers[size_t(row - 1)]) : v.offers[size_t(row)]; };
-  auto rowOfFocus = [&]() { return v.focus < 0 ? -1 : v.hasCurrent ? (v.focus < 2 ? 0 : v.focus - 1) : v.focus; };
-  const float rowGap = std::max(1.f, std::round(u)), rowH = nRows ? std::min(108 * u, (P.ch - rowGap * float(nRows - 1)) / float(nRows)) : 0;
-  auto rowY = [&](int i) { return P.cy + float(i) * (rowH + rowGap); };
-  int row = rowOfFocus();
-  // ---- the picked one's buttons
-  const float bh = 50 * u, by = P.cy + P.ch - bh - 24 * u, bg = 6 * u, bw = (P.rw - bg) / 2;
-  auto offAt = [&](int r) { const JobNote& o = noteOf(r); return busy || o.locked; };
+  int row = v.focus < 0 ? -1 : v.hasCurrent ? (v.focus < 2 ? 0 : v.focus - 1) : v.focus;
+
+  // ---- layout: the notice board fills the picture; the picked job's sheet at its left, every job's card at its right
+  const float cw = std::min(W - 96 * k, 1190 * k), x0 = std::round((W - cw) / 2), top = 118 * k, bottom = H - 40 * k - 22 * k;
+  const float sx = x0, sw = std::round(cw * 0.585f), sh = std::min(bottom - top, 520 * k), sy = top;
+  const float lx = x0 + sw + 44 * k, lw = x0 + cw - lx, gap = 15 * k, ch = nRows ? std::min(118 * k, (bottom - top - gap * float(nRows - 1)) / float(nRows)) : 0;
+  auto rowY = [&](int i) { return top + float(i) * (ch + gap); };
+  const float actH = 88 * k, tearY = sy + sh - 148 * k, actW = sw * 0.50f, actX = sx + sw - actW - 28 * k, actY = tearY + 30 * k;
 
   // ---- input
   const bool mouseOk = nav.mouse.x >= 0 && !nav.usingPad;
   auto inRect = [&](float x, float y, float w, float h) { return mouseOk && nav.mouse.x >= x && nav.mouse.x <= x + w && nav.mouse.y >= y && nav.mouse.y <= y + h; };
-  bool close = false;
-  int hoverRow = -1, hoverBtn = -1;
-  for (int i = 0; i < nRows; i++) if (inRect(P.lx, rowY(i), P.lw, rowH)) hoverRow = i;
-  if (row >= 0) for (int i = 0; i < 2; i++) if (inRect(P.rx + float(i) * (bw + bg), by, bw, bh)) hoverBtn = i;
-  auto pick = [&](int r) { v.detail = -1; v.focus = v.hasCurrent ? (r == 0 ? 1 : r + 1) : r; row = r; };
-  int press = -1;   // 0 the left button, 1 the right one
+  int hoverRow = -1;
+  for (int i = 0; i < nRows; i++) if (inRect(lx - 14 * k, rowY(i), lw + 14 * k, ch)) hoverRow = i;
+  const bool hoverAct = row >= 0 && inRect(actX, actY, actW, actH);
+  auto pick = [&](int r) { if (r != row) v.detailAt = now; v.focus = v.hasCurrent ? (r == 0 ? 1 : r + 1) : r; row = r; v.sure = false; };
+  bool press = false, close = nav.cancel || nav.menu;
   if (nav.click && mouseOk) {
-    if (hoverBtn >= 0) press = hoverBtn;
-    else if (hoverRow >= 0) pick(hoverRow);
-    else if (!inRect(P.x, P.y, P.w, P.h)) close = true;
+    if (hoverAct) press = true;
+    else if (hoverRow >= 0) { if (hoverRow == row && now - v.clickAt < 0.4) press = true; else pick(hoverRow); v.clickAt = now; }
   }
-  const bool cur = v.hasCurrent && row == 0;
-  if (press < 0 && !close && row >= 0) {
-    const int step = (nav.down ? 1 : 0) - (nav.up ? 1 : 0);
+  if (!press && !close && row >= 0) {
+    const int step = (nav.down || nav.right ? 1 : 0) - (nav.up || nav.left ? 1 : 0);
     if (step) pick((row + step + nRows) % nRows);
-    else if (cur) {
-      if (nav.left) v.focus = 0; else if (nav.right) v.focus = 1;
-      if (nav.confirm) press = v.focus;
-    } else if (v.detail < 0) {
-      if ((nav.confirm || nav.right) && !busy) { v.detail = v.focus - base; v.dFocus = offAt(row) ? 1 : 0; v.detailAt = now; }
-    } else {
-      if (nav.left || nav.right) v.dFocus = offAt(row) ? 1 : 1 - v.dFocus;
-      if (nav.confirm) press = v.dFocus;
-    }
+    else if (nav.confirm && age > 0.05) press = true;
   }
-  if (nav.cancel || nav.menu) { if (v.detail >= 0) v.detail = -1; else close = true; }
-  if (press >= 0 && row >= 0 && !close) {
+  if (press && row >= 0) {
+    const JobNote& o = noteOf(row);
     if (v.hasCurrent && row == 0) {
-      if (press == 0) { auto f = v.cancel; auto c2 = v.closed; if (f) f(); if (c2) c2(); return false; }
-      close = true;
-    } else if (press == 0) {
-      if (!offAt(row)) { const int i = row - (v.hasCurrent ? 1 : 0); auto f = v.take; auto c2 = v.closed; if (f) f(i); if (c2) c2(); return false; }
-    } else if (v.detail >= 0) v.detail = -1;
-    else close = true;
+      if (v.sure) { auto f = v.cancel; auto c2 = v.closed; if (f) f(); if (c2) c2(); return false; }
+      v.sure = true;
+    } else if (!v.hasCurrent && !o.locked) { auto f = v.take; auto c2 = v.closed; const int i = row; if (f) f(i); if (c2) c2(); return false; }
+    else v.nopeAt = now;
   }
   if (close) { if (v.closed) v.closed(); return false; }
+  if (int(v.lift.size()) != nRows) { v.lift.assign(size_t(nRows), 0.f); if (row >= 0) v.lift[size_t(row)] = 1; }
+  for (int i = 0; i < nRows; i++) follow(v.lift[size_t(i)], i == row ? 1.f : hoverRow == i ? 0.35f : 0.f, dt, 14);
 
-  // ---- draw
-  ui.pushAlpha(float(std::clamp(age / 0.22, 0.0, 1.0)));
-  drawPane(ui, P, "Jobs", v.place);
-  if (!nRows) {
-    ui.textLH(P.rx, P.cy + 24 * u, 34 * u, 30 * u, UiFont::CondBold, live::ink, "Nothing pinned up right now");
-    ui.textLH(P.rx, P.cy + 60 * u, 24 * u, 20 * u, UiFont::Cond, live::onWhite, "Check back later.");
+  // ---- draw: the board itself, its timber frame
+  const float in0 = settle(age, 0.22);
+  ui.pushAlpha(float(std::clamp(age / 0.12, 0.0, 1.0)));
+  wall(ui, 0, 0, W, H, k, 1);
+  ui.gradientGrid(0, 26 * k, W, 60 * k, 1, 2, [](float, float fy) { return vec4(0.05f, 0.03f, 0.01f, 0.34f * (1 - fy) * (1 - fy)); });
+  beam(ui, 0, 0, W, 26 * k);
+  beam(ui, 0, 0, 26 * k, H); beam(ui, W - 26 * k, 0, 26 * k, H);
+  const float bw = banner(ui, x0, 40 * k, 62 * k, 50 * k, "Jobs", blue);
+  if (!v.place.empty()) {
+    std::string pl = v.place;
+    const float pf = fitSize(ui, pl, 28 * k, 20 * k, UiFont::CondBold, cw - bw - 80 * k);
+    ui.textLH(x0 + bw + 22 * k, 40 * k, 62 * k, pf, UiFont::CondBold, ink, pl);
   }
-  for (int i = 0; i < nRows; i++) {
-    const JobNote& o = noteOf(i);
-    const bool mine = v.hasCurrent && i == 0, sel = i == row, shut = o.locked && !mine;
-    const float e = ease((age - 0.03 - 0.03 * i) / 0.25), y = std::round(rowY(i)), h = std::round(rowH), x = P.lx, sq = 66 * u;
-    ui.pushAlpha(e);
-    ui.rect(x, y, P.lw, h, sel ? live::ink : hoverRow == i ? live::snow : live::white);   // (red and its kind stay apart: dark, led by a red sign)
-    kindSign(ui, o.type, x, y, sq, h, 36 * u, sel ? live::red : shut ? live::onWhite : live::ink);
-    const vec4 c1 = sel ? live::white : shut ? live::onWhite : live::ink, c2 = sel ? live::white : live::onWhite;
-    const float tx = x + sq + 14 * u, right = x + P.lw - 16 * u, fs = 21 * u;
-    // the pay at the right, large; the title and its line beside it
-    const float pw = shut || mine ? 0 : ui.textLH(right, y, h, 27 * u, UiFont::CondItalic, c1, payOf(o), UiAlign::Right) + 14 * u, tw = right - pw - tx;
-    const std::vector<std::string> full = wrap(ui, o.title, fs, UiFont::CondBold, tw);
-    std::vector<std::string> ls(full.begin(), full.begin() + long(std::min<size_t>(rowH > 74 * u ? 2 : 1, full.size())));
-    if (ls.size() < full.size() && !ls.empty()) ls.back() = ellipsis(ui, full.size() > 1 && ls.size() == 1 ? o.title : ls.back() + " " + full[ls.size()], fs, UiFont::CondBold, tw);
-    const float lh = 23 * u, sub = 22 * u, th = lh * float(ls.size()) + sub;
-    float ty = y + (h - th) / 2;
-    for (const auto& l : ls) { ui.textLH(tx, ty, lh, fs, UiFont::CondBold, c1, l); ty += lh; }
-    if (mine) ui.textLH(tx, ty, sub, 18 * u, UiFont::Cond, c2, "The job you are on");
-    else if (shut) ui.textLH(tx, ty, sub, 18 * u, UiFont::Cond, c2, ellipsis(ui, o.lockText.empty() ? "Not available yet" : o.lockText, 18 * u, UiFont::Cond, tw));
-    else ui.textLH(tx, ty, sub, 18 * u, UiFont::Cond, c2, o.minutes + " \xC2\xB7 " + lower(DIFF_LABEL[std::clamp(o.diff, 0, 3)]));
-    ui.popAlpha();
-  }
-  // ---- the picked one
+  // the cards of all the jobs
+  for (int pass = 0; pass < 2; pass++)
+    for (int i = 0; i < nRows; i++) {
+      if ((i == row) != (pass == 1)) continue;
+      const JobNote& o = noteOf(i);
+      const bool mine = v.hasCurrent && i == 0, shut = o.locked && !mine;
+      const float f = v.lift[size_t(i)], e = settle(age - 0.05 - 0.04 * i, 0.2), y = rowY(i) - (1 - e) * 20 * k, x = lx - 16 * k * f;
+      static const float TILT[5] = {0.9f, -0.7f, 0.5f, -1.0f, 0.7f};
+      ui.pushAlpha(e);
+      {
+        Tilt t(ui, x + lw / 2, y, TILT[i % 5] * (1 - f));
+        sheet(ui, x, y, lw, ch, k, mix(shut ? kraft : paper, blue, f), 0.8f + 0.5f * f);
+        const vec4 c1 = mix(shut ? quiet : ink, white, f), c2 = mix(quiet, white, f), cp = mix(blue, white, f);
+        const float pad = 20 * k, tx = x + pad, right = x + lw - pad, top1 = y + ch * 0.5f - 37 * k;
+        const std::string pay = mine ? "Your job" : shut ? "Closed" : payOf(o);
+        std::string pt = pay;
+        const float pf = fitSize(ui, pt, (mine || shut ? 26 : 38) * k, 22 * k, UiFont::CondHeavy, lw * 0.5f), pw = ui.textWidth(pt, pf, UiFont::CondHeavy);
+        std::string tl = o.title;
+        const float tf = fitSize(ui, tl, 27 * k, 23 * k, UiFont::CondBold, lw - 2 * pad - 14 * k);
+        ui.textLH(tx, top1, 34 * k, tf, UiFont::CondBold, c1, tl);
+        ui.textLH(right, top1 + 34 * k, 40 * k, pf, UiFont::CondHeavy, cp, pt, UiAlign::Right);
+        const std::string line = mine ? o.status : shut ? (o.lockText.empty() ? "Not available yet" : o.lockText) : std::string(kindName(o.type)) + ", " + o.minutes;
+        ui.textLH(tx, top1 + 36 * k, 38 * k, 21 * k, UiFont::Cond, c2, uiw::ellipsis(ui, line, 21 * k, UiFont::Cond, right - pw - 16 * k - tx));
+        if (f < 0.5f) picture(ui, "pin", x + lw * (0.47f + 0.05f * float(i % 3)), y - 9 * k, 26 * k, 26 * k);
+      }
+      ui.popAlpha();
+    }
+  // the picked job's sheet
   if (row >= 0) {
     const JobNote& o = noteOf(row);
-    const bool mine = v.hasCurrent && row == 0, off = !mine && offAt(row);
-    const float x = P.rx, w = P.rw, rowL = 34 * u;
-    float y = P.cy + 20 * u;
-    kindIcon(ui, o.type, x, y - u, 22 * u, live::red, live::white);
-    ui.textLH(x + 28 * u, y, 20 * u, 20 * u, UiFont::CondBold, live::red, mine ? "Your job" : kindName(o.type));
-    if (!o.client.empty()) ui.textLH(x + w, y, 20 * u, 19 * u, UiFont::Cond, live::onWhite, ellipsis(ui, o.client, 19 * u, UiFont::Cond, w * 0.65f), UiAlign::Right);
-    y += 27 * u;
-    std::vector<std::string> tl = wrap(ui, o.title, 37 * u, UiFont::CondHeavy, w);
-    if (tl.size() > 3) tl.resize(3);
-    for (const auto& l : tl) { ui.textLH(x, y, 39 * u, 37 * u, UiFont::CondHeavy, live::ink, l); y += 39 * u; }
-    y += 10 * u;
-    // the form and the warning stand over the buttons; the brief gets what is left
-    std::vector<std::string> warn;
-    if (!mine && busy) warn = wrap(ui, "You are already on a job: finish it or cancel it first.", 19 * u, UiFont::CondBold, w);
-    else if (!mine && o.locked) warn = wrap(ui, o.lockText.empty() ? "Not available yet" : o.lockText, 19 * u, UiFont::CondBold, w);
-    const float warnH = warn.empty() ? 0 : 23 * u * float(warn.size()) + 8 * u;
-    float fy = by - 16 * u - warnH - (mine ? 0 : 2 * rowL);
-    const float lh = 25 * u, bs = 20 * u;
-    const std::vector<std::string> bl = wrap(ui, mine ? o.status : o.brief, bs, UiFont::Cond, w);
-    for (size_t i = 0; i < bl.size(); i++) {
-      if (y + lh > fy - 8 * u) break;
-      const bool cut = i + 1 < bl.size() && y + 2 * lh > fy - 8 * u;
-      ui.textLH(x, y, lh, bs, UiFont::Cond, live::ink, cut ? ellipsis(ui, bl[i] + " " + bl[i + 1], bs, UiFont::Cond, w) : bl[i]);
-      y += lh;
-    }
+    const bool mine = v.hasCurrent && row == 0, busy = v.hasCurrent && !mine, off = !mine && (busy || o.locked);
+    const float s = settle(now - v.detailAt, 0.18), y = sy - (1 - s) * 10 * k + (1 - in0) * 14 * k;
+    Tilt t(ui, sx + sw / 2, sy, -0.8f - (1 - s) * 1.2f);
+    sheet(ui, sx, y, sw, sh, k, white, 1.6f);
+    picture(ui, "pin", sx + sw / 2 - 18 * k, y - 14 * k, 36 * k, 36 * k);
+    const float pad = 34 * k, tx = sx + pad, pic = 236 * k, picX = sx + sw - pic - 22 * k, textW = picX - 14 * k - tx;
+    picture(ui, kindPicture(o), picX, y + 26 * k, pic, 206 * k);
+    float ty = y + 28 * k;
+    ui.textLH(tx, ty, 32 * k, 28 * k, UiFont::CondItalic, blue, mine ? "Your job" : kindName(o.type));
+    ty += 36 * k;
+    float tf = 52 * k;
+    std::vector<std::string> tl = uiw::wrap(ui, o.title, tf, UiFont::CondHeavy, textW);
+    if (tl.size() > 3) { tf = 42 * k; tl = uiw::wrap(ui, o.title, tf, UiFont::CondHeavy, textW); }
+    if (tl.size() > 3) { tl.resize(3); tl[2] = uiw::ellipsis(ui, tl[2] + " ...", tf, UiFont::CondHeavy, textW); }
+    for (const auto& l : tl) { ui.textLH(tx, ty, tf * 0.98f, tf, UiFont::CondHeavy, ink, uiw::ellipsis(ui, l, tf, UiFont::CondHeavy, textW)); ty += tf * 0.98f; }
+    ty += 12 * k;
     if (!mine) {
-      const float gap = 26 * u, cw = (w - gap) / 2, x2 = x + cw + gap;
-      const std::string tip = !o.tipText.empty() ? o.tipText : o.bonus ? "up to " + money(o.bonus) : "None";
-      boardLine(ui, x, fy, cw, rowL, u, "Pay", payOf(o));
-      boardLine(ui, x2, fy, cw, rowL, u, "Tip", tip);
-      boardLine(ui, x, fy + rowL, cw, rowL, u, "Time", o.minutes);
-      boardLine(ui, x2, fy + rowL, cw, rowL, u, "Difficulty", DIFF_LABEL[std::clamp(o.diff, 0, 3)]);
-      fy += 2 * rowL + 10 * u;
-      for (const auto& l : warn) { ui.textLH(x, fy, 23 * u, 19 * u, UiFont::CondBold, live::red, l); fy += 23 * u; }
+      const float mw = ui.textLH(tx, ty, 34 * k, 30 * k, UiFont::CondBold, ink, o.minutes);
+      if (o.type != "taxi") hardTag(ui, tx + mw + 18 * k, ty + 2 * k, 30 * k, o.diff, DIFF_LABEL[std::clamp(o.diff, 0, 3)]);
+      ty += 46 * k;
     }
-    const std::string ok = prompts::K(in, "confirm"), esc = prompts::K(in, "cancel");
-    if (mine) {
-      const int f = hoverBtn >= 0 ? hoverBtn : v.focus;
-      boardButton(ui, x, by, bw, bh, 23 * u, "Cancel job", f == 0, f == 0 ? ok : "");
-      boardButton(ui, x + bw + bg, by, bw, bh, 23 * u, "Keep going", f == 1, esc);
-    } else {
-      const bool open = v.detail >= 0;
-      const int f = hoverBtn >= 0 ? hoverBtn : open ? v.dFocus : -1;
-      boardButton(ui, x, by, bw, bh, 23 * u, sentence(o.takeText.empty() ? "TAKE THE JOB" : o.takeText), !off && f == 0, !off && f == 0 ? ok : "", off);
-      boardButton(ui, x + bw + bg, by, bw, bh, 23 * u, open ? "Back" : "Close", f == 1, esc);
-    }
+    ty = std::max(ty, y + (tl.size() > 1 ? 0.f : 190 * k));
+    const float lh = 29 * k;
+    const int room = std::max(1, int((tearY - 8 * k - ty) / lh));
+    para(ui, tx, ty, ty > y + 236 * k ? sw - 2 * pad : textW, 23 * k, lh, UiFont::Cond, ink, mine ? o.status : o.brief, room);
+    // the part that is torn off: the pay and the one button
+    perforation(ui, sx + 12 * k, sx + sw - 12 * k, tearY, k, alpha(ink, 0.45f));
+    if (!mine) {
+      std::string pay = payOf(o);
+      const float pf = fitSize(ui, pay, 84 * k, 40 * k, UiFont::CondHeavy, actX - tx - 20 * k);
+      ui.textLH(tx, tearY + 18 * k, 80 * k, pf, UiFont::CondHeavy, blue, pay);
+      const std::string tip = !o.tipText.empty() ? "Tip " + o.tipText : o.bonus ? "Tip up to " + money(o.bonus) : "No tip";
+      ui.textLH(tx + 2 * k, tearY + 98 * k, 28 * k, 23 * k, UiFont::Cond, quiet, tip);
+    } else ui.textLH(tx, tearY, 148 * k, 26 * k, UiFont::Cond, quiet, v.sure ? "The pay is gone, too." : "You are on it.");
+    const float shake = now - v.nopeAt < 0.38 ? 7 * k * std::sin(float((now - v.nopeAt) / 0.38) * 4 * 3.14159265f) : 0.f;
+    const std::string label = mine ? (v.sure ? "Yes, give it back" : "Give the job back") : busy ? "Finish your job first" : o.locked ? sentence(o.takeText.empty() ? "Not available yet" : o.takeText) : sentence(o.takeText.empty() ? "TAKE THE JOB" : o.takeText);
+    action(ui, actX + shake, actY, actW, actH, 40 * k, label, off ? "" : prompts::K(in, "confirm"), hoverAct, off, 0, mine && !v.sure ? ink : red);
+  } else {
+    Tilt t(ui, sx + sw / 2, sy, -0.8f);
+    sheet(ui, sx, sy, sw, 190 * k, k, white, 1.6f);
+    picture(ui, "pin", sx + sw / 2 - 18 * k, sy - 14 * k, 36 * k, 36 * k);
+    ui.textLH(sx + 34 * k, sy + 44 * k, 54 * k, 50 * k, UiFont::CondHeavy, ink, "Nothing pinned up");
+    ui.textLH(sx + 34 * k, sy + 104 * k, 32 * k, 25 * k, UiFont::Cond, quiet, "New jobs come up every day. Look in tomorrow.");
   }
-  std::vector<Hint> hs;
-  hs.push_back({{nav.usingPad ? prompts::K(in, "updown") : std::string("\xE2\x86\x91 \xE2\x86\x93")}, "Pick a job"});
-  if (nRows && v.detail < 0 && !busy) hs.push_back({{prompts::K(in, "confirm")}, "Choose"});   // (then its buttons show their keys)
-  if (!nRows) hs.back() = {{prompts::K(in, "cancel")}, "Close"};
-  paneHints(ui, P, hs);
+  std::vector<Key> ks;
+  if (nRows > 1) ks.push_back({{"\xE2\x86\x91", "\xE2\x86\x93"}, "Next job"});
+  ks.push_back({{prompts::K(in, "cancel")}, "Close"});
+  keys(ui, k, ks);
   ui.popAlpha();
   return true;
 }
 
 // ============================================================================ the RACING stand
 namespace {
-/// a podium place on its metal, flat and leaning; returns its width (right: its right end)
-float placeBlock(Ui& ui, float right, float y, float h, int place, const std::string& t) {
-  const float fs = h * 0.82f, w = ui.textWidth(t, fs, UiFont::CondHeavy) + h * 0.7f;
-  uiw::slab(ui, right - w - uiw::LEAN * h, y, w, h, uiw::metal(place));
-  ui.textLH(right - w / 2 - uiw::LEAN * h / 2, y, h, fs, UiFont::CondHeavy, uiw::live::ink, t, UiAlign::Center);
-  return w + uiw::LEAN * h;
-}
 std::string ordLow(int n) { int t = n % 100; return std::to_string(n) + (t >= 11 && t <= 13 ? "th" : n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th"); }
-} // namespace
-
-namespace {
 std::string lengthOf(double m) {
   char b[32];
   if (m >= 1000) std::snprintf(b, sizeof b, "%.1f km", m / 1000); else std::snprintf(b, sizeof b, "%d m", int(std::lround(m)));
   return b;
 }
+/// a start number: the racers' bib, its straps cut off at the sheet's edge
+void bib(Ui& ui, float x, float y, float w, float h, float k, const std::string& n) {
+  using namespace kit;
+  ui.polyAA({vec2(x + w * 0.10f, y), vec2(x + w * 0.30f, y), vec2(x + w * 0.38f, y + h * 0.13f), vec2(x + w * 0.62f, y + h * 0.13f), vec2(x + w * 0.70f, y), vec2(x + w * 0.90f, y), vec2(x + w, y + h * 0.16f), vec2(x + w, y + h), vec2(x, y + h), vec2(x, y + h * 0.16f)}, blue);
+  ui.rect(x, y + h * 0.24f, w, h * 0.60f, white);
+  ui.rect(x, y + h * 0.24f, std::max(1.f, 2 * k), h * 0.60f, blue); ui.rect(x + w - std::max(1.f, 2 * k), y + h * 0.24f, std::max(1.f, 2 * k), h * 0.60f, blue);
+  ui.textLH(x + w / 2, y + h * 0.23f, h * 0.60f, h * 0.60f, UiFont::CondHeavy, ink, n, UiAlign::Center);
+}
 } // namespace
 
 bool frameRaceStand(Ui& ui, const UiNav& nav, const Input& in, RaceStandView& v, double dt, double now) {
-  using namespace uiw;
-  const float u = ui.cssU();
+  using namespace kit;
+  const float k = unit(ui), W = float(ui.width()), H = float(ui.height());
   Ui::Tabular tab(ui);
   if (v.openedAt < 0) v.openedAt = now;
   const double age = now - v.openedAt;
   const int n = int(v.courses.size());
   if (!n) { if (v.closed) v.closed(); return false; }
   v.i = std::clamp(v.i, 0, n - 1);
-  const float in0 = ease(age / 0.32);
-  const Pane P = paneLayout(ui, in0);
-  // ---- the rows
-  const float rowH = std::round(60 * u), rowGap = std::max(1.f, std::round(u)), rowsY = P.cy, rowsH = P.ch;
-  const float contentH = float(n) * (rowH + rowGap) - rowGap, maxScroll = std::max(0.f, contentH - rowsH);
-  // ---- the picked course: its facts, the AI's strength, the buttons (from the bottom up)
   static const char* DIFFS[4] = {"Easy", "Medium", "Hard", "Superhard"};
-  const float x = P.rx, w = P.rw, bh = 50 * u, by = P.cy + P.ch - bh - 24 * u, bg = 6 * u, bw = (w - bg) / 2;
-  const float segH = 40 * u, segY = by - 20 * u - segH, segW = w / 4;
-  const RaceStandView::C& c = v.courses[size_t(v.i)];
+  // ---- layout: the same notice board; the course's poster at the left, the start list at the right
+  const float cw = std::min(W - 96 * k, 1190 * k), x0 = std::round((W - cw) / 2), top = 118 * k, bottom = H - 40 * k - 22 * k;
+  const float sx = x0, sw = std::round(cw * 0.585f), sh = std::min(bottom - top, 520 * k), sy = top, pad = 34 * k, tx = sx + pad;
+  const float lx = x0 + sw + 44 * k, lw = x0 + cw - lx, rowGap = 7 * k, rowH = std::clamp((bottom - top - rowGap * float(n - 1)) / float(n), 48 * k, 62 * k);
+  const float contentH = float(n) * (rowH + rowGap) - rowGap, listH = bottom - top, maxScroll = std::max(0.f, contentH - listH);
+  const float actH = 88 * k, tearY = sy + sh - 148 * k, actW = sw * 0.44f, actX = sx + sw - actW - 28 * k, actY = tearY + 30 * k;
+  // the rivals' strength: four words, the chosen one on blue
+  const float segY = tearY + 62 * k, segH = 42 * k;
+  float segX[5];
+  {
+    float x = tx - 8 * k;
+    const float fs = 24 * k, room = actX - 14 * k - x;
+    float w = 0;
+    for (const char* q : DIFFS) w += ui.textWidth(q, fs, UiFont::CondBold);
+    const float gap = std::max(6 * k, (room - w) / 8);
+    for (int q = 0; q < 4; q++) { segX[q] = x; x += ui.textWidth(DIFFS[q], fs, UiFont::CondBold) + 2 * gap; }
+    segX[4] = x;
+  }
 
   // ---- input (racestand.js key())
   const bool mouseOk = nav.mouse.x >= 0 && !nav.usingPad;
   auto inRect = [&](float rx, float ry, float rw, float rh) { return mouseOk && nav.mouse.x >= rx && nav.mouse.x <= rx + rw && nav.mouse.y >= ry && nav.mouse.y <= ry + rh; };
   int hoverRow = -1, hoverDiff = -1;
-  if (inRect(P.lx, rowsY, P.lw, rowsH)) for (int k = 0; k < n; k++) { const float ry = rowsY + float(k) * (rowH + rowGap) - v.scroll; if (nav.mouse.y >= ry && nav.mouse.y <= ry + rowH) hoverRow = k; }
-  for (int k = 0; k < 4; k++) if (inRect(x + float(k) * segW, segY, segW, segH)) hoverDiff = k;
-  const bool hoverStart = inRect(x, by, bw, bh), hoverClose = inRect(x + bw + bg, by, bw, bh);
+  if (inRect(lx - 14 * k, top, lw + 14 * k, listH)) for (int q = 0; q < n; q++) { const float ry = top + float(q) * (rowH + rowGap) - v.scroll; if (nav.mouse.y >= ry && nav.mouse.y <= ry + rowH) hoverRow = q; }
+  for (int q = 0; q < 4; q++) if (inRect(segX[q], segY, segX[q + 1] - segX[q], segH)) hoverDiff = q;
+  const bool hoverStart = inRect(actX, actY, actW, actH);
   bool close = false, start = false;
   v.frames++;
   if (v.frames > 1) {
     if (nav.cancel || nav.menu) close = true;
-    else if (nav.up) { v.i = (v.i + n - 1) % n; v.reveal = true; }
-    else if (nav.down) { v.i = (v.i + 1) % n; v.reveal = true; }
+    else if (nav.up) { v.i = (v.i + n - 1) % n; v.reveal = true; v.pickAt = now; }
+    else if (nav.down) { v.i = (v.i + 1) % n; v.reveal = true; v.pickAt = now; }
     else if (nav.left) v.diff = std::max(0, v.diff - 1);
     else if (nav.right) v.diff = std::min(3, v.diff + 1);
     else if (nav.confirm) start = true;
     if (nav.click && mouseOk) {
-      if (hoverRow >= 0) v.i = hoverRow;
+      if (hoverRow >= 0) { if (v.i != hoverRow) v.pickAt = now; v.i = hoverRow; }
       else if (hoverDiff >= 0) v.diff = hoverDiff;
       else if (hoverStart) start = true;
-      else if (hoverClose || !inRect(P.x, P.y, P.w, P.h)) close = true;
     }
   }
-  if (nav.wheel != 0 && inRect(P.lx, rowsY, P.lw, rowsH)) v.scrollTarget = std::clamp(v.scrollTarget - nav.wheel * 64 * u, 0.f, maxScroll);
-  if (std::fabs(nav.stickR.y) > 0.2f) v.scrollTarget = std::clamp(v.scrollTarget + nav.stickR.y * float(dt) * 900 * u, 0.f, maxScroll);
+  if (nav.wheel != 0 && inRect(lx - 14 * k, top, lw + 14 * k, listH)) v.scrollTarget -= nav.wheel * 64 * k;
+  if (std::fabs(nav.stickR.y) > 0.2f) v.scrollTarget += nav.stickR.y * float(dt) * 900 * k;
   if (start) { int ci = v.i, df = v.diff; auto f = v.start; auto c2 = v.closed; if (c2) c2(); if (f) f(ci, df); return false; }
   if (close) { if (v.closed) v.closed(); return false; }
   if (v.reveal) {
     v.reveal = false;
     const float ry = float(v.i) * (rowH + rowGap);
-    if (ry < v.scrollTarget) v.scrollTarget = ry; else if (ry + rowH > v.scrollTarget + rowsH) v.scrollTarget = ry + rowH - rowsH;
+    if (ry < v.scrollTarget) v.scrollTarget = ry; else if (ry + rowH > v.scrollTarget + listH) v.scrollTarget = ry + rowH - listH;
   }
   v.scrollTarget = std::clamp(v.scrollTarget, 0.f, maxScroll);
   v.scroll += (v.scrollTarget - v.scroll) * float(1 - std::exp(-dt * 14));
+  if (int(v.lift.size()) != n) { v.lift.assign(size_t(n), 0.f); v.lift[size_t(v.i)] = 1; }
+  for (int q = 0; q < n; q++) follow(v.lift[size_t(q)], q == v.i ? 1.f : hoverRow == q ? 0.35f : 0.f, dt, 14);
 
   // ---- draw
-  ui.pushAlpha(float(std::clamp(age / 0.22, 0.0, 1.0)));
-  drawPane(ui, P, "Racing", "Just for fun, no prize money");
-  ui.pushClip(P.lx, rowsY, P.lw, rowsH);
-  for (int k = 0; k < n; k++) {
-    const RaceStandView::C& q = v.courses[size_t(k)];
-    const float ry = std::round(rowsY + float(k) * (rowH + rowGap) - v.scroll), rx = P.lx, rw = P.lw - (maxScroll > 0 ? 8 * u : 0), sq = 50 * u;
-    if (ry + rowH < rowsY || ry > rowsY + rowsH) continue;
-    const bool sel = k == v.i;
-    ui.rect(rx, ry, rw, rowH, sel ? live::ink : hoverRow == k ? live::snow : live::white);
-    ui.rect(rx, ry, sq, rowH, sel ? live::red : live::ink);
-    ui.textLH(rx + sq / 2, ry, rowH, 28 * u, UiFont::CondHeavy, white, std::to_string(k + 1), UiAlign::Center);
-    const vec4 c1 = sel ? live::white : live::ink, c2 = sel ? live::white : live::onWhite;
-    const std::string place = q.bestPlace > 0 ? ordLow(q.bestPlace) : "";
-    const float right = rx + rw - 14 * u, pw = 56 * u, nx = rx + sq + 14 * u, avail = right - 34 * u - pw - 8 * u - nx;
-    if (q.bestPlace >= 1 && q.bestPlace <= 3) placeBlock(ui, right, ry + (rowH - 26 * u) / 2, 26 * u, q.bestPlace, place);
-    else if (!place.empty()) ui.textLH(right, ry, rowH, 21 * u, UiFont::CondItalic, c1, place, UiAlign::Right);
-    if (const int g = gradeOf(q.level); g >= 0) { if (sel) runSignOn(ui, right - pw - 16 * u, ry + rowH / 2, 8.5f * u, g); else runSign(ui, right - pw - 16 * u, ry + rowH / 2, 9 * u, g); }
-    ui.textLH(nx, ry + 8 * u, 24 * u, 22 * u, UiFont::CondBold, c1, ellipsis(ui, q.name, 22 * u, UiFont::CondBold, avail));
-    ui.textLH(nx, ry + 32 * u, 20 * u, 17 * u, UiFont::Cond, c2, ellipsis(ui, lengthOf(q.length) + " \xC2\xB7 " + thousands(q.drop) + " m drop", 17 * u, UiFont::Cond, avail));
+  const float in0 = settle(age, 0.22);
+  ui.pushAlpha(float(std::clamp(age / 0.12, 0.0, 1.0)));
+  wall(ui, 0, 0, W, H, k, 1);
+  ui.gradientGrid(0, 26 * k, W, 60 * k, 1, 2, [](float, float fy) { return vec4(0.05f, 0.03f, 0.01f, 0.34f * (1 - fy) * (1 - fy)); });
+  beam(ui, 0, 0, W, 26 * k);
+  beam(ui, 0, 0, 26 * k, H); beam(ui, W - 26 * k, 0, 26 * k, H);
+  const float bw = banner(ui, x0, 40 * k, 62 * k, 50 * k, "Racing", blue);
+  ui.textLH(x0 + bw + 22 * k, 40 * k, 62 * k, 28 * k, UiFont::CondBold, ink, "Just for fun, no prize money");
+  ui.pushClip(0, maxScroll > 0 ? top - 2 * k : 0, W, maxScroll > 0 ? listH + 4 * k : H);
+  for (int q = 0; q < n; q++) {
+    const RaceStandView::C& c = v.courses[size_t(q)];
+    const float f = v.lift[size_t(q)], y = top + float(q) * (rowH + rowGap) - v.scroll, x = lx - 16 * k * f + (1 - in0) * 30 * k;
+    if (y + rowH < top - rowH || y > bottom + rowH) continue;
+    sheet(ui, x, y, lw, rowH, k, mix(paper, blue, f), 0.6f + 0.4f * f);
+    const vec4 c1 = mix(ink, white, f), cn = mix(blue, white, f);
+    ui.textLH(x + 34 * k, y, rowH, 36 * k, UiFont::CondHeavy, cn, std::to_string(q + 1), UiAlign::Center);
+    float right = x + lw - 18 * k;
+    if (const int g = uiw::gradeOf(c.level); g >= 0) { if (f > 0.5f) uiw::runSignOn(ui, right - 9 * k, y + rowH / 2, 10 * k, g); else uiw::runSign(ui, right - 9 * k, y + rowH / 2, 11 * k, g); }
+    right -= 36 * k;
+    if (c.bestPlace > 0) right -= ui.textLH(right, y, rowH, 24 * k, UiFont::CondHeavy, c1, ordLow(c.bestPlace), UiAlign::Right) + 16 * k;
+    ui.textLH(x + 66 * k, y, rowH, 25 * k, UiFont::CondBold, c1, uiw::ellipsis(ui, c.name, 25 * k, UiFont::CondBold, right - x - 66 * k));
   }
   ui.popClip();
-  if (maxScroll > 0) {
-    const float sh = rowsH * rowsH / contentH, sy = rowsY + (rowsH - sh) * v.scroll / maxScroll;
-    ui.rect(P.lx + P.lw - 6 * u, sy, 4 * u, sh, live::onWhite);
-  }
-  // ---- the picked course
+  if (maxScroll > 0) { const float bh = listH * listH / contentH; ui.rect(lx + lw + 12 * k, top + (listH - bh) * v.scroll / maxScroll, 6 * k, bh, ink); }
+  // the poster
   {
-    float y = P.cy + 20 * u;
-    ui.textLH(x, y, 20 * u, 20 * u, UiFont::CondBold, live::red, "Course " + std::to_string(v.i + 1));
-    ui.textLH(x + w, y, 20 * u, 19 * u, UiFont::Cond, live::onWhite, "14 rivals", UiAlign::Right);
-    y += 27 * u;
-    std::vector<std::string> tl = wrap(ui, c.name, 40 * u, UiFont::CondHeavy, w);
-    if (tl.size() > 2) tl.resize(2);
-    for (const auto& l : tl) { ui.textLH(x, y, 42 * u, 40 * u, UiFont::CondHeavy, live::ink, l); y += 42 * u; }
-    y += 8 * u;
-    const float rowL = 34 * u, factsY = segY - 40 * u - 2 * rowL;
-    for (const auto& l : wrap(ui, c.tagline, 20 * u, UiFont::Cond, w)) { if (y + 25 * u > factsY - 8 * u) break; ui.textLH(x, y, 25 * u, 20 * u, UiFont::Cond, live::ink, l); y += 25 * u; }
-    const std::string best = c.bestPlace > 0 ? ordLow(c.bestPlace) : c.best > 0 ? std::to_string(int(c.best) / 60) + ":" + (int(c.best) % 60 < 10 ? "0" : "") + std::to_string(int(c.best) % 60) : "Not raced yet";
-    const float gap = 26 * u, cw = (w - gap) / 2, x2 = x + cw + gap;
-    boardLine(ui, x, factsY, cw, rowL, u, "Length", lengthOf(c.length));
-    boardLine(ui, x2, factsY, cw, rowL, u, "Drop", thousands(c.drop) + " m");
-    // (a course's level is a run's, its colour and all; the rivals' strength below is words only)
-    const int g = gradeOf(c.level);
-    const float vx = boardLine(ui, x, factsY + rowL, cw, rowL, u, "Level", g >= 0 ? runName(g) : c.level.empty() ? "Open" : c.level);
-    if (g >= 0) runSign(ui, vx - 15 * u, factsY + 1.5f * rowL, 9 * u, g);
-    const bool podium = c.bestPlace >= 1 && c.bestPlace <= 3;
-    boardLine(ui, x2, factsY + rowL, cw, rowL, u, "Your best", podium ? "" : best);
-    if (podium) placeBlock(ui, x2 + cw, factsY + rowL + 5 * u, rowL - 10 * u, c.bestPlace, best);
-    ui.textLH(x, segY - 27 * u, 24 * u, 18 * u, UiFont::Cond, live::onWhite, "How strong the rivals are");
+    const RaceStandView::C& c = v.courses[size_t(v.i)];
+    const float s = settle(now - v.pickAt, 0.18), y = sy - (1 - s) * 10 * k + (1 - in0) * 14 * k;
+    Tilt t(ui, sx + sw / 2, sy, -0.7f - (1 - s) * 1.0f);
+    sheet(ui, sx, y, sw, sh, k, white, 1.6f);
+    picture(ui, "pin", sx + sw / 2 - 18 * k, y - 14 * k, 36 * k, 36 * k);
+    const float bibW = 150 * k, bibX = sx + sw - bibW - 34 * k, textW = bibX - 22 * k - tx;
+    bib(ui, bibX, y + 34 * k, bibW, 176 * k, k, std::to_string(v.i + 1));
+    float ty = y + 30 * k, tf = 60 * k;
+    std::vector<std::string> tl = uiw::wrap(ui, c.name, tf, UiFont::CondHeavy, textW);
+    if (tl.size() > 2) { tf = 50 * k; tl = uiw::wrap(ui, c.name, tf, UiFont::CondHeavy, textW); }
+    if (tl.size() > 3) tl.resize(3);
+    for (const auto& l : tl) { ui.textLH(tx, ty, tf * 0.97f, tf, UiFont::CondHeavy, ink, uiw::ellipsis(ui, l, tf, UiFont::CondHeavy, textW)); ty += tf * 0.97f; }
+    ty += 12 * k;
+    ty += para(ui, tx, ty, textW, 23 * k, 29 * k, UiFont::Cond, quiet, c.tagline, std::max(1, int((y + 236 * k - ty) / (29 * k))));
+    // what the course is, in large figures along the poster's foot
+    const float fy = tearY - 86 * k;
+    float fx = tx;
+    fx += ui.textLH(fx, fy, 62 * k, 58 * k, UiFont::CondHeavy, blue, lengthOf(c.length)) + 30 * k;
+    fx += ui.textLH(fx, fy, 62 * k, 58 * k, UiFont::CondHeavy, blue, uiw::thousands(c.drop) + " m");
+    fx += ui.textLH(fx + 8 * k, fy + 8 * k, 62 * k, 24 * k, UiFont::Cond, quiet, "down") + 34 * k;
+    if (const int g = uiw::gradeOf(c.level); g >= 0) hardTag(ui, fx, fy + 16 * k, 36 * k, g, uiw::runName(g));
+    const std::string best = c.bestPlace > 0 ? "Your best: " + ordLow(c.bestPlace) : c.best > 0 ? "Your best: " + std::to_string(int(c.best) / 60) + ":" + (int(c.best) % 60 < 10 ? "0" : "") + std::to_string(int(c.best) % 60) : "Not raced yet";
+    ui.textLH(sx + sw - 34 * k, y + 218 * k, 30 * k, 23 * k, UiFont::CondBold, ink, best, UiAlign::Right);
+    perforation(ui, sx + 12 * k, sx + sw - 12 * k, tearY, k, alpha(ink, 0.45f));
+    ui.textLH(tx, tearY + 24 * k, 30 * k, 23 * k, UiFont::Cond, quiet, "14 rivals, and they are");
     for (int q = 0; q < 4; q++) {
-      const float sx = std::round(x + float(q) * segW), ex = std::round(x + float(q + 1) * segW);
-      const bool on = q == v.diff;
-      ui.rect(sx, segY, ex - sx - (q < 3 ? 2 * u : 0), segH, on ? live::ink : hoverDiff == q ? live::mist : live::snow);
-      ui.textLH((sx + ex) / 2, segY, segH, 21 * u, UiFont::CondBold, on ? live::white : live::ink, DIFFS[q], UiAlign::Center);
+      const float w = segX[q + 1] - segX[q], l = segH * uiw::LEAN * 0.5f;
+      if (q == v.diff) ui.polyAA({vec2(segX[q] + l, segY), vec2(segX[q] + w + l, segY), vec2(segX[q] + w - l, segY + segH), vec2(segX[q] - l, segY + segH)}, blue);
+      ui.textLH(segX[q] + w / 2, segY, segH, 24 * k, q == v.diff ? UiFont::CondItalic : UiFont::CondBold, q == v.diff ? white : hoverDiff == q ? blue : ink, DIFFS[q], UiAlign::Center);
     }
-    boardButton(ui, x, by, bw, bh, 23 * u, "Start race", !hoverClose, prompts::K(in, "confirm"));
-    boardButton(ui, x + bw + bg, by, bw, bh, 23 * u, "Close", hoverClose, prompts::K(in, "cancel"));
+    action(ui, actX, actY, actW, actH, 40 * k, "Start the race", prompts::K(in, "confirm"), hoverStart);
   }
-  std::vector<Hint> hs;
-  hs.push_back({{nav.usingPad ? prompts::K(in, "updown") : std::string("\xE2\x86\x91 \xE2\x86\x93")}, "Course"});
-  hs.push_back({{nav.usingPad ? prompts::K(in, "leftright") : std::string("\xE2\x86\x90 \xE2\x86\x92")}, "Rivals"});
-  paneHints(ui, P, hs);
+  keys(ui, k, {{{"\xE2\x86\x91", "\xE2\x86\x93"}, "Course"}, {{"\xE2\x86\x90", "\xE2\x86\x92"}, "Rivals"}, {{prompts::K(in, "cancel")}, "Close"}});
   ui.popAlpha();
   return true;
 }

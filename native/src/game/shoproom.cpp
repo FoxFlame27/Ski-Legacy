@@ -3,6 +3,7 @@
 #include "game/menus.h"
 #include "game/play_data.h"
 #include "game/ui_widgets.h"
+#include "game/uikit.h"
 #include "player/player.h"
 #include "world/world.h"
 #include <algorithm>
@@ -102,11 +103,11 @@ void ShopRoom::pose(int kind, float aspect, dvec3& pos, glm::dquat& q, double& f
     pos = dvec3(d.clerkX - 2.05, 1.58, d.clerkZ - 0.55);
     shiftK = std::min(0.4, 0.24 * double(aspect));
   } else {
-    // the podium with the skier at ~68 % of the screen's width
+    // the podium: the skier free between the departments' board and the placard, over the rail (shopui.cpp)
     fov = 40;
-    focus = dvec3(d.podium.x, d.podium.y + 0.86, d.podium.z);
-    pos = focus + glm::normalize(dvec3(1, 0, 0.22)) * 3.45 + dvec3(0, 0.3, 0);
-    shiftK = std::min(0.36, 0.22 * double(aspect));   // (narrower windows shift less)
+    focus = dvec3(d.podium.x, d.podium.y + partY_, d.podium.z);
+    pos = focus + glm::normalize(dvec3(1, 0, 0.22)) * partD_ + dvec3(0, 0.06, 0);
+    shiftK = -0.217 / double(aspect);
   }
   fwd = glm::normalize(focus - pos);
   const double half = std::atan(std::tan(fov * DEG / 2) * double(aspect));
@@ -135,27 +136,22 @@ void ShopRoom::talk(const std::string& name, const std::string& role, const std:
     Ui& ui = ui_;
     if (talkAt_ < 0) talkAt_ = now;
     const double age = now - talkAt_;
-    const float u = ui.cssU(), W = float(ui.width()), H = float(ui.height());
-    // the clerk's words, out of the picture's left edge: the name on white, what they do beside it, the words on a dark
-    // bar, the answer under it
-    using namespace uiw;
-    const float cardW = std::min(620 * u, 0.44f * W), sayS = 25 * u, lh = 32 * u, tx = 56 * u, nameH = 50 * u, nameS = 38 * u, bh = 50 * u;
-    const std::vector<std::string> lines = wrap(ui, talkSay_, sayS, UiFont::Cond, cardW - tx - 34 * u);
-    const float textH = 26 * u + lh * float(lines.size()), bw = 190 * u, x = 0, dx = tx, y0 = 0.86f * H - nameH - textH - bh, in = ease(age / 0.25);
-    float y = y0;
-    ui.pushTranslate(-cardW * (1 - in), 0);
-    const float nw = tx + ui.textWidth(talkName_, nameS, UiFont::CondHeavy) + 20 * u, rw = talkRole_.empty() ? 0 : ui.textWidth(talkRole_, 21 * u, UiFont::CondBold) + 34 * u;
-    strap(ui, 0, y, nameH, {{16 * u, live::red}, {nw - 16 * u, live::white}, {rw, live::ink2}});
-    ui.textLH(tx, y, nameH, nameS, UiFont::CondHeavy, live::ink, talkName_);
-    if (rw > 0) ui.textLH(nw + LEAN * nameH / 2 + 14 * u, y, nameH, 21 * u, UiFont::CondBold, white, talkRole_);
-    y += nameH;
-    slab(ui, 0, y, cardW, textH, live::ink, false, true);
-    float ty = y + 13 * u;
-    for (const std::string& l : lines) { ui.textLH(tx, ty, lh, sayS, UiFont::Cond, white, l); ty += lh; }
-    y += textH;
-    boardButton(ui, dx, y, bw, bh, 25 * u, "Thanks", true, prompts::K(*c_.input, "cancel"));
-    ui.popTransform();
-    const bool over = nav.mouse.x >= x && nav.mouse.x <= x + dx + bw && nav.mouse.y >= y && nav.mouse.y <= y + bh;
+    const float k = kit::unit(ui), W = float(ui.width()), H = float(ui.height()), in = kit::settle(age, 0.22);
+    // what the clerk says, on a card at the left (the face stands at the right), the one answer under it
+    const float w = std::min(600 * k, 0.46f * W), pad = 28 * k, headH = 62 * k, lh = 37 * k, bh = 74 * k;
+    const std::vector<std::string> lines = uiw::wrap(ui, talkSay_, 28 * k, UiFont::Cond, w - 2 * pad);
+    const float sh = headH + 24 * k + lh * float(lines.size()) + 22 * k, x = 48 * k - (1 - in) * 60 * k, y0 = std::max(0.1f * H, 0.86f * H - sh - bh), y = y0 + sh;
+    ui.pushAlpha(in);
+    kit::sheet(ui, x, y0, w, sh + bh, k, kit::white, 1.4f);
+    const float hl = headH * uiw::LEAN, hb = ui.textWidth(talkName_, 42 * k, UiFont::CondHeavy) + 2 * pad;
+    ui.polyAA({vec2(x, y0), vec2(x + hb + hl, y0), vec2(x + hb, y0 + headH), vec2(x, y0 + headH)}, kit::blue);
+    ui.textLH(x + pad, y0, headH, 42 * k, UiFont::CondHeavy, kit::white, talkName_);
+    if (!talkRole_.empty()) ui.textLH(x + w - pad, y0, headH, 23 * k, UiFont::Cond, kit::quiet, uiw::ellipsis(ui, talkRole_, 23 * k, UiFont::Cond, w - hb - hl - pad - 10 * k), UiAlign::Right);
+    float ty = y0 + headH + 24 * k;
+    for (const std::string& l : lines) { ui.textLH(x + pad, ty, lh, 28 * k, UiFont::Cond, kit::ink, l); ty += lh; }
+    const bool over = nav.mouse.x >= x && nav.mouse.x <= x + w && nav.mouse.y >= y && nav.mouse.y <= y + bh;
+    kit::action(ui, x, y, w, bh, 38 * k, "Thanks", prompts::K(*c_.input, "cancel"), over && !nav.usingPad);
+    ui.popAlpha();
     bool key = false;
     if (!nav.usingPad) for (platform::Key k : nav.keys) key = key || k == platform::Key::KeyE;
     if (++talkFrames_ > 1 && (nav.confirm || nav.cancel || nav.menu || key || (nav.click && over))) { c_.menus->close(); talkEnd(); }
@@ -168,6 +164,12 @@ void ShopRoom::update(double dt) {
   if (view_.kind == 2 && view_.on && c_.menus && !c_.menus->customOpen("talk")) talkEnd();   // (the card closed some other way)
   if (view_.kind == 1 && view_.on && c_.menus && !c_.menus->customOpen("shop")) outfitView(false);
   if (view_.kind) view_.t += dt;
+  {
+    static const double Y[5] = {1.03, 0.36, 1.50, 1.56, 0.66}, D[5] = {2.35, 2.85, 1.50, 1.30, 3.55};
+    const int p = std::clamp(part_, 0, 4);
+    const double k = view_.kind == 1 && view_.on && view_.t > 0.05 ? 1 - std::exp(-dt * 6) : 1;
+    partY_ += (Y[p] - partY_) * k; partD_ += (D[p] - partD_) * k;
+  }
   // the clerk turns to you in a conversation, back to the room after it
   const dvec3 cl = dvec3(d.clerkX, 0, d.clerkZ);
   const double want = view_.kind == 2 && view_.on ? std::atan2(camPos_.x - cl.x, camPos_.z - cl.z) : -PI / 2;

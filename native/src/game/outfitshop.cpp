@@ -145,13 +145,16 @@ void OutfitShop::open() {
   view_.act = [this](ShopView&, int row) { act(row); };
   view_.drag = [this](float dx) { room_.spin(double(dx) * 0.012); };
   view_.dragHint = "DRAG TO TURN";
+  view_.who = c_.save->character == "skier_red" ? "drip" : "blue";
   view_.fitTabs = false;
   // (start on the row of what you wear)
   rows(view_);
   for (size_t i = 0; i < view_.rows.size(); i++) if (view_.rows[i].worn) { view_.focus = int(i); break; }
+  room_.outfitPart(view_.tab);
   room_.outfitView(true);
   c_.menus->openCustom([this](const UiNav& nv, double dt, double now) {
     if (!frameShop(ui_, nv, *c_.input, view_, dt, now)) { close(); return; }
+    room_.outfitPart(view_.tab);
     if (!view_.rows.empty()) c_.menus->customFocus = view_.rows[size_t(view_.focus)].name;
   }, "shop");
 }

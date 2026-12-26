@@ -1,8 +1,8 @@
-// The AUTOHAUS configurator (the data of src/game/carconfig.js), the shop's white board (shopui.*) with the car's own
-// bits: the four numbered steps Paint / Wheels / Plate / Summary, the paint swatches by finish, the rim swatches, the
-// number plate you type on (Random gives a local one), the summary with every choice, the terms and My cars (take one
-// out, Sell: click twice), and at the foot the step's choice, the bill, Back and Next / Buy $N / Not enough money /
-// Garage full / Plate taken.
+// The AUTOHAUS configurator (the data of src/game/carconfig.js; the language: game/uikit.h): one printed sheet at the
+// left, the car in the rest of the picture. Four pages, 1 Paint (the dealer's sprayed samples, by finish), 2 Wheels (the
+// wheel itself in each colour), 3 Plate (the plate you type on; Another number gives a local one), 4 Your car (the bill
+// and your garage: take one out, sell: asked twice). At the sheet's foot, torn off: the price, and the one button
+// (Next / Buy for $N / Not enough money / Garage full / Plate taken).
 // Only the UI layer: what a purchase does is the caller's (buy / takeOut / sell); preview(cfg, step) and drag(dx, dy)
 // are the hooks for a showroom's live car (the walk-in Autohaus), optional.
 #pragma once
@@ -64,6 +64,9 @@ struct CarCfgView {
   bool reveal = true, dragging = false;
   vec2 lastMouse{0};
   std::string actLabel;            // (autotest) the main button's words
+  int carAt = -1;                  // the last page: the car of your garage the keys are on (-1: the main button)
+  bool onSell = false;
+  std::vector<float> lift;
 };
 /// one frame: input, then drawing; false once it closed
 bool frameCarConfig(Ui& ui, const UiNav& nav, const Input& in, CarCfgView& v, double dt, double now);

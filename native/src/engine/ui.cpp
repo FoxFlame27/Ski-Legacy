@@ -264,7 +264,7 @@ void Ui::quad(float x0, float y0, float x1, float y1, float u0, float v0, float 
     float tx0 = (cx0 - x0) / (x1 - x0), tx1 = (cx1 - x0) / (x1 - x0), ty0 = (cy0 - y0) / (y1 - y0), ty1 = (cy1 - y0) / (y1 - y0);
     float nu0 = lerpf(u0, u1, tx0), nu1 = lerpf(u0, u1, tx1), nv0 = lerpf(v0, v1, ty0), nv1 = lerpf(v0, v1, ty1);
     float nl0 = lerpf(lx0, lx1, tx0), nl1 = lerpf(lx0, lx1, tx1), nm0 = lerpf(ly0, ly1, ty0), nm1 = lerpf(ly0, ly1, ty1);
-    if ((mode > 1.5f && mode < 2.5f) || mode > 5.5f) { nu0 = u0; nu1 = u1; nv0 = v0; nv1 = v1; }   // (the stroke width / blur rides in uv)
+    if ((mode > 1.5f && mode < 2.5f) || mode > 6.5f) { nu0 = u0; nu1 = u1; nv0 = v0; nv1 = v1; }   // (the stroke width / blur rides in uv)
     x0 = cx0; x1 = cx1; y0 = cy0; y1 = cy1; u0 = nu0; u1 = nu1; v0 = nv0; v1 = nv1; lx0 = nl0; lx1 = nl1; ly0 = nm0; ly1 = nm1;
   }
   useTexture(tex);
@@ -462,6 +462,12 @@ void Ui::polyline(const std::vector<vec2>& pts, float w, const vec4& c, bool das
 }
 void Ui::image(gfx::Texture t, float x, float y, float w, float h, vec2 uv0, vec2 uv1, const vec4& tint) {
   quad(x, y, x + w, y + h, uv0.x, uv0.y, uv1.x, uv1.y, tint, 0, 0, 0, 0, 0, 0, 0, 4, t);
+}
+void Ui::imagePremul(gfx::Texture t, float x, float y, float w, float h, vec2 uv0, vec2 uv1, const vec4& tint) {
+  const UiBlend was = blend_;
+  blend_ = UiBlend::Premultiplied;
+  quad(x, y, x + w, y + h, uv0.x, uv0.y, uv1.x, uv1.y, tint, 0, 0, 0, 0, 0, 0, 0, 6, t);
+  blend_ = was;
 }
 void Ui::shadow(float x, float y, float w, float h, float r, float spread, float alpha) {
   if (!dropShadows) return;

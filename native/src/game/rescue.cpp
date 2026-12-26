@@ -510,10 +510,11 @@ void HeliRescue::release() {
 void HeliRescue::charge(const std::string& what) {
   int fee = c_.save->rescueFee();
   forget();   // (over: nothing left to carry on)
-  if (free) { free = false; c_.flash(what + " \xC2\xB7 free: it was not your fault", 0); return; }
+  if (free) { free = false; if (c_.bill) c_.bill(what, 0, 0); c_.flash(what + (c_.bill ? "" : " \xC2\xB7 free: it was not your fault"), 0); return; }
   c_.charge(fee);
   c_.save->rescues++;
   c_.save->markDirty();
+  if (c_.bill) { c_.bill(what, fee, c_.save->rescueFee()); c_.flash(what, 0); return; }
   c_.flash(what + " \xC2\xB7 -" + fmtMoney(fee) + " \xC2\xB7 the next one costs " + fmtMoney(c_.save->rescueFee()), 1);
 }
 

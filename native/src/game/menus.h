@@ -16,7 +16,8 @@
 //               greyed), tabs (the outfit shop), close
 // Navigation: the D-pad / left stick / arrows / W A S D move the focus (held: repeats), confirm / cancel per family
 // (Switch: A right / B bottom), Enter / Space / Esc / Backspace, LB / RB or Q / E switch tabs; the mouse hovers, clicks
-// and scrolls. House style: white paint strokes and brush-paper panels, blue italic condensed lettering, red labels.
+// and scrolls. The main menu: white paint strokes, blue italic condensed lettering. Everything else is printed matter
+// (uikit.h): the pause menu a signpost, settings / controls / stats a booklet, a dialog a spoken line and tickets.
 #pragma once
 #include "core/input.h"
 #include "core/math.h"
@@ -145,9 +146,14 @@ private:
   void drawShade(int mode);
   void drawLogo(bool big);
   void drawHints(const std::vector<std::pair<std::string, std::string>>& hints);
-  void heading(float x, float y, const std::string& title, const std::string& sub);
   bool button(float x, float y, float minW, float h, float fontSize, const std::string& label, int seed, std::function<void()> act, bool disabled = false);
-  void panel(float x, float y, float w, float h);
+  // the printed pieces of the other screens (menupages.cpp; the language: uikit.h)
+  vec4 booklet(const std::string& title, const std::vector<std::string>& pages, const std::string& pageTitle);   // the page's box
+  bool turnPages(const UiNav& nav);
+  int pageOf(const std::string& label) const;
+  void plate(float x, float y, float w, float h, float fs, const std::string& text, const std::string& label, std::function<void()> act, bool main, bool disabled = false);
+  void footKeys(const std::vector<std::pair<std::string, std::string>>& ks);
+  void revealFocus(float over);
 
   void scrMain();
   void scrPlayMode();
@@ -190,6 +196,10 @@ private:
   bool thumbDrag_ = false;              // the scrollbar thumb held
   float thumbGrabY_ = 0, thumbGrabScroll_ = 0;
   void drawScrollbar();
+  int page_ = 0, hoverTab_ = -1;
+  double pageAt_ = -10, seenPageAt_ = -20;
+  std::string pendingLabel_;            // (focusLabel: a row of another page, focused once that page is laid out)
+  std::vector<vec4> tabs_;              // the cover's page names (x, y, w, h)
   double t_ = 0, enterT_ = 0;
   int dir_ = 1;
   Dialog dialog_;

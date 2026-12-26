@@ -196,10 +196,19 @@ const rule = CARS[car];
 }
 // the materials whose own picture says what a piece is: how light it is there (0..1; 0 if it has a hue of its own)
 const LOOK = { car_vw_golf_gti_full: [1], car_toyota_gr_yaris: [14], car_audi_etron_gt: [4] };
+const GREY = { car_audi_etron_gt: 4 };   // (this material's trims have a mauve cast in their picture: the real ones are plain satin grey)
 const CHIPS = { car_toyota_gr_yaris: 0.952 };   // (the plain colours lie below there in its picture; above are letters, white on nothing)
 const SEAMS = { car_audi_rs6_full: [20, 0.104] };   // (the material whose picture has the sewn seams along its top edge, down to there)
 const looks = new Map();
 if (SEAMS[car]) looks.set(SEAMS[car][0], (u, v) => (v - Math.floor(v) < SEAMS[car][1] ? 1 : 0));
+if (car in GREY) {
+  const t = root.listMaterials()[GREY[car]].getBaseColorTexture(), { data, info } = await sharp(Buffer.from(t.getImage())).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  for (let i = 0; i < data.length; i += info.channels) {
+    const hi = Math.max(data[i], data[i + 1], data[i + 2]), lo = Math.min(data[i], data[i + 1], data[i + 2]);
+    if (hi - lo < 40 && data[i] > data[i + 1]) data[i] = data[i + 1] = data[i + 2] = Math.round((hi + lo) / 2);   // (lamps and coloured signs stay)
+  }
+  t.setImage(new Uint8Array(await sharp(data, { raw: { width: info.width, height: info.height, channels: info.channels } }).webp({ quality: 92 }).toBuffer())).setMimeType('image/webp');
+}
 for (const i of LOOK[car] || []) {
   const { data, info } = await sharp(Buffer.from(root.listMaterials()[i].getBaseColorTexture().getImage())).removeAlpha().raw().toBuffer({ resolveWithObject: true });
   looks.set(i, (u, v) => {

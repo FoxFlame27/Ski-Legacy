@@ -273,6 +273,7 @@ private:
     uint32_t first = 0, count = 0, instances = 1;
     uint32_t sFirst = 0, sCount = 0;   // the shadow pass's (coarser) LOD
     const Material* mat = nullptr;
+    const Model* src = nullptr;   // (the triangle log's: which model)
     const std::vector<mat4>* joints = nullptr;
     bool skinned = false, shadow = false, main = true, occl = false;
     bool solid = false;         // (instanced trees) none of the instances is in a LOD fade band: no discard needed

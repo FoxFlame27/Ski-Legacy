@@ -98,7 +98,7 @@ public:
   bool partMatrix(int64_t h, glm::dmat4& M, vec3& bmin, vec3& bmax) const;
 
 private:
-  struct Cell { dvec3 origin; std::vector<glm::dmat4> inst; MatrixInstanceBatch lod[2]; double radius = 10; dvec3 bmin{1e30}, bmax{-1e30}; std::vector<uint8_t> band; };   // band: each instance's last LOD (0 near, 1 far, 2 off)
+  struct Cell { dvec3 origin; std::vector<glm::dmat4> inst; MatrixInstanceBatch lod[4]; double radius = 10; dvec3 bmin{1e30}, bmax{-1e30}; std::vector<uint8_t> band; };   // band: each instance's last LOD (0 near .. 3 far, OFF, DOWN: knocked over)
   struct PropSet { std::shared_ptr<Model> model; float radius = 5; std::vector<Cell> cells; bool shadow = true; std::string what; std::vector<uint64_t> loc; };   // loc: the pack's instance k -> (cell << 20 | index in it)
   std::map<int, BreakParts> brk_;   // collider index -> its parts (handles as knockProp's)
   int64_t hideHandle(int64_t h, KnockedProp& out);
@@ -130,7 +130,7 @@ private:
   FontSet fonts_;
   std::vector<PropSet> props_;
   // (a window's view: per prop set, its instances in view, the full model / the light copy; origin: the camera's metre)
-  struct ViewProps { MatrixInstanceBatch lod[2]; uint32_t cap = 0; };
+  struct ViewProps { MatrixInstanceBatch lod[4]; uint32_t cap = 0; };
   std::vector<ViewProps> viewProps_;
   void submitPropsView(Renderer& r);
   std::vector<Chunk> chunks_;

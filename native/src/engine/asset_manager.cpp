@@ -477,6 +477,7 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
       else {
         uint32_t at0 = 0;
         for (uint32_t c : own) { op.lods.push_back({at0, c}); at0 += c; }
+        model->ownLods = true;
         idx.resize(own[0]);
         // (its far levels are closed shapes: opaque, no alpha test)
         if (model->lodMaterials.empty()) {
@@ -546,20 +547,22 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
         // the budget (far LODs of the trees' branch soup)
         size_t cnt;
         // (loose small parts - icicles, balusters, bolts - go first, by their size: a 20 m house keeps its shape within 8 cm in the near copy, 30 cm in the far one)
-        const float err = ratio > 0.25f ? 0.004f : 0.015f;
+        // (and a house's last copy, for the slopes a kilometre away: whatever is under a metre goes)
+        const bool last = ratio < 0.04f && !opt.lodSloppy;
+        const float err = ratio > 0.25f ? 0.004f : last ? 0.06f : 0.015f;
         if (hasCol) {   // (the colours steer the collapses: windows, stripes and trim keep their edges)
           const float cw[3] = {0.6f, 0.6f, 0.6f};
           cnt = meshopt_simplifyWithAttributes(lod.data(), idx.data(), idx.size(), P.data(), n, sizeof(float) * 3, &vb[8], sizeof(float) * size_t(stride), cw, 3, nullptr, target, err, meshopt_SimplifyPrune, nullptr);
         } else if (uv) {   // (the same for a texture: a far house keeps its windows where they are, within 0.5 % of the sheet)
-          const float aw[5] = {0.1f, 0.1f, 0.1f, 10.0f, 10.0f};
+          const float nw = last ? 0.05f : 0.1f, tw = last ? 3.f : 10.f, aw[5] = {nw, nw, nw, tw, tw};
           cnt = meshopt_simplifyWithAttributes(lod.data(), idx.data(), idx.size(), P.data(), n, sizeof(float) * 3, &vb[3], sizeof(float) * size_t(stride), aw, 5, nullptr, target, err, meshopt_SimplifyPrune, nullptr);
           if (std::getenv("SKI_LEGACY_LODLOG") && idx.size() > 60000)
             std::printf("[lod] %s: %zu triangles, ratio %.2f -> %zu (by the shape alone %zu)\n", path.c_str(), idx.size() / 3, double(ratio), cnt / 3,
                         meshopt_simplify(std::vector<uint32_t>(idx.size()).data(), idx.data(), idx.size(), P.data(), n, sizeof(float) * 3, target, 0.05f, 0, nullptr) / 3);
         } else cnt = meshopt_simplify(lod.data(), idx.data(), idx.size(), P.data(), n, sizeof(float) * 3, target, err, meshopt_SimplifyPrune, nullptr);
-        if (cnt > target * 3 / 2 && opt.lodSloppy)
+        if (cnt > target * 3 / 2 && opt.lodSloppy && ratio <= 0.25f)   // (never for a copy seen from close by)
           cnt = meshopt_simplifySloppy(lod.data(), idx.data(), idx.size(), P.data(), n, sizeof(float) * 3, target, 1e-1f, nullptr);
-        if (cnt == 0 || cnt >= op.lods.back().count) continue;
+        if (cnt == 0 || cnt >= op.lods.back().count) { op.lods.push_back(op.lods.back()); continue; }   // (the levels stay in step)
         op.lods.push_back({uint32_t(all.size()), uint32_t(cnt)});
         all.insert(all.end(), lod.begin(), lod.begin() + long(cnt));
       }

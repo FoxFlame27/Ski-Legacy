@@ -259,14 +259,16 @@ bool Lifts::load(gfx::Device& dev, const nlohmann::json& J, const FontSet* fonts
   };
   cabin_.model = panes(part("cabin", {0.14f, 0.03f}));
   if (cabin_.model) { door_[0] = panes(part("cabin_door0", {}, 1024)); door_[1] = panes(part("cabin_door1", {}, 1024)); }
-  if (!cabin_.model || !door_[0] || !door_[1]) { cabin_.model = buildCabin(dev, *fonts); door_[0] = door_[1] = nullptr; }
+  cabin_.far = buildCabin(dev, *fonts);
+  if (!cabin_.model || !door_[0] || !door_[1]) { cabin_.model = cabin_.far; door_[0] = door_[1] = nullptr; }
   chair_.model = part("chair", {0.16f, 0.03f});
   if (chair_.model) bar_ = part("chair_bar", {});
-  if (!chair_.model || !bar_) { chair_.model = buildChair(dev); bar_ = buildChairBar(dev); }
+  chair_.far = buildChair(dev);
+  if (!chair_.model || !bar_) { chair_.model = chair_.far; bar_ = buildChairBar(dev); }
   for (int k = 0; k < 2; k++) if (!door_[k]) door_[k] = buildCabinDoor(dev, k ? 1 : -1);
   for (auto [k, n] : {std::pair<CarKind*, size_t>{&cabin_, nCab}, {&chair_, nChair}}) {
     if (!k->model) continue;
-    for (auto& b : k->lod) b.init(dev, *k->model, uint32_t(std::max<size_t>(1, n)));
+    for (int i = 0; i < 3; i++) k->lod[i].init(dev, i == 2 && k->far ? *k->far : *k->model, uint32_t(std::max<size_t>(1, n)));
     hasCars_ = true;
   }
   SL_INFO("lifts: %zu lines, %zu cabins, %zu chairs", lines_.size(), nCab, nChair);

@@ -3,12 +3,14 @@
 #include "engine/shaders_clouds.h"
 #include "core/log.h"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdlib>
 
 #define STB_EASY_FONT_IMPLEMENTATION
 #include <stb_easy_font.h>
 #include <cstring>
+#include <map>
 #include <sstream>
 #include <cmath>
 #include <glm/gtc/packing.hpp>
@@ -1068,6 +1070,7 @@ void Renderer::submitModel(const Model& m, const dvec3& origin, const mat4& loca
     for (const Primitive& p : m.meshes[size_t(n.mesh)].primitives) {
       Item it{};
       it.kind = Item::Kind::Mesh;
+      it.src = &m;
       it.vi = p.input;
       const auto& L = p.lods[size_t(std::min<int>(lod, int(p.lods.size()) - 1))];
       it.first = L.first; it.count = L.count;
@@ -1111,6 +1114,7 @@ void Renderer::submitInstances(const InstanceBatch& b, const mat4& fit, int lod,
       if (k >= b.inputs().size()) break;
       Item it{};
       it.kind = Item::Kind::Instanced;
+      it.src = &m;
       it.vi = b.inputs()[k++];
       const auto& L = p.lods[size_t(std::min<int>(lod, int(p.lods.size()) - 1))];
       it.first = L.first; it.count = L.count; it.instances = b.count();
@@ -1145,6 +1149,7 @@ void Renderer::submitInstances(const MatrixInstanceBatch& b, const dvec3& origin
       if (k >= b.inputs().size()) break;
       Item it{};
       it.kind = Item::Kind::InstMat;
+      it.src = &m;
       it.vi = b.inputs()[k++];
       const auto& L = p.lods[size_t(std::min<int>(lod, int(p.lods.size()) - 1))];
       it.first = L.first; it.count = L.count; it.instances = b.count();
@@ -1224,6 +1229,23 @@ void Renderer::setMaterial(const Material& m, bool pine, float height) {
   dev_->setVec4("uFanCol", glm::value_ptr(m.fanCol));
 }
 
+// (dev: SKI_LEGACY_TRILOG=1: what the frame's triangles are spent on, by model, the main pass and the shadows apart)
+static const bool TRILOG = std::getenv("SKI_LEGACY_TRILOG") != nullptr;
+static std::map<std::string, std::array<uint64_t, 3>> triLog;
+static void triCount(const Model* m, const char* kind, int pass, uint64_t n) { triLog[m && !m->name.empty() ? m->name : std::string(kind)][size_t(pass)] += n / 3; }
+static void triReport() {
+  std::vector<std::pair<std::string, std::array<uint64_t, 3>>> v(triLog.begin(), triLog.end());
+  auto sum = [](const std::array<uint64_t, 3>& a) { return a[0] + a[1] + a[2]; };
+  std::sort(v.begin(), v.end(), [&](const auto& a, const auto& b) { return sum(a.second) > sum(b.second); });
+  uint64_t all = 0;
+  for (auto& e : v) all += sum(e.second);
+  std::string o;
+  char b[200];
+  for (size_t i = 0; i < v.size() && i < 24; i++) { std::snprintf(b, sizeof b, "  %s %llu+%llu+%llu", v[i].first.c_str(), (unsigned long long)v[i].second[0] / 1000, (unsigned long long)v[i].second[1] / 1000, (unsigned long long)v[i].second[2] / 1000); o += b; }
+  SL_INFO("[tris] %lluk (model main+shadows+depth, thousands):%s", (unsigned long long)all / 1000, o.c_str());
+  triLog.clear();
+}
+
 void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps, gfx::Program& cur) {
   auto use = [&](gfx::Program p) { if (p.id != cur.id) { dev_->useProgram(p); cur = p; lastMat_ = nullptr; } };
   if (it.kind == Item::Kind::Terrain) {
@@ -1234,6 +1256,7 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
     ps.alphaToCoverage = false;
     dev_->setPipeline(ps);
     dev_->setVec3("uOrigin", glm::value_ptr(it.origin));
+    if (TRILOG) triCount(nullptr, "terrain/ground", shadowPass ? 1 : 0, it.count);
     dev_->drawIndexed(it.vi, gfx::IndexType::U32, it.count, it.first);
     return;
   }
@@ -1243,6 +1266,7 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
     ps.cull = gfx::Cull::None;
     ps.alphaToCoverage = false;
     dev_->setPipeline(ps);
+    if (TRILOG) triCount(nullptr, "far forest", 0, 6ull * it.instances);
     dev_->drawIndexed(it.vi, gfx::IndexType::U16, 6, 0, it.instances);
     return;
   }
@@ -1289,6 +1313,7 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
   dev_->setMat4("uModel", glm::value_ptr(it.model));
   if (it.kind == Item::Kind::InstMat) dev_->setVec3("uInstOrigin", glm::value_ptr(it.origin));
   if (it.skinned && it.joints) dev_->setMat4("uJoints[0]", glm::value_ptr((*it.joints)[0]), int(std::min<size_t>(64, it.joints->size())));
+  if (TRILOG) triCount(it.src, "mesh", shadowPass ? 1 : 0, uint64_t(shadowPass && it.sCount ? it.sCount : it.count) * it.instances);
   if (shadowPass && it.sCount) dev_->drawIndexed(it.vi, gfx::IndexType::U32, it.sCount, it.sFirst, it.instances);
   else dev_->drawIndexed(it.vi, gfx::IndexType::U32, it.count, it.first, it.instances);
 }
@@ -1320,6 +1345,7 @@ void Renderer::drawPrepass(const Item& it, gfx::PipelineState& ps, gfx::Program&
   p.alphaToCoverage = set_.msaa > 1 && it.mat->alpha == Material::Alpha::Mask;
   dev_->setPipeline(p);
   dev_->setMat4("uModel", glm::value_ptr(it.model));
+  if (TRILOG) triCount(it.src, "mesh", 2, uint64_t(it.count) * it.instances);
   dev_->drawIndexed(it.vi, gfx::IndexType::U32, it.count, it.first, it.instances);
 }
 
@@ -1986,6 +2012,7 @@ void Renderer::endFrame() {
   dev_->gpuPass("UI");
   lastDraws_ = dev_->drawCallsThisFrame();
   lastTris_ = dev_->trianglesThisFrame();
+  if (TRILOG) triReport();
 }
 
 // ---------------------------------------------------------------- HUD

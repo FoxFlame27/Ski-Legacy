@@ -80,7 +80,7 @@ void Police::load(AssetManager& assets) {
   {
     // the station's house (made in metres, its origin the lot's): the exported yard keeps only the ground and the sign
     ModelLoadOptions h;
-    h.colorTextureSize = 4096; h.lodRatios = {0.3f, 0.08f};
+    h.colorTextureSize = 4096; h.lodRatios = {0.3f, 0.08f, 0.025f}; h.lodSloppy = false;
     house_ = assets.model("village/police_station", h);
     if (house_) { auto lit = std::make_shared<Model>(*house_); for (auto& mt : lit->materials) mt.glow = 3; house_ = lit; }
   }
@@ -544,7 +544,8 @@ void Police::draw(Renderer& r, const dvec3& cam) {
     if (!(rooms_.room() == Interiors::Room::Prison && win_.outdoors()) && glm::length(p - cam) < 1500 && r.visible(p - dvec3(30, 2, 30), p + dvec3(30, 16, 30)))
     {
       r.submitModel(*outside_, p, glm::rotate(mat4(1), float(c_.data->prisonDef.outsideRot), vec3(0, 1, 0)), nullptr, glm::length(p - cam) < 300);
-      if (house_) r.submitModel(*house_, p, glm::rotate(mat4(1), float(c_.data->prisonDef.doorYaw), vec3(0, 1, 0)), nullptr, glm::length(p - cam) < 300);
+      const double hd = glm::length(p - cam);
+      if (house_) r.submitModel(*house_, p, glm::rotate(mat4(1), float(c_.data->prisonDef.doorYaw), vec3(0, 1, 0)), nullptr, hd < 300, hd < 48 ? 0 : hd < 130 ? 1 : hd < 400 ? 2 : 3);
     }
   } else if (station_ && c_.data && c_.data->prison.ok && out) {
     const Site& P = c_.data->prison;

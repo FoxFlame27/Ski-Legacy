@@ -123,7 +123,7 @@ public:
 
 private:
   std::vector<LiftLine> lines_;
-  struct CarKind { std::shared_ptr<Model> model; mat4 fit{1}; InstanceBatch lod[3]; };
+  struct CarKind { std::shared_ptr<Model> model, far; mat4 fit{1}; InstanceBatch lod[3]; };   // far: a plain one of a few hundred triangles, down the line
   CarKind cabin_, chair_;
   std::shared_ptr<Model> bar_, door_[2], wheel_;
   AssetManager* assets_ = nullptr;

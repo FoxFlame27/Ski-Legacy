@@ -21,6 +21,7 @@ namespace sl {
 
 namespace {
 constexpr double PROP_CELL = 512;
+constexpr uint8_t OFF = 250, DOWN = 251;   // (a prop's band: too far to draw / knocked over)
 
 // base64 + zlib (the cobble texture's alpha plane): inflate is done with a tiny stored/fixed/dynamic decoder
 std::vector<uint8_t> b64(const std::string& s) {
@@ -423,7 +424,7 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
 
   ModelLoadOptions mo;
   mo.maxTextureSize = 1024;
-  mo.lodRatios = {0.08f};   // a light copy for props seen from afar
+  mo.lodRatios = {0.3f, 0.08f};   // lighter copies for props seen from some way off / from afar
   // (the buildings you walk up to on the plaza keep their 2048 px colour maps: +17 MB each over the 1024 px copies,
   // four of them; everything else stays in the 1024 px budget)
   auto optFor = [mo, this](const std::string& name) {
@@ -433,14 +434,14 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
     // their far copy at 8% fell to the sloppy simplifier (the UV seams stop the clean one) and melted into shards;
     // a gentler copy by the clean simplifier only
     if (name.rfind("trees/", 0) == 0) { ModelLoadOptions t; t.maxTextureSize = 2048; return t; }   // (as world/scenery loads them)
-    if (name == "village/clinic") { o.lodRatios = {0.3f, 0.08f}; o.colorTextureSize = 4096; }   // (modelled, baked at 4096)
+    if (name == "village/clinic") { o.lodSloppy = false; o.lodRatios = {0.3f, 0.08f, 0.025f}; o.colorTextureSize = 4096; }   // (modelled, baked at 4096)
     for (const VillageBuilding& b : world_.village().buildings())
       if ("village/" + b.id == name) {   // (it compared without the folder: no house ever got these, all stood in 1024 px with a melted far copy)
-        o.lodRatios = {0.4f, 0.12f}; o.lodSloppy = false;
+        o.lodRatios = {0.4f, 0.12f, 0.03f}; o.lodSloppy = false;
         // (Nov 19, the user: "big models from Meshy look not HD") their 2048 px maps were cut to 1024 px: a 20 m
         // house got 50 px a metre; full size now (under the preset's own cap)
         o.colorTextureSize = 2048;
-        if (name == "village/chalet_classic" || name == "village/skischool" || name == "village/fire_station" || name == "village/schirmbar" || name == "village/hotel_tyrol" || name == "village/chalet_small" || name == "village/chalet_stone" || name == "village/shop_timber") { o.lodRatios = {0.3f, 0.08f}; o.colorTextureSize = 4096; }   // (modelled, baked at 4096)
+        if (name == "village/chalet_classic" || name == "village/skischool" || name == "village/fire_station" || name == "village/schirmbar" || name == "village/hotel_tyrol" || name == "village/chalet_small" || name == "village/chalet_stone" || name == "village/shop_timber") { o.lodRatios = {0.3f, 0.08f, 0.025f}; o.colorTextureSize = 4096; }   // (modelled, baked at 4096)
         break;
       }
     return o;
@@ -698,7 +699,9 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
     }
     for (Cell& c : ps.cells) {
       c.radius = ps.radius;
-      for (auto& b : c.lod) b.init(dev_, *model, uint32_t(c.inst.size()));
+      size_t levels = 2;
+      for (const Mesh& m : model->meshes) for (const Primitive& p : m.primitives) levels = std::max(levels, p.lods.size());
+      for (size_t k = 0; k < std::min<size_t>(4, levels); k++) c.lod[k].init(dev_, *model, uint32_t(c.inst.size()));
     }
     props_.push_back(std::move(ps));
   };
@@ -918,13 +921,23 @@ void Resort::releaseLoadData() {
 void Resort::rebuild(const dvec3& cam) {
   lastBuild_ = cam;
   for (PropSet& ps : props_) {
-    double nearD = std::max(150.0, double(ps.radius) * 12) * lodScale, farD = std::max(900.0, double(ps.radius) * 120) * lodScale;
-    // (a house of a hundred thousand triangles: full detail while you stand before it, from some fifty metres its lighter
-    // copy; a village street of forty of them was several million triangles a frame, and again for each shadow map)
+    const double R = double(ps.radius), farD = std::max(900.0, R * 120) * lodScale;
+    double D[3] = {std::max(150.0, R * 12) * lodScale, farD, farD};   // (up to where each level is drawn)
+    // (the detailed ones - a house of a hundred thousand triangles, a street lamp of twenty-five thousand: full detail
+    // while you stand before them, then their lighter copies step by step, each where what it leaves out is a pixel or
+    // two; a village street of forty houses and sixty lamps was several million triangles a frame, and again for each shadow map)
     if (ps.model) {
-      size_t t0 = 0; bool lods = false;
-      for (const Mesh& m : ps.model->meshes) for (const Primitive& p : m.primitives) if (!p.lods.empty()) { t0 += p.lods[0].count / 3; lods |= p.lods.size() > 1; }
-      if (lods && t0 > 60000) nearD = std::min(nearD, std::max(45.0, double(ps.radius) * 2.5) * std::max(0.8, double(lodScale)));
+      size_t t0 = 0, n = 1;
+      for (const Mesh& m : ps.model->meshes) for (const Primitive& p : m.primitives) if (!p.lods.empty()) { t0 += p.lods[0].count / 3; n = std::max(n, p.lods.size()); }
+      const double k = std::max(0.8, double(lodScale));
+      if (n > 2) {
+        // (a prop's third level is a coarse one: only where it always was; a house has a fourth for the far slopes)
+        const bool own = ps.model->ownLods;
+        const double near0 = t0 > 60000 ? std::max(45.0, R * 2.5) * k : t0 > 3000 ? std::max(22.0, R * 6) * k : D[0], far0 = D[0];
+        D[0] = std::min(D[0], near0);
+        D[1] = n > 3 || own ? std::max(D[0] * 2.4, R * 9 * k) : far0;
+        D[2] = n > 3 ? std::max(D[1] * 2.4, R * 28 * k) : farD;
+      } else if (n == 2 && t0 > 60000) D[0] = std::min(D[0], std::max(45.0, R * 2.5) * k);
     }
     for (Cell& c : ps.cells) {
       // (a cell is uploaded again only when one of its props changed band: the camera moving 8 m used to re-send every
@@ -933,9 +946,9 @@ void Resort::rebuild(const dvec3& cam) {
       if (first) c.band.assign(c.inst.size(), 255);
       bool changed = first;
       for (size_t i = 0; i < c.inst.size(); i++) {
-        if (c.band[i] == 3) continue;   // (knocked down: knockProp)
+        if (c.band[i] == DOWN) continue;   // (knocked over: knockProp)
         const double d = glm::length(dvec3(c.inst[i][3]) - cam);
-        const uint8_t b = d > farD ? 2 : d < nearD ? 0 : 1;
+        const uint8_t b = d > farD ? OFF : d < D[0] ? 0 : d < D[1] ? 1 : d < D[2] ? 2 : 3;
         if (b != c.band[i]) { c.band[i] = b; changed = true; }
       }
       if (!changed) continue;
@@ -944,7 +957,7 @@ void Resort::rebuild(const dvec3& cam) {
   }
 }
 
-// (band 3: knocked down, not drawn until standProp)
+// (band DOWN: knocked over, not drawn until standProp)
 int64_t Resort::knockProp(double x, double z, double reach, double maxR, KnockedProp& out) {
   int64_t best = -1;
   double bd = reach * reach;
@@ -957,7 +970,7 @@ int64_t Resort::knockProp(double x, double z, double reach, double maxR, Knocked
       if (x < c.bmin.x - reach || x > c.bmax.x + reach || z < c.bmin.z - reach || z > c.bmax.z + reach) continue;
       for (size_t i = 0; i < c.inst.size(); i++) {
         const double dx = c.inst[i][3][0] - x, dz = c.inst[i][3][2] - z, d2 = dx * dx + dz * dz;
-        if (d2 >= bd || (i < c.band.size() && c.band[i] == 3)) continue;
+        if (d2 >= bd || (i < c.band.size() && c.band[i] == DOWN)) continue;
         if (half * std::cbrt(std::fabs(glm::determinant(glm::dmat3(c.inst[i])))) > maxR) continue;   // (a pole, a sign, a lamp: not a building)
         bd = d2; best = int64_t((si << 40) | (ci << 20) | i);
       }
@@ -975,9 +988,9 @@ int64_t Resort::hideHandle(int64_t h, KnockedProp& out) {
   const size_t i = size_t(h & 0xfffff);
   if (i >= c.inst.size()) return -1;
   if (c.band.size() != c.inst.size()) c.band.assign(c.inst.size(), 255);
-  if (c.band[i] == 3) return -1;   // (down already)
+  if (c.band[i] == DOWN) return -1;   // (down already)
   out.model = ps.model; out.M = c.inst[i]; out.radius = ps.radius; out.handle = h;
-  c.band[i] = 3;
+  c.band[i] = DOWN;
   uploadCell(c);
   return h;
 }
@@ -1005,17 +1018,16 @@ void Resort::standProp(int64_t h) {
   if (size_t((h >> 20) & 0xfffff) >= ps.cells.size()) return;
   Cell& c = ps.cells[size_t((h >> 20) & 0xfffff)];
   const size_t i = size_t(h & 0xfffff);
-  if (i >= c.band.size() || c.band[i] != 3) return;
+  if (i >= c.band.size() || c.band[i] != DOWN) return;
   c.band[i] = 0;   // (its band again at the next rebuild; near you: the full model at once)
   uploadCell(c);
 }
 
 void Resort::uploadCell(Cell& c) {
-  std::vector<MatrixInstanceBatch::Inst> l0, l1;
+  std::vector<MatrixInstanceBatch::Inst> l[4];
   for (size_t i = 0; i < c.inst.size(); i++)
-    if (i < c.band.size() && c.band[i] < 2) (c.band[i] == 0 ? l0 : l1).push_back(MatrixInstanceBatch::pack(c.inst[i], c.origin));
-  c.lod[0].upload(dev_, l0);
-  c.lod[1].upload(dev_, l1);
+    if (i < c.band.size() && c.band[i] < 4) l[c.band[i]].push_back(MatrixInstanceBatch::pack(c.inst[i], c.origin));
+  for (int k = 0; k < 4; k++) if (!l[k].empty() || c.lod[k].count()) c.lod[k].upload(dev_, l[k]);
 }
 
 void Resort::update(double dt, const dvec3& cam) {
@@ -1145,11 +1157,11 @@ void Resort::submitPropsView(Renderer& r) {
   const dvec3 cam = r.camera().pos, o = glm::floor(cam);
   const vec3 L = r.lighting().sunDir;
   const vec3 sh = L.y > 0.05f ? -L / std::max(0.25f, L.y) : vec3(0);
-  static std::vector<MatrixInstanceBatch::Inst> l0, l1;
+  static std::vector<MatrixInstanceBatch::Inst> l[4];
   for (size_t si = 0; si < props_.size(); si++) {
     const PropSet& ps = props_[si];
     if (!ps.model) continue;
-    l0.clear(); l1.clear();
+    for (auto& v : l) v.clear();
     const dvec3 e(ps.radius);
     for (const Cell& c : ps.cells) {
       if (c.band.size() != c.inst.size()) continue;
@@ -1157,7 +1169,7 @@ void Resort::submitPropsView(Renderer& r) {
       const bool cellVis = r.visible(mn, mx), cellCast = ps.shadow && r.castsShadow(mn, mx);
       if (!cellVis && !cellCast) continue;
       for (size_t i = 0; i < c.inst.size(); i++) {
-        if (c.band[i] >= 2) continue;
+        if (c.band[i] >= 4) continue;
         const dvec3 p(c.inst[i][3]);
         bool in = cellVis && r.visible(p - e, p + e);
         if (!in && cellCast && sh != vec3(0)) {
@@ -1165,20 +1177,21 @@ void Resort::submitPropsView(Renderer& r) {
           in = r.visible(glm::min(p - e, p - e + d), glm::max(p + e, p + e + d));
         }
         if (!in) continue;
-        (c.band[i] == 0 ? l0 : l1).push_back(MatrixInstanceBatch::pack(c.inst[i], o));
+        l[c.band[i]].push_back(MatrixInstanceBatch::pack(c.inst[i], o));
       }
     }
     ViewProps& v = viewProps_[si];
-    const size_t need = std::max(l0.size(), l1.size());
+    const size_t need = std::max({l[0].size(), l[1].size(), l[2].size(), l[3].size()});
     if (need > v.cap) {   // (grown in steps; the old batches' buffers freed)
       for (MatrixInstanceBatch& b : v.lod) b.release(dev_);
       v.cap = uint32_t(std::max<size_t>(64, need * 2));
       for (MatrixInstanceBatch& b : v.lod) b.init(dev_, *ps.model, v.cap);
     }
     if (!v.cap) continue;
-    v.lod[0].upload(dev_, l0); v.lod[1].upload(dev_, l1);
-    if (!l0.empty()) r.submitInstances(v.lod[0], o, 0, ps.shadow);
-    if (!l1.empty()) r.submitInstances(v.lod[1], o, 1, ps.shadow);
+    for (int k = 0; k < 4; k++) {
+      v.lod[k].upload(dev_, l[k]);
+      if (!l[k].empty()) r.submitInstances(v.lod[k], o, k, ps.shadow);
+    }
   }
 }
 
@@ -1196,7 +1209,11 @@ void Resort::submit(Renderer& r, bool props, bool meshes, bool view) {
       // cascade hands over
       const bool big = c.radius > 4;
       if (c.lod[0].count()) r.submitInstances(c.lod[0], c.origin, 0, cast, nullptr, vis, big ? -2 : -1);   // (only shading the view: the shadow pass only)
-      if (c.lod[1].count() && (vis || (big && cast))) r.submitInstances(c.lod[1], c.origin, 1, big && cast, nullptr, vis, big ? -2 : -1);
+      // (a small prop's second level still stands within the near cascades: it casts as the full one does)
+      for (int k = 1; k < 4; k++) {
+        const bool sh = cast && (big || k == 1);
+        if (c.lod[k].count() && (vis || sh)) r.submitInstances(c.lod[k], c.origin, k, sh, nullptr, vis, big ? -2 : -1);
+      }
     }
   if (meshes) {
     for (const Chunk& c : chunks_) {

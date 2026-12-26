@@ -93,6 +93,7 @@ struct Model {
   std::vector<int> roots;
   std::vector<Mesh> meshes;
   std::vector<Material> materials;
+  bool ownLods = false;   // (its levels of detail came with the file: extras.lods)
   std::vector<Material> lodMaterials;   // (ModelLoadOptions::lodVertexColor) per material: what LOD >= 1 draws with
   std::vector<Skin> skins;
   std::vector<AnimClip> clips;

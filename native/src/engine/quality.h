@@ -118,7 +118,7 @@ struct Quality {
     q.pcss = n == "ultra" || n == "superultra";   // (contact-hardening soft shadows)
     // the far trees' coarser LOD from 1.4 x the mid distance (a tree there is a few dozen pixels tall at 1440p: the
     // 2,180-triangle LOD's micro-triangles were most of the forest's cost; side by side the forests look the same)
-    q.treeLod3 = n == "high" || n == "ultra" || n == "superultra" ? q.treeMid * 1.4f : 0.f;
+    q.treeLod3 = q.treeMid * 1.4f;
     q.clouds = n == "super" ? 60 : n == "performance" || n == "switch" ? 150 : n == "balanced" ? 300 : 420;
     // (the six web presets' own npcs rows; switch: performance's)
     if (n == "super") { q.npcSkiers = 6; q.npcWalkers = 3; q.animNear = 25; }

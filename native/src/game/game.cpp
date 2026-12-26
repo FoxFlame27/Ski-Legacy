@@ -4182,7 +4182,7 @@ int runGame(const GameOptions& opt) {
       static int pf = 0, ci = -1, payF = -1, runF = -1, runK = 0;
       static double gap0 = 0;
       pf++;
-      cockpitHold = payF < 0 && runF < 0 ? 0 : -9;   // (parked: the driving phase's throttle is not for this car)
+      cockpitHold = runF < 0 ? 0 : -9;   // (parked: the driving phase's throttle is not for this car)
       auto log = [&](const char* what) { SL_INFO("[poltest] t=%5.1fs %s: %s, fine card %s, dialog %s, ride %s, prompt '%s', gap %.1f", pf * frameDt, what, police.status().c_str(), police.fineAsked() ? "asked" : "-", menus.dialogOpen() ? "open" : "-", rideKind == Ride::Car ? "car" : "foot", prompt.c_str(), police.footGap()); };
       if (pf == 5) {
         ci = drive.debugCar("car_vw_golf_gti");

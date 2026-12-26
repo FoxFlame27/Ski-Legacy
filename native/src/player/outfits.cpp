@@ -361,6 +361,13 @@ std::shared_ptr<OutfitZones> analyze(const RigModel& rig) {
   };
   auto minus = [](const ISet& a, const ISet& b) { ISet o; for (int k : a.v) if (!b.has(k)) o.add(k); return o; };
   ISet J1 = base(1), T1 = base(2);
+  // long blond hair lying on the jacket: nobody's second colour (a bought orange jacket turned it navy, Dec 26 2026)
+  for (int k = 0; k < K; k++) {
+    if (skin.has(k) || J1.has(k) || T1.has(k) || J1.v.empty()) continue;
+    const double L = mean[size_t(k)][0], c = chroma(k), h = std::atan2(mean[size_t(k)][2], mean[size_t(k)][1]) * 180 / PI;
+    if (L > 0.45 && L < 0.92 && c > 0.05 && c < 0.2 && h > 40 && h < 95 && frac[3][size_t(k)] >= 0.015f && frac[2][size_t(k)] < 0.01f
+        && frac[4][size_t(k)] < 0.01f && frac[5][size_t(k)] < 0.01f && hueGap(k, J1.v[0]) > 0.8) skin.add(k);
+  }
   ISet J2 = accent(1, J1, minus(T1, J1)), T2 = accent(2, T1, minus(J1, T1));
   // helmet: the crown's colour and its darker / lighter folds anywhere on the head
   ISet H0 = base(6);

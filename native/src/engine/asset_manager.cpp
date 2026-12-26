@@ -223,7 +223,7 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
       // the size cap: the model's own budget x the preset's scale for the colour maps (what the eye reads as sharp or
       // blurry); normal / roughness maps keep the model's budget. Block compression (1/8 - 1/4 of the memory) pays
       // for the larger colour maps; normal maps stay uncompressed (BC1 blocks show in the highlights)
-      int cap = std::min(srgb[i] ? std::max(opt.colorTextureSize, opt.maxTextureSize * std::max(1, textureScale)) : opt.maxTextureSize, textureCap);
+      int cap = std::min(srgb[i] ? std::max(opt.colorTextureSize, opt.maxTextureSize * std::max(1, textureScale)) : opt.maxTextureSize, srgb[i] ? std::max(textureCap, opt.capFloor) : textureCap);
       bool bc = compressTextures && dev_.supportsBC(srgb[i]) && !isNormal[i];   // (keepCpu too: the CPU copy is the RGBA kept beside the blocks)
       // (normal maps: BC5, two channels at 8 bits a pixel, the shader rebuilds z; not one that is a colour map as well)
       bool bc5 = compressTextures && dev_.supportsRG() && isNormal[i] && !srgb[i];
@@ -458,8 +458,8 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
         std::vector<uint32_t> s(idx.size());
         // (the normals and the texture's coordinates steer the collapses: by the shape alone a baked facade smeared)
         const float aw[5] = {0.15f, 0.15f, 0.15f, uv ? 8.f : 0.f, uv ? 8.f : 0.f};
-        size_t cnt = meshopt_simplifyWithAttributes(s.data(), idx.data(), idx.size(), P.data(), n, sizeof(float) * 3, &vb[3], sizeof(float) * size_t(stride), aw, uv ? 5 : 3, nullptr, target, 0.04f, 0, nullptr);
-        if (cnt > target * (uv ? 5 : 2)) cnt = meshopt_simplifySloppy(s.data(), idx.data(), idx.size(), P.data(), n, sizeof(float) * 3, target, 0.05f, nullptr);
+        size_t cnt = meshopt_simplifyWithAttributes(s.data(), idx.data(), idx.size(), P.data(), n, sizeof(float) * 3, &vb[3], sizeof(float) * size_t(stride), aw, uv ? 5 : 3, nullptr, target, opt.keepShape ? 0.0015f : 0.04f, 0, nullptr);
+        if (cnt > target * (uv ? 5 : 2) && !opt.keepShape) cnt = meshopt_simplifySloppy(s.data(), idx.data(), idx.size(), P.data(), n, sizeof(float) * 3, target, 0.05f, nullptr);
         if (cnt > 0 && cnt < idx.size()) {
           s.resize(cnt);
           std::vector<uint32_t> remap(n);

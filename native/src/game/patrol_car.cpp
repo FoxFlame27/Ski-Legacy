@@ -115,7 +115,7 @@ void PatrolModel::build(gfx::Device& dev, const std::shared_ptr<Model>& car, con
     wheels = wheels && nWheel[k] > 200 && std::fabs(s.y - s.z) < 0.08f && s.y > 0.5f && s.y < 0.9f;
     wheelC_[k] = dvec3(wheelB[k].lo + wheelB[k].hi) * 0.5;
   }
-  const bool door = nDoor > 5000;
+  const bool door = nDoor > 1500;
   SL_INFO("police: the patrol car in pieces: door %zu triangles%s, wheels %zu / %zu / %zu / %zu%s", nDoor, door ? "" : " (stays shut)", nWheel[0], nWheel[1], nWheel[2], nWheel[3], wheels ? "" : " (they stay on)");
   if (!door && !wheels) return;
   auto back = [&](int k) { for (size_t i = 0; i < idx[0].size(); i++) for (size_t j = 0; j < idx[0][i].size(); j++) idx[0][i][j].insert(idx[0][i][j].end(), idx[k][i][j].begin(), idx[k][i][j].end()); };

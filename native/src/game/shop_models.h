@@ -23,5 +23,8 @@ struct ShopModels {
 };
 /// nullptr: the models are missing (the exported rooms are drawn as before)
 std::shared_ptr<ShopModels> shopModels(AssetManager& assets, const RoomDef& def, bool skiShop);
+/// the furniture of the police station's front office (the counter, the desk and shelves behind it, the benches, the signs),
+/// in place of the web room's boxes (world/resort cuts those out of its exported model)
+std::vector<std::shared_ptr<Model>> policeOffice(AssetManager& assets);
 
 } // namespace sl

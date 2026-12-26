@@ -22,6 +22,8 @@ struct ModelLoadOptions {
   int maxTextureSize = 2048;      // larger textures are box-downsampled on load (memory budget, Switch)
   int colorTextureSize = 0;       // > 0: the base colour / emissive maps' own cap (what you see closest: your skier, your
                                   // skis, the plaza's buildings keep their 2048 px colour on Balanced; still under the preset's cap)
+  int capFloor = 0;               // > 0: the preset's texture cap never goes under this for the colour maps (a livery's letters, a house's front)
+  bool keepShape = false;         // the preset's triangle budget only as far as nothing moves by more than a few cm (houses: no smeared fronts)
   bool keepCpu = false;           // (Phase 7) keep the vertices / indices on the CPU (the cars' wheels are split off)
   // (the cars) never simplified to the triangle budget: seen from 40 cm away inside, a thinned cabin is shards; they
   // get lighter by their own levels of detail far away (game/vehicles)

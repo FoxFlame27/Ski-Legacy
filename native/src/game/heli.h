@@ -63,10 +63,11 @@ private:
   void place();
   PlayCtx& c_;
   std::shared_ptr<Model> model_;
-  mat4 fit_{1};
   vec3 size_{2.1f, 2.7f, 5.9f};
-  struct Light { vec3 p; bool red; };
+  struct Light { vec3 p, size; bool red; };   // (red: the second pair of the alternating flash, as in the old bar)
   std::vector<Light> lights_;
+  void drawBody(Renderer& r, const dvec3& p, const mat4& R, double spin, const double lights[2]) const;
+  double spin_ = 0;                           // how far the wheels have turned (rad)
   double lightK_[2] = {0.15, 0.15};
   double parkX_ = 0, parkZ_ = 0, parkYaw_ = 0;
   std::vector<dvec2> route_;           // the exported way (Ambulance.plan + setPath from the pad)

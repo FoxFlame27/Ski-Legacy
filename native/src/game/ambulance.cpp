@@ -23,15 +23,18 @@ constexpr double LAT_HARD = ROAD_HALF - HW - 0.25, LAT_SOFT = ROAD_HALF + 0.55 -
 }
 
 void Ambulance::load(AssetManager& assets, const nlohmann::json& j) {
+  // (our own van, modelled in metres: its nose along +z, the tyres' lowest point at y 0, 5.9 long like the old one; its
+  // livery is drawn at 680 px a metre, its two levels of detail come with the file, the wheels are nodes of their own)
   ModelLoadOptions o;
-  o.maxTextureSize = 1024;
+  o.maxTextureSize = 1024; o.colorTextureSize = 4096; o.capFloor = assets.textureCap < 2048 ? 2048 : 4096;
   model_ = assets.model("ambulance", o);
   if (!model_) return;
-  // (assets.js fitModel as the game made it: the Meshy van is modelled along x, turned so the cab leads toward +z)
-  if (j.contains("fit") && j["fit"].size() == 16) { float m[16]; for (size_t i = 0; i < 16; i++) m[i] = j["fit"][i].get<float>(); fit_ = glm::make_mat4(m); }
-  else fit_ = model_->fitTransform(float(LEN), 2);
   if (j.contains("size") && j["size"].size() == 3) size_ = vec3(j["size"][0].get<float>(), j["size"][1].get<float>(), j["size"][2].get<float>());
-  for (auto& l : j["lights"]) lights_.push_back({vec3(l["p"][0].get<float>(), l["p"][1].get<float>(), l["p"][2].get<float>()), l.value("red", false)});
+  // the lamps inside the blue domes: the bar over the cab, the two corners at the back
+  for (int side : {1, -1}) {
+    lights_.push_back({vec3(0.74f * float(side), 2.925f, 0.84f), vec3(0.54f, 0.075f, 0.13f), side < 0});
+    lights_.push_back({vec3(0.88f * float(side), 2.915f, -2.555f), vec3(0.23f, 0.085f, 0.23f), side > 0});
+  }
   parkX_ = j["park"].value("x", 0.0); parkZ_ = j["park"].value("z", 0.0); parkYaw_ = j["park"].value("yaw", 0.0);
   for (auto& p : j["path"]) route_.push_back(dvec2(p[0].get<double>(), p[1].get<double>()));
   if (j.contains("goal")) { goal = dvec2(j["goal"].value("x", 0.0), j["goal"].value("z", 0.0)); }
@@ -216,6 +219,7 @@ void Ambulance::drive(double dt) {
 /// The roof lights: blue, two quick flashes each side, alternating (bright at night, readable by day).
 void Ambulance::flash(double dt, double night) {
   if (!ok()) return;
+  spin_ = std::fmod(spin_ + v * dt / 0.36, 2 * PI);
   t_ += dt;
   double ph = std::fmod(t_ * 2.2, 1.0), k = 3.5 + night * 3;
   auto on = [&](int i) { double q = std::fmod(ph + i * 0.5, 1.0); return q < 0.1 || (q > 0.18 && q < 0.28) ? k : 0.15; };
@@ -238,14 +242,26 @@ void Ambulance::draw(Renderer& r, const dvec3& cam) const {
   if (glm::length(p - cam) > 1500) return;
   // THREE.Euler(pitch, yaw, roll, 'YXZ')
   mat4 R = glm::rotate(mat4(1), float(yaw), vec3(0, 1, 0)) * glm::rotate(mat4(1), float(pitch_), vec3(1, 0, 0)) * glm::rotate(mat4(1), float(roll_), vec3(0, 0, 1));
-  r.submitModel(*model_, p, R * fit_, nullptr, true);
-  // the flashing light bar on the roof
+  drawBody(r, p, R, spin_, lightK_);
+}
+
+/// The van with its wheels turned by spin, and what glows inside its blue domes.
+void Ambulance::drawBody(Renderer& r, const dvec3& p, const mat4& R, double spin, const double lights[2]) const {
+  Pose pose;
+  pose.global.resize(model_->nodes.size(), mat4(1));
+  for (size_t i = 0; i < model_->nodes.size(); i++) {
+    const Node& n = model_->nodes[i];
+    mat4 g = glm::translate(mat4(1), n.t) * glm::mat4_cast(n.r) * glm::scale(mat4(1), n.s);
+    if (n.name.rfind("WHEEL", 0) == 0) g = glm::translate(mat4(1), n.t) * glm::rotate(mat4(1), float(spin), vec3(1, 0, 0)) * glm::mat4_cast(n.r) * glm::scale(mat4(1), n.s);
+    pose.global[i] = n.parent >= 0 && size_t(n.parent) < i ? pose.global[size_t(n.parent)] * g : g;
+  }
+  const double d = glm::length(p - r.camera().pos);
+  r.submitModel(*model_, p, R, &pose, true, d > 55 ? 1 : 0);
   if (c_.shapes) for (const Light& L : lights_) {
-    // (only the flash itself, blue on both sides, inside the bar the van has: dark blocks stood on its roof before)
-    const double k = lightK_[L.red ? 1 : 0];
+    const double k = lights[L.red ? 1 : 0];
     if (k < 1) continue;
-    const mat4 M = R * glm::translate(mat4(1), L.p - vec3(0, 0.075f, 0)) * glm::scale(mat4(1), vec3(0.36f, 0.09f, 0.17f));
-    c_.shapes->oriented(r, Shapes::Kind::Box, p, M, vec4(0.028f, 0.147f, 1.0f, 1), float(k * 2.2), false);
+    const mat4 M = R * glm::translate(mat4(1), L.p - vec3(0, L.size.y * 0.5f, 0)) * glm::scale(mat4(1), L.size);
+    c_.shapes->oriented(r, Shapes::Kind::Box, p, M, vec4(0.05f, 0.24f, 1.0f, 1), float(k * 3.2), false);
   }
 }
 
@@ -266,15 +282,11 @@ void Ambulance::drawAt(Renderer& r, double ax, double az, double ayaw, bool ligh
   const dvec3 p(ax, std::max(std::max(f, b), std::max(l, rr)) - 0.03, az);
   const double pitch = std::atan2(b - f, 4.0), roll = std::atan2(l - rr, 1.8);
   mat4 R = glm::rotate(mat4(1), float(ayaw), vec3(0, 1, 0)) * glm::rotate(mat4(1), float(pitch), vec3(1, 0, 0)) * glm::rotate(mat4(1), float(roll), vec3(0, 0, 1));
-  r.submitModel(*model_, p, R * fit_, nullptr, true);
   const double ph = std::fmod(time * 2.2, 1.0), k = 3.5 + night * 3;
-  auto on = [&](int i) { double q = std::fmod(ph + i * 0.5, 1.0); return q < 0.1 || (q > 0.18 && q < 0.28) ? k : 0.15; };
-  if (c_.shapes) for (const Light& L : lights_) {
-    const double lk = lights ? on(L.red ? 1 : 0) : 0.15;
-    if (lk < 1) continue;
-    const mat4 M = R * glm::translate(mat4(1), L.p - vec3(0, 0.075f, 0)) * glm::scale(mat4(1), vec3(0.36f, 0.09f, 0.17f));
-    c_.shapes->oriented(r, Shapes::Kind::Box, p, M, vec4(0.028f, 0.147f, 1.0f, 1), float(lk * 2.2), false);
-  }
+  auto on = [&](int q0) { double q = std::fmod(ph + q0 * 0.5, 1.0); return q < 0.1 || (q > 0.18 && q < 0.28) ? k : 0.15; };
+  const double lk[2] = {lights ? on(0) : 0.15, lights ? on(1) : 0.15};
+  // (its wheels turn with the way it has gone along its own heading)
+  drawBody(r, p, R, std::fmod((ax * fx + az * fz) / 0.36, 2 * PI), lk);
 }
 
 } // namespace sl

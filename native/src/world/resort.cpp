@@ -428,6 +428,23 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
   nlohmann::json& j = *jp;
   if (j.is_discarded()) return false;
   jb.clear(); jb.shrink_to_fit();
+  // (Dec 26, the user: nothing blurred or smeared) the huts on the mountain: the village's own farmhouse and a log hut of
+  // the mountain rescue instead of the two old scanned-looking ones, standing where those stood, their doors the same way
+  if (j.contains("props"))
+    for (auto& p : j["props"]) {
+      if (!p.contains("inst") || !p["inst"].is_array()) continue;
+      const std::string mn = p["model"].get<std::string>();
+      const bool big = mn == "mountain_hut";
+      if (!big && mn != "patrol_hut") continue;
+      p["model"] = big ? "village/chalet_small" : "huts/rescue_hut";
+      for (auto& r : p["inst"]) {
+        const double was = std::hypot(r[0].get<double>(), r[4].get<double>(), r[8].get<double>()), to = big ? 0.92 : 1.0;
+        for (int k : {0, 1, 2, 4, 5, 6, 8, 9, 10}) r[k] = r[k].get<double>() * to / was;
+        r[7] = r[7].get<double>() - (big ? 0.692 : 0.56) * was - (big ? 0.0 : 0.10);   // (their feet: the old models had their middle at the origin)
+      }
+    }
+  if (j.contains("colliders"))
+    for (auto& c : j["colliders"]) if (c.contains("hd") && c["hd"].is_number() && std::fabs(c["hd"].get<double>() - 4.6308) < 1e-3 && std::fabs(c["hw"].get<double>() - 4.2) < 1e-3) c["hd"] = 5.35;   // (the farmhouse is a little longer)
   size_t props0 = nProps_, chunks0 = chunks_.size(), cols0 = cols.size();
 
   ModelLoadOptions mo;
@@ -444,6 +461,13 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
     // a gentler copy by the clean simplifier only
     if (name.rfind("trees/", 0) == 0) { ModelLoadOptions t; t.maxTextureSize = 2048; return t; }   // (as world/scenery loads them)
     if (name == "village/clinic" || name == "village/autohaus_out") { o.lodSloppy = false; o.lodRatios = {0.3f, 0.08f, 0.025f}; o.colorTextureSize = 4096; }   // (modelled, baked at 4096)
+    // (Dec 26, the user: the hotel's front "smeared into stripes") no house is thinned past what moves its shape or its
+    // texture by a few cm, whatever the preset's triangle budget, and the baked sheets keep enough pixels to be sharp:
+    // 4096 px (75 a metre on the big hotel; it was cut to 2048 by the preset's cap), 2048 on the small presets (it was 512)
+    if (name.rfind("village/", 0) == 0) o.keepShape = true;
+    const int sheet = textureCap < 2048 ? 2048 : 4096;
+    if (name == "village/clinic" || name == "village/autohaus_out" || name == "village/police_station") o.capFloor = sheet;
+    if (name == "huts/rescue_hut") { o.colorTextureSize = 4096; o.capFloor = sheet; }   // (it brings its own far copies)
     if (name == "village/sports_shop") o.ignoreEmissive = false;   // (its display windows are lit)
     if (name == "decor/tub_spruce") { o.lodSloppy = false; o.lodRatios = {0.45f, 0.18f, 0.07f}; o.colorTextureSize = 2048; }
     for (const VillageBuilding& b : world_.village().buildings())
@@ -452,7 +476,7 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
         // (Nov 19, the user: "big models from Meshy look not HD") their 2048 px maps were cut to 1024 px: a 20 m
         // house got 50 px a metre; full size now (under the preset's own cap)
         o.colorTextureSize = 2048;
-        if (name == "village/sports_shop" || name == "village/chalet_classic" || name == "village/skischool" || name == "village/fire_station" || name == "village/schirmbar" || name == "village/hotel_tyrol" || name == "village/chalet_small" || name == "village/chalet_stone" || name == "village/shop_timber") { o.lodRatios = {0.3f, 0.08f, 0.025f}; o.colorTextureSize = 4096; }   // (modelled, baked at 4096)
+        if (name == "village/sports_shop" || name == "village/chalet_classic" || name == "village/skischool" || name == "village/fire_station" || name == "village/schirmbar" || name == "village/hotel_tyrol" || name == "village/chalet_small" || name == "village/chalet_stone" || name == "village/shop_timber") { o.lodRatios = {0.3f, 0.08f, 0.025f}; o.colorTextureSize = 4096; o.capFloor = sheet; }   // (modelled, baked at 4096)
         break;
       }
     return o;
@@ -890,6 +914,33 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
           // (the parts that cast no shadow in the web room, the shop's walls, floor and ceiling: a model of their own,
           // "<room>:noshadow", drawn without casting; the daylight comes in over the walls as there)
           nlohmann::json cast = nlohmann::json::array(), lit = nlohmann::json::array();
+          // (Dec 26, the user: "a cash register made of boxes") the police station's front office has furniture of its own
+          // (game/shop_models policeOffice): the counter, signs, folders, desk and benches the web game made of boxes go
+          if (it.key() == "prison") {
+            static const std::set<int> gone = {102, 108, 112, 113, 219, 220, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 296, 297, 305, 306, 307, 308, 309, 310};
+            static const double box[][6] = {{9.13, 16.94, 0, 2.2, -1.05, -0.05}, {12.2, 14.0, 2.4, 3.62, -0.62, -0.2}, {9.4, 15.6, 0.02, 2.95, -3.955, -3.2},   // x0 x1 y0 y1 z0 z1: the counter, the sign over it, the back wall's shelf
+                                            {9.7, 12.75, 0, 1.0, 5.0, 5.575}, {13.3, 16.0, 0, 1.0, 5.0, 5.575}, {16.2, 16.94, 0, 1.95, 4.8, 5.575}};   // the benches, the coat stand
+            nlohmann::json kept = nlohmann::json::array();
+            for (auto& p : it.value()["parts"]) {
+              if (gone.count(p.value("mat", -1))) continue;
+              const size_t nv = p["verts"], nt = p["tris"], vo = p["vOff"], io = p["iOff"];
+              const bool i16 = p.value("i16", false);
+              auto idx = [&](size_t k) { uint32_t v = 0; if (i16) { uint16_t q; std::memcpy(&q, bin.data() + io + k * 2, 2); v = q; } else std::memcpy(&v, bin.data() + io + k * 4, 4); return std::min<size_t>(v, nv - 1); };
+              if (nv && nt < 3000 && p.value("mat", -1) != 299)   // (not the plants)
+                for (size_t t = 0; t < nt; t++) {
+                  vec3 c(0);
+                  for (size_t k = 0; k < 3; k++) { vec3 q; std::memcpy(&q, bin.data() + vo + idx(t * 3 + k) * 28, 12); c += q / 3.f; }
+                  for (const auto& b : box)
+                    if (c.x > b[0] && c.x < b[1] && c.y > b[2] && c.y < b[3] && c.z > b[4] && c.z < b[5]) {   // (folded to nothing)
+                      const size_t w = i16 ? 2 : 4;
+                      for (size_t k = 1; k < 3; k++) std::memcpy(bin.data() + io + (t * 3 + k) * w, bin.data() + io + t * 3 * w, w);
+                      break;
+                    }
+                }
+              kept.push_back(p);
+            }
+            it.value()["parts"] = std::move(kept);
+          }
           for (auto& p : it.value()["parts"]) (p.value("noShadow", 0) ? lit : cast).push_back(p);
           for (int pass = 0; pass < 2; pass++) {
             const nlohmann::json& parts = pass ? lit : cast;

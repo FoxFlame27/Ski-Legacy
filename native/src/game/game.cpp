@@ -3531,8 +3531,8 @@ int runGame(const GameOptions& opt) {
         const int g = f - C.f0;
         auto next = [&]() { C.s++; C.f0 = f; input.releaseInjected(); };
         auto padSpot = [&]() { double a = heli.home.yaw - PI / 2; player.setSkisOn(false); player.teleport(heli.home.x + std::sin(a) * 9, heli.home.z + std::cos(a) * 9, a + PI); };
-        auto landOut = [&]() {   // (aboard on a free flight, set down on the flat open snow up the mountain, out)
-          if (g == 1) { save.earn(1500); heli.debugFly(-1); heli.debugPlace(-349.3, -253.2, 5, 2.2); }
+        auto landOut = [&]() {   // (aboard on a free flight, set down on the nearest flat open snow, out)
+          if (g == 1) { save.earn(1500); heli.debugFly(-1); const glm::dvec2 q = heli.openSpot(150, 1500); heli.debugPlace(q.x, q.y, 5, 2.2); }
           input.inject(Action::Sprint, g > 2 && !fl.landed);
           input.inject(Action::Interact, fl.landed && heli.active() && g % 8 == 0);
           return g > 4 && !heli.active() && heli.away();
@@ -3676,7 +3676,8 @@ int runGame(const GameOptions& opt) {
             if (fl.agl > 30) { check(heli.rpm > 0.95 && !fl.landed, "lifted off"); shot("hs_climb"); input.inject(Action::Jump, false); T.hs = 2; T.hsF = f; }
             else if (g > 900) { check(false, "lifted off"); T.hs = 9; }
           } else if (T.hs == 2) {   // away: to flat open snow up the mountain (the keys steer it there)
-            const double tx = -349.3, tz = -253.2;
+            static const glm::dvec2 open = heli.openSpot(300, 1500);
+            const double tx = open.x, tz = open.y;
             double d = std::hypot(tx - fl.pos.x, tz - fl.pos.z), err = wrapPi(std::atan2(tx - fl.pos.x, tz - fl.pos.z) - fl.yaw);
             double want = std::min(60.0, std::max(0.0, (d - 3) * 0.2));
             input.inject(Action::Left, err > 0.04); input.inject(Action::Right, err < -0.04);

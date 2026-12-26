@@ -489,6 +489,24 @@ export function planScenic(O) {
     DBG('approach H', g, 'minR', minRadius(p).toFixed(1), 'clear', selfClearance(p, 120).toFixed(1), p.length);
     if (minRadius(p) >= 12 && selfClearance(p, 120) > 26) { appr = p; break; }
   }
+  // (this version: nearer the climb where there is no other way, but beside it, never under it: 130 m of the one road ran 12 m
+  // below the other and dug the ground away from under it. Not round the ring's east side either: the Passstrasse leaves there)
+  if (!appr && globalThis.SL_FOREST_RUNS) {
+    let best = null;
+    for (const sep of [45, 36, 28]) for (const [g, grK, maxTurn] of [[0.1, 0.15, 1.0], [0.12, 0.15, 0.8], [0.115, 0.4, 0.8], [0.14, 0.3, 0.6]]) {
+      const p0 = armPt(angA, RING_R), p1 = armPt(angA, RING_R + 14), p2 = armPt(angA, RING_R + 30);
+      const raw = routeH(J1, p2, { obstacles: O, bad: (x, z) => bad(x, z) || (Math.hypot(x - ring.x, z - ring.z) > 60 && nearClimb(x, z) < sep), margin: 350, maxGrade: g, grK, maxTurn, soft: true, steepPen: 0 });
+      if (!raw) continue;
+      const p = smoothRoute([[p0.x, p0.z], [p1.x, p1.z], ...raw.reverse().slice(1)], { fixedA: 2, eps: 6, minR: 24 });
+      let near = Infinity, east = -Infinity;
+      for (const q of p) if (Math.hypot(q[0] - ring.x, q[1] - ring.z) > 60) { near = Math.min(near, nearClimb(q[0], q[1])); east = Math.max(east, q[0] - ring.x); }
+      DBG('approach beside', sep, g, 'minR', minRadius(p).toFixed(1), 'clear', selfClearance(p, 120).toFixed(1), 'len', p.length * 4, 'climb', near.toFixed(0), 'east', east.toFixed(0));
+      if (minRadius(p) < 8.5 || selfClearance(p, 120) < 26 || near < 24 || east > 20) continue;
+      const sc = p.length * 4 + 40 * Math.max(0, 14 - minRadius(p));
+      if (!best || sc < best.sc) best = { p, sc };
+    }
+    if (best) appr = best.p;
+  }
   if (!appr) for (const g of [0.1, 0.12, 0.14, 0.17, 0.2, 0.25, 0.35]) {
     const p = arm(angA, J1, { margin: 300, maxGrade: g });
     if (!p) continue;
@@ -587,6 +605,19 @@ export function shapeScenic() {
     if (!spur) for (const fwd of [true, false]) for (let k = 1; k < n; k++) {
       const i = a.end === fwd ? n - 1 - k : k, j = a.end === fwd ? i + 1 : i - 1, d = Math.abs(r.S[i] - r.S[j]) * 0.13;
       r.Y[i] = clamp(r.Y[i], r.Y[j] - d, r.Y[j] + d);
+    }
+  }
+  // (a side road ends at the height its main road has now, not the one it had before the roundabout's arm was eased: the
+  // Hochalmstrasse met the Ostalstrasse 4 m too low)
+  if (globalThis.SL_FOREST_RUNS) for (const t of busRoads.scenicTees || []) {
+    const p = t.road, r = t.spur, P = roadAt(p, t.s), e = r.n - 1;
+    if (Math.abs(P.y - r.Y[e]) < 0.05) continue;
+    t.y = P.y;
+    for (let i = e; i >= 0; i--) {
+      if (r.S[e] - r.S[i] < 6) { r.Y[i] = P.y; continue; }
+      const lim = 0.115 * (r.S[i + 1] - r.S[i]), y = clamp(r.Y[i], r.Y[i + 1] - lim, r.Y[i + 1] + lim);
+      if (Math.abs(y - r.Y[i]) < 0.001) break;
+      r.Y[i] = y;
     }
   }
   // superelevation: the road banked into its bends (inside lower), up to 4 % on the tight ones (radius under ~60 m),

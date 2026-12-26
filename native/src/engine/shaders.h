@@ -812,6 +812,7 @@ void main() {
       float side = 1.0 - smoothstep(0.0, 1.5, inside + (n2 - 0.47) * 2.4), left = smoothstep(0.50, 0.70, n1 * 0.76 + n2 * 0.34 + (c.r - 0.5) * 0.18 + 0.12 * uMisc.y);
       lying = max(left * 0.80, smoothstep(0.20, 0.80, side + (c.r - 0.5) * 0.7));
       packedS *= mix(vec3(0.70, 0.705, 0.72), vec3(1.0), smoothstep(0.1, 0.85, lying));
+      tarred *= smoothstep(0.1, 1.7, inside + wob * 0.6);
       base = vec4(mix(packedS, tar, tarred), mix(lying * 0.92, 1.0, tarred) * onto);
       rough = 0.74;
       lying *= 1.0 - tarred;
@@ -849,7 +850,7 @@ void main() {
       float bury = mix(ragged, sett.a * 0.42 + 0.29 + (f.r - 0.5) * 0.85 + (e.r - 0.5) * 0.5, seen), softB = mix(0.26, 0.17, seen) + 0.2 * smoothstep(0.12, 0.5, px);
       float ground = max(smoothstep(bury - softB, bury + softB, side * 1.45 - 0.20), 1.0 - smoothstep(-0.10, 0.10, inside + (c.r - 0.5) * 0.3));
       // (at both ends of a mouth the row of setts and the asphalt run out softly into the road's own edge)
-      if (!open) ground = mix(ground, 1.0 - smoothstep(0.1, 1.7, inside + wob * 0.6), 1.0 - smoothstep(0.0, 0.35, rd));
+      ground = mix(ground, 1.0 - smoothstep(0.1, 1.7, inside + wob * 0.6), 1.0 - smoothstep(0.0, 0.35, rd));
       float slush = smoothstep(0.05, 0.40, side) * (1.0 - ground);
       lying = smoothstep(high - soft, high + soft, lie + slush * (e.a - 0.35) * 0.5);
       float damp = clamp(0.30 + 0.60 * walk * smoothstep(0.32, 0.64, a.g * 0.4 + b.r * 0.6) + 0.45 * slush, 0.0, 1.0);

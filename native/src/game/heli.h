@@ -203,6 +203,7 @@ public:
   bool away() const { return away_; }
   /// (debug) in the air at (x, z), agl m over the snow, the rotor at speed
   void debugPlace(double x, double z, double agl, double yaw = 0);
+  glm::dvec2 openSpot(double from, double to) const;   // (tests) the nearest flat open snow to land on, from .. to metres off the pad
   /// (debug: helitest) aboard at once on a flight plan to zone i, paid
   /// (debug: mplive) aboard on a flight plan to zone i, paid as FLY pays (multiplayer: rented at the server)
   void debugRent(int) { fly(); }

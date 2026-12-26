@@ -100,6 +100,7 @@ uint32_t hashStr(const std::string& str) {
 }
 const double PRIZE_SHARE[3] = {1, 0.4, 0.15};
 const double BUS_SHARE[3] = {1, 0.7, 0.5};
+constexpr double GAP_STEP = 4;
 int prizeFor(const Course& c, int ai) { return int(std::round(c.reward * AI_MULT[std::clamp(ai, 0, 3)] / 50.0) * 50); }
 int aiIndex(const std::string& k) { for (int i = 0; i < 4; i++) if (k == AI_KEY[i]) return i; return 1; }
 const char* medalForTime(double t, const Course& c) {
@@ -140,6 +141,7 @@ struct Races::Session {
   int parkCount = 0;
   double platL = 0, pSpeed = 0;   // your lateral (left +) and speed, for the racers
   bool went = false;
+  std::vector<float> first;   // the clock as the first racer came by, every GAP_STEP m from the start: the live gaps
   // gatebars.js: a glowing green ribbon strung between the two flags of every gate; the next gate's ribbon pulses,
   // once you are through a gate its ribbon turns grey, a missed one turns red. The states are merged meshes.
   struct Bar { dvec3 a, b; double len; int state; };   // state 0 ahead, 1 passed, 2 missed
@@ -992,6 +994,7 @@ void Races::hudCine(Ui& ui) {
     const Course& c = *s.c;
     RaceHudState h;
     h.trial = true; h.shownFor = -10;   // (body.pres-cine: the race panels step aside)
+    h.rating = s.c->difficulty;
     h.third.on = true; h.third.bars = false;
     if (s.introL3Hide >= 0) { h.third.age = 100 + (c_.now - s.introL3Hide); h.third.left = 100.4; }   // (.pres-l3.out)
     else { h.third.age = s.intro ? s.intro->time() - racecine::CourseIntro::L3_IN : 100; h.third.left = 1e9; }
@@ -1010,6 +1013,7 @@ void Races::hudCine(Ui& ui) {
     // (podium.js info: PODIUM · <difficulty>, the course, the top three)
     RaceHudState h;
     h.trial = true; h.shownFor = -10;   // (body.pres-cine: the race panels step aside)
+    h.rating = s.c->difficulty;
     h.third.on = true; h.third.bars = false; h.third.age = s.podium->age();
     h.third.left = s.podiumHideT >= 0 ? s.podiumHideT + 0.4 : 1e9;
     h.third.kicker = "PODIUM \xC2\xB7 " + uiwUpper(s.practice ? "Practice" : s.c->bus ? "Free race" : AI_LABEL[s.ai]);
@@ -1085,6 +1089,11 @@ void Races::update(double dt) {
   if (s.st != Session::St::Grid && !s.went) { s.went = true; for (auto& b : s.bots) b->go(); }
   updateBots(dt);
   if (s.st == Session::St::Grid) return;
+  {
+    double front = s.prevS;
+    for (auto& b : s.bots) front = std::max(front, b->s);
+    while (double(s.first.size()) * GAP_STEP <= front - c.start.s) s.first.push_back(float(s.clock));
+  }
   // ---- the player down the course
   CourseLine::Proj pr = L.project(pl.pos.x, pl.pos.z, s.prevS, 90);
   double w = L.width(pr.s);
@@ -1113,7 +1122,7 @@ void Races::update(double dt) {
         s.missed.push_back(s.nextGate - 1);
         s.bars[size_t(s.nextGate - 1)].state = 2; s.barsDirty = true;
         s.penalty = double(s.missed.size()) * GATE_PENALTY;
-        s.notice = "MISSED GATE  +0.50 \xC2\xB7 AIM FOR THE GREEN"; s.noticeT = c_.now; s.noticeBad = true;
+        s.notice = "MISSED GATE \xC2\xB7 PENALTY +0.50"; s.noticeT = c_.now; s.noticeBad = true;
         sounds.push_back("miss");
       } else { sounds.push_back("gate"); s.bars[size_t(s.nextGate - 1)].state = 1; s.barsDirty = true; }
     }
@@ -1496,6 +1505,7 @@ void Races::hud(Ui& ui, float) {
   h.penalty = s.penalty;
   h.checkpoint = s.lastCp; h.checkpoints = std::max(0, int(c.checkpoints.size()) - 1);
   h.toFinish = std::max(0.0, c.finish.s - s.prevS);
+  for (size_t i = 1; i < c.checkpoints.size() && c.finish.s > c.start.s; i++) h.cpAt.push_back(float((c.checkpoints[i].s - c.start.s) / (c.finish.s - c.start.s)));
   h.progress = c.finish.s > c.start.s ? std::clamp((s.prevS - c.start.s) / (c.finish.s - c.start.s), 0.0, 1.0) : 0;
   h.speed = glm::length(c_.player->vel);
   h.mph = c_.save->settingStr("speedUnit", "kmh") == "mph";
@@ -1511,19 +1521,28 @@ void Races::hud(Ui& ui, float) {
       h.nextAngle = -std::atan2(std::sin(a), std::cos(a)) * 180 / PI;   // (screen: + = right)
     }
   }
-  // the standings: the finished by their times, the rest by how far down the course they are
+  // the standings: by how long after the first racer each one came by where he is now, your penalties on top: the same
+  // measure as the interval at a checkpoint and as the result (the finished: by their times)
   if (!h.trial) {
-    struct E { std::string name; double key, v; bool me; };
+    struct E { std::string name; double gap, s; bool me; };
     std::vector<E> es;
-    bool meDone = s.st >= Session::St::Finished;
-    es.push_back({"You", meDone ? 1e7 - s.finalTime : s.prevS, std::max(6.0, h.speed), true});
-    for (auto& b : s.bots) es.push_back({b->name, b->finished ? 1e7 - b->finishTime : b->s, std::max(6.0, b->v), false});
-    std::sort(es.begin(), es.end(), [](const E& p, const E& q) { return p.key > q.key; });
-    double run = 0;   // (s behind the leader, summed racer by racer: every gap at the speed of the one who has to close it)
+    const bool meDone = s.st >= Session::St::Finished;
+    double front = s.prevS;
+    for (auto& b : s.bots) front = std::max(front, b->s);
+    auto firstAt = [&](double q) {
+      const double k = std::max(0.0, (q - c.start.s) / GAP_STEP), end = (front - c.start.s) / GAP_STEP;
+      const size_t i = size_t(k);
+      if (i >= s.first.size()) return std::max(0.0, s.clock);
+      const bool in = i + 1 < s.first.size();
+      const double a = s.first[i], b = in ? double(s.first[i + 1]) : s.clock, w = in ? k - double(i) : end > double(i) ? (k - double(i)) / (end - double(i)) : 1;
+      return a + (b - a) * clamp(w, 0, 1);
+    };
+    const double home = front >= c.finish.s ? firstAt(c.finish.s) : 0;
+    es.push_back({"You", meDone ? s.finalTime - home : s.clock - firstAt(s.prevS) + s.penalty, meDone ? 1e7 : s.prevS, true});
+    for (auto& b : s.bots) es.push_back({b->name, b->finished ? b->finishTime - home : s.clock - firstAt(b->s), b->s, false});
+    std::sort(es.begin(), es.end(), [](const E& p, const E& q) { return p.gap != q.gap ? p.gap < q.gap : p.s > q.s; });
     for (size_t i = 0; i < es.size(); i++) {
-      if (i > 0) run += (es[i - 1].key - es[i].key) / es[i].v;
-      double gap = es[0].key > 1e6 ? (es[i].key > 1e6 ? es[0].key - es[i].key : (c.finish.s - es[i].key) / es[i].v + std::max(0.0, s.clock - (1e7 - es[0].key))) : run;
-      h.standings.push_back({es[i].name, std::max(0.0, gap), es[i].me});
+      h.standings.push_back({es[i].name, std::max(0.0, es[i].gap - es[0].gap), es[i].me});
       if (es[i].me) h.position = int(i) + 1;
     }
     h.total = int(es.size());
@@ -1545,6 +1564,11 @@ void Races::hud(Ui& ui, float) {
     else { h.notice = s.notice; h.noticeAge = c_.now - s.noticeT; h.noticeFor = 2.4; h.noticeKind = s.noticeBad ? 1 : (s.st >= Session::St::Finished ? 2 : 0); }
   }
   if (s.sp.on) { h.split.on = true; h.split.index = s.sp.index; h.split.total = h.checkpoints; h.split.split = s.sp.split; h.split.delta = s.sp.delta; h.split.hasDelta = s.sp.hasDelta; h.split.name = s.sp.name; h.split.age = c_.now - s.sp.at; }
+  if (s.sp.on && !s.sp.hasDelta) {   // (first through: the gap to the next one as soon as he is there)
+    double next = 1e9;
+    for (auto& b : s.bots) if (b->splits.size() >= size_t(s.sp.index)) next = std::min(next, b->splits[size_t(s.sp.index - 1)]);
+    if (next < 1e9) { h.split.delta = s.sp.split - next; h.split.hasDelta = true; }
+  }
   drawRaceHud(ui, h);
   hudCine(ui);
 }

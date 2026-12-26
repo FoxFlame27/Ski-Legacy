@@ -31,7 +31,7 @@ const HOUSE_FRONT = 2.1; // m between the start line and the start house's open 
 // pieces (narrow forest passage, cliff traverse, tunnel, bridge, ice gully).
 const ALPINE = {
   id: 'alpine', name: 'Legacy World Downhill', difficulty: 'Hard', theme: 'alpine',
-  tagline: 'The World Cup downhill: almost 7 km and 1,400 m of vertical. Forest, cliffs, a tunnel, a gorge bridge and a frozen lake.',
+  tagline: 'The World Cup downhill: almost 7 km and 1,450 m of vertical. Forest, cliffs, a tunnel, a gorge bridge and a frozen lake.',
   center: { x: -2848, z: 3941 }, seed: 4101, treeline: 240, peaks: 460,
   track: { x0: -2200, z0: 1000, heading0: Math.PI * 1.08 + 150 * DEG, y0: 690, vd: 28 },
   sections: [

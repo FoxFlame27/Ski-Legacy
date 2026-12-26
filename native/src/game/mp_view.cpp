@@ -571,7 +571,7 @@ void MpView::hud(Ui& ui, const Multiplayer& mp, const Camera& cam, int W, int H,
   // (the HUD's own unit with SETTINGS - HUD size, which u holds)
   const float s = hudU(ui) * u / std::clamp(std::min(float(H) / 800.f, float(W) / 1280.f), 0.55f, 2.2f);
   // ---- the names over the heads: small dark straps, a little smaller far away, gone beyond 150 m; wanted stars in red;
-  // in the pause menu two bars before the name and a quieter card
+  // in the pause menu two bars before the name, which is grey
   if (nameTags) {
     Camera c = cam;
     c.aspect = float(W) / float(std::max(1, H));
@@ -585,11 +585,11 @@ void MpView::hud(Ui& ui, const Multiplayer& mp, const Camera& cam, int W, int H,
       const std::string t = ellipsis(ui, name, fs, UiFont::CondBold, 210 * s * k);
       const float tw = ui.textWidth(t, fs, UiFont::CondBold), pw = paused ? 13 * s * k : 0, sw = stars > 0 ? (4 + 11 * float(stars)) * s * k : 0;
       const float w = 11 * s * k + pw + tw + sw + 11 * s * k, x = sx - w / 2, y = sy - h;
-      const float al = float(std::clamp((TAG_FAR - dist) / 30.0, 0.0, 1.0)) * (paused ? 0.75f : 1.f);
-      slab(ui, x - LEAN * h / 2, y, w, h, a(live::ink, 0.9f * al));
+      const float al = float(std::clamp((TAG_FAR - dist) / 30.0, 0.0, 1.0));
+      slab(ui, x - LEAN * h / 2, y, w, h, a(live::ink, al));
       if (stars > 0) slab(ui, x - LEAN * h / 2 - 5 * s * k, y, 5 * s * k, h, a(live::red, al));
       float tx = x + 11 * s * k;
-      if (paused) { const float bh = 9 * s * k; for (int i = 0; i < 2; i++) ui.rect(tx + float(i) * 4.5f * s * k, y + (h - bh) / 2, 2.4f * s * k, bh, a(tone::dim, al)); tx += pw; }
+      if (paused) { const float bh = 9 * s * k; for (int i = 0; i < 2; i++) ui.rect(tx + float(i) * 4.5f * s * k, y + (h - bh) / 2, 2.4f * s * k, bh, a(live::onInk, al)); tx += pw; }
       tx += ui.textLH(tx, y, h, fs, UiFont::CondBold, a(paused ? live::onInk : white, al), t);
       for (int i = 0; i < stars; i++) star(ui, tx + (9.5f + 11 * float(i)) * s * k, y + h / 2, 5 * s * k, a(live::yellow, al));
     };
@@ -670,7 +670,7 @@ void MpView::hud(Ui& ui, const Multiplayer& mp, const Camera& cam, int W, int H,
     for (const auto& l : ls) { ui.textLH(float(W) / 2, ty, lh, fs, UiFont::CondBold, live::ink, l, UiAlign::Center); ty += lh; }
     ui.popAlpha();
   }
-  // ---- chat and server notes: lettering on the picture at the left, between the objective and the cards in the corner;
+  // ---- chat and server notes: lines on dark strips at the left, between the objective and the cards in the corner;
   // the line being typed on a white strip under them
   {
     const float fs = 19 * s, lh = 23 * s, x = 24 * s, maxW = std::min(360 * s, float(W) * 0.3f);

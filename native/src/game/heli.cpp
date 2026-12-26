@@ -414,7 +414,7 @@ void Heli::update(double dt, bool fly) {
     placeCamera(dt, false, fly);
     char b[96];
     if (!spun_) { std::snprintf(b, sizeof b, "Starting the turbine \xC2\xB7 rotor %d%%", int(std::round(rpm * 100))); promptText_ = b; }
-    else if (f.landed) { promptText_ = jump_.ok ? "Get out \xC2\xB7 " + c_.K(Action::Jump) + " lift off" : std::string("Lift off"); promptKey_ = jump_.ok ? c_.K(Action::Interact) : c_.K(Action::Jump); }
+    else if (f.landed) { promptText_ = jump_.ok ? "Get out \xC2\xB7 " + c_.K(Action::Jump) + " Lift off" : std::string("Lift off"); promptKey_ = jump_.ok ? c_.K(Action::Interact) : c_.K(Action::Jump); }
     else if (jump_.ok) { promptText_ = jump_.label; promptKey_ = c_.K(Action::Interact); }
     else if (!land_.label.empty()) { promptText_ = land_.label; promptKey_ = land_.ok ? c_.K(Action::Sprint) : std::string(); promptWarn_ = land_.warn; }
     else if (!jump_.label.empty()) { promptText_ = jump_.label; promptWarn_ = jump_.warn; }
@@ -632,6 +632,19 @@ void Heli::landCheck() {
   double slope = std::max(f.slopeAt(groundFn_), skidSlope());
   if (slope > heli::LAND_SLOPE) { L.label = f.agl > JUMP_AGL ? "Too steep to land \xC2\xB7 hover low to jump out" : "Too steep to land"; return; }
   L.ok = true; L.warn = false; L.label = "Land here";
+}
+
+glm::dvec2 Heli::openSpot(double from, double to) const {
+  const Scenery& S = *c_.scenery;
+  for (double r = from; r < to; r += 10)
+    for (double a = 0; a < 2 * PI; a += 10 / r) {
+      const double x = home.x + std::sin(a) * r, z = home.z + std::cos(a) * r, y = ground(x, z);
+      double tilt = 0;
+      for (double q : {3.0, 7.0}) for (int k = 0; k < 8; k++) tilt = std::max(tilt, std::fabs(ground(x + std::sin(k * PI / 4) * q, z + std::cos(k * PI / 4) * q) - y) / q);
+      if (tilt > heli::LAND_SLOPE * 0.7 || S.treeAt(x, z, 14, false) || S.rockAt(x, z, 14, 1.2) || colliderNear(S, x, z, 14, true) || liftLineNear(x, z, 8)) continue;
+      return {x, z};
+    }
+  return {home.x, home.z};
 }
 
 // steepest tilt the skids would take on the snow right below (front-back and side to side)
@@ -934,12 +947,12 @@ static void drawFlightPrompt(Ui& ui, const std::string& text, const std::string&
   using namespace uiw;
   const float s = liveU(ui), h = 42 * s, fs = 24 * s, ks = 30 * s;
   const std::string t = ellipsis(ui, text, fs, UiFont::CondBold, float(ui.width()) * 0.5f);
-  const float kw = cap.empty() ? 0 : keyWidth(ui, ks, cap) + 14 * s, w = kw + LEAN * h + ui.textWidth(t, fs, UiFont::CondBold) + 28 * s;
+  const float kw = cap.empty() ? 0 : keyWidth(ui, ks, cap) + 14 * s, w = kw + LEAN * h + keyedWidth(ui, t, fs, UiFont::CondBold) + 28 * s;
   const float x = float(ui.width()) / 2 - (w + LEAN * h) / 2, y = float(ui.height()) - 46 * s - h;
   const vec4 ground = warn ? live::red : live::ink;
   if (kw > 0) strap(ui, x, y, h, {{kw, live::white}, {w - kw, ground}}, true, true); else slab(ui, x, y, w, h, ground);
   if (kw > 0) key(ui, x + LEAN * h / 2 + (kw - keyWidth(ui, ks, cap)) / 2, y + (h - ks) / 2, ks, cap);
-  ui.textLH(x + kw + LEAN * h * 0.5f + (kw > 0 ? 13 : 20) * s, y, h, fs, UiFont::CondBold, live::white, t);
+  keyedLH(ui, x + kw + LEAN * h * 0.5f + (kw > 0 ? 13 : 20) * s, y, h, fs, UiFont::CondBold, live::white, t);
 }
 // the controls for the first seconds of a flight: bottom left, as the board on skis; k 0..1 = how far it is in
 static void drawFlightKeys(Ui& ui, const std::vector<std::pair<std::vector<std::string>, std::string>>& rows, float k) {

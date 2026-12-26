@@ -5,6 +5,7 @@
 // door; the corridor and the office, never behind the bars); what you bump into: the room's boxes (prison.js walk).
 #include "game/interiors.h"
 #include "game/play_data.h"
+#include "game/shop_models.h"
 #include "player/player.h"
 #include "world/world.h"
 #include <algorithm>
@@ -29,6 +30,7 @@ void Interiors::buildPrisonExported() {
   halfX = vec2(20); halfZ = vec2(9);
   ceiling = 3.3;
   shell_ = c_.roomModel("prison");
+  if (office_.empty() && c_.assets) office_ = policeOffice(*c_.assets);
   look_ = &c_.data->prisonRoom;
   prCell_ = std::clamp(prCell_, 0, int(d.cells.size()) - 1);
   const double R = d.radius, cx = d.cells[size_t(prCell_)];

@@ -55,7 +55,9 @@ void Police::load(AssetManager& assets) {
     // (police.js car1Template: carTemplate leaves its German plates out, cars.js dropPlates; ours go on: plates())
     ModelLoadOptions oc = o;
     oc.keepCpu = true;
-    if (auto base = assets.model("car1", oc)) {
+    // (car1 welded into whole panels, its livery redrawn at 4096 px, its levels of detail made offline: tools/vehicles)
+    oc.maxTextureSize = 1024; oc.colorTextureSize = 4096; oc.capFloor = assets.textureCap < 2048 ? 2048 : 4096;
+    if (auto base = assets.model("police/patrol_car", oc)) {
       auto m = std::make_shared<Model>(*base);
       if (c_.dev && c_.transport && c_.transport->hasPoliceFit) {
         const size_t n = dropTriangles(*c_.dev, *m, c_.transport->policeFit, c_.transport->policePlateTris);
@@ -80,7 +82,7 @@ void Police::load(AssetManager& assets) {
   {
     // the station's house (made in metres, its origin the lot's): the exported yard keeps only the ground and the sign
     ModelLoadOptions h;
-    h.colorTextureSize = 4096; h.lodRatios = {0.3f, 0.08f, 0.025f}; h.lodSloppy = false;
+    h.colorTextureSize = 4096; h.lodRatios = {0.3f, 0.08f, 0.025f}; h.lodSloppy = false; h.keepShape = true; h.capFloor = assets.textureCap < 2048 ? 2048 : 4096;
     house_ = assets.model("village/police_station", h);
     if (house_) { auto lit = std::make_shared<Model>(*house_); for (auto& mt : lit->materials) mt.glow = 3; house_ = lit; }
   }

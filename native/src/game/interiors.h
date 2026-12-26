@@ -117,6 +117,7 @@ private:
   dvec3 origin_{-21000, 0, -21000};
   double floorY_ = 0;
   std::shared_ptr<Model> mesh_;
+  std::vector<std::shared_ptr<Model>> office_;   // (game/shop_models) the police station's front office
   std::shared_ptr<ShopModels> made_;  // (game/shop_models) the ski shop's / the Autohaus's modelled interior, in place of mesh_
   std::array<std::shared_ptr<ShopModels>, 2> madeOf_;
   std::shared_ptr<Model> meshLit_;   // (an exported room's parts that cast no shadow: the shop's walls, floor, ceiling)

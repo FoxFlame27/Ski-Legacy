@@ -420,6 +420,7 @@ void Interiors::draw(Renderer& r) {
   dvec3 o = toWorld(0, 0, 0);
   if (shell_ && look_) {
     r.submitModel(*shell_, toWorld(look_->shell.x, look_->shell.y, look_->shell.z), mat4(1), nullptr, true);
+    if (pr_) for (const auto& m : office_) r.submitModel(*m, toWorld(0, 0, 0), mat4(1), nullptr, true);
     for (const RoomDef::Light& l : look_->lights) {
       if (l.type != 0 && l.type != 1) continue;
       const float reach = l.type == 1 ? float(std::max(1.0, l.p.y * l.p.y / 4.0)) : 1.f;

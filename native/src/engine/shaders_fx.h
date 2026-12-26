@@ -441,7 +441,7 @@ void main() {
   // (two tones: a light core that shows against trees and the grey air, and a darker blue-grey rim that shows
   // against sunlit snow and a bright sky: by day the snowfall reads everywhere without glowing)
   float rim = smoothstep(0.12, 0.48, lc) * (1.0 - vP.z);
-  vec3 col = vCol * mix(1.08, 0.6, rim);
+  vec3 col = vCol * mix(1.10, 0.86, rim);   // (a darker rim made grey specks of them in front of bright snow)
   a *= 0.95;
   oColor = vec4(col * a, a);
 }

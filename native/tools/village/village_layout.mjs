@@ -313,7 +313,8 @@ street('ring', ring, 3, { lamps: 0 });
 street('Dorfstrasse south', [[4, 38], [2, 25], [0, 11]], 6, { lamps: 18 });
 street('Dorfstrasse north', [[0, -19], [1, -32], [2, -44], [2, -55]], 6, { lamps: 18 });
 // the square's west side (the shops' fronts) and east side (the market, the church stair)
-street('Westzeile', [[-26, 30], [-26, 18], [-25, 4], [-28, -10], [-26, -26], [-25, -40], [-14, -48], [2, -55]], 4.5, { lamps: 22 });
+// (along the Hotel Tirolerhof 3.4 m further east: its terrace's tables stood on the path)
+street('Westzeile', [[-24.6, 49.8], [-23.5, 40], [-23.4, 30], [-23.4, 18], [-24.4, 4], [-28, -10], [-26, -26], [-25, -40], [-14, -48], [2, -55]], 4.5, { lamps: 22 });
 street('Marktgasse', [[14, 1], [24, -2], [36, -8]], 4, { lamps: 0 });
 // the Adlerhorn way: square -> the Adlerhorn Gondola base, past the hotels
 street('Adlerhornweg', [[12, 12], [30, 22], [48, 21], [70, 19], [85, 14], [88, 9]], 4.5, { lamps: 22 });
@@ -398,7 +399,7 @@ const facing = (dx, dz) => Math.atan2(dx, dz);
 // west side of the square (fronts to the east), north to south: bakery, [ski shop], café, town house, Hotel Tirolerhof
 building('bakery', -35, -35.5, E, 13, { name: 'Bäckerei Moser', kind: 'shop' });
 building('cafe', -38, 3, E, 14, { name: 'Café Alpenrose', kind: 'shop' });
-building('shop_townhouse', -34.5, 15.5, E, 7.5, { name: 'Sport Hofer', kind: 'shop' });
+building('shop_townhouse', -34.5, 13.6, E, 7.5, { name: 'Sport Hofer', kind: 'shop', settle: false }); // (1.6 m from the café, clear of the hotel's sun room: the two stood in each other)
 building('hotel_tyrol', -38, 33, E, 21, { name: 'Hotel Tirolerhof', kind: 'hotel', weight: 1.4 });
 // the street from the bus terminus into the square, lined with shops on both sides
 building('shop_pastel', -15, 29, E, 17, { name: 'Boutique Kristall', kind: 'shop' });
@@ -435,12 +436,12 @@ const SE = facing(0.6, 0.8);
 building('apartment_lodge', -62, -32, facing(0.8, 0.6), 16, { name: 'Haus Alpenblick', kind: 'hotel', weight: 0.6, snap: false });
 building('shop_pastel', -78, 0, facing(0.2, -1), 19, { name: 'Boutiquen Oberdorf', kind: 'shop' });
 building('chalet_modern', -62, -82, SE, 13, { name: 'Chalet Nova' });
-building('chalet_small', -88, -62, SE, 9, { name: 'Chalet Heidi' });
+building('chalet_small', -87.1, -60.8, facing(-0.8, 0.6), 9, { name: 'Chalet Heidi', snap: false }); // (its side to the Sonnenhang: front on it is too deep for the terrace and stood on the path)
 building('hotel_valais', -110, -18, facing(1, -0.2), 13, { name: 'Pension Arvenstube', kind: 'hotel', weight: 0.6 });
 // (round 3: across the Dorfstrasse, facing the road; Nov 2026 audit: further east, out of the piste that comes down
 // to the Silberhorn Gondola south of the road west of x -110)
 building('chalet_small', -76, 62, N, 8, { name: 'Stadel' });
-building('chalet_stone', -62, 63, N, 11, { name: 'Haus Bergfrieden' });
+// (no second house here: between the road and the Silberhorn Gondola's clearance there are only 11 m, it stood in the lane)
 building('apartment_modern', -136, -40, SE, 20, { name: 'Residenz Panorama', kind: 'hotel', weight: 0.6 });
 building('chalet_small', -104, -96, SE, 8, { name: 'Heustadel' });
 building('chalet_modern', -124, -86, facing(0.8, 0.6), 13, { name: 'Chalet Lumière' });
@@ -1016,6 +1017,18 @@ for (const s of streets) {
 const ringIds = ring.map(([x, z]) => nodeAt(x, z));
 const joinNearest = (x, z, ids) => { const a = nodeAt(x, z); let best = -1, bd = 1e9; for (const i of ids) { const d = Math.hypot(nodes[i][0] - x, nodes[i][1] - z); if (i !== a && d < bd) { bd = d; best = i; } } if (best >= 0) edges.push([a, best]); };
 for (const [x, z] of [[0, 11], [0, -19], [14, 1], [12, 12], [-28, -10], [-25, 4], [-26, -26], [14, -40]]) joinNearest(x, z, ringIds);
+// (a street that ends at an inn's front corner had its last node inside the house, and its guests walked through the
+// wall to get there: such a node goes, the ones on either side of it are joined past the house)
+for (let i = nodes.length - 1; i >= 0; i--) {
+  const o = buildings.find((b) => inRect(b, nodes[i][0], nodes[i][1], -1));
+  if (!o) continue;
+  const next = [...new Set(edges.filter((e) => e.includes(i)).map((e) => (e[0] === i ? e[1] : e[0])))];
+  for (let k = edges.length - 1; k >= 0; k--) if (edges[k].includes(i)) edges.splice(k, 1);
+  for (let k = 1; k < next.length; k++) edges.push([next[k - 1], next[k]]);
+  log(`walk: node (${nodes[i][0]}, ${nodes[i][1]}) stood in ${o.name}: ${next.length} ways joined past it`);
+  nodes.splice(i, 1);
+  for (const e of edges) for (const q of [0, 1]) if (e[q] > i) e[q]--;
+}
 // every door: to its nearest street node
 const streetIds = nodes.map((_, i) => i);
 // (Nov 2026 audit: the nearest node, but by a way that does not cut through a house or a wall; and that way paved, from

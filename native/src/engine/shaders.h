@@ -785,6 +785,16 @@ void main() {
     float n1 = texture(uNoise, m * 0.23 + vec2(0.31, 0.17)).r, n2 = texture(uNoise, m * 1.1 + vec2(0.7, 0.4)).r;
     float glow = 0.72 + 0.45 * smoothstep(0.0, 1.0, vUV.y) + 0.10 * (1.0 - abs(vUV.x * 2.0 - 1.0));
     vec3 c = uEmissive * glow * (0.96 + 0.08 * n1);
+    if (uBaseColor.w > 0.5) {
+      // what lies outside, out of focus behind the misted glass: the village all round, photographed in the game
+      // (textures/window_village.webp: above by day, below at night), by the direction you look in. uBaseColor: x night,
+      // y the room's gain, z 1 = the mirror image in a polished floor
+      vec3 V = vRel; if (uBaseColor.z > 0.5) V.y = -V.y;
+      V.xz += (vec2(n2, n1) - 0.5) * 0.05 * length(V);   // (the droplets bend it a little)
+      vec2 pv = vec2(atan(V.x, V.z) * 0.15915494 + 0.5, clamp(0.5 - atan(V.y, length(V.xz)) * 0.71619724, 0.01, 0.99) * 0.5);
+      vec3 day = textureLod(uEmissiveMap, pv, 0.0).rgb * uEmissive / vec3(0.46, 0.50, 0.56), night = textureLod(uEmissiveMap, pv + vec2(0.0, 0.5), 0.0).rgb * uBaseColor.y;
+      c = mix(mix(day, night, uBaseColor.x) * 1.12, c, 0.20 + 0.16 * n1);
+    }
     float frost = 1.0 - smoothstep(0.03, 0.12 + 0.20 * n2, edge + 0.06 * (n1 - 0.5));
     c = mix(c, uEmissive * vec3(1.45, 1.5, 1.6) + vec3(0.015), frost * 0.7);
     oColor = vec4(c, 1.0);

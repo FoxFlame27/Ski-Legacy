@@ -688,6 +688,20 @@ void main() {
 #else
   float sh = shadowAt(vRel, wn);
 #endif
+#if SL_FX >= 1 && SL_FX < 4 && !defined(SL_LOW)
+  // (native) a boot's print close by lies in its own shadow: a march over the fine map toward the light, for the few
+  // pixels inside a print only
+  if (trOn > 0.01 && trT.r > 0.03 && tDist < 14.0 && uSunDir.y < 0.75) {
+    float fk = trailFineK(vWPos.xz), lh = max(length(uSunDir.xz), 1e-3), occ = 0.0;
+    if (fk > 0.01) {
+      for (int i = 1; i <= 5; i++) {
+        float t = float(i) * 0.026;
+        occ = max(occ, saturate((trailHAt(vWPos.xz + uSunDir.xz / lh * t) - (trHc + uSunDir.y / lh * t)) * 60.0));
+      }
+      sh *= 1.0 - occ * 0.85 * trOn * fk;
+    }
+  }
+#endif
 #if SL_FX >= 4
   // (native) the grooves shade themselves in low sun: a short march over the trail heights toward the light
   if (trOn > 0.01 && tDist < 30.0 && uSunDir.y < 0.6) {

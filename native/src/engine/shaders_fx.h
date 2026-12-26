@@ -127,6 +127,11 @@ void main() {
       float pad = 1.0 - smoothstep(-0.004, 0.003, min(toe, heel));
       floorH = mix(0.70, 1.0, pad);
       floorH *= 1.0 - 0.22 * pad * smoothstep(0.55, 0.8, abs(fract(w.y / 0.024) - 0.5) * 2.0);
+      // in soft snow the whole shell goes in, not only its sole: a round toe, the broad ball, the round heel
+      float ball = (length((w - vec2(0.004, 0.072)) / vec2(0.057, 0.102)) - 1.0) * 0.057, back = (length((w - vec2(0.0, -0.088)) / vec2(0.047, 0.080)) - 1.0) * 0.047;
+      float shell = smoothstep(0.15, 0.55, soft);
+      d = mix(d, smin2(ball, back, 0.045), shell);
+      floorH = mix(floorH, 0.80 + 0.20 * smoothstep(0.02, 0.12, abs(w.y + 0.01)) - 0.05 * pad, shell);
     }
     if (uTexel > 0.03) { d = (length(q / vec2(0.06, 0.16)) - 1.0) * 0.07; floorH = 0.55; }   // (the coarse map of the whole run: a dent)
     float edge = 0.004 + 0.010 * soft;

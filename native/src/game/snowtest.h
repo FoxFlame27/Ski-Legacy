@@ -203,11 +203,14 @@ struct SnowTest {
       const CorridorHit h1 = e.world.corridorAt(g.x + out.x * 4, g.z + out.y * 4);
       if (h1.d < h0.d) out = -out;
       q += dvec3(out.x, 0, out.y) * (leg == 0 ? 9.0 : -14.0);
-      e.p.setSkisOn(false); e.p.view = Player::View::Third; yaw = std::atan2(n.x, n.z) + PI / 2 * 0; e.p.teleport(q.x, q.z, yaw);
+      yaw = std::atan2(n.x, n.z);
+      double wx0 = 0, wz0 = 0, wy = 0;   // (SKI_LEGACY_WALKAT="x,z,yaw in degrees": another place for the soft snow)
+      if (const char* at = std::getenv("SKI_LEGACY_WALKAT"); at && leg == 0 && std::sscanf(at, "%lf,%lf,%lf", &wx0, &wz0, &wy) == 3) { q = dvec3(wx0, 0, wz0); yaw = glm::radians(wy); }
+      e.p.setSkisOn(false); e.p.view = Player::View::Third; e.p.teleport(q.x, q.z, yaw);
       e.p.debugCamYaw(0); a = e.p.pos; step = 1; shots = 0; camOn = false; moveY = 0.55f; along = t; return;
     }
     const double u = t - along;
-    const dvec3 f(std::sin(yaw), 0, std::cos(yaw)), s(f.z, 0, -f.x), P = e.p.pos;
+    const dvec3 P = e.p.pos, way(P.x - a.x, 0, P.z - a.z), f = glm::length(way) > 0.3 ? glm::normalize(way) : dvec3(std::sin(yaw), 0, std::cos(yaw)), s(f.z, 0, -f.x);
     auto gp = [&](const dvec3& q, double up) { return ground(e.world, q.x, q.z, up); };
     if (shots < 4 && u > 1.9 + 0.13 * shots) { camera(gp(P + s * 1.7 + f * 0.35, 0.42), gp(P + f * 0.25, 0.22), 50); shoot(std::string("walk_") + N[leg] + "_step" + char('0' + shots)); shots++; return; }
     if (shots == 4 && u > 4.2) { moveY = 0; shots++; return; }

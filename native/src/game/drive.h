@@ -73,6 +73,7 @@ public:
   CarTemplate carTemplate() const;
   /// (drive.js d.eyeRig) your own eyes in the car's frame, from your seated pose (player_skier: placeRig); the cockpit
   /// camera sits there
+  static dvec3 eyeAt(const CarTemplate& T, double lookYaw, double lookPitch, double lat, double along);
   void setEyeRig(bool ok, const dvec3& local) { eyeRigOk_ = ok; eyeRig_ = local; }
   void cameraFor(Camera& cam) const { cam.lookAt(camPos_, camLook_); cam.fovY = float(camFov_); cam.nearZ = view_ == View::Cockpit ? 0.05f : 0.1f; }
   void addDraw(VehicleDraw& draw, const dvec3& cam) const;

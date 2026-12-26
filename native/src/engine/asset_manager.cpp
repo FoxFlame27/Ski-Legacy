@@ -345,7 +345,7 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
 
   // (Phase 7) the triangle budget (the switch preset's mesh LOD bias): the whole model simplified to it
   double triRatio = 1;
-  if (triangleBudget > 0) {
+  if (triangleBudget > 0 && !opt.whole) {
     size_t total = 0;
     for (cgltf_size mi = 0; mi < d->meshes_count; mi++)
       for (cgltf_size pi = 0; pi < d->meshes[mi].primitives_count; pi++) {

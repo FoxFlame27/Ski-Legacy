@@ -4,6 +4,7 @@
 #pragma once
 #include "core/math.h"
 #include "engine/model.h"
+#include "player/cabin_driver.h"
 #include "player/skier_rig.h"
 #include <memory>
 
@@ -20,6 +21,10 @@ public:
   /// the glove's and the sleeve's colour (linear)
   void setColours(const vec3& glove, const vec3& sleeve);
   void submit(Renderer& r, const SkierRig::FpView& v, const RigGear* gear) const;
+  /// at the wheel of a car: the arms, lap and legs of its own (set by PlayerSkier::updateFpView)
+  CabinDriver driver;
+  bool driving = false;
+  std::string driverKey;
 
 private:
   bool tried_ = false;

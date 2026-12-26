@@ -9,6 +9,14 @@
 
 namespace sl {
 
+/// (shading 14) a car's cabin as the light comes into it, in the car's frame (game/cabin.cpp)
+struct CabinShape {
+  vec4 a{0.78f, 0.95f, 1.40f, 1};        // half the width at the windows, the belt line, the roof, the light's strength
+  vec4 b{1.0f, 0.1f, -1.3f, -1.8f};      // z of the windscreen at the belt / at the roof, of the rear window at the roof / at the belt
+  vec4 c{0.30f, 0.30f, 0.29f, -0.35f};   // the headlining's colour, z of the pillar behind the front doors
+  vec4 d{0};                             // the steering wheel's middle, w: a glass roof
+};
+
 struct Material {
   vec4 baseColor{1};
   float metallic = 1, roughness = 1, normalScale = 1, alphaCutoff = 0.5f;
@@ -38,6 +46,10 @@ struct Material {
   // threshold; z = 0: none) and the person's colour (rgb, r < 0: the model's own) + the screen-door fade (a: 1 solid,
   // 0..1 fading in, < -1.5 the outgoing LOD of a cross-fade)
   vec4 fanBase{0, 0, 0, 1}, fanCol{-1, 0, 0, 1};
+  // (shading 14: the car you sit in, seen from inside, game/cabin) the cabin's shape and light, what this material is
+  std::shared_ptr<const CabinShape> cabin;
+  gfx::Texture detailTex;          // (shading 14) RG: this material's fine grain (slopes), BA: the headlining's knit
+  vec4 cab{0};                     // class (0 plastic, 1 leather, 2 fabric, 3 carpet, 4 metal, 5 gloss, 6 glass, 7 mirror), repeats per m, grain strength, 1: the steering wheel
 };
 
 /// One draw: a vertex range + index ranges per level of detail (LOD 0 = full; more from meshoptimizer's simplifier).

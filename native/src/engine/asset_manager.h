@@ -23,6 +23,9 @@ struct ModelLoadOptions {
   int colorTextureSize = 0;       // > 0: the base colour / emissive maps' own cap (what you see closest: your skier, your
                                   // skis, the plaza's buildings keep their 2048 px colour on Balanced; still under the preset's cap)
   bool keepCpu = false;           // (Phase 7) keep the vertices / indices on the CPU (the cars' wheels are split off)
+  // (the cars) never simplified to the triangle budget: seen from 40 cm away inside, a thinned cabin is shards; they
+  // get lighter by their own levels of detail far away (game/vehicles)
+  bool whole = false;
   bool solid = false;             // keep the triangles as what stops and carries somebody on foot (world/solid_map)
   // The extra LODs are drawn with per-vertex colours taken from the base colour map instead of the textures
   // (Model::lodMaterials). For Meshy models whose atlas is thousands of tiny UV islands (the gondola cabin): any

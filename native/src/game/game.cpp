@@ -6004,7 +6004,7 @@ int runGame(const GameOptions& opt) {
         else if (rooms.room() == Interiors::Room::Autohaus) { hf.location = "Autohaus"; hf.objective = "Look at a car or the salesman and press " + pc.K(Action::Interact); }
         else if (rooms.room() == Interiors::Room::Shop) { hf.location = "Ski Rental & Shop"; hf.objective = player.hasSkis ? "" : "Look at a pair of skis and press " + pc.K(Action::Interact); }
         if (races.active()) { hf.waypoint = false; hf.inRace = true; }
-        hf.hideHint = police.wanted() || menus.dialogOpen() || rooms.inside() || ward.inBed();   // (under a card dialog the controls card would show through its paper)
+        hf.hideHint = police.wanted() || menus.dialogOpen() || rooms.inside() || ward.inBed() || rideKind != Ride::None || player.mode == PlayerMode::Sit;   // (under a card dialog the controls card would show through its paper)
         hf.hidePrompt = menus.dialogOpen();
         hf.onlyFlash = menus.customOpen("shop") || menus.customOpen("carconfig") || menus.customOpen("talk");
       }

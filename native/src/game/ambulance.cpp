@@ -213,7 +213,7 @@ void Ambulance::drive(double dt) {
   flash(0, 0);
 }
 
-/// The roof lights: blue and red, two quick flashes each, alternating (bright at night, readable by day).
+/// The roof lights: blue, two quick flashes each side, alternating (bright at night, readable by day).
 void Ambulance::flash(double dt, double night) {
   if (!ok()) return;
   t_ += dt;
@@ -239,12 +239,13 @@ void Ambulance::draw(Renderer& r, const dvec3& cam) const {
   // THREE.Euler(pitch, yaw, roll, 'YXZ')
   mat4 R = glm::rotate(mat4(1), float(yaw), vec3(0, 1, 0)) * glm::rotate(mat4(1), float(pitch_), vec3(1, 0, 0)) * glm::rotate(mat4(1), float(roll_), vec3(0, 0, 1));
   r.submitModel(*model_, p, R * fit_, nullptr, true);
-  // the flashing light-bar segments on the roof: blue on the left, red on the right
+  // the flashing light bar on the roof
   if (c_.shapes) for (const Light& L : lights_) {
-    double k = lightK_[L.red ? 1 : 0];
-    vec4 col = L.red ? vec4(1.0f, 0.023f, 0.01f, 1) : vec4(0.028f, 0.147f, 1.0f, 1);
-    mat4 M = R * glm::translate(mat4(1), L.p - vec3(0, 0.065f, 0)) * glm::scale(mat4(1), vec3(0.42f, 0.13f, 0.2f));
-    c_.shapes->oriented(r, Shapes::Kind::Box, p, M, col, float(k > 1 ? k * 2.2 : 0.15), false);
+    // (only the flash itself, blue on both sides, inside the bar the van has: dark blocks stood on its roof before)
+    const double k = lightK_[L.red ? 1 : 0];
+    if (k < 1) continue;
+    const mat4 M = R * glm::translate(mat4(1), L.p - vec3(0, 0.075f, 0)) * glm::scale(mat4(1), vec3(0.36f, 0.09f, 0.17f));
+    c_.shapes->oriented(r, Shapes::Kind::Box, p, M, vec4(0.028f, 0.147f, 1.0f, 1), float(k * 2.2), false);
   }
 }
 
@@ -270,9 +271,9 @@ void Ambulance::drawAt(Renderer& r, double ax, double az, double ayaw, bool ligh
   auto on = [&](int i) { double q = std::fmod(ph + i * 0.5, 1.0); return q < 0.1 || (q > 0.18 && q < 0.28) ? k : 0.15; };
   if (c_.shapes) for (const Light& L : lights_) {
     const double lk = lights ? on(L.red ? 1 : 0) : 0.15;
-    vec4 col = L.red ? vec4(1.0f, 0.023f, 0.01f, 1) : vec4(0.028f, 0.147f, 1.0f, 1);
-    mat4 M = R * glm::translate(mat4(1), L.p - vec3(0, 0.065f, 0)) * glm::scale(mat4(1), vec3(0.42f, 0.13f, 0.2f));
-    c_.shapes->oriented(r, Shapes::Kind::Box, p, M, col, float(lk > 1 ? lk * 2.2 : 0.15), false);
+    if (lk < 1) continue;
+    const mat4 M = R * glm::translate(mat4(1), L.p - vec3(0, 0.075f, 0)) * glm::scale(mat4(1), vec3(0.36f, 0.09f, 0.17f));
+    c_.shapes->oriented(r, Shapes::Kind::Box, p, M, vec4(0.028f, 0.147f, 1.0f, 1), float(lk * 2.2), false);
   }
 }
 

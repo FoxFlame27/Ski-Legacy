@@ -85,6 +85,7 @@ private:
   double clearance(const Car& c, const dvec3& player, const Drive* you, const std::vector<Obb>& buses) const;
   void placeOnRoad(Car& c);
   void planPass(Car& c, const Drive* you, const std::vector<Obb>& buses);
+  std::vector<dvec2> busWas_, busV_;   // (how fast each bus really goes: one at its stop is no oncoming traffic)
   void toRoad(Car& c, int ri, double s, int dir, double v);
   void deadEnd(Car& c, const dvec3& player);
   void addLeg(Car& c, dvec2 from, double yaw0, dvec2 to, double yaw1, bool rev) const;

@@ -225,6 +225,11 @@ void Traffic::update(double dt, const dvec3& player, const Drive* you, const std
   if (list.empty() || dt <= 0) return;
   cam_ = cam.pos;
   camFwd_ = dvec3(cam.forward());   // (the way the camera looks: what you see is never popped in or out)
+  busV_.assign(buses.size(), dvec2(0));
+  for (size_t i = 0; i < buses.size(); i++)
+    if (busWas_.size() == buses.size() && glm::length(dvec2(buses[i].x, buses[i].z) - busWas_[i]) < 20 * std::max(dt, 0.02) * 2.5) busV_[i] = (dvec2(buses[i].x, buses[i].z) - busWas_[i]) / dt;
+  busWas_.resize(buses.size());
+  for (size_t i = 0; i < buses.size(); i++) busWas_[i] = dvec2(buses[i].x, buses[i].z);
   dvec3 me = you && you->active() ? you->pos() : player;
   // traffic.js update, every 2 s: trips end out of sight, the watchdog, about six cars on the roads round you (the rest
   // spread over the network); the scenic network's cars come back on it near you when they are far out of sight
@@ -763,9 +768,16 @@ void Traffic::planPass(Car& c, const Drive* you, const std::vector<Obb>& buses) 
     const double ahead = (o.s - c.s) * c.dir;
     if (ahead > -10 && (ahead < best.u + 80 || ahead - o.v * tRound < best.u + best.along + 25)) oncoming = true;
   }
-  for (const Obb& b : buses) {
+  for (size_t i = 0; i < buses.size(); i++) {
+    const Obb& b = buses[i];
     const double dx = b.x - c.x, dz = b.z - c.z, u = dx * fx + dz * fz;
-    if (u > -10 && u < best.u + 80 && std::fabs(dx * fz - dz * fx) < 9) oncoming = true;
+    if (u < -10 || u > best.u + 80 || std::fabs(dx * fz - dz * fx) > 9) continue;
+    const dvec2 v = i < busV_.size() ? busV_[i] : dvec2(0);
+    if (v.x * fx + v.y * fz < -0.5) { oncoming = true; continue; }   // (it comes this way)
+    // (one standing at its stop closes the other lane only where it stands; before, it held up the whole street)
+    const RoadPoint q = roadAt(r, clamp(c.s + c.dir * u, 0, r.length));
+    const double w = (b.x - q.x) * (-q.dz * c.dir) + (b.z - q.z) * (q.dx * c.dir);
+    if (std::fabs(w - left) < b.hw + c.w / 2 + 0.3 && u - b.hd < best.u + best.along + c.l + 5 && u + b.hd > -c.l) oncoming = true;
   }
   const int was = c.pass;
   const bool fr = free(right), fl = free(left);

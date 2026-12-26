@@ -48,6 +48,113 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
     if (stbi_write_png(out.c_str(), dw, dh, 4, fl.data(), dw * 4)) SL_INFO("rig-shots: wrote %s", out.c_str());
     plat.swapBuffers();
   };
+  // ---- (SKI_LEGACY_RIGSHOTS=people, SKI_LEGACY_WHO=fan_man,skier_red_rigged,...) single people close up: round the body, the face
+  // from a metre, eight moments of the walk, the poses of the village (fan_*) or on skis, seated, waiting (the others)
+  if (const char* only = std::getenv("SKI_LEGACY_RIGSHOTS"); only && std::string(only) == "people") {
+    const char* whoE = std::getenv("SKI_LEGACY_WHO");
+    std::string list = whoE ? whoE : "fan_man,fan_woman";
+    for (size_t at = 0; at < list.size();) {
+      size_t c = list.find(',', at);
+      if (c == std::string::npos) c = list.size();
+      const std::string nm = list.substr(at, c - at);
+      at = c + 1;
+      struct Fig { std::shared_ptr<Model> body, skis; Pose pose; dvec3 at; mat4 local; };
+      auto drawAll = [](Renderer& r, const std::vector<Fig>& f) {
+        for (const Fig& F : f) { if (F.body) r.submitModel(*F.body, F.at, F.local, &F.pose, true); if (F.skis) r.submitModel(*F.skis, F.at, F.local, &F.pose, true); }
+      };
+      if (nm.rfind("fan_", 0) == 0) {
+        std::vector<uint8_t> bytes;
+        if (!plat.readFile(assets.modelPath(nm), bytes)) { SL_WARN("rig-shots: no %s", nm.c_str()); continue; }
+        auto K = std::make_shared<FanKit>();
+        if (!K->build(nm, bytes)) continue;
+        auto M = rigModel(assets, nm, ground, nm, std::string());
+        K->upload(dev, M ? M->body.get() : nullptr);
+        std::vector<std::shared_ptr<FanKit>> kits = {K};
+        uint32_t seed = 77;
+        FanCrowd crowd;
+        crowd.init(kits, 1, [&]() { seed = seed * 1664525u + 1013904223u; return double(seed >> 8) / double(1u << 24); }, {0});
+        auto fig = [&](double walk, double wph, double talk, int hold, int carry, double t, dvec3 p, float yaw, int lod) {
+          auto& D = crowd.D;
+          crowd.calm[0] = 0; crowd.phase[0] = 0; crowd.rate[0] = 1;
+          D.walk[0] = float(walk); D.wph[0] = float(wph); D.talk[0] = float(talk); D.hold[0] = uint8_t(hold); D.holdW[0] = hold ? 1.f : 0.f; D.carry[0] = uint8_t(carry);
+          D.lookY[0] = 0; D.lookP[0] = 0.02f; crowd.lookY[0] = 0; crowd.lookP[0] = 0;
+          crowd.poseDyn(0, t, 0.001);
+          Fig F;
+          F.body = std::make_shared<Model>(*K->lod[lod]);
+          for (auto& m : F.body->materials) m.fanCol = vec4(-1, 0, 0, 1);
+          if (carry) F.skis = K->skis[2];
+          F.pose.joints.resize(fans::NB);
+          for (int b = 0; b < fans::NB; b++) F.pose.joints[size_t(b)] = fans::skinMatrix(crowd.row(0) + b * 12);
+          F.at = p; F.local = glm::rotate(mat4(1), yaw, vec3(0, 1, 0));
+          return F;
+        };
+        std::vector<Fig> f;
+        const double H = K->height;
+        for (int i = 0; i < 5; i++) f.push_back(fig(0, 0, 0, 0, 0, 1.0 + i * 1.3, dvec3((i - 2) * 1.05, 0, 0), float(i * 1.2566 + 0.25), 0));
+        shot("p_" + nm + "_1round", dvec3(0, H * 0.62, 3.6), dvec3(0, H * 0.5, 0), [&](Renderer& r) { drawAll(r, f); });
+        f.clear(); f.push_back(fig(0, 0, 0, 0, 0, 1, dvec3(-0.36, 0, 0), 0.05f, 0)); f.push_back(fig(0, 0, 0, 0, 0, 1, dvec3(0.36, 0, 0), 0.95f, 0));
+        shot("p_" + nm + "_2face", dvec3(0, H * 0.93, 1.25), dvec3(0, H * 0.87, 0), [&](Renderer& r) { drawAll(r, f); });
+        f.clear(); for (int i = 0; i < 8; i++) f.push_back(fig(1, i / 8.0, 0, 0, 0, 1, dvec3((i - 3.5) * 0.92, 0, 0), float(PI / 2), 0));
+        shot("p_" + nm + "_3walk", dvec3(0, 0.95, 5.2), dvec3(0, H * 0.48, 0), [&](Renderer& r) { drawAll(r, f); });
+        f.clear();
+        const int hs[7] = {fans::HOLD, fans::PHONE, fans::POINT, fans::POCKET, fans::SHRUG, fans::WATCH, 0};
+        for (int i = 0; i < 7; i++) f.push_back(fig(i == 6 ? 1 : 0, 0.3, 0, hs[i], i == 6, 1, dvec3((i - 3) * 1.0, 0, 0), 0.45f, 0));
+        shot("p_" + nm + "_4poses", dvec3(0, 1.0, 4.9), dvec3(0, H * 0.5, 0), [&](Renderer& r) { drawAll(r, f); });
+        f.clear(); for (int i = 0; i < 3; i++) f.push_back(fig(0.0, 0.3, 0, 0, 0, 1, dvec3((i - 1) * 1.2, 0, 0), 0.4f, i));
+        shot("p_" + nm + "_5far", dvec3(0, 1.0, 4.2), dvec3(0, H * 0.5, 0), [&](Renderer& r) { drawAll(r, f); });
+        continue;
+      }
+      // (a rig with its own file name: <who>_rigged or just <who>)
+      std::vector<uint8_t> probe;
+      const bool own = plat.readFile(assets.modelPath(nm), probe);
+      auto M = rigModel(assets, nm, ground, own ? nm : std::string(), own ? std::string() : std::string("-"));
+      if (!M) continue;
+      PeopleKind K;
+      K.rig = M;
+      auto d = std::make_shared<Model>(*M->body);
+      for (Mesh& m : d->meshes) if (m.primitives.size() > 1) m.primitives.resize(1);
+      K.draw = d;
+      auto G = rigGear(assets, "ski_rental", true);
+      auto pose = [&](RigState st, bool skis, dvec3 p, double frames) {
+        auto x = std::make_unique<RigInst>();
+        x->rig.init(M, G, true, skis, ground);
+        x->rig.setSkisVisible(skis);
+        const int n = int(frames);
+        for (int fr = 0; fr < n; fr++) {
+          V3 fw(std::sin(st.heading), 0, std::cos(st.heading));
+          x->rig.rootPos = V3(p) + (st.hasSeat ? V3(0) : fw * (st.speed * (fr - n + 1) / 60.0));
+          if (st.hasSeat) st.seat = V3(p);
+          x->rig.update(1 / 60.0, st);
+        }
+        x->pose_();
+        return x;
+      };
+      std::vector<std::unique_ptr<RigInst>> v;
+      auto draw = [&](Renderer& r) { for (auto& x : v) drawRig(r, *x, K, G.get(), 1, true); };
+      RigState st;
+      for (int i = 0; i < 5; i++) { st = {}; st.heading = i * 1.2566 + 0.25; v.push_back(pose(st, false, dvec3((i - 2) * 1.05, 0, 0), 90)); }
+      shot("p_" + nm + "_1round", dvec3(0, 1.1, 3.6), dvec3(0, 0.9, 0), draw);
+      v.clear(); for (int i = 0; i < 2; i++) { st = {}; st.heading = i ? 0.95 : 0.05; v.push_back(pose(st, false, dvec3(i ? 0.36 : -0.36, 0, 0), 90)); }
+      shot("p_" + nm + "_2face", dvec3(0, 1.66, 1.25), dvec3(0, 1.56, 0), draw);
+      v.clear(); for (int i = 0; i < 8; i++) { st = {}; st.mode = RigMode::Walk; st.speed = 1.35; st.heading = PI / 2; v.push_back(pose(st, false, dvec3((i - 3.5) * 0.92, 0, 0), 70 + i * 8)); }
+      shot("p_" + nm + "_3walk", dvec3(0, 0.95, 5.2), dvec3(0, 0.86, 0), draw);
+      v.clear();
+      const double leans[4] = {0, 0.55, -0.55, 0};
+      for (int i = 0; i < 4; i++) { st = {}; st.mode = RigMode::Ski; st.speed = i == 3 ? 20 : 11; st.lean = leans[i]; st.crouch = 0.3 + std::fabs(leans[i]) * 0.25; st.tuck = i == 3; st.heading = 0.45; v.push_back(pose(st, true, dvec3((i - 1.5) * 1.9, 0, 0), 120)); }
+      shot("p_" + nm + "_4ski", dvec3(0, 1.2, 5.6), dvec3(0, 0.7, 0), draw);
+      v.clear();
+      for (int i = 0; i < 4; i++) {
+        st = {}; st.heading = 0.5;
+        if (i == 0) { st.mode = RigMode::Sit; st.hasSeat = true; }
+        else if (i == 1) { st.mode = RigMode::Idle; st.wave = true; }
+        else if (i == 2) { st.mode = RigMode::Walk; st.speed = 3.6; }
+        else { st.mode = RigMode::Fall; st.hasFall = true; st.fall.roll = PI / 2; st.hasNormal = true; st.normal = V3(0, 1, 0); }
+        v.push_back(pose(st, false, dvec3((i - 1.5) * 1.5, i == 0 ? 0.5 : 0, 0), 110));
+      }
+      shot("p_" + nm + "_5poses", dvec3(0, 1.2, 4.6), dvec3(0, 0.8, 0), draw);
+    }
+    return 0;
+  }
   // ---- (SKI_LEGACY_RIGSHOTS=skiclips) the animator's clips (player/ski_clips.h) as contact sheets: carving left and
   // right, standing on skis, a jump, a 360, walking, running; SKI_LEGACY_JUMPVIEW=front / back for the other sides
   if (const char* only = std::getenv("SKI_LEGACY_RIGSHOTS"); only && std::string(only) == "skiclips") {

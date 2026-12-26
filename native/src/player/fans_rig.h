@@ -106,7 +106,7 @@ private:
   struct Node { std::string name; int parent = -1; std::vector<int> children; V3 t{0}, s{1}; Q r{1, 0, 0, 0}; bool bone = false; int mesh = -1, skin = -1; };
   struct Prim {   // a SkinnedMesh (one glTF primitive): its vertex data as three reads it (normalized ints decoded in double)
     int node = -1, skin = -1, material = 0;
-    std::vector<double> pos, nor, uv, col, w;
+    std::vector<double> pos, nor, uv, col, w, msk;   // (msk: our own people say which cloth takes the person's jacket colour)
     std::vector<int> j;
     std::vector<uint32_t> idx;
     bool hasUv = false, hasCol = false;
@@ -165,6 +165,7 @@ private:
   /// radians). Poses are given as what is seen: 0 upright, the eyes level
   void measureCarriage(const Geo& g);
   double madeLean_ = 0, madeLook_ = 0;
+  bool own_ = false;   // (one of our own people: the node "own_rig" in its file)
 };
 
 /// (`--verify-poses`) the fans against the JS reference (fans_ref.json from tools/ref_poses.mjs): 0 pass, 1 fail, 2 missing

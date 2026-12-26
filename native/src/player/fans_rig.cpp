@@ -299,6 +299,7 @@ bool FanKit::build(const std::string& nm, const std::vector<uint8_t>& glb) {
   else for (size_t i = 0; i < nn; i++) if (nodes_[i].parent < 0) roots_.push_back(int(i));
   W_.assign(nn, M4(1));
   ok_.assign(nn, 0);
+  for (const Node& nd : nodes_) if (nd.name == "own_rig") own_ = true;   // (our own people: built round their joints, weights ready)
   // traversal (three's root.traverse: pre-order): the skinned meshes (a primitive each) and the bones
   std::function<void(int)> visit = [&](int n) {
     const Node& nd = nodes_[size_t(n)];
@@ -310,12 +311,13 @@ bool FanKit::build(const std::string& nm, const std::vector<uint8_t>& glb) {
         if (pr.type != cgltf_primitive_type_triangles) continue;
         Prim o;
         o.node = n; o.skin = nd.skin; o.material = pr.material ? int(pr.material - d->materials) : 0;
-        const cgltf_accessor *pos = nullptr, *nor = nullptr, *uv = nullptr, *col = nullptr, *jnt = nullptr, *wgt = nullptr;
+        const cgltf_accessor *pos = nullptr, *nor = nullptr, *uv = nullptr, *col = nullptr, *jnt = nullptr, *wgt = nullptr, *msk = nullptr;
         for (cgltf_size a = 0; a < pr.attributes_count; a++) {
           const cgltf_attribute& at = pr.attributes[a];
           if (at.type == cgltf_attribute_type_position) pos = at.data;
           else if (at.type == cgltf_attribute_type_normal) nor = at.data;
           else if (at.type == cgltf_attribute_type_texcoord && at.index == 0) uv = at.data;
+          else if (at.type == cgltf_attribute_type_texcoord && at.index == 1 && own_) msk = at.data;
           else if (at.type == cgltf_attribute_type_color && at.index == 0) col = at.data;
           else if (at.type == cgltf_attribute_type_joints && at.index == 0) jnt = at.data;
           else if (at.type == cgltf_attribute_type_weights && at.index == 0) wgt = at.data;
@@ -326,10 +328,12 @@ bool FanKit::build(const std::string& nm, const std::vector<uint8_t>& glb) {
         o.pos.resize(o.count * 3); o.nor.resize(o.count * 3); o.w.resize(o.count * 4); o.j.resize(o.count * 4);
         if (uv) o.uv.resize(o.count * 2);
         if (col) o.col.resize(o.count * 3);
+        if (msk) o.msk.resize(o.count);
         for (size_t v = 0; v < o.count; v++) {
           for (int c = 0; c < 3; c++) { o.pos[v * 3 + size_t(c)] = readComp(pos, v, c); o.nor[v * 3 + size_t(c)] = readComp(nor, v, c); }
           for (int c = 0; c < 4; c++) { o.w[v * 4 + size_t(c)] = readComp(wgt, v, c); o.j[v * 4 + size_t(c)] = int(readComp(jnt, v, c)); }
           if (uv) for (int c = 0; c < 2; c++) o.uv[v * 2 + size_t(c)] = readComp(uv, v, c);
+          if (msk) o.msk[v] = readComp(msk, v, 0);
           if (col) for (int c = 0; c < 3; c++) o.col[v * 3 + size_t(c)] = readComp(col, v, c);
         }
         o.idx.resize(pr.indices->count);
@@ -376,7 +380,7 @@ bool FanKit::build(const std::string& nm, const std::vector<uint8_t>& glb) {
   std::stable_sort(tex.begin(), tex.end(), byCount);
   std::stable_sort(vc.begin(), vc.end(), byCount);
   if (tex.empty()) { SL_WARN("fan kit %s: no textured mesh", name.c_str()); return false; }
-  const int order[3] = {tex[0], !vc.empty() ? vc[0] : tex[0], vc.size() > 1 ? vc[1] : !vc.empty() ? vc[0] : tex[0]};
+  const int order[3] = {tex[0], tex.size() > 1 ? tex[1] : !vc.empty() ? vc[0] : tex[0], tex.size() > 1 && !vc.empty() ? vc[0] : vc.size() > 1 ? vc[1] : !vc.empty() ? vc[0] : tex[0]};
   measureHands(prims_[0]);
   measureBody();
   measureLegs();
@@ -386,7 +390,7 @@ bool FanKit::build(const std::string& nm, const std::vector<uint8_t>& glb) {
   for (int l = 0; l < 3; l++) { bakeGeometry(prims_[size_t(order[l])], prop, geos[l]); lodMaterial[l] = prims_[size_t(order[l])].material; }
   height = 0;
   for (size_t i = 0; i < geos[0].nBody; i++) height = std::max(height, double(geos[0].P[i * 3 + 1]));
-  jacketBase(geos[1]);
+  jacketBase(geos[1].col ? geos[1] : geos[2]);
   measureCarriage(geos[0]);
   bakeKeyframes();
   resetPose();
@@ -495,6 +499,7 @@ void FanKit::measureCarriage(const Geo& g) {
   double ya = 0, yb = 0;
   const double a = middle(hipY + h * 0.10, hipY + h * 0.30, ya), b = middle(shY - h * 0.35, shY - h * 0.10, yb);
   madeLean_ = a < 1e8 && b < 1e8 && yb > ya + 0.05 ? std::atan2(b - a, yb - ya) : -postureFix;
+  if (own_) { madeLean_ = 0; madeLook_ = 0; return; }   // (made upright, the eyes level)
   static const std::pair<const char*, double> LOOK[] = {{"fan_man", -12}, {"fan_girl", -8}, {"fan_lady", 5}, {"fan_elder", 2}, {"fan_kid", 2}, {"fan_skier", 3}};   // (seen from the side, degrees)
   for (auto& [n, d] : LOOK) if (name == n) madeLook_ = d / 57.2958;
   // (a hood on the back or a round belly under the coat pulls the middle of the cloth: these by eye, from the side)
@@ -651,10 +656,10 @@ void FanKit::bakeGeometry(const Prim& m, const PropGeo& prop, Geo& out) {
     if (out.uv) { out.U[i * 2] = float(m.uv[i * 2]); out.U[i * 2 + 1] = float(m.uv[i * 2 + 1]); }
     if (out.col) for (int c = 0; c < 3; c++) out.C[i * 3 + size_t(c)] = float(m.col[i * 3 + size_t(c)]);
   }
-  separateArms(out.P, n, m.idx, WB);
+  if (!own_) separateArms(out.P, n, m.idx, WB);
   for (size_t i = 0; i < n; i++) {
     WMap& wb = WB[i];
-    cleanWeights(wb);
+    if (!own_) cleanWeights(wb);
     std::vector<std::pair<int, double>> ent = wb.e;
     std::stable_sort(ent.begin(), ent.end(), [](const auto& a, const auto& b) { return b.second < a.second; });
     if (ent.size() > 4) ent.resize(4);
@@ -668,7 +673,7 @@ void FanKit::bakeGeometry(const Prim& m, const PropGeo& prop, Geo& out) {
       out.Wt[i * 4 + k] = float(ent[k].second / sum);
       if (b == Head || b == neck || b == LeftHand || b == RightHand || b == LeftFoot || b == RightFoot) excl += ent[k].second / sum;
     }
-    out.Info[i * 3 + 1] = float(std::max(0.0, 1 - excl * 1.6));   // recolour mask: jacket / trousers, never face, hands, boots
+    out.Info[i * 3 + 1] = !m.msk.empty() ? float(m.msk[i]) : float(std::max(0.0, 1 - excl * 1.6));   // recolour mask: jacket / trousers, never face, hands, boots
   }
   for (size_t i = 0; i < np; i++) {
     for (int c = 0; c < 3; c++) {
@@ -1104,7 +1109,7 @@ void FanKit::upload(gfx::Device& dev, const Model* textured) {
     if (textured && !textured->materials.empty()) {
       mat = textured->materials[size_t(std::min<int>(lodMaterial[l], int(textured->materials.size()) - 1))];
     }
-    if (l > 0) { mat.baseTex = {}; mat.normalTex = {}; mat.baseImage = -1; }
+    if (l > 0 && !(own_ && g.uv)) { mat.baseTex = {}; mat.normalTex = {}; mat.mrTex = {}; mat.baseImage = -1; }
     mat.vertexColor = l > 0 && g.col;
     mat.fanBase = hasBase ? vec4(float(base.x), float(base.y), float(base.z), float(base.w)) : vec4(0, 0, 0, 1);
     lod[l] = build(vb, ib, mat, g.col, l == 0 ? "#fan0" : l == 1 ? "#fan1" : "#fan2");

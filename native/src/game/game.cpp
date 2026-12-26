@@ -6635,6 +6635,7 @@ int runGame(const GameOptions& opt) {
       oddJobs.addPeople(people, cam.pos);
     }
     rooms.addPeople(people);
+    ward.addPeople(people);
     police.addPeople(people, cam.pos);
     if (mp.active() && pass == 1) { mpv.addPeople(mp, people, cam.pos, mp.interior(), frameDt); mpv.drawWorld(renderer, people); }
     people.submit(renderer, cam.pos, opt.autotest ? std::min(28, q.maxPeople) : q.maxPeople);

@@ -27,13 +27,14 @@ double lerpd(double a, double b, double t) { return a + (b - a) * t; }
 } // namespace
 
 // ---------------------------------------------------------------- drawing a rig
-void drawRig(Renderer& r, const RigInst& R, const PeopleKind& K, const RigGear* gear, double scale, bool shadow) {
+void drawRig(Renderer& r, const RigInst& R, const PeopleKind& K, const RigGear* gear, double scale, bool shadow, double dist) {
   if (!R.posed || !K.draw) return;
   const SkierRig& g = R.rig;
   const dvec3 o(g.rootPos);
   const V3 carried = g.rootPos - R.posedRoot;   // (the body has moved on since the pose: the gear with it)
   const mat4 S = glm::scale(mat4(1), vec3(float(scale)));
-  if (g.bodyVisible) r.submitModel(*K.draw, o, S * mat4(three::compose(V3(0), g.rootQuat(), V3(1))), &R.pose, shadow);
+  const Model& body = dist > 50 && K.step[1] ? *K.step[1] : dist > 18 && K.step[0] ? *K.step[0] : *K.draw;
+  if (g.bodyVisible) r.submitModel(body, o, S * mat4(three::compose(V3(0), g.rootQuat(), V3(1))), &R.pose, shadow);
   if (!gear || !g.gearVisible) return;
   if (g.hasSkis() && gear->ski)
     for (int s = 0; s < 2; s++)
@@ -56,12 +57,25 @@ bool People::load(AssetManager& assets, World& world) {
     // the fans' GLBs carry their vertex-coloured LODs as further primitives of the one skinned mesh (fans.js draws the
     // textured one near): only the first primitive of each mesh is drawn
     auto d = std::make_shared<Model>(*rm->body);
+    // (our own people have a textured copy of a quarter of the triangles for further off, and a small coloured one)
+    if (rm->body->findNode("own_rig") >= 0)
+      for (size_t l = 0; l < 2; l++) {
+        auto e = std::make_shared<Model>(*rm->body);
+        bool all = true;
+        for (Mesh& m : e->meshes) { if (m.primitives.size() > l + 1) { Primitive pr = m.primitives[l + 1]; m.primitives.assign(1, pr); } else all = false; }
+        if (all) k.step[l] = e;
+      }
     for (Mesh& m : d->meshes) if (m.primitives.size() > 1) m.primitives.resize(1);
     k.draw = d;
     kinds_.push_back(std::move(k));
     return int(kinds_.size()) - 1;
   };
-  for (const char* s : SKIERS) { int k = addKind(s, std::string(s) + "_rigged", std::string(s) + "_anims", true); if (k >= 0) skierKinds.push_back(k); }
+  // (the skiers of the runs and the lifts are our own people; the player's man and woman keep their files and clips)
+  static const char* OWN[] = {"skier_own_blue", "skier_own_red", "skier_own_green", "skier_own_orange", "skier_own_black", "skier_own_purple"};
+  for (size_t i = 0; i < std::size(SKIERS); i++) {
+    const std::string s = SKIERS[i];
+    const bool own = std::ifstream(assets.modelPath(OWN[i])).good();
+    int k = own ? addKind(s, OWN[i], "", true) : addKind(s, s + "_rigged", s + "_anims", true); if (k >= 0) skierKinds.push_back(k); }
   for (const char* f : FANS) { int k = addKind(f, f, "", false); if (k >= 0) fanKinds.push_back(k); }
   // the townsfolk as fans.js's crowd people (player/fans_rig): baked from the GLBs in parallel, uploaded here
   {
@@ -88,6 +102,8 @@ bool People::load(AssetManager& assets, World& world) {
     SL_INFO("people: %zu crowd characters baked (fans.js: keyframes, LODs, arm weights) in %.0f ms", fanKits.size(), t1 - t0);
   }
   officer = addKind("police_officer", "police_officer_rigged", "police_officer_anims", true);
+  // (the medical centre's staff)
+  for (const char* n : {"nurse", "doctor"}) if (std::ifstream(assets.modelPath(std::string("fan_") + n)).good()) addKind(n, std::string("fan_") + n, "", false);
   if (fanKinds.empty()) fanKinds = skierKinds;
   SL_INFO("people: %zu characters (%zu skiers, %zu townsfolk%s), one skier rig each", kinds_.size(), skierKinds.size(), fanKinds.size(), officer >= 0 ? ", the police officer" : "");
   return !kinds_.empty();
@@ -214,7 +230,7 @@ void People::submit(Renderer& r, const dvec3& cam, int maxDraw, double view) {
       R.rig.rootPos = V3(dvec3(p.car.car[3]));
       R.rig.setRootQuat(three::decomposeQ(p.car.car));
     }
-    drawRig(r, R, K, gears_[size_t(S.gear)].get(), p.scale, d < 40);
+    drawRig(r, R, K, gears_[size_t(S.gear)].get(), p.scale, d < 40, d);
     drawn_++;
   }
 }
@@ -867,7 +883,7 @@ void Npcs::submit(Renderer& r, const dvec3& cam) {
     double d = glm::length(p - cam);
     if (d > 400 || !R.posed) return;
     if (!r.visible(p - dvec3(1.5, 0.5, 1.5), p + dvec3(1.5, 2.4, 1.5))) return;
-    drawRig(r, R, people_->kindOf(R.kind), people_->gear(gear).get(), 1, d < 40);
+    drawRig(r, R, people_->kindOf(R.kind), people_->gear(gear).get(), 1, d < 40, d);
     drawn_++;
   };
   for (auto& s : skiers_) if (s.R) drawOne(*s.R, s.R->gear);

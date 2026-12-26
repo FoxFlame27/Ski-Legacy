@@ -56,6 +56,7 @@ struct PeopleKind {
   std::string name;
   std::shared_ptr<RigModel> rig;
   std::shared_ptr<Model> draw;
+  std::shared_ptr<Model> step[2];   // (our own people: their copies for further off, 18 m and 50 m)
   bool skier = false;
 };
 
@@ -71,7 +72,7 @@ struct RigInst {
   three::V3 posedRoot{0};
   void pose_() { rig.writePose(pose); posed = true; posedRoot = rig.rootPos; }
 };
-void drawRig(Renderer& r, const RigInst& R, const PeopleKind& K, const RigGear* gear, double scale, bool shadow);
+void drawRig(Renderer& r, const RigInst& R, const PeopleKind& K, const RigGear* gear, double scale, bool shadow, double dist = 0);
 
 class People {
 public:

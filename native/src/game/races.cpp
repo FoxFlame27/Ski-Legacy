@@ -1351,7 +1351,7 @@ void Races::drawBots(Renderer& r, const dvec3& cam) {
       botsFar++;
     }
     if (!L.show || !b.rigOk) continue;
-    drawRig(r, b.R, c_.people->kindOf(b.kind), c_.people->gear(3).get(), 1, d < 40);
+    drawRig(r, b.R, c_.people->kindOf(b.kind), c_.people->gear(3).get(), 1, d < 40, d);
     botsDrawn++;
   }
 }

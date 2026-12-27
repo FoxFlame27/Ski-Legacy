@@ -414,6 +414,12 @@ void Police::stepUnits(double dt) {
       if (((glm::length(u.man->pos - camPos_) > 60 && flat(u.man->pos, u.car.pos) > 25) || u.backT > 40) && !inView(u.man->pos)) u.man->sit();
     } else u.backT = 0;
     if (u.duty == Duty::Back && u.man->inCar()) u.duty = Duty::None;
+    // (shut in by the traffic, far from you and where you cannot see it: another one comes in its place)
+    if (u.car.there() || u.man->away() || arrestT_ >= 0 || std::hypot(u.car.pos.x - u.jamX, u.car.pos.z - u.jamZ) > 8) { u.jamT = 0; u.jamX = u.car.pos.x; u.jamZ = u.car.pos.z; }
+    else if ((u.jamT += dt) > 12 && flat(u.car.pos, p) > 60 && !inView(u.car.pos)) {
+      SL_INFO("police: unit %d shut in at (%.0f, %.0f) for %.0f s, taken off", u.id, u.car.pos.x, u.car.pos.z, u.jamT);
+      u.gone = true;
+    }
     u.man->update(dt, camPos_);
     if (c_.trails && glm::length(u.car.pos - camPos_) < 70) {
       if (std::fabs(u.car.v) > 0.2) c_.trails->vehicle(700 + u.id % 200, u.car.pos, u.car.yaw, 0);

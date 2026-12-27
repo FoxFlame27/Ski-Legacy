@@ -333,9 +333,15 @@ void PatrolCar::drive(double dtAll, const Order& o, const RoadNet& net, World& w
       double cAt, cHalf, cOn, cLen;
       across(*slow, cAt, cHalf, cOn, cLen);
       if (!o.stay && (!slowMan || manT_ > 1.2) && slowV < o.speed - 3 && slowGap < 40) {
-        for (int k = 0; k < 2; k++) {
+        // (what is towards the other side of the road is passed on this side, and a car coming the other way never by
+        // swinging out into its lane: they stood nose to nose there and the whole road behind them, Dec 27 2026)
+        const bool meets = std::sin(slow->yaw) * slowD.x + std::cos(slow->yaw) * slowD.y < -0.3 && !slowMan && cAt > -0.6;
+        const int first = cAt > 0.6 ? 1 : 0;
+        for (int j = 0; j < 2; j++) {
+          const int k = j ^ first;
           const double off = cAt + (k == 0 ? 1 : -1) * (cHalf + HALF_W + (slowMan ? 0.85 : 0.55));
-          bool clear = o.hot || k == 0;
+          if ((k == 0 && meets) || std::fabs(off) > 4.6) { sideWant_ = 0; continue; }
+          bool clear = o.hot || k == 0 || std::fabs(off) < 1.3;
           for (const Blocker& b : near) {
             double bAt, bHalf, bOn, bLen;
             if (&b == slow) continue;

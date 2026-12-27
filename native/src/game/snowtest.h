@@ -160,8 +160,9 @@ struct SnowTest {
     if (shots == 7 && t > along + 1.0) { shoot("drag_chase"); shots++; return; }
     if (shots == 8) { e.p.view = Player::View::First; e.p.debugLookPitch(-1.05); shots++; along = t; return; }
     if (shots == 9) { e.p.debugLookPitch(-1.05); if (t > along + 1.0) { shoot("drag_fpdown"); shots++; } return; }
-    if (shots == 10) { e.p.debugLookPitch(-0.35); if (t > along + 1.6) { shoot("drag_fp"); shots++; } return; }
-    if (shots >= 11) { e.drags.stop(); e.p.standInPlace(); e.p.view = Player::View::Third; next(); }
+    if (shots == 10) { e.p.debugLookPitch(-1.3); if (t > along + 1.6) { shoot("drag_fpmost"); shots++; } return; }
+    if (shots == 11) { e.p.debugLookPitch(-0.35); if (t > along + 2.2) { shoot("drag_fp"); shots++; } return; }
+    if (shots >= 12) { e.drags.stop(); e.p.standInPlace(); e.p.view = Player::View::Third; next(); }
   }
 
   void around(Env& e, const std::string& name, int& k, int base) {   // the skier close by: front, back, both sides

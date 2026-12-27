@@ -122,7 +122,7 @@ void SkierRig::updateFpView(double dt, const V3& camPos, const Q& camQ, const Fp
     if (st.tow > 0) {   // on a button lift: the left hand holds its stick, the right one, low beside you, both poles
       const V3 rt = normalize(glm::cross(st.fwd, UP)), body = camPos;
       auto cam = [&](const V3& w) { return applyQ(w - camPos, conj(camQ)); };
-      const V3 hw = i ? body + rt * 0.30 - UP * 0.66 + st.fwd * 0.10 : st.stick - st.stickDown * 0.005, ew = i ? body + rt * 0.37 - UP * 0.42 - st.fwd * 0.12 : body - rt * 0.34 - UP * 0.50 + st.fwd * 0.02;
+      const V3 hw = i ? body + rt * 0.30 - UP * 0.66 + st.fwd * 0.10 : st.stick - st.stickDown * 0.005, ew = i ? body + rt * 0.37 - UP * 0.42 - st.fwd * 0.12 : body - rt * 0.36 - UP * 0.16 - st.fwd * 0.16;   // (the left arm nearly straight from the shoulder: its sleeve ends outside the picture however far down you look)
       p = vlerp(p, cam(hw), st.tow); e = vlerp(e, cam(ew), st.tow);
       d = vlerp(normalize(d), applyQ(i ? normalize(st.fwd * -0.80 - UP * 0.52 + rt * 0.10) : st.stickDown, conj(camQ)), st.tow);
     }

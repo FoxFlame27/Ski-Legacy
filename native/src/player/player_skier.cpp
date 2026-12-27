@@ -10,6 +10,7 @@
 #include "player/player.h"
 #include "world/world.h"
 #include "engine/mesh_kit.h"
+#include <chrono>
 #include <cstdio>
 #include <unordered_map>
 
@@ -346,7 +347,7 @@ void PlayerSkier::updateFpView(double dt, const Camera& cam, const Player& p, gf
   if (o.skiing) {
     o.speed = p.speed(); o.air = p.air; o.absorb = p.absorb; o.brake = p.skidAmt();
     o.rough = p.groomedAt(p.pos.x, p.pos.z) ? 0.25 : 1;   // (a groomed run is smooth; off it the snow is rough)
-    if (state.tow > 0) { o.tow = state.tow; o.fwd = V3(std::sin(state.heading), 0, std::cos(state.heading)); o.stick = rig.stickSpot(o.fwd, state.normal, 0.76, o.stickDown); }
+    if (state.tow > 0) { o.tow = state.tow; o.fwd = V3(std::sin(state.heading), 0, std::cos(state.heading)); o.stick = rig.stickSpot(o.fwd, state.normal, 0.68, o.stickDown); }
     o.edge = p.edge; o.tuck = p.tuck ? 1 : 0; o.charge = p.charging ? p.charge : 0;
   } else if (p.view == Player::View::First && p.mode == PlayerMode::Walk && !car.on && !showcase && !cine.on && !forceThird) {
     o.foot = true; o.speed = p.speed(); o.air = state.airY > 0.02;
@@ -391,8 +392,29 @@ void PlayerSkier::updateFpView(double dt, const Camera& cam, const Player& p, gf
     }
     fpHands_->driver.pose(dt, car.g, car.t, std::clamp(-car.steer * 3, -1.75, 1.75), 0);
   }
+  if (fpTow_) bakeLap();
   const glm::dquat cq = glm::dquat(glm::quat_cast(cam.basis));
   rig.updateFpView(dt, V3(cam.pos), cq, o, fpHands_ && fpHands_->armsLoaded());
+}
+
+// looking down on a button lift: what is left of the jacket's hem round your thighs wears the trousers' colour, so that
+// you see a lap and not its torn edge. Baked once per outfit: as you reach for the plate, standing still
+void PlayerSkier::bakeLap() {
+  if (!dev_ || !model_ || lapKey_ == std::to_string(gen_) + "|" + lookKey_) return;
+  lapKey_ = std::to_string(gen_) + "|" + lookKey_;
+  for (auto& t : lapTex_) dev_->destroy(t);
+  lapTex_.clear();
+  OutfitLook L = look_;
+  if (!L.trousers) {
+    vec3 c = hexColor("#23262b");
+    fpRigColour(*model_, model_->b[RigModel::lUp], c);
+    auto b = [](float v) { const double x = std::clamp(double(v), 0.0, 1.0); return uint32_t(std::lround(255 * (x <= 0.0031308 ? x * 12.92 : 1.055 * std::pow(x, 1 / 2.4) - 0.055))); };
+    L.tBase = (b(c.x) << 16) | (b(c.y) << 8) | b(c.z);
+  }
+  L.jacket = true; L.jBase = L.jAccent = L.tBase;
+  const auto t0 = std::chrono::steady_clock::now();
+  lap_ = dressModel(*dev_, *model_, L, lapTex_);
+  SL_INFO("button lift: your lap in #%06x, %.0f ms", unsigned(L.tBase), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
 }
 
 void PlayerSkier::submit(Renderer& r, bool hideBody) const {
@@ -412,7 +434,7 @@ void PlayerSkier::submit(Renderer& r, bool hideBody) const {
   const bool shadowOnly = fpBack_ > 0.14 || fpFoot_ || seatBodyHidden || driving || fpTow_;
   if (!hideBody && !(bed.on && bed.hideBody) && rig.bodyVisible && (!car.on || car.passenger || carFrames_ > 3)) r.submitModel(body, o, B, &pose_, true, 0, !shadowOnly);
   if (driving && carFrames_ > 3) fpHands_->driver.submit(r, true);
-  if (fpTow_ && !driving && !hideBody && fpBack_ < 0.14 && !seatBodyHidden) r.submitModel(body, o, B, &fpPose_, false);   // (looking down: your legs, the stick coming up between them)
+  if (fpTow_ && !driving && !hideBody && fpBack_ < 0.14 && !seatBodyHidden) r.submitModel(lap_ ? *lap_ : body, o, B, &fpPose_, false);   // (looking down: your legs, the stick coming up between them)
   if (fpHands_ && !hideBody) fpHands_->submit(r, rig.fpView, gear_.get());
   if (!rig.gearVisible || seated) return;
   if (rig.hasSkis())
@@ -449,6 +471,7 @@ void PlayerSkier::applyOutfit(gfx::Device& dev, const vec4& jacket, const vec4& 
 void PlayerSkier::applyOutfitIds(gfx::Device& dev, const std::string& jacket, const std::string& trousers, const std::string& helmet, const std::string& lens) {
   OutfitLook L = outfitLookOf(jacket, trousers, helmet, lens);
   look_ = L;
+  dev_ = &dev;
   if (L.key() == lookKey_ && (dressed_ || !L.any())) return;
   lookKey_ = L.key();
   for (auto& t : outfitTex_) dev.destroy(t);

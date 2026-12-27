@@ -437,6 +437,7 @@ public:
   bool showcase = false;
   int generation() const { return gen_; }
   bool dressed() const { return bool(dressed_); }
+  void bakeLap();
   bool polesVisible() const { return rig.hasPoles() && rig.poles[0].visible && rig.gearVisible; }
   SkierRig rig;
   RigState state;
@@ -447,8 +448,9 @@ private:
   std::shared_ptr<RigModel> model_;
   std::shared_ptr<RigGear> gear_;
   std::shared_ptr<Model> dressed_;
-  std::vector<gfx::Texture> outfitTex_;
-  std::string lookKey_;
+  std::shared_ptr<Model> lap_;   // (dressed_ for the look down on a button lift)
+  std::vector<gfx::Texture> outfitTex_, lapTex_;
+  std::string lookKey_, lapKey_;
   gfx::Device* dev_ = nullptr;
   double showT_ = 0;
   Pose pose_, fpPose_;

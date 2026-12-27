@@ -5167,7 +5167,7 @@ int runGame(const GameOptions& opt) {
       else if (!drags.pulled() && input.takePressed(Action::Back)) drags.stop();
     } else if (int dl = -1; rideKind == Ride::None && prompt.empty() && !boarding.active() && (player.mode == PlayerMode::Ski || player.mode == PlayerMode::Walk) && !player.air && (dl = drags.nearest(player.pos, 8)) >= 0) {
       const std::string& nm = drags.lines()[size_t(dl)].name;
-      if (player.skisOn) { prompt = nm + " \xC2\xB7 Free"; if (interact) { interact = false; drags.start(size_t(dl), player); } }
+      if (player.skisOn) { prompt = nm + " \xC2\xB7 Free"; if (interact) { interact = false; if (player.view == Player::View::First) rig.bakeLap(); drags.start(size_t(dl), player); } }
       else prompt = nm + " \xC2\xB7 put your skis on first";
     } else if (rideKind == Ride::None && prompt.empty() && !boarding.active() && player.mode != PlayerMode::Sit && player.mode != PlayerMode::Fall && !lifts.lines().empty()) {
       Lifts::Station st = lifts.nearestStation(player.pos);

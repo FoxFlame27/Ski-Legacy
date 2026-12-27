@@ -1228,7 +1228,7 @@ void main() {
     bool ax = wheel && !(uCabE.w > 1.5 && uCabE.w < 2.5);
     vec3 aZ = ax ? normalize(own ? uFanBase.xyz : vTint.xyz) : normalize(vOZ), aX = ax ? normalize(cross(vec3(0.0, 1.0, 0.0), aZ)) : normalize(vOX), aY = cross(aZ, aX);
     vec3 P = ax ? uCabD.xyz + (own ? vec3(0.0, 0.25, 0.3) : vec3(0.0)) : wheel ? vObj + uCabD.xyz : vObj;
-    float selfAo = uCabE.w > 1.5 && uCabE.w < 2.5 ? clamp(length(vNormal), 0.2, 1.0) : 1.0;   // (the body's folds: tools/gear/driver_body.py)
+    float selfAo = uCabE.w > 1.5 && uCabE.w < 2.5 ? mix(0.62, 1.0, clamp(length(vNormal), 0.0, 1.0)) : 1.0;   // (the body's folds: tools/gear/driver_body.py)
     // what lies outside the cabin (the bonnet through the windscreen, the mirrors' housings) is lit by the open sky
     float zf = uCabB.x + (uCabB.x - uCabB.y) / (uCabA.z - uCabA.y) * (uCabA.y - P.y);
     float zfc = P.y > uCabA.y ? zf : uCabB.x;
@@ -1244,7 +1244,7 @@ void main() {
       // the headlining and the pillars' upper trim: one soft knitted cloth
       float head = wheel || cls == 4 ? 0.0 : smoothstep(uCabA.z - 0.24, uCabA.z - 0.17, P.y) * smoothstep(0.25, 0.6, -gno.y);
       if (uCabD.w > 0.5) head *= 1.0 - smoothstep(uCabB.y + 0.02, uCabB.y + 0.05, P.z) * (1.0 - smoothstep(0.34, 0.42, abs(P.x)));   // (the glass-roofed car: its headlining ends at the windscreen, the camera housing and the mirror's foot there keep their own black)
-      if (cls != 4 && !own) alb = max(alb, vec3(0.034, 0.0345, 0.0355));   // (nothing in a car is blacker than soft black plastic)
+      if (cls != 4 && !own) { float lb = dot(alb, vec3(0.2126, 0.7152, 0.0722)); alb += vec3(0.052, 0.053, 0.0545) * (1.0 - smoothstep(0.0, 0.13, lb)); }   // (nothing in a car is blacker than soft black leather in daylight: dark grey, its shapes readable)
       alb = mix(alb, uCabC.rgb, head);
       rough = cls == 4 ? clamp(rough, 0.16, 0.5) : cls == 5 ? clamp(rough, 0.10, 0.35) : clamp(rough, cls == 1 ? 0.42 : 0.5, 1.0);
       rough = mix(rough, 0.95, head);
@@ -1270,7 +1270,7 @@ void main() {
       float wy = clamp((mix(uCabA.y, uCabA.z, 0.4) - P.y) * 1.4, -0.5, 0.35), wx = sqrt(1.0 - wy * wy);
       vec4 k = vec4(no.z * wx, no.x * wx, -no.x * wx, -no.z * wx) * 0.5 + 0.5 + no.y * wy * 0.5;
       k *= k;
-      float hi = mix(0.42, 1.0, smoothstep(0.12, uCabA.y + 0.05, P.y));
+      float hi = mix(0.58, 1.0, smoothstep(0.12, uCabA.y + 0.05, P.y));
       k *= vec4(0.62 / (1.0 + max(zf - P.z, 0.0) * 0.55), 0.50 / (1.0 + max(uCabA.x - P.x, 0.0) * 1.3), 0.50 / (1.0 + max(uCabA.x + P.x, 0.0) * 1.3), 0.30 / (1.0 + max(P.z - uCabB.w, 0.0) * 0.5));
       vec3 E = (Ef * k.x + El * k.y + Er * k.z + Eb * k.w) * hi;
       vec3 Em = (Ef + El + Er + Eb) * 0.25;

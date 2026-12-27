@@ -76,8 +76,9 @@ void CabinDriver::setColours(const vec3& jacket, const vec3& trousers, const vec
   if (!ok()) return;
   auto lum = [](const vec3& c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; };
   vec3 g = glove;
-  if (lum(g) > 0.03f) g *= 0.03f / lum(g);
-  g = glm::max(glm::mix(g, vec3(lum(g)), 0.5f), vec3(0.016f));
+  // (a dark leather glove, but lighter than the black rim it holds, so that you see your fingers)
+  if (lum(g) > 0.11f) g *= 0.11f / lum(g);
+  g = glm::max(glm::mix(g, vec3(lum(g)), 0.5f), vec3(0.085f, 0.082f, 0.080f));
   for (auto& h : glove_) for (Material& m : h->materials) if (m.name == "glove") m.baseColor = vec4(g, 1);
   for (Material& m : body_->materials) {
     if (m.name == "jacket") m.baseColor = vec4(glm::clamp(jacket, vec3(0.02f), vec3(0.72f)), 1);

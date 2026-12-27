@@ -1244,7 +1244,7 @@ void main() {
       // the headlining and the pillars' upper trim: one soft knitted cloth
       float head = wheel || cls == 4 ? 0.0 : smoothstep(uCabA.z - 0.24, uCabA.z - 0.17, P.y) * smoothstep(0.25, 0.6, -gno.y);
       if (uCabD.w > 0.5) head *= 1.0 - smoothstep(uCabB.y + 0.02, uCabB.y + 0.05, P.z) * (1.0 - smoothstep(0.34, 0.42, abs(P.x)));   // (the glass-roofed car: its headlining ends at the windscreen, the camera housing and the mirror's foot there keep their own black)
-      if (cls != 4 && !own) alb = max(alb, vec3(0.027, 0.0275, 0.0285));   // (nothing in a car is blacker than soft black plastic)
+      if (cls != 4 && !own) alb = max(alb, vec3(0.034, 0.0345, 0.0355));   // (nothing in a car is blacker than soft black plastic)
       alb = mix(alb, uCabC.rgb, head);
       rough = cls == 4 ? clamp(rough, 0.16, 0.5) : cls == 5 ? clamp(rough, 0.10, 0.35) : clamp(rough, cls == 1 ? 0.42 : 0.5, 1.0);
       rough = mix(rough, 0.95, head);

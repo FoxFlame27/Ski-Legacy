@@ -3339,14 +3339,15 @@ int runGame(const GameOptions& opt) {
               if (!menus.focusLabel(t5.offer.title)) { jobOk = false; SL_WARN("[autotest] job: offer not on the board"); }
             }
           }
-          if (f == 7 && jobOk) nav.confirm = true;
-          if (f == 8 && !opt.png.empty()) pendingPng = pngVariant(opt.png, "job");
-          if (f == 9) {
+          // (the board swings up first and takes no press in its first moment)
+          if (f == 40 && !opt.png.empty()) pendingPng = pngVariant(opt.png, "job");
+          if (f == 42 && jobOk) nav.confirm = true;
+          if (f == 60) {
             if (!oddJobs.active()) { jobOk = false; SL_WARN("[autotest] job: not taken"); nextPhase(AT::Police); }
             else { const auto& d = oddJobs.current()->dest; player.teleport(d.x + 1.2, d.z + 0.6, 0); SL_INFO("[autotest] job: taken '%s', at the destination (%.1f, %.1f)", oddJobs.current()->title.c_str(), d.x, d.z); }
           }
-          input.inject(Action::Interact, f == 12);
-          if (f == 15) {
+          input.inject(Action::Interact, f == 63);
+          if (f == 66) {
             int64_t gain = save.money - t5.money0;
             jobOk = jobOk && !oddJobs.active() && oddJobs.done() == t5.done0 + 1 && gain >= t5.offer.reward;
             SL_INFO("[autotest] job: delivered (prompt was '%s'): money $%lld -> $%lld (+%lld; reward $%d + tip), jobs done %d -> %d -> %s", prompt.c_str(), (long long)t5.money0, (long long)save.money,

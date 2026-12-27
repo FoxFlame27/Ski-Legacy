@@ -1,6 +1,7 @@
 #include "game/cabin.h"
 #include "gfx/gfx.h"
 #include "player/car_seat.h"
+#include <cstdlib>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -9,7 +10,8 @@ namespace sl {
 namespace {
 CabinShape shape(float halfW, float belt, float roof, float wsLow, float wsTop, float rwTop, float rwLow, float bPillar, vec3 head = vec3(0.34f, 0.335f, 0.325f), float glassRoof = 0) {
   CabinShape s;
-  s.a = vec4(halfW, belt, roof, 2.1f);   // (.w: the eye gets used to the shade in a car: at 1 every cabin was a black hole beside the snow outside)
+  static const float adapt = std::getenv("SKI_LEGACY_CABADAPT") ? float(std::atof(std::getenv("SKI_LEGACY_CABADAPT"))) : 3.4f;   // (2.1: in the shade of a house the whole dashboard was black)
+  s.a = vec4(halfW, belt, roof, adapt);   // (.w: the eye gets used to the shade in a car: at 1 every cabin was a black hole beside the snow outside)
   s.b = vec4(wsLow, wsTop, rwTop, rwLow); s.c = vec4(head, bPillar); s.d = vec4(0, 0, 0, glassRoof);
   return s;
 }

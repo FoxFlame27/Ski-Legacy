@@ -1649,7 +1649,7 @@ V3 SkierRig::plateSpot(const V3& fwd) const {
   const int* b = M_->b;
   const V3 hip = (wpos(b[RigModel::lUp]) + wpos(b[RigModel::rUp])) * 0.5;
   // (where the thighs begin: under your bum, its upper edge in under the coat's hem, not flat on the coat's back)
-  static const std::array<double, 2> K = [] { std::array<double, 2> k{0.150, 0.075}; if (const char* e = std::getenv("SKI_LEGACY_PLATE")) std::sscanf(e, "%lf,%lf", &k[0], &k[1]); return k; }();
+  static const std::array<double, 2> K = [] { std::array<double, 2> k{0.050, 0.060}; if (const char* e = std::getenv("SKI_LEGACY_PLATE")) std::sscanf(e, "%lf,%lf", &k[0], &k[1]); return k; }();
   return hip - fwd * K[0] - UP * (std::min(M_->crotch, 0.24) + K[1]);
 }
 
@@ -1713,7 +1713,7 @@ void SkierRig::towLayer(const RigState& st, const V3& fwd, const V3& right) {
   }
   // the left hand on the stick's rubber grip in front of the chest
   V3 dn(0);
-  const V3 grip = stickSpot(fwd, st.hasNormal ? st.normal : UP, 0.76, dn);
+  const V3 grip = stickSpot(fwd, st.hasNormal ? st.normal : UP, 0.68, dn);
   const V3 palmL = normalize(fwd * 0.75 - UP * 0.5);
   solveTwoBone(b[RigModel::lArm], b[RigModel::lFore], b[RigModel::lHand], vlerp(wpos(b[RigModel::lHand]), grip - right * 0.045 - fwd * 0.055, w), UP * -0.9 - right * 0.55);
   aimHand(0, normalize(fwd * 0.62 + right * 0.62 + UP * 0.28), palmL);

@@ -121,8 +121,11 @@ void main() {
       floorH *= 1.0 - (0.10 + 0.26 * min(1.0, 0.055 / max(vB.w * 0.12, 0.012) * 0.35)) * (1.0 - lug) * smoothstep(-0.004, -0.011, d);
       floorH *= 1.0 - 0.45 * exp(-pow((w.y + 0.054) / 0.0055, 2.0));
     } else {
-      float toe = box2(w - vec2(0.0, 0.130), vec2(0.0345, 0.036), 0.012), heel = box2(w - vec2(0.0, -0.130), vec2(0.0335, 0.036), 0.009), mid = box2(w - vec2(0.002, 0.0), vec2(0.046, 0.108), 0.020);
-      d = min(min(toe, heel), mid);
+      // (ISO sole: a round toe, a waist under the arch, a rounder heel; no straight box)
+      float toe = box2(w - vec2(0.0, 0.130), vec2(0.0345, 0.036), 0.026), heel = box2(w - vec2(0.0, -0.130), vec2(0.0335, 0.036), 0.022);
+      float mb = (length((w - vec2(0.003, 0.062)) / vec2(0.047, 0.078)) - 1.0) * 0.047, mh = (length((w - vec2(0.0, -0.078)) / vec2(0.041, 0.066)) - 1.0) * 0.041;
+      float mid = smin2(mb, mh, 0.030);
+      d = smin2(smin2(toe, heel, 0.001), mid, 0.016);
       // hard plastic: the two flat pads of the binding deepest, the middle hardly touching
       float pad = 1.0 - smoothstep(-0.004, 0.003, min(toe, heel));
       floorH = mix(0.70, 1.0, pad);

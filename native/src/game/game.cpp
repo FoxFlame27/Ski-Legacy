@@ -2816,15 +2816,19 @@ int runGame(const GameOptions& opt) {
           }
           // the list scrolls with the wheel / trackpad (a real SDL wheel event) and stays there (the focus does not pull it back)
           static float scrolled = 0;
-          if (f == 7) { scrolled = menus.scrollTarget(); if (!plat->pushWheel(3)) SL_INFO("[autotest] settings: no wheel events here"); }
-          if (f == 10) {
-            bool wheelOk = menus.scrollTarget() < scrolled - 1;
-            SL_INFO("[autotest] settings: wheel up scrolls the list %.0f -> %.0f px -> %s", scrolled, menus.scrollTarget(), wheelOk ? "ok" : "FAILED");
+          // (the booklet's pages start at their top: down first, then up again; a page that fits has nothing to scroll)
+          static float top = 0;
+          if (f == 7) { top = menus.scrollTarget(); if (!plat->pushWheel(-3)) SL_INFO("[autotest] settings: no wheel events here"); }
+          if (f == 10) { scrolled = menus.scrollTarget(); plat->pushWheel(3); }
+          if (f == 13) {
+            const float room = menus.scrollRoom(), up = menus.scrollTarget();
+            bool wheelOk = room < 2 ? scrolled == top : scrolled > top + 1 && up < scrolled - 1;
+            SL_INFO("[autotest] settings: the wheel scrolls the page %.0f -> %.0f -> %.0f of %.0f px -> %s", top, scrolled, up, room, wheelOk ? "ok" : "FAILED");
             expect(wheelOk, "the wheel scrolls the settings list");
           }
-          if (f == 12) nav.cancel = true;     // back to the pause menu
-          if (f == 14) { expect(menus.screen() == Menus::Screen::Pause, "back -> the pause menu"); nav.cancel = true; }   // resume
-          if (f == 16) { expect(!menus.isOpen() && !paused, "back again -> resumed"); next(); }
+          if (f == 15) nav.cancel = true;     // back to the pause menu
+          if (f == 17) { expect(menus.screen() == Menus::Screen::Pause, "back -> the pause menu"); nav.cancel = true; }   // resume
+          if (f == 19) { expect(!menus.isOpen() && !paused, "back again -> resumed"); next(); }
           break;
         }
         case 5: {

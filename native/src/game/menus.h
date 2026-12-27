@@ -129,6 +129,7 @@ public:
   float u() const { return u_; }
   /// (autotest) where the open list is scrolled to (px)
   float scrollTarget() const { return scrollTarget_; }
+  float scrollRoom() const { return std::max(0.f, contentH_ - listH_); }
   std::string loading;              // "Loading the mountain..." while the world builds (main menu spinner)
 
 private:

@@ -1648,7 +1648,8 @@ void SkierRig::placeOnBack(const V3& fwd) {
 V3 SkierRig::plateSpot(const V3& fwd) const {
   const int* b = M_->b;
   const V3 hip = (wpos(b[RigModel::lUp]) + wpos(b[RigModel::rUp])) * 0.5;
-  return hip - fwd * (std::clamp(M_->seatDepth, 0.12, 0.24) - 0.070) - UP * (std::min(M_->crotch, 0.24) - 0.045);
+  // (behind the coat, not in it: a down jacket stands out further than the trousers under it)
+  return hip - fwd * (std::clamp(M_->seatDepth, 0.12, 0.34) - 0.005) - UP * (std::min(M_->crotch, 0.24) - 0.030);
 }
 
 V3 SkierRig::stickSpot(const V3& fwd, const V3& n, double s, V3& down) const {

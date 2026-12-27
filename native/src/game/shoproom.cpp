@@ -260,7 +260,7 @@ bool ShopRoom::mirrorView(const Renderer& r, const Camera& cam, Camera& mc, vec4
   mc = cam;
   const dvec3 eye = o + dvec3(GX - d, e.y, e.z);
   mc.lookAt(eye, eye + dvec3(1, 0, 0));
-  mc.fovY = float(2 * std::atan(ty) / DEG); mc.aspect = float(tx / ty); mc.nearZ = float(std::max(0.03, d * 0.999));
+  mc.fovY = float(2 * std::atan(ty) / DEG); mc.aspect = float(tx / ty); mc.nearZ = float(std::max(0.03, d + 0.006));   // (just in front of the glass: from further off the modelled pane itself stood in the picture)
   ndc = vec4(float((GZ0 - e.z) / (d * tx)), float((GY0 - e.y) / (d * ty)), float((GZ1 - e.z) / (d * tx)), float((GY1 - e.y) / (d * ty)));
   const float m = 0.01f;
   ndc = vec4(std::max(-1.f, ndc.x - m), std::max(-1.f, ndc.y - m), std::min(1.f, ndc.z + m), std::min(1.f, ndc.w + m));
@@ -282,7 +282,7 @@ void ShopRoom::drawGlass(Renderer& r) {
     glass_ = buildModel(*c_.dev, {{g, m}}, "shop mirror");
   }
   for (Material& m : glass_->materials) m.emissiveTex = r.mirrorTexture();
-  r.submitModel(*glass_, rooms_.toWorld(GX + 0.009, (GY0 + GY1) / 2, (GZ0 + GZ1) / 2), mat4(1), nullptr, false);   // (clear of the modelled panes, whose far, simpler shape lay in front of it)
+  r.submitModel(*glass_, rooms_.toWorld(GX + 0.002, (GY0 + GY1) / 2, (GZ0 + GZ1) / 2), mat4(1), nullptr, false);
 }
 
 // over your shoulder, kept inside the walls: close to one it moves in and a little higher

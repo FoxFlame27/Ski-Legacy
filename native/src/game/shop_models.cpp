@@ -51,7 +51,7 @@ std::shared_ptr<ShopModels> shopModels(AssetManager& assets, const RoomDef& def,
     // (the tiled stove, the goods behind the counter and the till: models of their own; their labels and cartons keep a printed sheet of 4096 px)
     if (s.parts.size() < 2) return nullptr;
     s.house = 1;
-    s.round = {{-6.75, -0.45, 0.74}, {-3.2, 3.55, 0.42}};
+    s.round = {{-3.2, 3.55, 0.42}};   // (the podium in front of the mirror is a step: Interiors::deck)
     s.solids = {{-8, -7.15, -3.4, -2.1}, {-8, -7.15, 1.2, 2.5},                       // the clothes rails
                 {-4.55, -2.45, 1.0, 1.9}, {-4.85, -2.1, 1.0, 1.65},                   // the bench, the boots and the dryer beside it
                 {-4.2, -2.2, 3.2, 4}, {-5.5, -0.95, 3.55, 4}, {0.95, 5.5, 3.55, 4},   // the helmets' table, the window's plinths

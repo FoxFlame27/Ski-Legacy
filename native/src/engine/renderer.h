@@ -272,6 +272,13 @@ public:
   /// the camera the portal picture was drawn for (its view-projection, camera-relative, in the frame the windows are
   /// drawn in) and how far the eye has moved since: the glass shows the picture by direction (set before beginFrame)
   void setPortalView(const mat4& vp, const vec3& moved) { portalVP_ = vp; portalEye_ = moved; }
+  /// A wall mirror (game/shop_mirror): a second view like a window's, with a picture of its own beside the windows' (both
+  /// can be on the screen at once), `scale` of the 3D resolution. rect: the part of the picture the glass covers (NDC); then
+  /// beginFrame with the camera behind the glass, what is to be seen in it, endPortal. A material of shading 9 and
+  /// metallic -1 shows it (setMirrorView: that camera's view-projection, and from it to the frame's own camera)
+  void beginMirror(const vec4& ndc, float scale);
+  void setMirrorView(const mat4& vp, const vec3& toHere) { mirrorVP_ = vp; mirrorEye_ = toHere; }
+  gfx::Texture mirrorTexture() const { return mirror_.pic ? dev_->renderTargetColor(mirror_.pic) : gfx::Texture{}; }
   /// shows the last frame again instead of drawing the scene (a screen transition covering a move: transition.js
   /// awaits the move behind its cover; here the old place stays on screen until it is covered)
   bool holdFrame = false;
@@ -368,6 +375,12 @@ private:
   int occFrame_ = 0, occSeen_ = -1, occState_[4] = {0, 0, 0, 0};
   void readOcclusion();
   void swapPortalTargets();
+  // (the mirror's picture and its targets: in the windows' place while its view is drawn)
+  struct PortalSet { gfx::RenderTarget pic, depth, mist, mist2; int w = 0, h = 0, bw = 0, bh = 0, mw = 0, mh = 0, idle = 0; float scale = 1; } mirror_;
+  bool inMirror_ = false;
+  mat4 mirrorVP_{1};
+  vec3 mirrorEye_{0};
+  void swapMirrorSet();
   void freePortal();
   vec4 portalRect_{-1, -1, 1, 1};
   mat4 portalVP_{1};

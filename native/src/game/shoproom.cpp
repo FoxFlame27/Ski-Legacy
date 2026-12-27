@@ -4,6 +4,8 @@
 #include "game/play_data.h"
 #include "game/ui_widgets.h"
 #include "game/uikit.h"
+#include "engine/mesh_kit.h"
+#include "engine/renderer.h"
 #include "player/player.h"
 #include "world/world.h"
 #include <algorithm>
@@ -72,7 +74,7 @@ void ShopRoom::enterNow() {
   pending_ = false;
   const RoomDef& d = c_.data->shop;
   view_ = View{};
-  mannequinYaw_ = PI / 2 + 0.3;
+  focusOk_ = false; dist_ = 2.3; walk_ = 0;
   clerkYaw_ = -PI / 2;
   rooms_.enter(Interiors::Room::Shop, [this, &d]() {
     // main.js exitShop: a couple of metres out of the door, your back to the shop
@@ -83,6 +85,10 @@ void ShopRoom::enterNow() {
     c_.teleport(d.doorX + d.frontX * 2.2, d.doorZ + d.frontZ * 2.2, std::atan2(d.frontX, d.frontZ), false);
     if (c_.player->hasSkis && !c_.player->skisOn) c_.flash("Press " + c_.K(Action::Skis) + " to put your skis on", 0);
   });
+  // (a step into the room, so that the camera behind you is inside it too)
+  const dvec3 in = rooms_.toWorld(0, 0, 1.35);
+  c_.player->teleport(in.x, in.z, PI);
+  c_.player->pos.y = in.y; c_.player->prevPos = c_.player->renderPos = c_.player->pos;
 }
 
 void ShopRoom::leave() {
@@ -119,7 +125,12 @@ void ShopRoom::pose(int kind, float aspect, dvec3& pos, glm::dquat& q, double& f
 void ShopRoom::outfitView(bool on) {
   if (!inside()) return;
   if (on) { view_ = View{}; view_.kind = 1; view_.on = true; }
-  else if (view_.kind == 1 && view_.on) { view_.on = false; view_.t = 0; view_.backSet = false; }
+  else if (view_.kind == 1 && view_.on) {
+    view_.on = false; view_.t = 0; view_.backSet = false;
+    // (the camera you walk on with stands where the view was: on the room's side of you)
+    c_.player->debugCamYaw(std::atan2(1.0, 0.22));
+    c_.player->vel = dvec3(0); focusOk_ = false; dist_ = 2.3;
+  }
 }
 
 void ShopRoom::talkEnd() {
@@ -175,38 +186,145 @@ void ShopRoom::update(double dt) {
   const double want = view_.kind == 2 && view_.on ? std::atan2(camPos_.x - cl.x, camPos_.z - cl.z) : -PI / 2;
   clerkYaw_ += wrap(want - clerkYaw_) * (1 - std::exp(-dt * 5));
   rooms_.clerkYaw = clerkYaw_;
-  // the podium skier: relaxed, turned to the camera in the outfit view (a drag spins it)
-  double heading = PI / 2 - 0.3;
-  if (view_.kind == 1) {
-    const double toCam = std::atan2(camPos_.x - d.podium.x, camPos_.z - d.podium.z) + 0.38;
-    const double k = view_.on ? smooth(view_.t, 0, 0.5) : 1 - smooth(view_.t, 0, 0.5);
-    heading = heading + (toCam - heading) * k + view_.spin * k;
-  }
-  mannequinYaw_ += wrap(heading - mannequinYaw_) * (1 - std::exp(-dt * 6));
   // the bars (talk.js #talk-bars: 0.6 s, cubic-bezier(.65, 0, .35, 1))
   const double to = view_.kind == 2 && view_.on ? 1 : 0;
   bars_ = clamp(bars_ + (to > bars_ ? 1 : -1) * dt / 0.6, 0.0, 1.0);
 }
 
-bool ShopRoom::mannequin(dvec3& pos, double& yaw) const {
-  if (!inside()) return false;
+// the outfit view: you walk to the podium, up its step, and turn to the camera; a drag turns you, your back in the mirror
+void ShopRoom::step(double dt) {
+  if (!leading()) return;
   const RoomDef& d = c_.data->shop;
-  pos = rooms_.toWorld(d.podium.x, d.podium.y, d.podium.z);
-  yaw = mannequinYaw_;
+  Player& p = *c_.player;
+  const dvec3 l = rooms_.toLocal(p.pos);
+  const dvec2 to(d.podium.x - l.x, d.podium.z - l.z);
+  const double dist = glm::length(to);
+  const double want = std::min(2.4, dist * 4.0);
+  walk_ += clamp(want - walk_, -14 * dt, 9 * dt);
+  const double go = std::min(dist, walk_ * dt);
+  const dvec2 n = dist > 1e-4 ? to / dist : dvec2(0);
+  const double stand = std::atan2(1.0, 0.22) + 0.38 + view_.spin;   // (three quarters to where the camera swings to)
+  const double face = dist > 0.22 ? std::atan2(n.x, n.y) : stand;
+  const double h = p.heading + wrap(face - p.heading) * (1 - std::exp(-dt * (dist > 0.22 ? 9 : 7)));
+  const double x = l.x + n.x * go, z = l.z + n.y * go;
+  dvec3 w = rooms_.toWorld(x, 0, z);
+  w.y = rooms_.deck(w.x, w.z);
+  p.scriptTo(w, h, dist > 0.03 ? walk_ : 0, false);
+}
+
+// what you stand in front of and face. Near counts most, then the middle of the view and the way your skier is turned
+const RoomDef::Hit* ShopRoom::inReach() const {
+  if (!inside() || !rooms_.def()) return nullptr;
+  const RoomDef& d = *rooms_.def();
+  const Player& pl = *c_.player;
+  const dvec3 p = rooms_.toLocal(pl.pos);
+  const dvec2 look(-std::sin(pl.camYaw()), -std::cos(pl.camYaw())), face(std::sin(pl.heading), std::cos(pl.heading));
+  auto off = [](const dvec2& a, const dvec2& b) { const double la = glm::length(a); return la < 1e-6 ? 0.0 : std::acos(clamp(glm::dot(a / la, b), -1, 1)); };
+  const RoomDef::Hit* best = nullptr;
+  double bs = 1e9;
+  for (const RoomDef::Hit& h : d.hits) {
+    double dist, turn;
+    if (h.kind == "outfits") {
+      if (h.bmin.z > 3) continue;   // (the old wardrobe by the window: gone)
+      const dvec2 to(d.podium.x - 0.4 - p.x, d.podium.z - p.z);   // (the podium and the mirror behind it)
+      dist = std::max(0.0, glm::length(to) - 0.9);
+      if (dist > 1.1) continue;
+      turn = dist <= 0 ? 0 : 0.6 * off(to, look) + 0.4 * off(to, face);
+    } else {
+      const dvec2 c((h.bmin.x + h.bmax.x) / 2, (h.bmin.z + h.bmax.z) / 2);
+      dist = std::hypot(p.x - clamp(p.x, h.bmin.x, h.bmax.x), p.z - clamp(p.z, h.bmin.z, h.bmax.z));
+      if (dist > 1.9) continue;
+      const dvec2 to = c - dvec2(p.x, p.z);
+      turn = 0.6 * off(to, look) + 0.4 * off(to, face);
+    }
+    if (turn > 1.1) continue;
+    const double s = dist + 0.9 * turn;
+    if (s < bs) { bs = s; best = &h; }
+  }
+  return best;
+}
+
+namespace {
+// the mirror's glass on the wall behind the podium (rooms/shop_props), in the room: just in front of the modelled pane
+constexpr double GX = -7.898, GY0 = 0.134, GY1 = 2.674, GZ0 = -1.2725, GZ1 = 0.3725;
+}
+
+// a mirror shows the room as seen from behind it: from your camera's image on the other side of the glass, looking
+// straight out, cut to the glass (so nothing of the wall it hangs on is in the way: the near plane lies in the glass)
+bool ShopRoom::mirrorView(const Renderer& r, const Camera& cam, Camera& mc, vec4& ndc) const {
+  if (!inside() || !rooms_.made()) return false;
+  const dvec3 o = rooms_.toWorld(0, 0, 0), e = cam.pos - o;
+  const double d = e.x - GX;
+  if (d < 0.08 || !r.visible(o + dvec3(GX - 0.01, GY0, GZ0), o + dvec3(GX + 0.01, GY1, GZ1))) return false;
+  const double tx = std::max(std::fabs(GZ0 - e.z), std::fabs(GZ1 - e.z)) / d * 1.01, ty = std::max(std::fabs(GY0 - e.y), std::fabs(GY1 - e.y)) / d * 1.01;
+  mc = cam;
+  const dvec3 eye = o + dvec3(GX - d, e.y, e.z);
+  mc.lookAt(eye, eye + dvec3(1, 0, 0));
+  mc.fovY = float(2 * std::atan(ty) / DEG); mc.aspect = float(tx / ty); mc.nearZ = float(std::max(0.03, d * 0.999));
+  ndc = vec4(float((GZ0 - e.z) / (d * tx)), float((GY0 - e.y) / (d * ty)), float((GZ1 - e.z) / (d * tx)), float((GY1 - e.y) / (d * ty)));
+  const float m = 0.01f;
+  ndc = vec4(std::max(-1.f, ndc.x - m), std::max(-1.f, ndc.y - m), std::min(1.f, ndc.z + m), std::min(1.f, ndc.w + m));
   return true;
 }
 
-// interior.js updateView: from your eyes to the view's pose over 0.65 s (smoothstep) and back
+void ShopRoom::drawGlass(Renderer& r) {
+  if (!inside() || !r.mirrorTexture() || !c_.dev) return;
+  if (!glass_) {
+    Geo g;
+    const float hw = float(GZ1 - GZ0) / 2, hh = float(GY1 - GY0) / 2;
+    const vec3 q[4] = {{0, -hh, hw}, {0, -hh, -hw}, {0, hh, -hw}, {0, hh, hw}};
+    const vec2 t[4] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+    for (int i = 0; i < 4; i++) { g.pos.push_back(q[i]); g.nor.push_back(vec3(1, 0, 0)); g.uv.push_back(t[i]); g.col.push_back(vec3(hw * 2, hh * 2, 0)); }
+    g.idx = {0, 1, 2, 0, 2, 3};
+    Material m;
+    m.baseColor = vec4(0, 0, 0, 1); m.roughness = 1; m.metallic = -1; m.doubleSided = true; m.shading = 9; m.vertexColor = true;
+    m.emissive = vec3(0.93f, 0.955f, 0.945f);   // (silvered glass: a trace of green)
+    glass_ = buildModel(*c_.dev, {{g, m}}, "shop mirror");
+  }
+  for (Material& m : glass_->materials) m.emissiveTex = r.mirrorTexture();
+  r.submitModel(*glass_, rooms_.toWorld(GX + 0.009, (GY0 + GY1) / 2, (GZ0 + GZ1) / 2), mat4(1), nullptr, false);   // (clear of the modelled panes, whose far, simpler shape lay in front of it)
+}
+
+// over your shoulder, kept inside the walls: close to one it moves in and a little higher
+void ShopRoom::follow(Camera& cam) {
+  const Player& p = *c_.player;
+  const dvec3 l = rooms_.toLocal(p.renderPos), want(l.x, l.y + 1.42, l.z);
+  const double dt = 1 / 60.0;
+  if (!focusOk_ || glm::distance(focus_, want) > 1.5) { focus_ = want; focusOk_ = true; }
+  focus_.x = want.x; focus_.z = want.z; focus_.y += (want.y - focus_.y) * (1 - std::exp(-dt * 12));   // (up the podium's step softly)
+  const double yaw = p.camYaw(), pitch = clamp(p.camPitch() + 0.02, -0.80, 0.30);
+  const dvec3 back(std::sin(yaw) * std::cos(pitch), -std::sin(pitch), std::cos(yaw) * std::cos(pitch)), right(std::cos(yaw), 0, -std::sin(yaw));
+  const dvec3 lo(-7.62, 0.35, -3.25), hi(7.55, 2.75, 3.50);
+  dvec3 f = focus_ + right * 0.30;
+  f.x = clamp(f.x, lo.x + 0.05, hi.x - 0.05); f.z = clamp(f.z, lo.z + 0.05, hi.z - 0.05);
+  double t = 2.6;
+  for (int k = 0; k < 3; k++) if (std::fabs(back[k]) > 1e-6) t = std::min(t, std::max(0.0, ((back[k] > 0 ? hi[k] : lo[k]) - f[k]) / back[k]));
+  // (the tall things that stand in the room: the clothes rails, the stove, the shelves behind the counter)
+  static const double tall[][5] = {{-8, -7.0, -3.5, -2.0, 1.75}, {-8, -7.0, 1.1, 2.6, 1.75}, {6.3, 8, 2.45, 4, 2.6}, {7.4, 8, -0.3, 3.1, 2.4}, {4.75, 5.55, 1.0, 1.8, 1.9}};
+  for (double s = 0.3; s < t; s += 0.08) {
+    const dvec3 q = f + back * s;
+    bool in = false;
+    for (const auto& b : tall) in = in || (q.x > b[0] && q.x < b[1] && q.z > b[2] && q.z < b[3] && q.y < b[4]);
+    if (in) { t = std::max(0.25, s - 0.12); break; }
+  }
+  dist_ += (t - dist_) * (t < dist_ ? 1 - std::exp(-dt * 22) : 1 - std::exp(-dt * 4));
+  dist_ = std::min(dist_, t + 0.02);
+  dvec3 c = f + back * dist_;
+  c.y = std::min(hi.y, c.y + std::max(0.0, 1.25 - dist_) * 0.42);
+  const dvec3 o = rooms_.toWorld(0, 0, 0);
+  cam.lookAt(o + c, o + f - back * 1.2);
+  cam.fovY = 60; cam.nearZ = 0.05f;
+}
+
+// interior.js updateView: from the camera behind you to the view's pose over 0.65 s (smoothstep) and back
 void ShopRoom::camera(Camera& cam) {
   if (!inside()) return;
   const dvec3 o = rooms_.toWorld(0, 0, 0);
   {
-    // interior.js update: your eyes 1.62 m over the floor (a hint of a bob with your steps), a 70 degree view
     const RoomDef& d = c_.data->shop;
-    const dvec3 l = rooms_.toLocal(c_.player->renderPos);
-    cam.pos = o + dvec3(l.x, d.eye + std::sin(l.x * 2 + l.z * 2) * 0.01, l.z);
-    cam.fovY = 70; cam.nearZ = 0.05f;
-    if (dbg_) {
+    if (!dbg_) follow(cam);
+    else {
+      cam.fovY = 70; cam.nearZ = 0.05f;
       cam.pos = o + dvec3(dbgPos_.x, d.eye + std::sin(dbgPos_.x * 2 + dbgPos_.z * 2) * 0.01, dbgPos_.z);
       cam.lookAt(cam.pos, cam.pos + dvec3(std::sin(dbgYaw_) * std::cos(dbgPitch_), std::sin(dbgPitch_), std::cos(dbgYaw_) * std::cos(dbgPitch_)));
     }
@@ -235,7 +353,7 @@ void ShopRoom::camera(Camera& cam) {
   camPos_ = cam.pos - o;
 }
 
-void ShopRoom::hud(Ui& ui, bool crosshair) {
+void ShopRoom::hud(Ui& ui) {
   if (!inside()) return;
   const float W = float(ui.width()), H = float(ui.height());
   if (bars_ > 0.001) {
@@ -244,7 +362,6 @@ void ShopRoom::hud(Ui& ui, bool crosshair) {
     ui.rect(0, -bh * (1 - k), W, bh, hex(0x04070d));
     ui.rect(0, H - bh * k, W, bh, hex(0x04070d));
   }
-  if (crosshair && !view_.kind) Interiors::crosshair(ui);
 }
 
 } // namespace sl

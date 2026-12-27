@@ -2,5 +2,5 @@
 #pragma once
 namespace sl::draggear {
 constexpr double ROPE = 5.2, BACK = 3.5;                              // the rope over the snow; how far ahead of its rider the drum runs
-constexpr double OUTLET = 0.62, STICK = 1.2445, HOOK = 0.1237;        // lift/drag_seat.glb: the cable's outlet under the rope; the stick down to its plate, how far its lower end hooks back under you
+constexpr double OUTLET = 1.12, STICK = 1.2445, HOOK = 0.1237;        // lift/drag_seat.glb: (lift/drag_headbox.glb) the cord's outlet under the rope; the stick down to its plate, how far its lower end hooks back under you
 } // namespace sl::draggear

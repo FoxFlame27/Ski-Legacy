@@ -964,6 +964,7 @@ int runGame(const GameOptions& opt) {
   resort.update(0, cam.pos);
   memAt("streamed in");
   resort.finishStreaming(cam.pos);
+  if (opt.menu && !opt.autotest) { const dvec3 top(112, world.height(112, -2076) + 1.6, -2076); terrain.finish(top); scenery.finish(top); }   // (and the main menu's summit)
   dev->memTag("after the load (streamed, built during play)");
   assets.logLateLoads = hitchTest;
   dev->gpuTiming(hitchTest || (std::getenv("SKI_LEGACY_DEBUG") && std::strstr(std::getenv("SKI_LEGACY_DEBUG"), "winlive")));   // (,winlive: the GPU's time by pass too)
@@ -1002,6 +1003,9 @@ int runGame(const GameOptions& opt) {
   bool started = !opt.menu || opt.autotest;   // in the game (else the main menu over the live world)
   bool showcaseOn = false;
   double showcaseYaw = PI * 0.85, menuT = 0;
+  dvec3 summitAt(0);                      // (the main menu's skier: where they stand, which way they face)
+  double summitYaw = 0;
+  bool summitWas = false, streamIn = false;
   auto flash = [&](const std::string& t, Hud::Flash k) { hud.flash(t, k, simTime); if (mptest) SL_INFO("[mptest] flash: %s", t.c_str()); };
   auto fmtM = [](int64_t v) {
     std::string n = std::to_string(v < 0 ? -v : v), o;
@@ -2066,6 +2070,7 @@ int runGame(const GameOptions& opt) {
   // ---------------------------------------------------------------- (Phase 4) the menus' hooks
   menus.hooks.start = [&]() {
     menus.close();
+    if (!opt.autotest) trans.fade();   // (from the summit down to where you are: the logo while the place comes in)
     if (showcaseOn) { showcaseOn = false; player.teleport(4, 34, PI); }
     started = true;
     if (!opt.autotest) plat->setRelativeMouse(true);
@@ -2089,7 +2094,7 @@ int runGame(const GameOptions& opt) {
   menus.hooks.records = [&]() { std::vector<Menus::Hooks::Record> out; for (const auto& r : races.records()) out.push_back({r.name, r.best, r.medal}); return out; };
   menus.hooks.resume = [&]() { menus.close(); if (!opt.autotest) plat->setRelativeMouse(true); };
   menus.hooks.quit = [&]() { running = false; };
-  menus.hooks.mainMenu = [&]() { heli.rescue.keep = heli.rescuing(); heli.abort(); save.write(*plat); started = false; menus.open(Menus::Screen::Main, -1); };
+  menus.hooks.mainMenu = [&]() { heli.rescue.keep = heli.rescuing(); heli.abort(); save.write(*plat); started = false; if (!opt.autotest) { trans.fade(); streamIn = true; } menus.open(Menus::Screen::Main, -1); };
   menus.hooks.village = [&]() {
     menus.close();
     if (police.jailed() || police.arrestedNow()) { flash("You are serving a sentence", Hud::Flash::Bad); return; }
@@ -2584,7 +2589,6 @@ int runGame(const GameOptions& opt) {
     perf.reset(); sumDraws = sumTris = 0; statFrames = 0; maxDraws = 0; maxTris = 0;
   };
   std::string outfitKey;
-  double shopYaw = 0;
   double shakeAmt = 0, fxFlash = 0, fxHit = 0, fxStreaks = 0, dynScale = 1;
 
   // (leaving: the worker jobs still queued or running (terrain nodes, tree cells) read the world, the transport's
@@ -2778,13 +2782,15 @@ int runGame(const GameOptions& opt) {
       switch (menuStep) {
         case 0:
           if (f == 0) { started = false; menus.open(Menus::Screen::Main); }
-          if (f == 8) { expect(menus.screen() == Menus::Screen::Main && menus.focusedLabel() == "PLAY", "main menu with PLAY focused"); if (!opt.png.empty()) pendingPng = pngVariant(opt.png, "menu"); }
-          if (f == 9) nav.confirm = true;
-          if (f == 11) { expect(menus.screen() == Menus::Screen::PlayMode, "PLAY -> the play mode screen"); next(); }
+          if (f == 8) expect(menus.screen() == Menus::Screen::Main && menus.focusedLabel() == "PLAY", "main menu with PLAY focused");
+          if (f == 56 && !opt.png.empty()) pendingPng = pngVariant(opt.png, "menu");   // (the signs hang still)
+          if (f == 58) nav.confirm = true;
+          if (f == 60) { expect(menus.screen() == Menus::Screen::PlayMode, "PLAY -> the play mode screen"); next(); }
           break;
         case 1:
-          if (f == 3) nav.confirm = true;   // SINGLEPLAYER
-          if (f == 5) { expect(menus.screen() == Menus::Screen::Showcase, "SINGLEPLAYER -> CHOOSE YOUR SKIER (first time)"); next(); }
+          if (f == 50 && !opt.png.empty()) pendingPng = pngVariant(opt.png, "playmode");
+          if (f == 52) nav.confirm = true;   // SINGLEPLAYER
+          if (f == 54) { expect(menus.screen() == Menus::Screen::Showcase, "SINGLEPLAYER -> CHOOSE YOUR SKIER (first time)"); next(); }
           break;
         case 2:
           if (f == 3) nav.left = true;      // MAN
@@ -4012,6 +4018,8 @@ int runGame(const GameOptions& opt) {
       } else if (drags.active()) {
         if (player.mode == PlayerMode::Fall || rideKind != Ride::None || rooms.inside() || heli.riding() || police.arrestedNow() || !player.skisOn) drags.stop();
         else drags.step(STEP, player);
+      } else if (shopRoom.leading()) {   // (onto the podium in front of the mirror)
+        shopRoom.step(STEP);
       } else {
         solids.on = !rooms.inside() && !showroom.inside() && !ward.inside();
         solids.floorsOn = player.mode == PlayerMode::Walk;
@@ -4041,7 +4049,15 @@ int runGame(const GameOptions& opt) {
     PlayerFrameControls fc;
     // (a passenger in another player's car: carride.js, the view key toggles first person / chase as on any seat)
     fc.toggleView = rideKind != Ride::None && rideKind != Ride::Passenger ? false : input.takePressed(Action::View);
-    if (rooms.inside()) { fc.toggleView = false; player.view = Player::View::First; }   // (no third person in a room)
+    static bool inRoom = false;   // (out of a room again: seen the way you had it before)
+    static Player::View viewOutside = Player::View::Third;
+    if (rooms.inside() != inRoom) { inRoom = rooms.inside(); if (inRoom) viewOutside = player.view; else player.view = viewOutside; }
+    if (rooms.inside()) {   // (no third person in a room; the ski shop is walked as your own skier, seen from behind)
+      fc.toggleView = false;
+      const bool shop = rooms.room() == Interiors::Room::Shop;
+      player.view = shop ? Player::View::Third : Player::View::First;
+      if (shop) fc.wheel = 0;
+    }
     // (no first person in a gondola cabin: the view key does nothing there, and a ride never stays in it)
     if (lifts.riding() && lifts.rideLine() && lifts.rideLine()->gondola) { fc.toggleView = false; player.view = Player::View::Third; }
     if ((rideKind == Ride::Bus || rideKind == Ride::Rail || rideKind == Ride::Express) && input.takePressed(Action::View)) {
@@ -4475,8 +4491,9 @@ int runGame(const GameOptions& opt) {
     if (opt.autotest && at == AT::Ski && off("roomshop") && shopRoom.available()) {
       // (debug: the ski shop from the web game's reference views (the same spots and angles), the clerk's conversation,
       // the outfit shop's tabs: o_in_<name>.png, o_talk.png, o_outfit_<tab>.png)
-      static int rf = 0;
+      static int rf = 0, from = std::getenv("SKI_LEGACY_SHOPFROM") ? std::atoi(std::getenv("SKI_LEGACY_SHOPFROM")) : 0;   // (from that view on: 1110 walks the room as your own skier)
       rf += winStep;
+      if (rf == 30 && from > 30) { rf = from; if (menus.isOpen()) menus.close(); }
       struct Look { const char* name; double x, z, yaw, pitch; };
       static const Look looks[] = {{"enter", 0, 2.6, PI, -0.05}, {"wall", 0, 0.5, PI, -0.05}, {"wall_left", -3, 0.5, PI, -0.05}, {"wall_right", 3, 0.5, PI, -0.05}, {"clerk", 2.6, 1.4, PI / 2, -0.05},
                                    {"outfits", -3.6, -0.45, -PI / 2, -0.05}, {"door", 0, 0, 0, -0.05}, {"right", 0, 0, PI / 2 + 0.5, -0.05}, {"window", -4.7, 2.2, 0, -0.05}, {"ski_close", -5.2, -1.6, PI, 0.05}, {"rack", -4.3, 0.7, -0.75, -0.3}};
@@ -4505,6 +4522,23 @@ int runGame(const GameOptions& opt) {
       for (int i = 0; i < 5; i++) { if (v == 330 + i * 60) outfitShop.focus(i, tabRow[i]); if (v == 330 + i * 60 + 50) shot(std::string("outfit_") + tabName[i]); }
       if (v == 640) nav.cancel = true;
       if (v == 740) shot("outfit_closed");
+      // (walked as your own skier: from the door, at the ski wall, at the counter, to the mirror; then the outfit view from there)
+      struct Walk { const char* name; double x, z, yaw, back; };
+      static const Walk walks[] = {{"me_enter", 0, 1.35, PI, 0}, {"me_wall", -1.8, -2.2, PI, 0.5}, {"me_clerk", 3.5, 1.4, PI / 2, -0.3}, {"me_mirror", -5.2, -0.45, -PI / 2, 0.35}, {"me_podium", -6.75, -0.45, -PI / 2, 0.45}, {"me_corner", -6.2, 3.0, 0.8, 0}, {"me_door", 0, 2.0, 0, 0}};
+      const int NW = int(sizeof(walks) / sizeof(walks[0])), w0 = v - 760, wk = w0 / 50, wp = w0 % 50;
+      if (w0 >= 0 && wk < NW) {
+        const Walk& W = walks[wk];
+        shopRoom.debugFree();
+        if (wp == 0) { const dvec3 w = rooms.toWorld(W.x, 0, W.z); player.teleport(w.x, w.z, W.yaw); player.pos.y = rooms.deck(w.x, w.z); player.prevPos = player.renderPos = player.pos; player.debugCamYaw(W.yaw + PI + W.back); }
+        if (wp == 46) shot(W.name);
+      }
+      const int m0 = w0 - NW * 50;
+      if (m0 == 0) { const dvec3 w = rooms.toWorld(-3.8, 0, 0.3); player.teleport(w.x, w.z, -PI / 2); player.pos.y = w.y; outfitShop.open(); }
+      if (m0 == 22) shot("me_walkon");
+      if (m0 == 100) { shot("me_try"); shopRoom.spin(2.2); }
+      if (m0 == 150) shot("me_turned");
+      if (m0 == 155) nav.cancel = true;
+      if (m0 == 220) shot("me_after");
       player.vel = dvec3(0);
     }
     if (opt.autotest && at == AT::Ski && ((off("roomshop") && !shopRoom.available()) || off("roomauto"))) {   // (debug: a walk-in room from a few spots, shots o_room<n>.png)
@@ -5011,10 +5045,10 @@ int runGame(const GameOptions& opt) {
     } else if (!mp.active()) { mpSeatWant.clear(); mp.rideInfo.clear(); }
     // (Phase 5) the police station / the prison, the medical centre, the chalets, the races (start houses, bus race boards,
     // the RACING stand), the job boards and a job's own spots
-    // the walk-in ski shop (interior.js update): what the view's centre is on: a pair of skis on the wall (rent / buy /
-    // equip), the clerk, the outfits corner, the door
+    // the walk-in ski shop: what you stand in front of: a pair of skis on the wall (buy / equip), the clerk, the mirror's
+    // podium (outfits), the door
     if (started && rooms.room() == Interiors::Room::Shop && !menus.isOpen() && !shopRoom.viewing()) {
-      if (const RoomDef::Hit* h = rooms.aim(cam.pos, cam.forward())) {
+      if (const RoomDef::Hit* h = shopRoom.inReach()) {
         if (h->kind == "door") { prompt = "Leave the shop"; if (interact) { interact = false; shopRoom.leave(); } }
         else if (h->kind == "clerk") {   // (main.js shopAction: the conversation look, the clerk's line)
           prompt = "Talk to the shop clerk";
@@ -5166,9 +5200,17 @@ int runGame(const GameOptions& opt) {
       if (races.nightCourse()) { if (hourBeforeRace < 0) hourBeforeRace = hour; hour = 21.5; }
       else if (hourBeforeRace >= 0) { hour = hourBeforeRace; hourBeforeRace = -1; }
     }
-    light = timeOfDay(hour, dayLight);
+    // the main menu: your own skier at the top of a run beside its sign, a clear winter morning whatever your game's day
+    // is like (tuning: SKI_LEGACY_SUMMIT=hour,metres,aside,eye height,turned,fov)
+    const bool summit = !started && !showcaseOn && !rooms.inside();
+    static const std::array<double, 6> SM = [] { std::array<double, 6> v{9.0, 3.5, 0.98, 1.22, 2.55, 45}; if (const char* e = std::getenv("SKI_LEGACY_SUMMIT")) std::sscanf(e, "%lf,%lf,%lf,%lf,%lf,%lf", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]); return v; }();
+    static Weather summitSky;
+    if (summit && !summitSky.frozen) summitSky.snap(Weather::byId("clear"));
+    const Weather& sky = summit ? summitSky : weather;
+    const double skyHour = summit ? SM[0] : hour;
+    light = timeOfDay(skyHour, dayLight);
     weather.under = clouds.hasInversion ? weather.sea * (1 - smoothstep(clouds.inversionY - 10, clouds.inversionY + 60, cam.pos.y)) : 0;   // (sky.js: under the sea of clouds)
-    weather.apply(light, std::sin(sunElev(hour)));
+    sky.apply(light, std::sin(sunElev(skyHour)));
     pc.night = light.night;   // (the night outdoors: the helicopter's lamps, the ward's windows)
     pc.hour = hour;
     pc.snowing = float(weather.snow);
@@ -5323,7 +5365,19 @@ int runGame(const GameOptions& opt) {
       dvec3 fw = glm::normalize(dvec3(p.x - eye.x, 0, p.z - eye.z)), right(-fw.z, 0, fw.x);
       cam.lookAt(eye, p + dvec3(0, 0.95, 0) - right * 0.9);   // (the skier right of the menu column)
       cam.fovY = 40; cam.nearZ = 0.05f;
-    } else if (!started) {
+    } else if (summit) {
+      // (the flat top of a run by two spruces, the range behind it: looking east, a hand's breadth of drift)
+      const dvec3 f = glm::normalize(dvec3(1788, 0, -224)), r(-f.z, 0, f.x);
+      dvec3 e = dvec3(112, 0, -2076);
+      summitAt = e + f * SM[1] + r * SM[2];
+      summitAt.y = world.standHeight(summitAt.x, summitAt.z);
+      const double t = menuT;
+      e += r * (0.16 * std::sin(t * 0.13)) + f * (0.10 * std::sin(t * 0.09 + 1));
+      e.y = std::max(summitAt.y + SM[3] + 0.035 * std::sin(t * 0.17), world.standHeight(e.x, e.z) + 0.5);
+      cam.lookAt(e, e + f + dvec3(0, -0.012, 0));
+      cam.fovY = float(SM[5]); cam.nearZ = 0.1f;
+      summitYaw = std::atan2(f.x, f.z) + SM[4];
+    } else if (!started && !rooms.inside()) {
       // main.js: the menu panorama, a slow cinematic flight round the valley and the main mountain (the village,
       // Silberhorn in the west, the Legacy main mountain, Adlerhorn in the east, back to the village): PANO_POS /
       // PANO_LOOK, closed centripetal Catmull-Rom curves read by arc length, one lap in 150 s, from titleT = 0.02
@@ -5507,6 +5561,7 @@ int runGame(const GameOptions& opt) {
       if (t > 4 && upAt < 0 && !drags.active() && offAt < 0) { drags.start(size_t(li), player); SL_INFO("[dragtest] in the queue"); upAt = -2; }
       if (upAt == -2 && drags.pulled()) { upAt = t; SL_INFO("[dragtest] on the plate after %.1f s", t); }
       if (upAt >= 0 && !drags.active() && offAt < 0) { offAt = t; next = t; SL_INFO("[dragtest] off after %.1f s", t); }
+      if (upAt >= 0 && offAt < 0) { static const double from[4] = {0.0, 0.9, 1.6, -0.6}; player.debugCamYaw(player.heading + PI + from[n % 4]); }   // (from behind, from the side)
       if (t >= next && pendingPng.empty() && !opt.png.empty()) {
         next = t + (upAt >= 0 && offAt < 0 && t > upAt + 8 ? 8 : 1.5);
         SL_INFO("[dragtest] %02d t %.1f mode %d pos %.2f %.2f %.2f ground %.2f speed %.1f", n, t, int(player.mode), player.pos.x, player.pos.y, player.pos.z, world.groundHeight(player.pos.x, player.pos.z), player.speed());
@@ -5626,6 +5681,16 @@ int runGame(const GameOptions& opt) {
     viewCam = cam;
     if (windows.walked() && !rooms.inside()) windows.clear();   // (out of the room however you left it)
     if (windows.live() && rooms.inside()) { windows.carry(cam, rooms.toWorld(0, 0, 0)); viewCam = windows.camera(); }
+    if (streamIn && (!trans.active() || trans.covered())) {   // (down from the summit: your place all there before it is shown)
+      streamIn = false;
+      const double s0 = perfMs();
+      terrain.finish(viewCam.pos);
+      const double s1 = perfMs();
+      scenery.finish(viewCam.pos, 1.2);
+      const double s2 = perfMs();
+      resort.update(0, viewCam.pos); resort.finishStreaming(viewCam.pos);
+      SL_INFO("menu: the place loaded behind the fade in %.0f ms (ground %.0f, trees %.0f, houses %.0f)", perfMs() - s0, s1 - s0, s2 - s1, perfMs() - s2);
+    }
     static const bool streamLog = std::getenv("SKI_LEGACY_STREAMLOG") != nullptr;   // (dev: what the streaming step's time goes into)
     const double st0 = streamLog ? perfMs() : 0;
     { HitchScope hs(hitch, "terrain"); terrain.update(viewCam.pos); }
@@ -5637,7 +5702,7 @@ int runGame(const GameOptions& opt) {
     { HitchScope hs(hitch, "groundmap"); groundMap.update(world, renderer, viewCam.pos, opt.autotest && frame < 3); }   // (the valley mist's height map)
     {   // (atmosphere.js) the clouds round the camera
       HitchScope hs(hitch, "clouds");
-      clouds.update(frameDt, world, viewCam.pos, {weather.snow, weather.cloud, weather.mist, weather.wind, weather.sea}, light.fogDensity, light.fogFalloff, q.clouds, frame < 3);
+      clouds.update(frameDt, world, viewCam.pos, {sky.snow, sky.cloud, sky.mist, sky.wind, sky.sea}, light.fogDensity, light.fogFalloff, q.clouds, frame < 3);
       renderer.setClouds(clouds.frame);
     }
     perf.add("streaming (terrain, trees, resort cells)", perfMs() - pt0);
@@ -5654,12 +5719,24 @@ int runGame(const GameOptions& opt) {
       rig.car.seat = mp.ride.seat;
     }
     rig.bed.on = ward.lying(); rig.bed.floor = ward.bedFloor(); rig.bed.hideHead = rig.bed.hideBody = !ward.third();   // (lying in your hospital bed: hospitalroom.js poseBody)
-    if (dvec3 podium; shopRoom.mannequin(podium, shopYaw)) rig.updateStanding(paused ? 0 : frameDt, podium, shopYaw, world);   // (your skier on the OUTFITS podium)
-    else {
+    {
       rig.onChair = player.mode == PlayerMode::Sit && rideKind == Ride::None && lifts.rideLine() && !lifts.rideLine()->gondola;
       player.towed = drags.pulled();
       SnowCoat::falling = light.snow; rig.sheltered = rooms.inside();
-      rig.update(paused ? 0 : frameDt, player, world);
+      if (summit) {   // (on your skis, the poles in your hands, looking about)
+        PlayerSkier::Cine& c = rig.cine;
+        if (!summitWas) {
+          static bool seen = false;   // (back up here from the village: faded over, the summit loaded behind it)
+          if (seen) { streamIn = true; if (!opt.autotest && !trans.active()) trans.fade(); }
+          seen = true;
+          c = PlayerSkier::Cine(); c.on = c.snap = true; SL_INFO("menu: the summit at (%.1f, %.1f), %.0f m", summitAt.x, summitAt.z, summitAt.y + ALT0); }
+        c.pos = three::V3(summitAt);
+        c.st = RigState{};
+        c.st.mode = RigMode::Ski; c.st.heading = summitYaw; c.st.hasNormal = true; c.st.normal = three::V3(world.groundNormal(summitAt.x, summitAt.z));
+        c.st.hasEdge = true;
+      } else if (summitWas) { rig.cine = PlayerSkier::Cine(); rig.rig.snapPose(); streamIn = true; if (!opt.autotest && !trans.active()) trans.fade(); }
+      summitWas = summit;
+      rig.update(paused && !summit ? 0 : frameDt, player, world);
       if (player.towed && rig.rig.ready()) drags.seatMine(dvec3(rig.rig.plateSpot(three::V3(std::sin(player.heading), 0, std::cos(player.heading)))));
     }
     if (rig.bed.on) ward.setBody(dvec3(rig.rig.bedEye), dvec3(rig.rig.bedBody));
@@ -5691,7 +5768,7 @@ int runGame(const GameOptions& opt) {
       // the outfit on the skier (re-applied when it or the character changes)
       if ((frame % 15 == 0 || outfitShop.isOpen()) && rig.loaded()) {
         nlohmann::json eq = save.outfits.equipped.is_object() && save.outfits.equipped.contains(save.character) ? save.outfits.equipped[save.character] : nlohmann::json();
-        // (the outfit shop: the selected row tried on, on the podium's skier)
+        // (the outfit shop: the selected row tried on, on you)
         if (std::array<std::string, 4> pv; outfitShop.preview(pv)) { eq = nlohmann::json::object(); static const char* sl[4] = {"jacket", "trousers", "helmet", "lens"}; for (size_t i = 0; i < 4; i++) if (!pv[i].empty()) eq[sl[i]] = pv[i]; }
         std::string key = std::to_string(rig.generation()) + save.character + (eq.is_object() ? eq.dump() : std::string());
         if (key != outfitKey) {
@@ -6256,7 +6333,7 @@ int runGame(const GameOptions& opt) {
         else if (rooms.room() == Interiors::Room::Hospital) hf.location = "Medical centre";
         else if (rooms.room() == Interiors::Room::Chalet) hf.location = chalets.location();
         else if (rooms.room() == Interiors::Room::Autohaus) { hf.location = "Autohaus"; hf.objective = "Look at a car or the salesman and press " + pc.K(Action::Interact); }
-        else if (rooms.room() == Interiors::Room::Shop) { hf.location = "Ski Shop"; hf.objective = player.hasSkis ? "" : "Look at a pair of skis and press " + pc.K(Action::Interact); }
+        else if (rooms.room() == Interiors::Room::Shop) { hf.location = "Ski Shop"; hf.objective = player.hasSkis ? "" : "Walk up to a pair of skis and press " + pc.K(Action::Interact); }
         if (rooms.inside()) hf.runDiff = -1;
         if (races.active()) { hf.waypoint = false; hf.inRace = true; const std::string cs = races.cineStage(); hf.cinema = !cs.empty() && cs != "podium-hold"; }
         hf.hideHint = police.wanted() || menus.dialogOpen() || rooms.inside() || ward.inBed() || rideKind != Ride::None || player.mode == PlayerMode::Sit;   // (under a card dialog the controls card would show through its paper)
@@ -6272,7 +6349,7 @@ int runGame(const GameOptions& opt) {
       police.hud(ui, u5);
       heli.hud(ui, u5);
       ward.hud(ui, u5);
-      shopRoom.hud(ui, !menus.isOpen() && !tmap.isOpen());
+      shopRoom.hud(ui);
       if ((rooms.prisonExported() || (rooms.chaletExported() && !chalets.building())) && !menus.isOpen() && !tmap.isOpen()) Interiors::crosshair(ui);
       chalets.hud(ui, u5);
       werk.hud(ui, u5);
@@ -6356,13 +6433,19 @@ int runGame(const GameOptions& opt) {
     vec4 viewRect(-1, -1, 1, 1);
     cam.aspect = float(renderer.width()) / float(std::max(1, renderer.height()));
     const bool viewOut = windows.live() && rooms.inside() && !renderer.holdFrame && !off("noportal") && !(winHold > winFrames / 2) && windows.wanted(renderer, cam, rooms.toWorld(0, 0, 0), viewRect);
+    // (the ski shop's mirror: the room once more, from behind the glass, before the room itself)
+    Camera mirrorCam;
+    vec4 mirrorRect(-1, -1, 1, 1);
+    const bool mirrorOn = rooms.inside() && !renderer.holdFrame && !off("nomirror") && shopRoom.mirrorView(renderer, cam, mirrorCam, mirrorRect);
+    bool mirrorNow = false, mirrorDone = false;
     dev->resetFrameStats();
     if (windows.misty) windows.gain = 1.f / std::max(1e-3f, frameLight.exposure);   // (the misty glass: as bright in every room)
     for (int pass = viewOut ? 0 : 1; pass < 2; pass++) {
     if (pass == 0) windows.drawnFor(cam);
+    if (pass == 1 && mirrorOn && !mirrorDone) { mirrorNow = true; renderer.beginMirror(mirrorRect, q.name == "switch" ? 0.8f : 1.f); cam = mirrorCam; }
     if (pass == 1 && windows.live() && rooms.inside()) windows.bindView(renderer, cam);
     if (pass == 0) { renderer.setPortalRect(viewRect); cam = viewCam; windows.gain = outLight.exposure / std::max(1e-3f, frameLight.exposure); windows.beginOutdoors(renderer); }
-    renderer.beginFrame(cam, pass == 0 ? outLight : frameLight, pass == 0 ? cam.pos : player.renderPos);
+    renderer.beginFrame(cam, pass == 0 ? outLight : frameLight, pass == 0 ? cam.pos : summit ? summitAt : player.renderPos);
     if ((rideKind == Ride::Rail || rideKind == Ride::Express) && seatView) {
       // (train.js: the cabin lit by its own strips, every surface in its own colour x (1, 0.86, 0.68) x 0.55 x uCabin:
       // here four warm lamps along the ceiling of the car you sit in, faint by day, carrying the light in a tunnel)
@@ -6642,10 +6725,19 @@ int runGame(const GameOptions& opt) {
     rooms.addPeople(people);
     ward.addPeople(people);
     police.addPeople(people, cam.pos);
-    if (mp.active() && pass == 1) { mpv.addPeople(mp, people, cam.pos, mp.interior(), frameDt); mpv.drawWorld(renderer, people); }
+    if (mp.active() && pass == 1) { mpv.addPeople(mp, people, cam.pos, mp.interior(), mirrorNow ? 0 : frameDt); mpv.drawWorld(renderer, people); }
     people.submit(renderer, cam.pos, opt.autotest ? std::min(28, q.maxPeople) : q.maxPeople);
+    if (mirrorNow) {   // (the mirror's picture is drawn, you in it: now the room)
+      if (drawSkier) rig.submit(renderer, false);
+      renderer.endPortal();
+      renderer.setMirrorView(mirrorCam.proj() * mirrorCam.view(), vec3(roomCam.pos - mirrorCam.pos));
+      cam = roomCam;
+      mirrorNow = false; mirrorDone = true; pass = 0;
+      continue;
+    }
+    if (mirrorDone && pass == 1) shopRoom.drawGlass(renderer);
     if (pass == 0 || !viewOut) npcs.submit(renderer, cam.pos);
-    weather.drawSnow(renderer, snowDraw, *dev, shapes, cam, pass == 0 || !viewOut ? frameDt : 0, indoor || camUnderground || roadTunnelDark > 0.3);
+    (summit ? summitSky : weather).drawSnow(renderer, snowDraw, *dev, shapes, cam, pass == 0 || !viewOut ? frameDt : 0, indoor || camUnderground || roadTunnelDark > 0.3);
     if (pass == 0) {   // (the view out is drawn: now the room)
       const double t1 = perfMs();
       windows.endOutdoors(renderer);
@@ -6662,6 +6754,8 @@ int runGame(const GameOptions& opt) {
     rig.seatHeadHidden = (rideKind == Ride::Bus || rideKind == Ride::Rail || rideKind == Ride::Express) && seatView;
     bool hideRig = heli.hideRig() || showroom.inside();   // (the showroom is its own scene in the web game: you are not in it)
     if (rooms.chaletExported() || rooms.prisonExported()) hideRig = true;   // (the web game's rooms are walked as a camera: no body of your own)
+    if (shopRoom.hideSelf()) hideRig = true;
+    if (summit) hideRig = false;
     railway.insideView = rideKind == Ride::Rail && seatView;
     express.insideView = rideKind == Ride::Express && (seatView || express.walking());
     if (express.walking()) hideRig = true;   // (your seat is empty: you walk)

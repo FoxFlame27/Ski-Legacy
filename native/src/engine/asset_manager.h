@@ -24,6 +24,9 @@ struct ModelLoadOptions {
                                   // skis, the plaza's buildings keep their 2048 px colour on Balanced; still under the preset's cap)
   int capFloor = 0;               // > 0: the preset's texture cap never goes under this for the colour maps (a livery's letters, a house's front)
   bool keepShape = false;         // the preset's triangle budget only as far as nothing moves by more than a few cm (houses: no smeared fronts)
+  /// (the skiers) a change to a skinned mesh before it goes to the graphics card: 16 floats a vertex (position, normal, uv,
+  /// joints, weights); the model has its nodes and skins already
+  std::function<void(Model&, std::vector<float>&)> reshape;
   bool keepCpu = false;           // (Phase 7) keep the vertices / indices on the CPU (the cars' wheels are split off)
   // (the cars) never simplified to the triangle budget: seen from 40 cm away inside, a thinned cabin is shards; they
   // get lighter by their own levels of detail far away (game/vehicles)

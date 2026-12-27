@@ -703,6 +703,8 @@ struct FrameBlock {
   vec4 clipA, clipB;
   mat4 portalVP;
   vec4 portalEye;
+  mat4 mirrorVP;
+  vec4 mirrorEye;
 };
 
 namespace {
@@ -913,6 +915,21 @@ void Renderer::swapPortalTargets() {
   std::swap(rw_, pw_); std::swap(rh_, ph_); std::swap(mw_, pmw_); std::swap(mh_, pmh_);
 }
 
+void Renderer::swapMirrorSet() {
+  std::swap(portal_, mirror_.pic); std::swap(pDepth_, mirror_.depth); std::swap(pMist_, mirror_.mist); std::swap(pMist2_, mirror_.mist2);
+  std::swap(pw_, mirror_.w); std::swap(ph_, mirror_.h); std::swap(pBaseW_, mirror_.bw); std::swap(pBaseH_, mirror_.bh);
+  std::swap(pmw_, mirror_.mw); std::swap(pmh_, mirror_.mh); std::swap(portalIdle_, mirror_.idle); std::swap(portalScale, mirror_.scale);
+}
+
+void Renderer::beginMirror(const vec4& ndc, float scale) {
+  if (inPortal_ || inMirror_) return;
+  if (mirror_.scale != scale) mirror_.bw = 0;   // (made anew at the other size)
+  mirror_.scale = scale;
+  swapMirrorSet();
+  inMirror_ = true;
+  setPortalRect(ndc);
+}
+
 void Renderer::freePortal() {
   for (gfx::RenderTarget* t : {&portal_, &pDepth_, &pMist_, &pMist2_}) if (*t) { dev_->destroy(*t); *t = {}; }
   pw_ = ph_ = pBaseW_ = pBaseH_ = pmw_ = pmh_ = 0;
@@ -924,7 +941,7 @@ void Renderer::beginFrame(const Camera& cam, const Lighting& L, const dvec3& foc
     if (!portal_ || pBaseW_ != rw_ || pBaseH_ != rh_) {
       freePortal();
       pBaseW_ = rw_; pBaseH_ = rh_;
-      const float k = std::clamp(portalScale, 0.25f, 1.f);
+      const float k = std::clamp(portalScale, 0.25f, 1.6f);
       pw_ = std::max(16, int(std::lround(float(rw_) * k))); ph_ = std::max(16, int(std::lround(float(rh_) * k)));
       portal_ = dev_->createRenderTarget(pw_, ph_, true, gfx::TexFormat::RGBA16F, true, gfx::TexFormat::Depth24);
       dev_->setSampling(dev_->renderTargetColor(portal_), gfx::Filter::Linear, gfx::Wrap::Clamp, 1);   // (between pictures looked up by direction)
@@ -1035,6 +1052,8 @@ void Renderer::beginFrame(const Camera& cam, const Lighting& L, const dvec3& foc
   fb.clipB = vec4(clipH_, float(std::sin(clipYaw_)));
   fb.portalVP = portalVP_;
   fb.portalEye = vec4(portalEye_, 0);
+  fb.mirrorVP = mirrorVP_;
+  fb.mirrorEye = vec4(mirrorEye_, 0);
   dev_->updateBuffer(frameUbo_, &fb, sizeof fb);
   for (int c = 0; c < nCasc_; c++) {
     FrameBlock sb = fb;
@@ -2146,6 +2165,7 @@ void Renderer::endPortal() {
   clipH_ = vec3(0);
   portalRect_ = vec4(-1, -1, 1, 1);
   portalIdle_ = 0;
+  if (inMirror_) { swapMirrorSet(); inMirror_ = false; }
 }
 
 // the answer of the oldest frame in the ring (non-blocking: still on the GPU, it is asked again next frame)
@@ -2168,6 +2188,7 @@ void Renderer::endFrame() {
   readOcclusion();
   // (the windows' picture let go of a few seconds after the last room with a view)
   if (portal_ && ++portalIdle_ > 240) freePortal();
+  if (mirror_.pic && ++mirror_.idle > 240) { swapMirrorSet(); freePortal(); swapMirrorSet(); }
   if (aoLevel() > 0) ensureAo();
   bool ao = aoRaw_ && (aoLevel() > 0 || shaftsK_ > 0.001f);
   dev_->gpuPass("ao / shafts");

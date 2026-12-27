@@ -434,6 +434,7 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
         op.bmin = glm::min(op.bmin, bp);
         op.bmax = glm::max(op.bmax, bp);
       }
+      if (skinned && opt.reshape && !model->skins.empty()) opt.reshape(*model, vb);
       std::vector<uint32_t> idx;
       if (pr.indices) { idx.resize(pr.indices->count); cgltf_accessor_unpack_indices(pr.indices, idx.data(), 4, idx.size()); }
       else { idx.resize(n); for (size_t v = 0; v < n; v++) idx[v] = uint32_t(v); }

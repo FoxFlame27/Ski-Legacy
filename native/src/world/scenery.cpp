@@ -410,7 +410,7 @@ void Scenery::rebuildImpostors(const dvec3& cam) {
   impostors_.upload(dev_, inst);
 }
 
-void Scenery::finish(const dvec3& cam) {
+void Scenery::finish(const dvec3& cam, double farWait) {
   // (the far forest too, for at most a few seconds: the loading screen shows complete slopes)
   auto t0 = std::chrono::steady_clock::now();
   for (;;) {
@@ -418,7 +418,7 @@ void Scenery::finish(const dvec3& cam) {
     bool busy, farBusy;
     { std::lock_guard<std::mutex> l(m_); busy = more_ || !queued_.empty() || !done_.empty(); farBusy = farMore_ || !farQueued_.empty() || !farDone_.empty(); }
     double el = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    if (!busy && (!farBusy || el > 6)) break;
+    if (!busy && (!farBusy || el > farWait)) break;
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
   }
   update(cam, true);

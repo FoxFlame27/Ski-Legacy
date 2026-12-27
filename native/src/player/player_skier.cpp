@@ -19,6 +19,67 @@ using namespace three;
 namespace {
 std::unordered_map<std::string, std::shared_ptr<RigModel>>& rigModels() { static std::unordered_map<std::string, std::shared_ptr<RigModel>> m; return m; }
 std::unordered_map<std::string, std::shared_ptr<RigGear>>& rigGears() { static std::unordered_map<std::string, std::shared_ptr<RigGear>> m; return m; }
+/// (Dec 27, "the shoulders are so bulky") the padded jackets a size smaller: the sleeve drawn in round the arm's own
+/// bone, most at the shoulder and the upper arm, nothing at the glove; the chest a little flatter; and the arms hung a
+/// little closer to the body (the shoulder joint moved in, the mesh with it). Made in the pose the mesh was modelled in.
+struct Slim { double shoulder, upper, fore, chest, width, in; };   // what is left of the sleeve's radius, of the chest's depth and width; metres the joint moves in
+void slimJacket(Model& md, std::vector<float>& vb, const Slim& k) {
+  const Skin& sk = md.skins[0];
+  auto jointOf = [&](const char* n) { const int node = md.findNode(n); for (size_t j = 0; j < sk.joints.size(); j++) if (sk.joints[j] == node) return int(j); return -1; };
+  auto at = [&](int j) { return dvec3(glm::inverse(glm::dmat4(sk.inverseBind[size_t(j)]))[3]); };   // (where the joint was when the mesh was bound to it)
+  const int sp = jointOf("Spine"), sp1 = jointOf("Spine01"), sp2 = jointOf("Spine02");
+  if (sp < 0 || sp1 < 0 || sp2 < 0) return;
+  const dvec3 top = at(sp), low = at(sp2);
+  int arm[2], fore[2], hand[2];
+  for (int s = 0; s < 2; s++) {
+    const std::string side = s ? "Right" : "Left";
+    arm[s] = jointOf((side + "Arm").c_str()); fore[s] = jointOf((side + "ForeArm").c_str()); hand[s] = jointOf((side + "Hand").c_str());
+    if (arm[s] < 0 || fore[s] < 0 || hand[s] < 0) return;
+  }
+  auto ss = [](double a, double b, double x) { const double t = std::clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3 - 2 * t); };
+  const double unit = glm::distance(at(arm[0]), at(hand[0])) > 10 ? 100 : 1;   // (a metre in the space the mesh was bound in)
+  for (size_t v = 0; v + 16 <= vb.size(); v += 16) {
+    float* q = &vb[v];
+    dvec3 p(q[0], q[1], q[2]);
+    double wTorso = 0;
+    for (int i = 0; i < 4; i++) { const int j = int(q[8 + i]); if (j == sp || j == sp1 || j == sp2) wTorso += q[12 + i]; }
+    // the chest and the back: flatter from the waist up, about the spine
+    if (wTorso > 0) {
+      const double up = ss(low.y - 0.05 * unit, low.y + 0.16 * unit, p.y) * (1 - ss(top.y + 0.10 * unit, top.y + 0.19 * unit, p.y));
+      p.z = low.z + (p.z - low.z) * (1 - (1 - k.chest) * up * wTorso);
+      p.x = low.x + (p.x - low.x) * (1 - (1 - k.width) * up * wTorso);
+    }
+    for (int s = 0; s < 2; s++) {
+      const dvec3 a = at(arm[s]), e = at(fore[s]), h = at(hand[s]), ax = glm::normalize(h - a);
+      const double t = glm::dot(p - a, ax), len = glm::distance(a, h), el = glm::dot(e - a, ax);
+      // (from 9 cm inside the shoulder joint, where the sleeve is set in, to the cuff)
+      const double on = ss(-0.09 * unit, 0.01 * unit, t) * (1 - ss(len - 0.10 * unit, len - 0.02 * unit, t));
+      if (on <= 0) continue;
+      const dvec3 c = a + ax * std::clamp(t, 0.0, len), r = p - c;
+      if (glm::length(r) > 0.30 * unit) continue;
+      const double left = k.shoulder + (k.upper - k.shoulder) * ss(0.0, 0.07 * unit, t) + (k.fore - k.upper) * ss(el - 0.05 * unit, el + 0.10 * unit, t);
+      p = c + r * (1 - (1 - left) * on);
+    }
+    q[0] = float(p.x); q[1] = float(p.y); q[2] = float(p.z);
+  }
+  // the shoulder joints moved in (nodes; the clips' own keys for them follow in moveArms)
+  for (int s = 0; s < 2; s++) {
+    Node& nd = md.nodes[size_t(sk.joints[size_t(arm[s])])];
+    const float l = glm::length(nd.t);
+    if (l > 5) nd.t *= float(1 - k.in * 100 / l);   // (the skeletons are in centimetres)
+  }
+}
+/// the characters' clips carry the arm joints' places too (always the same one): the new one
+void moveArms(Model& anims, const Model& body) {
+  for (AnimClip& c : anims.clips)
+    for (AnimChannel& ch : c.channels) {
+      if (ch.path != AnimChannel::Path::T || (ch.node != "LeftArm" && ch.node != "RightArm")) continue;
+      const int n = body.findNode(ch.node);
+      if (n < 0) continue;
+      const vec3 t = body.nodes[size_t(n)].t;
+      for (size_t i = 0; i + 2 < ch.values.size(); i += 3) { ch.values[i] = t.x; ch.values[i + 1] = t.y; ch.values[i + 2] = t.z; }
+    }
+}
 } // namespace
 
 std::shared_ptr<RigModel> rigModel(AssetManager& assets, const std::string& charId, const SkierRig::Ground& ground, const std::string& fileIn,
@@ -33,10 +94,16 @@ std::shared_ptr<RigModel> rigModel(AssetManager& assets, const std::string& char
   // others on the slopes keep 1024 px)
   if (cache.empty()) oc.colorTextureSize = 2048;
   oc.keepCpu = true;   // (the measurements read the skinned vertices; the outfits the albedo)
+  // (your own two down jackets the most; the shell jackets on the slopes a little)
+  const bool mine = charId == "skier_drip" || charId == "skier_blue", shell = file.rfind("skier_own_", 0) == 0;
+  static const bool full = std::getenv("SKI_LEGACY_FULLJACKET") != nullptr;   // (as they were, for comparing)
+  if (!full && mine) oc.reshape = [](Model& m, std::vector<float>& v) { slimJacket(m, v, {0.68, 0.70, 0.83, 0.86, 0.92, 0.036}); };
+  else if (!full && shell) oc.reshape = [](Model& m, std::vector<float>& v) { slimJacket(m, v, {0.82, 0.80, 0.86, 0.94, 0.97, 0.014}); };
   auto body = assets.loadFile(assets.modelPath(file), file + "#rig", oc);
   ModelLoadOptions oa;
   oa.maxTextureSize = 16;
   std::shared_ptr<Model> anims = animsName.empty() ? nullptr : assets.model(animsName, oa);
+  if (body && anims && oc.reshape) moveArms(*anims, *body);
   auto m = std::make_shared<RigModel>();
   if (!body || !m->build(body, anims.get(), [&](double x, double z, double y) { return ground(x, z, y); })) {
     SL_WARN("rig: %s could not be built", charId.c_str());
@@ -114,8 +181,9 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
   st = RigState{};
   const double sp = p.speed();
   // skis on the feet or strapped to the back (setSkisOn), shown when owned; a gondola's rack takes them while riding
-  rig.setCarry(p.hasSkis && !p.skisOn);
-  bool skisShown = p.hasSkis && !bed.on && (p.mode != PlayerMode::Sit || skisInRide || sled);
+  const bool atDoor = sheltered && p.mode == PlayerMode::Walk;   // (in a room: skis and poles stay in the rack at the door)
+  rig.setCarry(p.hasSkis && !p.skisOn && !atDoor);
+  bool skisShown = p.hasSkis && !bed.on && !atDoor && (p.mode != PlayerMode::Sit || skisInRide || sled);
   rig.setSkisVisible(skisShown);
   if (!car.on) carFrames_ = 0;
   else if (carFrames_ == 0) rig.snapPose();   // (into the seat at once: no standing up out of the roof while the poses blend)
@@ -152,7 +220,7 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
   st.seat = V3(p.renderPos);
   if (p.mode == PlayerMode::Sit && sled) { st.hasSled = true; st.sled = sledShape; }
   st.dangle = p.mode == PlayerMode::Sit && onChair && !sled && !car.on;
-  st.carry = p.hasSkis && !p.skisOn;
+  st.carry = p.hasSkis && !p.skisOn && !atDoor;
   st.airY = p.mode == PlayerMode::Walk ? p.footJumpY : 0;
   st.footJump = p.mode == PlayerMode::Walk; st.footWind = p.footWindK();   // (the jump on foot: foot_jump.cpp)
   st.fallT = p.fall.t / 0.6; st.fallSide = p.fallSide;
@@ -186,7 +254,7 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
     rig.setSkisVisible(false);
     rig.setHeadHidden(false);
   } else showT_ = 0;
-  rig.polesHidden = showcase || bed.on;
+  rig.polesHidden = showcase || bed.on || atDoor;
   rig.rootPos = V3(p.renderPos);
   rig.update(dt, st);
   if (bed.on && p.mode == PlayerMode::Fall) rig.bedPose(bed.floor);   // (in a hospital bed: flat on the back, the arms by the side)

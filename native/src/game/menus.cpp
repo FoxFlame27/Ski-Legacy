@@ -1,4 +1,5 @@
 #include "game/menus.h"
+#include "game/uikit.h"
 #include "core/prompts.h"
 #include "game/ui_widgets.h"
 #include "platform/platform.h"
@@ -467,12 +468,56 @@ void Menus::frame(const UiNav& navIn, double dt, double now) {
   if (!items_.empty()) focus_ = std::clamp(focus_, 0, int(items_.size()) - 1);
 }
 
+// The main menu stands at the top of a run: the summit's sign, snow on it, your own skier beside it and the range behind
+// (game.cpp: the summit's camera). The board over the arrows is the game's name; an arrow you choose swings out, PLAY red
+// (the action), the others blue.
+void Menus::summitSign(const std::vector<Way>& ways) {
+  const float k = kit::unit(ui_), H = float(ui_.height()), postX = 96 * k;
+  if (!loading.empty()) return;
+  kit::post(ui_, postX, 236 * k, H, 13 * k);
+  // (the board's own place in the picture: 20 from its left, 52 from its top, the post 56 further on)
+  ui_.roundRect(46 * k, 54 * k, 366 * k, 206 * k, 0, vec4(0.035f, 0.055f, 0.110f, 0.30f));
+  kit::picture(ui_, "summit_sign", 20 * k, -4 * k, 412 * k, 276 * k);
+  float y = 270 * k;
+  for (size_t i = 0; i < ways.size(); i++) {
+    const Way& s = ways[i];
+    const int idx = int(items_.size());
+    const float f = focusAmt(idx, idx == focus_, 0.16f), h = s.h * k, tip = h * 0.42f;
+    const std::string text = kit::word(s.label);
+    const float w = std::max(s.minW * k, ui_.textWidth(text, s.fs * k, UiFont::CondHeavy) + 92 * k) + 24 * k * f, x = 40 * k;
+    const double age = t_ - enterT_ - 0.03 * double(i);   // (each swings to rest a moment after the one over it)
+    ui_.pushAlpha(kit::settle(age, 0.12));
+    ui_.pushRotate(postX, y + h / 2, (age < 0 ? -9.f : -9.f * float(std::exp(-age * 9.0) * std::cos(age * 13.0))) * 3.14159265f / 180.f);
+    const vec4 c = kit::mix(kit::white, i == 0 ? kit::red : kit::blue, f), sh(0.035f, 0.055f, 0.110f, 0.34f);
+    auto board = [&](float ox, float oy, const vec4& q) {
+      ui_.roundRect(x + ox, y + oy, w - tip, h, 0, q);
+      ui_.tri(vec2(x + ox + w - tip, y + oy), vec2(x + ox + w, y + oy + h / 2), vec2(x + ox + w - tip, y + oy + h), q);
+    };
+    board(5 * k, 6 * k, sh);
+    board(0, 0, c);
+    ui_.polyAA({vec2(x + w - tip - 1, y), vec2(x + w - tip, y), vec2(x + w, y + h / 2), vec2(x + w - tip, y + h), vec2(x + w - tip - 1, y + h)}, c);
+    ui_.rect(x, y, w - tip, 5 * k, vec4(0.05f, 0.09f, 0.20f, 0.20f));   // (the snow's shade on the board)
+    kit::picture(ui_, "screw", postX - 8 * k, y + 8 * k, 16 * k, 16 * k); kit::picture(ui_, "screw", postX - 8 * k, y + h - 20 * k, 16 * k, 16 * k);
+    ui_.textLH(postX + 30 * k, y + 1.5f * k, h, s.fs * k, UiFont::CondHeavy, kit::mix(kit::ink, kit::white, f), text);
+    const float sk = (w - tip + 6 * k) / 390;   // (390 of the strip's 400 are snow, its foot 24.4 down)
+    kit::stretched(ui_, "summit_snow", x - 3 * k - 5 * sk, y - 21.5f * k, 400 * sk, 32 * k, i % 2 == 1);
+    ui_.popTransform();
+    ui_.popAlpha();
+    Item it;
+    it.x = x; it.y = y; it.w = w; it.h = h; it.label = s.label; it.activate = s.act;
+    items_.push_back(std::move(it));
+    y += h + 15 * k;
+  }
+  const float fs = 20 * k, tx = float(ui_.width()) - 30 * k, ty = H - 40 * k;
+  ui_.textShadow(tx, ty, fs, UiFont::CondBold, "Icecold Studio", UiAlign::Right, 0.02f, 0, k, 7 * k, vec4(0.03f, 0.07f, 0.16f, 0.65f));
+  ui_.text(tx, ty, fs, UiFont::CondBold, vec4(1, 1, 1, 0.95f), "Icecold Studio", UiAlign::Right, 0.02f);
+}
+
 void Menus::scrMain() {
-  drawShade(0);
-  drawLogo(true);
-  float x = 72 * u_, y = 226 * u_;
   if (!loading.empty()) {
-    float r = 16 * u_, cx = x + r, cy = y + r;
+    drawShade(0);
+    drawLogo(true);
+    float x = 72 * u_, y = 226 * u_, r = 16 * u_, cx = x + r, cy = y + r;
     for (int i = 0; i < 8; i++) {
       float ang = float(t_ * 5) + float(i) * 0.785f;
       ui_.circle(cx + std::cos(ang) * r, cy + std::sin(ang) * r, 3.5f * u_, a(white, 0.25f + 0.09f * float(i)));
@@ -480,35 +525,26 @@ void Menus::scrMain() {
     ui_.text(x + 2 * r + 16 * u_, cy - 10 * u_, 17 * u_, UiFont::Body, white, loading);
     return;
   }
-  button(x, y, 430 * u_, 100 * u_, 54 * u_, "PLAY", 3, [this] { open(Screen::PlayMode); });
-  y += 106 * u_;
-  button(x, y, 360 * u_, 82 * u_, 40 * u_, "CONTROLS", 31, [this] { ctlBack_ = Screen::None; open(Screen::Controls); });
-  y += 88 * u_;
-  button(x, y, 360 * u_, 82 * u_, 40 * u_, "STATS", 7, [this] { open(Screen::Stats); });
-  y += 88 * u_;
-  button(x, y, 360 * u_, 82 * u_, 40 * u_, "SETTINGS", 11, [this] { open(Screen::Settings); });
-  y += 98 * u_;   // (.small: margin-top 10u)
-  button(x, y, 250 * u_, 62 * u_, 28 * u_, "QUIT", 13, [this] { if (hooks.quit) hooks.quit(); });
-  drawHints({{"updown", "Select"}, {"enter", "Confirm"}});
+  summitSign({{"PLAY", [this] { open(Screen::PlayMode); }, 84, 60, 330},
+              {"CONTROLS", [this] { ctlBack_ = Screen::None; open(Screen::Controls); }, 56, 37, 292},
+              {"STATS", [this] { open(Screen::Stats); }, 56, 37, 246},
+              {"SETTINGS", [this] { open(Screen::Settings); }, 56, 37, 280},
+              {"QUIT", [this] { if (hooks.quit) hooks.quit(); }, 48, 31, 196}});
+  footKeys({{"updown", "Choose"}, {"enter", "Go"}});
 }
 
 void Menus::scrPlayMode() {
-  drawShade(0);
-  drawLogo(true);
-  float x = 72 * u_, y = 226 * u_;
   auto single = [this] {
     if (save_.characterChosen) { if (hooks.start) hooks.start(); }
     else open(Screen::Showcase);
   };
-  button(x, y, 430 * u_, 100 * u_, 54 * u_, "SINGLEPLAYER", 41, single);
-  y += 106 * u_;
-  button(x, y, 430 * u_, 100 * u_, 54 * u_, "MULTIPLAYER", 43, [this] {
-    if (!save_.characterChosen) save_.characterChosen = true;   // (the skier you play: SETTINGS -> Skier changes it)
-    open(Screen::Multiplayer);
-  });
-  y += 116 * u_;   // (.small: margin-top 10u)
-  button(x, y, 250 * u_, 62 * u_, 28 * u_, "BACK", 13, [this] { back(); });
-  drawHints({{"updown", "Select"}, {"enter", "Confirm"}, {"esc", "Back"}});
+  summitSign({{"SINGLEPLAYER", single, 84, 56, 390},
+              {"MULTIPLAYER", [this] {
+                if (!save_.characterChosen) save_.characterChosen = true;   // (the skier you play: SETTINGS -> Skier changes it)
+                open(Screen::Multiplayer);
+              }, 84, 56, 372},
+              {"BACK", [this] { back(); }, 48, 31, 196}});
+  footKeys({{"updown", "Choose"}, {"enter", "Go"}, {"esc", "Back"}});
 }
 
 } // namespace sl

@@ -102,6 +102,14 @@ void picture(Ui& ui, const std::string& name, float x, float y, float w, float h
   fit(s, x, y, w, h, foot);
   ui.image(a->tex, x, y, w, h, vec2(s.x / float(a->w), s.y / float(a->h)), vec2((s.x + s.w) / float(a->w), (s.y + s.h) / float(a->h)), tint);
 }
+void stretched(Ui& ui, const std::string& name, float x, float y, float w, float h, bool flip) {
+  const Atlas* a = nullptr;
+  Sprite s;
+  if (!find(name, a, s)) return;
+  float u0 = s.x / float(a->w), u1 = (s.x + s.w) / float(a->w);
+  if (flip) std::swap(u0, u1);
+  ui.image(a->tex, x, y, w, h, vec2(u0, s.y / float(a->h)), vec2(u1, (s.y + s.h) / float(a->h)));
+}
 void product(Ui& ui, const std::string& name, float x, float y, float w, float h, const vec4& colour, bool foot, const vec4& second) {
   const Atlas* a = nullptr;
   Sprite s;

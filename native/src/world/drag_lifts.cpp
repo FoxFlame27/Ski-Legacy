@@ -29,7 +29,7 @@ std::shared_ptr<Model> own(gfx::Device& dev, int what) {
     if (what == 1) { K.box(0, -0.45f, 0.45f, 5.5f, 6.2f, -0.6f, 0.6f, green, &snow); K.box(0, 2.45f, 4.35f, -0.2f, 2.3f, 0.05f, 1.95f, wood); K.box(0, 2.2f, 4.6f, 2.3f, 2.6f, -0.2f, 2.2f, wood, &snow); }
   } else if (what == 3) { K.bar(0, vec3(0, 0, 0), vec3(0, -0.35f, 0), 0.05f, galv); K.bar(0, vec3(-0.08f, -0.47f, 0), vec3(0.08f, -0.47f, 0), 0.3f, dark, true); }
   else if (what == 4) { K.bar(0, vec3(0, 0, 0), vec3(0, -1.08f, 0), 0.026f, dark, true); K.bar(0, vec3(0, -1.08f, 0), vec3(0, -1.2445f, -0.1237f), 0.026f, dark, true); K.bar(0, vec3(0, -1.238f, -0.119f), vec3(0, -1.251f, -0.128f), 0.33f, hexColor("#c4281c"), true); }
-  else K.bar(0, vec3(0, 0, 0), vec3(0, -1, 0), 0.008f, dark, true);   // (the cable, 1 m: drawn as long as it is pulled out)
+  else K.bar(0, vec3(0, 0, 0), vec3(0, -1, 0), 0.009f, hexColor("#8e1f1a"), true);   // (the cable, 1 m: drawn as long as it is pulled out)
   Material m; m.name = "drag"; m.roughness = 0.6f; m.metallic = what == 5 ? 0.6f : 0.15f; m.baseColor = vec4(1); m.vertexColor = true;
   return buildModel(dev, {{K.merge(0, false), m}}, "drag_lift");
 }

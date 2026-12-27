@@ -156,6 +156,8 @@ private:
   void footKeys(const std::vector<std::pair<std::string, std::string>>& ks);
   void revealFocus(float over);
 
+  struct Way { const char* label; std::function<void()> act; float h, fs, minW; };
+  void summitSign(const std::vector<Way>& ways);   // (the main menu: the sign at the top of the run)
   void scrMain();
   void scrPlayMode();
   void scrShowcase(const UiNav& nav, double dt);

@@ -80,7 +80,7 @@ public:
   ~Scenery();
   bool loadVillage(platform::Platform& p, const AssetPaths& paths);
   void update(const dvec3& cam, bool force = false);
-  void finish(const dvec3& cam);  // wait for the cells in range (loading / tests)
+  void finish(const dvec3& cam, double farWait = 6);   // (farWait: how many seconds the far slopes' forest may take)  // wait for the cells in range (loading / tests)
   /// view: a room window's view of the world (game/window_view): only the trees and rocks in the renderer's (window-
   /// narrowed) frustum or shading it are drawn, from lists of their own (the forest round a chalet is thousands of
   /// trees, tens of millions of triangles: without this the window's pass cost 60-90 ms of GPU time)

@@ -44,6 +44,8 @@ bool has(const std::string& name);
 float aspect(const std::string& name);
 /// fitted into the box, centred (standing on the box's foot with foot = true)
 void picture(Ui& ui, const std::string& name, float x, float y, float w, float h, const vec4& tint = vec4(1), bool foot = false);
+/// stretched over the box (its proportions let go), mirrored when `flip`
+void stretched(Ui& ui, const std::string& name, float x, float y, float w, float h, bool flip = false);
 /// a dyed product: `name`_d in the colour, `name`_a (its second colour: a jacket's lining and sleeve band) in `second`,
 /// `name`_f (the parts that keep theirs, the sheen) over it
 void product(Ui& ui, const std::string& name, float x, float y, float w, float h, const vec4& colour, bool foot = false, const vec4& second = vec4(0));

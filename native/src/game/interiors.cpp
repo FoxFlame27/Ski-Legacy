@@ -44,6 +44,10 @@ double Interiors::deck(double x, double z) const {
   // (the showroom: the mezzanine's floor upstairs, the stair's slope on it; carrentalshell.js stairY)
   if (def_ && def_->hasStair && level_ == 2) return floorY_ + def_->FL;
   if (def_ && def_->hasStair && level_ == 1) return floorY_ + def_->FL * clamp((def_->stair[3] - lz) / (def_->stair[3] - def_->stair[2]), 0, 1);
+  if (def_ && room_ == Room::Shop && made_) {   // (the podium in front of the mirror: up its edge as you step on)
+    const double r = std::hypot(lx - def_->podium.x, lz - def_->podium.z), k = clamp((0.80 - r) / 0.16, 0, 1);
+    return floorY_ + def_->podium.y * k * k * (3 - 2 * k);
+  }
   return floorY_;
 }
 

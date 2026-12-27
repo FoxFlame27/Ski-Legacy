@@ -54,6 +54,8 @@ layout(std140) uniform Frame {
   vec4 uClipB;          // xyz the box's half extents (x <= 0: none), w sin(heading)
   mat4 uPortalVP;       // (a room's window) the camera its picture was drawn for (camera-relative view-projection)
   vec4 uPortalEye;      // xyz: how far the eye moved since
+  mat4 uMirrorVP;       // (a wall mirror) the camera its picture was drawn from, behind the glass
+  vec4 uMirrorEye;      // xyz: from that camera to this one
 };
 // inside the box a window's view leaves out (the house you look out of)?
 bool slClipped(vec3 rel) {
@@ -798,6 +800,22 @@ void main() {
     if (uBaseColor.w > 0.5) frost = (1.0 - smoothstep(0.0, 0.05 + 0.09 * n2, edge + 0.04 * (n1 - 0.5))) * 0.8;   // (only a rim of it, along the frame)
     c = mix(c, uEmissive * vec3(1.45, 1.5, 1.6) + vec3(0.015), frost * 0.7);
     oColor = vec4(c, 1.0);
+    return;
+  }
+  if (SHK > 8.5 && SHK < 9.5 && uMat.x < -0.5) {
+    // a wall mirror (game/shop_mirror): the room as drawn from behind the glass. Every point of the glass lies where it lay
+    // for that camera, so its own projection finds the picture; four taps smooth the larger picture down to the screen
+    // (vColor.xy: the glass's size in metres, for the bevel along its edge)
+    vec2 m = vUV * vColor.xy;
+    float edge = min(min(m.x, vColor.x - m.x), min(m.y, vColor.y - m.y));
+    vec4 pc = uMirrorVP * vec4(vRel + uMirrorEye.xyz, 1.0);
+    vec2 suv = pc.xy / max(pc.w, 1e-4) * 0.5 + 0.5;
+    float bevel = 1.0 - smoothstep(0.014, 0.017, edge);
+    suv += bevel * 0.006 * vec2(sign(m.x - vColor.x * 0.5), 0.0);   // (the cut edge bends what it shows a little aside)
+    vec2 px = 0.25 * (abs(dFdx(suv)) + abs(dFdy(suv)));
+    vec3 c = texture(uEmissiveMap, suv + vec2(px.x, px.y)).rgb + texture(uEmissiveMap, suv + vec2(-px.x, px.y)).rgb
+           + texture(uEmissiveMap, suv + vec2(px.x, -px.y)).rgb + texture(uEmissiveMap, suv - vec2(px.x, px.y)).rgb;
+    oColor = vec4(c * 0.25 * uEmissive * (1.0 + 0.16 * bevel), 1.0);
     return;
   }
   if (SHK > 8.5 && SHK < 9.5) {

@@ -664,7 +664,7 @@ void SkierRig::update(double dt, const RigState& st) {
     mode_ = mode;
     for (int i : R.bones) { snapshot_[size_t(i)].q = r_[size_t(i)]; snapshot_[size_t(i)].p = t_[size_t(i)]; }
     if (hipsBase_.valid) { snapshot_[size_t(R.b[RigModel::hips])].q = hipsBase_.q; snapshot_[size_t(R.b[RigModel::hips])].p = hipsBase_.p; }
-    if (mode == Mode::Fall) { fallLift_ = 0; fallLiftV_ = 0; }
+    if (mode == Mode::Fall) { fallLift_ = 0; fallLiftV_ = 0; fallFresh_ = true; }
     airW_ = st.air ? 1 : 0;
     blend_ = 0;
   }
@@ -1445,7 +1445,7 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
 }
 
 // ------------------------------------------------------------------- crashes
-void SkierRig::poseFall(double, const RigState& st, const V3& fwd, const V3& right) {
+void SkierRig::poseFall(double dt, const RigState& st, const V3& fwd, const V3& right) {
   const RigModel& R = *M_;
   const int* b = R.b;
   const V3 root = rootPos;
@@ -1471,7 +1471,12 @@ void SkierRig::poseFall(double, const RigState& st, const V3& fwd, const V3& rig
   rotateWorld(b[RigModel::spine2], right, -P.curl * 0.4);
   const V3 n = st.hasNormal ? st.normal : UP;
   const Q footQ = mul(skiQuat(fwd, n, 0), axisAngle(X_AXIS, ball * 0.35));
-  const double fl = clamp(st.flail, 0, 1), ft = time_;
+  // (native: the flailing dies away in a third of a second when the slide is over: arms and legs went from the middle of a
+  // swing to lying still from one frame to the next, half a metre)
+  const double flT = clamp(st.flail, 0, 1);
+  if (!live() || fallFresh_) flail_ = flT; else flail_ += (flT - flail_) * (1 - std::exp(-dt * 9));
+  fallFresh_ = false;
+  const double fl = flail_ < 0.01 ? 0 : flail_, ft = time_;
   for (int i = 0; i < 2; i++) {
     int up = b[i == 0 ? RigModel::lUp : RigModel::rUp], leg = b[i == 0 ? RigModel::lLeg : RigModel::rLeg], foot = b[i == 0 ? RigModel::lFoot : RigModel::rFoot];
     double s = i == 0 ? -1 : 1;

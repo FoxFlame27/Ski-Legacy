@@ -31,7 +31,7 @@ namespace sl {
 using namespace fans;
 
 namespace {
-constexpr double VIEW = 170, LOD_NEAR = 18, LOD_MID = 50, LOD_FADE = 0.4;   // townsfolk.js VIEW, LOD; fans.js LOD_FADE
+constexpr double VIEW = 170, LOD_NEAR = 18, LOD_MID = 85, LOD_FADE = 0.4;   // townsfolk.js VIEW, LOD (the coarse copy from 85 m, not 50: up to there its lumps show); fans.js LOD_FADE
 const dvec2 C(0, -4);
 constexpr double RING = 15;   // the path ring round the Christmas tree (decor.js)
 const double HOTELS[8][2] = {{62, 34}, {-74, 44}, {100, -34}, {-108, -60}, {22, 92}, {-36, 108}, {118, 70}, {-128, 22}};

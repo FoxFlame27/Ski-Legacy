@@ -33,7 +33,7 @@ void drawRig(Renderer& r, const RigInst& R, const PeopleKind& K, const RigGear* 
   const dvec3 o(g.rootPos);
   const V3 carried = g.rootPos - R.posedRoot;   // (the body has moved on since the pose: the gear with it)
   const mat4 S = glm::scale(mat4(1), vec3(float(scale)));
-  const Model& body = dist > 50 && K.step[1] ? *K.step[1] : dist > 18 && K.step[0] ? *K.step[0] : *K.draw;
+  const Model& body = dist > 18 && K.step ? *K.step : *K.draw;
   if (g.bodyVisible) r.submitModel(body, o, S * mat4(three::compose(V3(0), g.rootQuat(), V3(1))), &R.pose, shadow);
   if (!gear || !g.gearVisible) return;
   if (g.hasSkis() && gear->ski)
@@ -57,14 +57,15 @@ bool People::load(AssetManager& assets, World& world) {
     // the fans' GLBs carry their vertex-coloured LODs as further primitives of the one skinned mesh (fans.js draws the
     // textured one near): only the first primitive of each mesh is drawn
     auto d = std::make_shared<Model>(*rm->body);
-    // (our own people have a textured copy of a quarter of the triangles for further off, and a small coloured one)
-    if (rm->body->findNode("own_rig") >= 0)
-      for (size_t l = 0; l < 2; l++) {
-        auto e = std::make_shared<Model>(*rm->body);
-        bool all = true;
-        for (Mesh& m : e->meshes) { if (m.primitives.size() > l + 1) { Primitive pr = m.primitives[l + 1]; m.primitives.assign(1, pr); } else all = false; }
-        if (all) k.step[l] = e;
-      }
+    // (our own people have a textured copy of a quarter of the triangles for further off. Their third copy, a thousand
+    // triangles without a texture, each corner on one bone, is for the crowds of the stands only: on skis it was a white
+    // figure with its legs grown together and a lump for a back, from 50 m on)
+    if (rm->body->findNode("own_rig") >= 0) {
+      auto e = std::make_shared<Model>(*rm->body);
+      bool all = true;
+      for (Mesh& m : e->meshes) { if (m.primitives.size() > 1) { Primitive pr = m.primitives[1]; m.primitives.assign(1, pr); } else all = false; }
+      if (all) k.step = e;
+    }
     for (Mesh& m : d->meshes) if (m.primitives.size() > 1) m.primitives.resize(1);
     k.draw = d;
     kinds_.push_back(std::move(k));
@@ -139,7 +140,7 @@ void People::submit(Renderer& r, const dvec3& cam, int maxDraw, double view) {
     double bd = 2.5 + 40 * dt;
     for (auto& s : slots_) {
       if (s->used || s->R.kind != p.kind || s->seen < frame_ - 3) continue;
-      double e = glm::length(s->last - p.pos);
+      double e = glm::length(s->last + s->move * dt - p.pos);   // (where it was going: two of a kind close behind each other at speed swapped bodies, and both twitched)
       if (e < bd) { bd = e; best = s.get(); }
     }
     bool fresh = false;
@@ -158,12 +159,14 @@ void People::submit(Renderer& r, const dvec3& cam, int maxDraw, double view) {
       S.R.animAcc = 1;
       S.speed = 0;
       S.last = p.pos;
+      S.move = dvec3(0);
     }
     if (fresh) S.R.rig.snapPose();
     S.used = true;
     double measured = std::hypot(p.pos.x - S.last.x, p.pos.z - S.last.z) / dt;
     if (fresh || measured > 60) measured = 0;
     S.speed = p.speed >= 0 ? p.speed : lerpd(S.speed, measured, 1 - std::exp(-dt * 8));
+    S.move = fresh || measured == 0 ? dvec3(0) : (p.pos - S.last) / dt;
     S.last = p.pos;
     S.seen = frame_;
     // the rig state for what the person does
@@ -791,7 +794,10 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
       s.R->rig.coat.skier(float(s.face), s.fall ? 1 : 0, s.fside > 0 ? 1.f : -1.f);   // (the snow on their clothes too)
       st.mode = RigMode::Ski; st.heading = s.heading; st.crouch = clampd(0.26 + std::fabs(s.lean) * 0.25 + s.v * 0.008 + s.brake * 0.12, 0, 0.8); st.lean = s.lean; st.speed = s.v;
       st.hasEdge = true; st.edge = clampd(s.lean * 0.8, -1, 1);
-      if (s.drag >= 0) { st.crouch = 0.12; st.tow = s.plate >= 0 ? 1 : 0; }
+      // (the hand goes to the lift's stick and lets go of it again in half a second, as the player's does: it was there from one frame to the next)
+      s.towK += clampd((s.drag >= 0 && s.plate >= 0 ? 1 : 0) - s.towK, -s.R->animAcc / 0.5, s.R->animAcc / 0.5);
+      if (s.drag >= 0) st.crouch = 0.12;
+      if (!s.fall) st.tow = s.towK * s.towK * (3 - 2 * s.towK);
       st.skid = s.skid; if (s.v < 4.5) st.plow = s.brake * clampd((4.5 - s.v) / 1.5, 0, 1);
       if (s.doll) {
         const DollPose dp = s.doll->d.pose(clampd(s.doll->acc * 120, 0, 1));
@@ -799,7 +805,8 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
         if (s.fall == 4) { st = RigState{}; st.mode = s.v > 0.1 ? RigMode::Walk : RigMode::Idle; st.heading = s.heading; st.speed = s.v; st.carry = true; }
         else {
           st.mode = RigMode::Fall; st.hasFall = true; st.fallSide = s.fside > 0 ? 1 : -1; st.fallT = 3;
-          st.fall.roll = s.fside * PI / 2; st.fall.getUp = s.fall == 3 ? clampd(s.ft / 1.5, 0, 1) : 0;
+          st.fall.getUp = s.fall == 3 ? clampd(s.ft / 1.5, 0, 1) : 0;
+          st.fall.roll = s.fside * PI / 2 * (1 - three::smoothT(st.fall.getUp, 0, 0.62));   // (up off the side as he rises, as the player does: they rose lying down and flipped upright in one frame)
           st.hasFallHeading = true; st.fallHeading = s.heading;
           if (s.doll->d.body()) { st.doll = true; st.dollPose = dp; }
         }
@@ -810,7 +817,7 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
         const double u = s.fall == 3 ? clampd(s.ft / 1.6, 0, 1) : 0;
         st.mode = RigMode::Fall; st.hasFall = true; st.fallSide = s.fside > 0 ? 1 : -1; st.fallT = s.fall == 1 ? s.ft : 3;
         st.flail = s.fall == 1 ? clampd(s.v / 9, 0, 1) : 0;
-        st.fall.roll = s.fside * PI / 2 * clampd(s.fall == 1 ? s.ft / 0.35 : 1, 0, 1); st.fall.getUp = u;
+        st.fall.roll = s.fside * PI / 2 * clampd(s.fall == 1 ? s.ft / 0.35 : 1, 0, 1) * (1 - three::smoothT(u, 0, 0.62)); st.fall.getUp = u;
       }
       st.hasNormal = true; st.normal = three::normalize(V3(world_->groundNormal(x, z)));
       s.R->rig.update(s.R->animAcc, st);

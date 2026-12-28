@@ -11,6 +11,7 @@ struct GameOptions {
   std::string png;            // autotest: write the last frame here
   bool verifyHeights = false;
   std::string rigShots;          // --rig-shots out.png: the characters posed on their own (player/rig_shots.cpp)
+  bool verifyBodies = false;     // --verify-bodies: every character keeps its shape through skiing, falls and jumps (player/body_check.h)
   std::string verifyPoses;       // --verify-poses [ref.json]: the skier rig against the JS reference (tools/ref_poses.mjs)
   std::string quality = "auto";   // (auto: High on Apple silicon, Balanced elsewhere; engine/quality.h)
   bool qualitySet = false;       // --quality given (else the save's SETTINGS preset)

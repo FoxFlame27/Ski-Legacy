@@ -1,6 +1,7 @@
 // The player's body: player.js's feed of the skier rig (update(): the rig state from the controller, every frame),
 // the models (main.js makeRig: your character's _rigged / _anims, the equipped skis, the poles) and drawing.
 #include "world/snowtrails.h"
+#include "player/body_check.h"
 #include "player/skier_rig.h"
 #include "player/fp_hands.h"
 #include "player/outfits.h"
@@ -283,6 +284,7 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
   p.fpRig.flipCOff = dvec3(rig.fpFlipC - rig.rootPos);
   if (!coatHeld) updateCoat(dt, p, world);
   rig.writePose(pose_);
+  if (BodyLog::on()) BodyLog::see(this, rig, pose_);
   fpTow_ = st.fpBody && rig.firstPerson();
 }
 
@@ -338,6 +340,7 @@ void PlayerSkier::updateStanding(double dt, const dvec3& pos, double heading, Wo
   rig.update(dt, st);
   eyeRigOk = false;
   rig.writePose(pose_);
+  if (BodyLog::on()) BodyLog::see(this, rig, pose_);
 }
 
 std::string PlayerSkier::zones() const { return model_ ? outfitZonesInfo(*model_) : std::string(); }

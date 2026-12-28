@@ -306,6 +306,103 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
   // ---- (SKI_LEGACY_RIGSHOTS=body) the poses that are not the animator's, close up, each over time and from two sides:
   // standing about, walking, sitting on a chairlift / a bench / a snowmobile, the snowplough, a hockey stop, the three
   // grabs, lying after a crash and getting up. SKI_LEGACY_BODY=sit,bench: only those. out_body_<name>.png
+  // SKI_LEGACY_RIGSHOTS=shapes: everybody on skis, close: a column per move (straight, both turns, hard turns, a pole
+  // plant, the brake, the plough, in the air, the landing), a row per copy of the body (near, beyond 18 m, and the stands'
+  // crowds'). SKI_LEGACY_SHAPES=spin: a 360 and its landing, a moment per column; =fall: a fall and getting up again
+  if (const char* only = std::getenv("SKI_LEGACY_RIGSHOTS"); only && std::string(only) == "shapes") {
+    const double STEP = 2.6, WIDE = 1.75;
+    auto floors = [=](double, double, double y) { return std::floor(y / STEP + 0.35) * STEP; };
+    auto G = rigGear(assets, "ski_sport", true);
+    const char* who = std::getenv("SKI_LEGACY_WHO");
+    std::string W = who ? who : "own_blue,own_red,own_green,own_orange";
+    W += ",";
+    struct Move { const char* name; double lean, skid, plow, v, plant, air; bool tuck; };
+    static const Move MV[] = {{"straight", 0, 0, 0, 12, -1, -1, false}, {"left", -0.55, 0, 0, 13, -1, -1, false}, {"right", 0.55, 0, 0, 13, -1, -1, false}, {"hard left", -1, 0, 0, 20, -1, -1, false},
+      {"hard right", 1, 0, 0, 20, -1, -1, false}, {"pole", 0.2, 0, 0, 12, 0.12, -1, false}, {"brake", 0.1, 1.1, 0, 9, -1, -1, false}, {"plough", 0, 0, 1, 3, -1, -1, false},
+      {"tuck", 0, 0, 0, 25, -1, -1, true}, {"air", 0, 0, 0, 14, -1, 0.35, false}, {"land", 0, 0, 0, 14, -1, 1.02, false}};
+    const char* set = std::getenv("SKI_LEGACY_SHAPES");
+    const bool spinS = set && !std::strcmp(set, "spin"), fallS = set && !std::strcmp(set, "fall");
+    static const double AT[] = {-0.02, 0.1, 0.25, 0.4, 0.55, 0.7, 0.85, 0.93, 0.98, 1.05, 1.25}, FT[] = {0.12, 0.4, 0.9, 1.35, 1.5, 2.0, 2.45, 2.75, 3.05, 3.4, 3.75};
+    for (size_t at = 0; at < W.size();) {
+      const size_t e = W.find(',', at);
+      const std::string id = W.substr(at, e - at);
+      at = e + 1;
+      if (id.empty()) continue;
+      const bool own = id.rfind("own_", 0) == 0, fan = id.rfind("fan_", 0) == 0;
+      auto M = rigModel(assets, id, floors, own ? "skier_" + id : fan ? id : id + "_rigged", own || fan ? "" : id + "_anims");
+      if (!M) continue;
+      std::vector<std::unique_ptr<RigInst>> xs;
+      std::vector<PeopleKind> ks(3);
+      for (int c = 0; c < 3; c++) {
+        auto d = std::make_shared<Model>(*M->body);
+        for (Mesh& m : d->meshes) if (m.primitives.size() > size_t(c)) { Primitive pr = m.primitives[size_t(c)]; m.primitives.assign(1, pr); }
+        ks[size_t(c)].rig = M; ks[size_t(c)].draw = d;
+      }
+      const size_t NM = std::size(MV);
+      for (int c = 0; c < 3; c++) for (size_t k = 0; k < NM; k++) {
+        const Move& m = MV[k];
+        auto x = std::make_unique<RigInst>();
+        x->rig.init(M, G, true, true, floors);
+        x->rig.snapPose();
+        const V3 at0((double(k) - double(NM - 1) / 2) * WIDE, (2 - c) * STEP, 0);
+        const int F = 100;
+        for (int f = 0; f <= F; f++) {
+          RigState st;
+          st.mode = RigMode::Ski; st.heading = 0; st.speed = m.v; st.lean = m.lean * std::min(1.0, f / 40.0); st.hasEdge = true; st.edge = st.lean * 0.8;
+          st.skid = m.skid * std::min(1.0, f / 40.0); st.plow = m.plow; st.tuck = m.tuck; st.crouch = std::min(0.8, 0.26 + std::fabs(st.lean) * 0.25 + m.v * 0.008);
+          st.hasNormal = true; st.normal = normalize(V3(0, 1, 0.25));
+          V3 p = at0;
+          if (m.air >= 0) { const double T = 0.9, t = m.air - (F - f) / 60.0; if (t > 0 && t < T) { st.air = true; p.y += 4.9 * t * (T - t); } }
+          if (spinS) {
+            const double T = 0.9, t = AT[k] - (F - f) / 60.0;
+            st.lean = st.edge = 0; st.speed = 14; st.skid = st.plow = 0; st.tuck = false; p = at0;
+            st.charge = t > -0.3 && t <= 0 ? (t + 0.3) / 0.3 : 0;
+            if (t > 0) st.heading = 2 * PI * std::min(1.0, t / T);
+            if (t > 0 && t < T) { st.air = true; st.spinVel = 2 * PI / T; p.y += 4.9 * t * (T - t); }
+          } else if (fallS) {
+            const double t = FT[k] - (F - f) / 60.0, u = three::clamp((t - 2.2) / 1.6, 0.0, 1.0);
+            st.lean = st.edge = 0; st.speed = 10; st.skid = st.plow = 0; st.tuck = false; p = at0;
+            if (t > 0) {
+              st.mode = RigMode::Fall; st.hasFall = true; st.fallSide = 1; st.fallT = t < 1.4 ? t : 3; st.flail = t < 1.4 ? 1 : 0;
+              st.fall.roll = PI / 2 * three::clamp(t / 0.35, 0.0, 1.0) * (1 - smoothT(u, 0, 0.62)); st.fall.getUp = u;
+            }
+          }
+          x->rig.rootPos = p;
+          if (m.plant >= 0 && !spinS && !fallS && f == F - int(m.plant / 1 * 60)) x->rig.startPolePlant(1, V3(0, 0, 1), V3(-1, 0, 0));
+          x->rig.update(1 / 60.0, st);
+        }
+        x->pose_();
+        xs.push_back(std::move(x));
+      }
+      auto draw = [&](Renderer& r) { for (size_t i = 0; i < xs.size(); i++) drawRig(r, *xs[i], ks[i / NM], G.get(), 1, false); };
+      for (int v = 0; v < 3; v++) {
+        const double a = v == 0 ? 2.75 : v == 1 ? 0.35 : 1.75;   // (from behind, from ahead, from the side)
+        const dvec3 c(0, STEP + 0.75, 0), eye = c + dvec3(std::sin(a) * 30, 3.5, std::cos(a) * 30);
+        for (int rep = 0; rep < 2; rep++) {
+          int dw, dh;
+          plat.drawableSize(dw, dh);
+          renderer.resize(dw, dh);
+          Camera cam;
+          cam.lookAt(eye, c);
+          cam.fovY = 16.5f; cam.nearZ = 0.5f; cam.aspect = float(dw) / float(std::max(1, dh));
+          Lighting L;
+          renderer.beginFrame(cam, L, c);
+          draw(renderer);
+          renderer.endFrame();
+        }
+        std::vector<uint8_t> px;
+        renderer.readPixels(px);
+        int dw, dh;
+        plat.drawableSize(dw, dh);
+        std::vector<uint8_t> fl(px.size());
+        for (int y = 0; y < dh; y++) std::memcpy(&fl[size_t(y) * size_t(dw) * 4], &px[size_t(dh - 1 - y) * size_t(dw) * 4], size_t(dw) * 4);
+        const std::string out = png.substr(0, png.rfind('.')) + "_" + id + (v == 0 ? "_back" : v == 1 ? "_front" : "_side") + ".png";
+        if (stbi_write_png(out.c_str(), dw, dh, 4, fl.data(), dw * 4)) SL_INFO("rig-shots: wrote %s", out.c_str());
+        plat.swapBuffers();
+      }
+    }
+    return 0;
+  }
   if (const char* only = std::getenv("SKI_LEGACY_RIGSHOTS"); only && std::string(only) == "body") {
     const char* whoE = std::getenv("SKI_LEGACY_RIGCHAR");
     const char* pickE = std::getenv("SKI_LEGACY_BODY");

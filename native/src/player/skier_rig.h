@@ -153,6 +153,9 @@ public:
   void setCarry(bool c) { carry_ = c; }
   void setSkisVisible(bool v);
   void setHeadHidden(bool h) { headHidden_ = h; }
+  bool headHidden() const { return headHidden_; }
+  bool dollOn() const { return hadDoll_; }
+  bool armsFolded() const { return s_[size_t(M_->b[RigModel::lArm])].x < 0.5; }
   bool polesHidden = false;
   /// random source (Math.random): the verify mode feeds the JS sequence
   std::function<double()> random;
@@ -176,6 +179,7 @@ public:
   double clipWeight(int k) const { return clipW_[k]; }
   const char* modeName() const { static const char* n[] = {"foot", "move", "sit", "ski", "fall"}; return n[int(mode_)]; }
   double blendT() const { return blend_; }
+  double clock() const { return time_; }   // (s posed so far)
   /// the joints as they stand now, for a ragdoll to take over (player/rig_doll.cpp)
   void readDoll(DollPose& o) const;
   struct GearObj { three::V3 p{0}; three::Q q{1, 0, 0, 0}; bool visible = true; };
@@ -351,6 +355,7 @@ private:
   bool skiPosOk_ = false;
   struct { Q q; V3 p; bool valid = false; } hipsBase_;
   double fallLift_ = 0, fallLiftV_ = 0, airW_ = 0;
+  double flail_ = 0; bool fallFresh_ = true;   // (poseFall: the flailing, eased)
   struct { double phase = 0, move = 0, run = 0, t = 0; } gait_;
   struct { double w = 0, side = 1, t = 5; } idle_;
   struct ArmS { double F = 0.26, U = -0.36, O = 0.2, vF = 0, vU = 0, vO = 0; } armS_[2];

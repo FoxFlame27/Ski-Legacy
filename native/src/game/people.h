@@ -18,6 +18,7 @@
 #include "core/math.h"
 #include "engine/model.h"
 #include "engine/renderer.h"
+#include "player/body_check.h"
 #include "player/skier_rig.h"
 #include <memory>
 #include <string>
@@ -56,7 +57,7 @@ struct PeopleKind {
   std::string name;
   std::shared_ptr<RigModel> rig;
   std::shared_ptr<Model> draw;
-  std::shared_ptr<Model> step[2];   // (our own people: their copies for further off, 18 m and 50 m)
+  std::shared_ptr<Model> step;      // (our own people: their textured copy of a quarter of the triangles, for beyond 18 m)
   bool skier = false;
 };
 
@@ -70,7 +71,7 @@ struct RigInst {
   // where the root stood when the pose was taken: the skis' and poles' transforms are in world space, so between poses
   // (the animation LOD: every 0.06-0.12 s) they move on with the body instead of staying behind on the snow
   three::V3 posedRoot{0};
-  void pose_() { rig.writePose(pose); posed = true; posedRoot = rig.rootPos; }
+  void pose_() { rig.writePose(pose); posed = true; posedRoot = rig.rootPos; if (BodyLog::on()) BodyLog::see(this, rig, pose); }
 };
 void drawRig(Renderer& r, const RigInst& R, const PeopleKind& K, const RigGear* gear, double scale, bool shadow, double dist = 0);
 
@@ -97,7 +98,7 @@ public:
   World* world() const { return world_; }
   size_t drawnExtra = 0;      // (Npcs / PeopleSim add theirs: the autotest's count)
 private:
-  struct Slot { RigInst R; dvec3 last{0}; int seen = -100, gear = 0; double speed = 0; bool used = false; PAnim anim = PAnim::Idle; };
+  struct Slot { RigInst R; dvec3 last{0}, move{0}; int seen = -100, gear = 0; double speed = 0; bool used = false; PAnim anim = PAnim::Idle; };
   std::vector<PeopleKind> kinds_;
   std::vector<std::shared_ptr<RigGear>> gears_;   // rental / sport / pro skis with their poles (the fourth: rental again)
   std::vector<Person> list_;
@@ -139,6 +140,7 @@ private:
     bool rest = false; double side = 0, face = 0;   // standing at the edge of the run
     double rate = 0, brake = 0, edge = 0;           // turning (rad/s), how hard it brakes 0..1, the edge set
     int fall = 0; double ft = 0, fspin = 0, fside = 1, cool = 0, nervous = 0;   // 0 skiing, 1 tumbling / sliding, 2 lying, 3 getting up
+    double towK = 0;                                // (how far the hand has got to the lift's stick, 0..1)
     int drag = -1, plate = -1;                      // at a button lift: which one; its plate (-1: still queueing)
     void knock(const dvec3& dv, double spin);
     /// the fall as a ragdoll when it happens near you (player/ragdoll); 4: on foot to a ski that came off

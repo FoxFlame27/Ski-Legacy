@@ -17,6 +17,7 @@
 #include "engine/renderer.h"
 #include "gfx/gfx.h"
 #include "platform/platform.h"
+#include "player/body_check.h"
 #include "player/player.h"
 #include "player/skier_rig.h"
 #include "world/resort.h"
@@ -418,7 +419,7 @@ int runGame(const GameOptions& opt) {
   World world;
   const bool carView = std::getenv("SKI_LEGACY_DEBUG") && std::strcmp(std::getenv("SKI_LEGACY_DEBUG"), "carview") == 0;   // (game/car_shots.cpp)
   const bool uiOnlyRun = opt.autotest && std::getenv("SKI_LEGACY_UIONLY");   // (debug: the panels over a still picture: game/uionly.h)
-  if (opt.rigShots.empty() && !carView && !uiOnlyRun) world.load(*plat, paths);   // (the characters on their own need no world)
+  if (opt.rigShots.empty() && !opt.verifyBodies && !carView && !uiOnlyRun) world.load(*plat, paths);   // (the characters on their own need no world)
   if (opt.verifyHeights) return verifyHeights(*plat, paths, world);
   if (opt.autotest) save.write(*plat);   // (a fresh autotest save on disk)
   if (mptest) { save.money = 1234; save.characterChosen = true; save.write(*plat); }   // (the single-player save the test checks comes back)
@@ -448,6 +449,7 @@ int runGame(const GameOptions& opt) {
   assets.textureScale = (q.compressTextures && dev->supportsBC(true)) || q.fx >= 2 ? q.textureScale : 1;
   assets.triangleBudget = q.triangleBudget;
   assets.texCacheDir = plat->saveDir() + "texcache/";   // (the compressed textures from the first start)
+  if (opt.verifyBodies) return verifyBodies(assets);
   if (!opt.verifyPoses.empty()) return verifyPoses(assets, opt.verifyPoses == "@data" ? paths.dataRoot + "/poses_ref.json" : opt.verifyPoses);
   Renderer renderer;
   RenderSettings rs;
@@ -4283,7 +4285,7 @@ int runGame(const GameOptions& opt) {
         const dvec2 q = pts[pts.size() / 2];
         const dvec3 me(q.x, world.height(q.x, q.y), q.y);
         const int f0 = npcs.fallen, t0 = npcs.hitTree, s0 = npcs.hitSkier;
-        for (int i = 0; i < 3000; i++) npcs.update(1 / 30.0, me + dvec3(0, 60, 0), me, 1);
+        for (int i = 0; i < 3000; i++) npcs.update(1 / 30.0, me + dvec3(0, BodyLog::on() ? 12 : 60, 0), me, 1);
         SL_INFO("[npcsim] at (%.0f, %.0f): %zu skiers, 100 s: %d fell (%d into a tree, %d into each other), hardest turn %.1f m/s2", q.x, q.y, npcs.skiers(), npcs.fallen - f0, npcs.hitTree - t0, npcs.hitSkier - s0, npcs.worstLat);
         fell += npcs.fallen - f0; secs += 100;
       }
@@ -4305,6 +4307,7 @@ int runGame(const GameOptions& opt) {
         SL_INFO("[npcsim] you into skier %zu at %.1f m/s: it fell %s, 6 s later it is %.1f m further -> %s", i, sp, down ? "yes" : "no", on ? glm::length(n2 - np) : 0.0, down ? "PASS" : "FAIL");
         break;
       }
+      if (BodyLog::on()) BodyLog::report();
       std::fflush(stdout); std::exit(0);
     }
     { HitchScope hs(hitch, "npcs"); npcs.update(paused ? 0 : frameDt, worldPos, viewCam.pos, 1 - light.night); }
@@ -5988,11 +5991,12 @@ int runGame(const GameOptions& opt) {
       // (debug: one skier after the other filmed from close by, a picture every fifth of a second: o_seq<k>_<n>.png)
       static dvec3 eye(0); static int who = -1;
       const int k = seqK;
-      const dvec3 fw(std::sin(npcH), 0, std::cos(npcH)), want = np - fw * 3.6 + dvec3(fw.z, 0, -fw.x) * (k % 2 ? 2.6 : -2.6) + dvec3(0, 1.7, 0);
+      static const double back = std::getenv("SKI_LEGACY_SEQDIST") ? std::atof(std::getenv("SKI_LEGACY_SEQDIST")) / 4.4 : 1;   // (from further off, through a long lens)
+      const dvec3 fw(std::sin(npcH), 0, std::cos(npcH)), want = np - fw * (3.6 * back) + dvec3(fw.z, 0, -fw.x) * ((k % 2 ? 2.6 : -2.6) * back) + dvec3(0, 1.7 * std::sqrt(back), 0);
       eye = who == k ? eye + (want - eye) * std::min(1.0, frameDt * 3) + dvec3(0) : want; who = k;
       if (k >= 3 && seqF == 18) npcs.debugKnock(seqWho, fw * 4.0 + dvec3(fw.z, 2.2, -fw.x) * (k % 2 ? 1.5 : -1.5));   // (the last two fall)
       eye.y = std::max(eye.y, world.height(eye.x, eye.z) + 0.8);
-      cam.lookAt(eye, np + dvec3(0, 0.75, 0)); cam.fovY = 46;
+      cam.lookAt(eye, np + dvec3(0, 0.75, 0)); cam.fovY = float(std::max(3.0, 46 / back));
       terrain.update(cam.pos); scenery.update(cam.pos);
       if (seqF % (seqN == 120 ? 12 : 18) == 0 && k < 5 && !opt.png.empty() && pendingPng.empty()) { char nm[32]; std::snprintf(nm, sizeof nm, "seq%d_%02d", k, seqF / (seqN == 120 ? 12 : 18)); pendingPng = pngVariant(opt.png, nm); }
     }
@@ -7159,6 +7163,7 @@ int runGame(const GameOptions& opt) {
       ok = ok && audioOk && nightOk;
     }
     if (heliRun) ok = heliOk;   // (the helicopter / rescue / ward debug run: its own verdict)
+    if (BodyLog::on()) BodyLog::report();
     SL_INFO("[autotest] %s", ok ? "PASS" : "FAIL");
     audio.stop(*plat);
     return ok ? 0 : 1;

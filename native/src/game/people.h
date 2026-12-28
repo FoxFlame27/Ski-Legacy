@@ -14,6 +14,7 @@
 //    the web game's crowd people (fans.js: player/fans_rig, their own keyframed walk, stances, gestures, jacket colours,
 //    LODs), coming and going between the hotels, the shop, the gondola, the market, the fire pit, the tree, the map.
 #pragma once
+#include "player/step_pose.h"
 #include "player/body_solids.h"
 #include "core/math.h"
 #include "engine/model.h"
@@ -45,7 +46,9 @@ struct Person {
   bool skis = false, pack = false;
   float lean = 0;        // skiing: into the turn (-1..1, + right, npcs.js s.lean)
   bool poles = false;    // carries poles (race bots)
+  float rack = 0; dvec3 rackAt{0}, rackUp{0, 1, 0}, rackOut{1, 0, 0};   // (with pack: the skis in a tube on a cabin's door, RigState::rack)
   double speed = -1;     // m/s (-1: from the motion)
+  StepPose step;         // (into a cabin, out of it: game/cabin_step.h)
   /// in a car (player/car_seat.h): Figure, one of the traffic's seated people (posed as carpeople.js bakes them, placed
   /// on its seat; pos: about there); Seated, sat at the seat point pos, the legs into the footwell (taxi.js / remote.js)
   CarSeatRef car;

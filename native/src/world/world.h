@@ -79,6 +79,11 @@ public:
   /// on foot: with the drawn floors too (a porch, a step, a platform up to 42 cm over yHint)
   double standHeight(double x, double z, double yHint = 1e30);
   void addSurface(SampledSurface s);
+  void addStationFloor(double x, double z, double yaw, double y, const glm::dvec4& pad = glm::dvec4(0));   // (pad: level snow under a chairlift's or button lift's boarding place)
+  /// the floors of the gondola cabins people are stepping into or out of (game/lift_crowd.cpp keeps them, every frame):
+  /// one walks up onto them through the open doors
+  struct CabinFloor { double x, z, c, s, y; };
+  std::vector<CabinFloor> cabinFloors;
   void addRamp(RampSurface r);
   vec3 groundNormal(double x, double z, double yHint = 1e30);
 
@@ -187,6 +192,13 @@ private:
   std::vector<RampSurface> ramps_;
   std::unordered_map<int64_t, std::vector<int>> rampGrid_;      // 64 m cells
   std::unordered_map<int64_t, std::vector<int>> surfGrid_;      // 64 m cells
+
+  /// a gondola's end station (world/gondola_station.h): the ground levelled under its hall and brought up to the platform
+  /// as a ramp at its back, so that one walks from the snow onto the deck
+  struct StationFloor { double x, z, c, s, y; glm::dvec4 pad{0}; };   // (pad: a level piece x0, x1, z0, z1 in its own frame; all 0: a gondola's hall)
+  std::vector<StationFloor> stationFloors_;
+  std::unordered_map<int64_t, std::vector<int>> stationGrid_;   // (64 m cells)
+  double stationGround(double x, double z, double h) const;
 
   struct VCache { int64_t key; double h; };
   std::unordered_map<int64_t, std::vector<dvec3>> trodden_;   // (x, z, r by 16 m cell)

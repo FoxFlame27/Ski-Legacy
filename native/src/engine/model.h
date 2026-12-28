@@ -62,6 +62,7 @@ struct Primitive {
   std::vector<Lod> lods;
   int material = -1;
   bool skinned = false;
+  uint32_t tail = 0;                // (extras.tail) the last so many of LOD 0's indices: a ponytail, left out when you look out of this body
   uint32_t stride = 32;             // bytes per vertex: pos, normal, uv (+ rgb colour when hasColor)
   bool hasColor = false;
   bool packed = false;              // (Phase 7) the 28-byte layout: pos f32 x3, normal i8 x3 (+pad), uv f32 x2, colour u8 x3 sqrt (+pad)

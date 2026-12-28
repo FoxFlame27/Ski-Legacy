@@ -1136,7 +1136,7 @@ void Renderer::submitModel(const Model& m, const dvec3& origin, const mat4& loca
       it.shadow = castShadow;
       it.main = visible;
       it.occl = occlusionTag;
-      it.layer = int8_t(blendLayer);
+      it.layer = int8_t(it.mat && it.mat->roadSnow == 3 ? -2 : blendLayer);   // (a road junction's sheet: under the paving that runs on to it)
       items_.push_back(it);
     }
   }
@@ -1212,7 +1212,7 @@ void Renderer::submitInstances(const MatrixInstanceBatch& b, const dvec3& origin
       it.shadow = castShadow && it.mat->alpha != Material::Alpha::Blend;
       it.main = visible;
       it.cascade = int8_t(cascade);
-      it.layer = int8_t(blendLayer);
+      it.layer = int8_t(it.mat && it.mat->roadSnow == 3 ? -2 : blendLayer);   // (a road junction's sheet: under the paving that runs on to it)
       items_.push_back(it);
     }
   }
@@ -1514,9 +1514,12 @@ void Renderer::trailPass() {
   }
   for (const TrailStamp& s : stamps_) {
     if (std::fabs(s.pos.x - trailCenter_.x) > S / 2 + 2 || std::fabs(s.pos.y - trailCenter_.y) > S / 2 + 2) continue;
-    float hx = s.halfAcross / float(S), ha = s.halfAlong / float(S);
+    // (a ski's groove never narrower than the map can show, or its line falls apart into beads on the coarse maps of the
+    // lean presets; a little shallower for it)
+    const float wide = s.kind == 0 ? std::max(1.f, 0.75f * float(S / T) / std::max(0.01f, s.extra)) : 1.f;
+    float hx = s.halfAcross * wide / float(S), ha = s.halfAlong / float(S);
     vec2 d = glm::length(s.dir) > 1e-4f ? glm::normalize(s.dir) : vec2(0, 1);
-    emit(s.pos.x / S, s.pos.y / S, d, ha, hx, float(s.kind), s.strength, s.along, s.extra, s.seed);
+    emit(s.pos.x / S, s.pos.y / S, d, ha, hx, float(s.kind), s.strength / std::sqrt(wide), s.along, s.extra * wide, s.seed);
   }
   if (!inst.empty()) {
     ps.blend = gfx::Blend::Max;

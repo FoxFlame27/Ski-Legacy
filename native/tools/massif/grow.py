@@ -104,6 +104,10 @@ def grow(h0,d,under,over,steps=46,Kb=.0075,m=.45,s0=.74,sv=.16,env=1500,seed=5,l
         g=nd.gaussian_filter(h,sg+.4*k); h=h+w*np.where(g>h,.6,crest)*(g-h)
         h=np.where(fix,h0,h)
     h=np.where(fix,h0,np.minimum(np.maximum(h,under),over)); md=nd.median_filter(h,3); h=np.where((np.abs(h-md)>10)&~fix,md,h); h=cap(h,1.3)
+    if C<20:   # (the short steep faces between a road and a run below it: buttresses and snow gullies, not a smooth dark block)
+        for k in range(2):
+            g=np.hypot(*np.gradient(nd.gaussian_filter(h,1.5),C)); m=sst(.85,1.2,g)*np.clip(d/40,0,1)*(1-sst(180,320,d)); h=np.where(fix,h0,h+m*(20*rib(h,rng,C)-6))
+        h=np.where(fix,h0,np.minimum(np.maximum(h,under-30),over+30)); h=cap(h,1.75)
     for e in ((0,2),(1,2),(-1,-3),(-2,-3)):
         if start is None or C>20: h[e[0],:]=h[e[1],:]; h[:,e[0]]=h[:,e[1]]
     if say: print('%.0f s'%(time.time()-t))

@@ -2,7 +2,7 @@
 #   SKI_LEGACY_HDUMP="$W/dump.f32,-16384,16,2049" ski_legacy --verify-heights   (today's ground without the massifs)
 #   MASSIF_WORK=$W python keep.py; python make.py m11 "Kb=.2,s0=.81,foot=.76,hw=.36"; python pack.py m11
 # $W also holds lines.json (runs, lifts, roads, railways as polylines) and map.json (data/map.json.zst unpacked); both are
-# here as lines.json.gz / map.json.gz. Needs numpy, scipy, numba, zstandard.
+# here as lines.json.gz / map.json.gz (lines.json: made by lines.mjs, again whenever a run, lift or road moves). Needs numpy, scipy, numba, zstandard.
 # keep.py: which ground has to stay (runs, lifts, roads, railways, pads, village, courses, everything cut), on any grid
 import json,numpy as np
 from scipy import ndimage as nd

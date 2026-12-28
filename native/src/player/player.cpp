@@ -75,7 +75,7 @@ const char* Player::modeName() const {
 }
 
 void Player::teleport(double x, double z, double h) {
-  stepInit_ = false;
+  stepInit_ = false; changeT_ = -1;
   teleportCount++;
   pos = dvec3(x, world_.groundHeight(x, z), z);
   prevPos = renderPos = pos;
@@ -116,7 +116,10 @@ void Player::setSeat(const dvec3& seat, const dvec3& fwd) {
   // the seat before player.update; here the ride updates after the camera): it is carried along with the seat, so the
   // view stays as close to the cabin fast-forwarded as at the normal speed instead of trailing it by metres
   const dvec3 d = seat - pos;
-  if (mode == PlayerMode::Sit && camFocusInit_ && glm::length(d) < 60) { camPos_ += d; camFocus_ += d; camFocusY_ += d.y; }
+  if (mode == PlayerMode::Sit && glm::length(d) < 60) {
+    if (camFocusInit_) { camPos_ += d; camFocus_ += d; camFocusY_ += d.y; }
+    else if (view == View::First && !fpCrash_) camPos_ += d;   // (your own eyes too, or they hang behind the cabin)
+  }
   pos = prevPos = renderPos = seat;
   if (std::hypot(fwd.x, fwd.z) > 1e-6) heading = std::atan2(fwd.x, fwd.z);
   normal = dvec3(0, 1, 0);
@@ -127,6 +130,7 @@ void Player::standUp(double x, double z, double h) {
 }
 
 void Player::scriptTo(const dvec3& p, double h, double speed, bool ski) {
+  changeT_ = -1;
   prevPos = pos; pos = p; heading = h;
   mode = ski && skisOn ? PlayerMode::Ski : PlayerMode::Walk;
   vel = dvec3(std::sin(h), 0, std::cos(h)) * speed;
@@ -137,6 +141,7 @@ void Player::scriptTo(const dvec3& p, double h, double speed, bool ski) {
 
 void Player::setSkisOn(bool on) {
   if (on && !hasSkis) return;
+  changeT_ = -1;
   if (on && missingSki()) skisBack();
   if (on && !skisOn) { parked = true; vel = dvec3(0); }
   skisOn = on;
@@ -151,11 +156,29 @@ double Player::turnRateAt(double sp, bool tk, bool brake) const {
   return rate;
 }
 
+void Player::changeSkis(bool off) {
+  if (off == !skisOn || !hasSkis || missingSki()) return;
+  if (!off) setSkisOn(true);
+  changeOff_ = off; changeT_ = 0;
+}
+void Player::changeTick(double h) {
+  if (changeT_ < 0) return;
+  if (mode != PlayerMode::Ski || air) { changeT_ = -1; return; }   // (knocked over, taken along: the binding stays as it is)
+  const double T = changeOff_ ? SKIS_OFF_T : SKIS_ON_T, was = changeT_ / T;
+  changeT_ += h;
+  const double now = changeT_ / T;
+  for (double k : {changeOff_ ? 0.15 : 0.59, changeOff_ ? 0.46 : 0.87}) if (was < k && now >= k) events.push_back({PlayerEvent::Type::SkiClick, 0});
+  prevPos = pos;
+  vel = dvec3(0); parked = true; ctl_ = Ctl{}; tuck = false; charging = false; charge = 0; steer = edge = lean = 0; sideslip = 0;
+  if (now >= 1) { changeT_ = -1; if (changeOff_) setSkisOn(false); }
+}
+
 // ---------------------------------------------------------------- tick
 void Player::fixedUpdate(double h, const PlayerControls& c) {
   time_ += h;
   prevPos = pos;
   looseSkis(h);
+  if (changeT_ >= 0) { changeTick(h); if (changeT_ >= 0 || !skisOn) return; }
   if (mode == PlayerMode::Sit) return;   // (the seat is moved by the lift)
   if (mode == PlayerMode::Ski) skiTick(h, c);
   else if (mode == PlayerMode::Walk) walkTick(h, c);
@@ -960,9 +983,11 @@ void Player::animateSki(double dt) {
 
 void Player::frameUpdate(double dt, double alpha, const PlayerFrameControls& f, const PlayerControls& c) {
   if (f.toggleView) view = view == View::Third ? View::First : View::Third;
-  if (f.toggleSkis && !c.frozen && hasSkis && (mode == PlayerMode::Walk || (mode == PlayerMode::Ski && !air && speed() < 2))) {
+  if (f.toggleSkis && !c.frozen && hasSkis && (mode == PlayerMode::Walk || mode == PlayerMode::Ski) && changeT_ < 0) {
     if (missingSki()) events.push_back({PlayerEvent::Type::SkiMissing, 1});
-    else setSkisOn(!skisOn);
+    else if (skisOn && (air || speed() > 0.6)) events.push_back({PlayerEvent::Type::SkisMoving, 0});   // (never while skiing)
+    else if (skisOn) changeSkis(true);
+    else if (footJumpY <= 0.01) changeSkis(false);
   }
   const double sens = 0.0022;
   if (view == View::First) {
@@ -1147,10 +1172,12 @@ void Player::updateFirstPerson(double dt, const PlayerFrameControls& f, double s
   const double yaw0 = heading + (skiing ? yawFx : 0);
   // looking down tips the head forward over the chest: the eyes come forward and down a little
   const double nod = sstep(0.45, 1.4, -(fpBase_ + lookPitch_));
-  towEye_ += std::clamp((towed ? 1.0 : 0.0) - towEye_, -h / 0.5, h / 0.6);
+  towEye_ += std::clamp((towed || changing() || (liftSeat && sit) ? 1.0 : 0.0) - towEye_, -h / 0.5, h / 0.6);
   const double ahead = 1 - towEye_;
-  // (pulled up a button lift you see your own whole body: the eye well clear of its collar and hood)
-  eye.x += std::sin(yaw0) * 0.21 * towEye_; eye.z += std::cos(yaw0) * 0.21 * towEye_; eye.y -= 0.03 * towEye_;
+  // (pulled up a button lift you see your own whole body: the eye well clear of its collar and hood; on a chair only as
+  // you look down)
+  const double clear = towEye_ * (liftSeat ? lerp(0.09, 0.21, sstep(0.25, 0.6, -(fpBase_ + lookPitch_))) : 0.21);
+  eye.x += std::sin(yaw0) * clear; eye.z += std::cos(yaw0) * clear; eye.y -= 0.03 * towEye_;
   if (nod > 0) { double yl = yaw0 + lookYaw_; eye.x += std::sin(yl) * 0.085 * nod * ahead; eye.z += std::cos(yl) * 0.085 * nod * ahead; eye.y -= 0.03 * nod; }
   const double leadT = skiing && !air ? clamp(turnRate_ * FP_LEAD, -FP_LEAD_MAX, FP_LEAD_MAX) * sstep(3, 9, sp) : 0;
   spring(S.lead, S.leadV, leadT, 6.5, h);
@@ -1164,7 +1191,7 @@ void Player::updateFirstPerson(double dt, const PlayerFrameControls& f, double s
   }
   fpSlope_ = lerp(fpSlope_, slope, 1 - std::exp(-h * (air ? 2.5 : 3)));
   // base look-down eases in when you click into the skis, out when you walk
-  fpBase_ = lerp(fpBase_, skiing ? FP_PITCH + FP_SLOPE_PITCH * fpSlope_ : 0, 1 - std::exp(-h * 4));
+  fpBase_ = lerp(fpBase_, changing() ? -0.95 : skiing ? FP_PITCH + FP_SLOPE_PITCH * fpSlope_ : liftSeat && sit ? liftPitch : 0, 1 - std::exp(-h * 4));
   double pitch = fpBase_ + lookPitch_ - absorb * 0.2;
   if (skiing && popT_ < 0.25) pitch += 0.05 * std::sin((popT_ / 0.25) * PI);   // the pop lifts the head
   // the head banks a little into the carve (never more than a few degrees: a steady horizon)

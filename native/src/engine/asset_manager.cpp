@@ -440,6 +440,7 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
       else { idx.resize(n); for (size_t v = 0; v < n; v++) idx[v] = uint32_t(v); }
       // (tools/trees) the model brings its own levels of detail: extras.lods, the index count of each, one after the other
       std::vector<uint32_t> own;
+      if (pr.extras.data) if (const char* q = std::strstr(pr.extras.data, "\"tail\":")) op.tail = uint32_t(std::strtoul(q + 7, nullptr, 10));
       if (pr.extras.data)
         if (const char* q = std::strstr(pr.extras.data, "\"lods\"")) {
           q = std::strchr(q, '[');

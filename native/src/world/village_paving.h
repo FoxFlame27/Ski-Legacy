@@ -26,6 +26,8 @@ public:
   struct Stop { dvec2 at, out; };                // (a road's free end: where, and which way it points)
   struct Spot { dvec2 at, out; double w = 3; };  // (a door that is not one of the village's houses': before it, the way out of it, how wide)
   /// The field alone (what the heaps ask before the mesh is there). road(x, z): metres to the edge of the next road (< 0 on it)
+  /// (set before build) how much broader than on the straight the asphalt is at a place, where two roads' corner is rounded
+  At rounding = nullptr;
   void plan(const Village& village, At road, std::vector<Stop> stops, const std::vector<Spot>& spots);
   /// roadTop(x, z): the road's surface, NaN away from it
   void build(gfx::Device& dev, const platform::Platform& plat, const AssetPaths& paths, World& world, const At& roadTop);

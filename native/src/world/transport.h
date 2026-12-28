@@ -244,6 +244,9 @@ public:
   /// metres inside the edge of roads and car parks taken as one surface (< 0: beside it; -1e9 far away); single: the same with
   /// every road and car park for itself (less, where a corner is rounded or one runs over another's edge)
   double inside(double x, double z, double* single = nullptr) const;
+  /// How far outside the roads' drawn asphalt a place lies, their rounded corners included (below 0: on it; car parks left out).
+  double asphaltGap(double x, double z) const;
+  double corners(double x, double z, double one) const;
   /// how far (0..1) a lane of road `ri` is its own at o: 0 where it runs into another road
   double ownLane(int ri, double x, double z) const;
   double lotInside(const Lot& L, double x, double z) const;

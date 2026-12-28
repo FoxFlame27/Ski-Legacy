@@ -15,6 +15,16 @@ namespace gfx { class Device; }
 class World;
 struct FontSet;
 
+/// the end stations (local frame: x across, z up the line): a deck just over the snow, the cabins creeping past it
+namespace gondgeo {
+constexpr double DECK = 0.50, ROPE = 3.65;          // the platform, the haul rope over the station's ground
+constexpr double FLAT = 6.2;                        // the rope runs level so far out of the bullwheel
+constexpr double PLAT_X = 5.75;                     // where one stands on the outer platforms (boarding -x, alighting +x)
+constexpr double BOARD_Z = 0.3, ALIGHT_Z = 2.6;
+constexpr double LANE_X = -5.2, GATE_Z = -8.6;      // the way in, through the ticket gates
+constexpr double OUT_X = 5.9, RAMP_Z = -15, FOOT_Z = -19.5, HALF_W = 8.2, FRONT_Z = 5.6;
+}
+
 struct GondolaStationParams {
   bool mid = false, top = false;
   double x = 0, y = 0, z = 0, yaw = 0;

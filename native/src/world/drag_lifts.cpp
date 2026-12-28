@@ -1,4 +1,5 @@
 #include "world/drag_lifts.h"
+#include "world/chair_station.h"
 #include "core/log.h"
 #include "engine/asset_manager.h"
 #include "engine/mesh_kit.h"
@@ -44,7 +45,7 @@ double DragLifts::Line::ropeY(double u) const {
   return a.y + (c.y - a.y) * t - 4 * t * (1 - t) * span * span * 0.00022;   // (sag)
 }
 
-bool DragLifts::load(gfx::Device& dev, const nlohmann::json& J, World& world, AssetManager& assets) {
+bool DragLifts::load(gfx::Device& dev, const nlohmann::json& J, World& world, AssetManager& assets, const FontSet& fonts) {
   world_ = &world;
   auto part = [&](const char* n, std::vector<float> lods, int k) {
     ModelLoadOptions o; o.lodRatios = std::move(lods); o.maxTextureSize = o.colorTextureSize = k == 1 ? 2048 : 1024;
@@ -53,13 +54,16 @@ bool DragLifts::load(gfx::Device& dev, const nlohmann::json& J, World& world, As
   };
   tower_ = part("tower", {0.3f, 0.08f}, 0); drive_ = part("drive", {0.25f, 0.06f}, 1); return_ = part("return", {0.3f, 0.08f}, 2);
   box_ = part("headbox", {0.3f}, 3); plate_ = part("seat", {0.3f}, 4); string_ = own(dev, 5);
+  const auto gate = boardingPart(assets, "db_gate", true), lane = boardingPart(assets, "db_lane", true), spot = boardingPart(assets, "db_place", true), boards = boardingPart(assets, "db_signs", true);
   for (const auto& j : J) {
     Line l;
     l.name = j.value("name", std::string("Button lift")); l.run = j.value("run", -1);
     l.b = dvec2(j["b"][0].get<double>(), j["b"][1].get<double>()); l.t = dvec2(j["t"][0].get<double>(), j["t"][1].get<double>());
     l.L = glm::length(l.t - l.b); l.dir = (l.t - l.b) / l.L; l.yaw = std::atan2(l.dir.x, l.dir.y);
     l.side = dvec2(-l.dir.y, l.dir.x);   // (the way up is on the right, the models' -x)
-    l.by = world.height(l.b.x, l.b.y); l.ty = world.height(l.t.x, l.t.y);
+    l.by = world.height(l.b.x, l.b.y);
+    world.addStationFloor(l.b.x, l.b.y, l.yaw, l.by, glm::dvec4(-2.6, 5.4, -5.0, 2.6));   // (the machine, its hut and the loading place stand on level snow)
+    l.ty = world.height(l.t.x, l.t.y);
     // the poles: about every 28 m, and where the ground bulges up toward the rope one more
     l.rope.push_back(dvec2(0, l.by + ROPE));
     const int n = std::max(3, int(std::lround(l.L / 28)));
@@ -80,6 +84,24 @@ bool DragLifts::load(gfx::Device& dev, const nlohmann::json& J, World& world, As
     for (const Tower& t : l.towers) { const dvec2 p = l.b + l.dir * t.u; poles_.push_back(glm::dvec4(p.x, p.y, 0.32, t.ground + 5.4)); }
     { const dvec2 p = l.b + l.side * -3.4 + l.dir * 1.0; poles_.push_back(glm::dvec4(p.x, p.y, 1.25, l.by + 2.6)); }
     poles_.push_back(glm::dvec4(l.t.x, l.t.y, 0.35, l.ty + 5.4));
+    if (gate && lane && spot) {
+      const double c = std::cos(l.yaw), q = std::sin(l.yaw);
+      auto at = [&](double x, double z) { return dvec2(l.b.x + x * c + z * q, l.b.y - x * q + z * c); };
+      auto rise = [&](double x, double z) { const dvec2 p = at(x, z); return float(world.groundHeight(p.x, p.y) - l.by); };
+      const float mid = rise(-1.2, -7.5);   // (the gate stands upright on the snow of its middle)
+      l.place = {drape(dev, gate, [&](float, float) { return mid; }), drape(dev, lane, [&](float x, float z) { return rise(x, z); }), drape(dev, spot, [&](float x, float z) { return rise(x, z); })};
+      if (boards) l.place.push_back(drape(dev, boards, [&](float x, float z) { return rise(x, z); }));
+      l.place.push_back(buildNameBoard(dev, fonts, 20 + int(lines_.size()), l.name, "", vec3(-1.2f, 3.147f + mid, -7.74f), vec3(0, 0, -1), 2.7f, 0.42f));
+      auto post = [&](double x, double z, double r, double h) { const dvec2 p = at(x, z); poles_.push_back(glm::dvec4(p.x, p.y, r, l.by + rise(x, z) + h)); };
+      for (double x : {0.35, -2.75}) post(x, -7.5, 0.16, 3.4);
+      for (double x : {-2.3, -0.1}) post(x, -7.5, 0.14, 1.2);
+      for (double z = -15; z < -8.2; z += 0.6) { const double k = (z + 8) / -7; post(0.0 + 0.9 * k, z, 0.12, 1.3); post(-2.4 - 0.9 * k, z, 0.12, 1.3); }
+      for (double z = -7; z < -2.4; z += 0.55) { post(-2.4, z, 0.1, 1.0); if (z < -3) post(0.0, z, 0.1, 1.0); }
+      post(-2.55, -0.4, 0.14, 2.2);
+      for (double x : {2.9, 3.6, 4.3}) post(x, -6.0, 0.25, 2.2);
+      for (double x : {2.2, 2.9, 3.6}) post(x, -3.4, 0.3, 1.2);
+      for (double x : {5.2, 5.8}) post(x, -6.0, 0.3, 0.6);
+    }
     lines_.push_back(std::move(l));
   }
   if (!lines_.empty()) SL_INFO("button lifts: %zu", lines_.size());
@@ -105,9 +127,11 @@ void DragLifts::update(double dt, const dvec3& viewer) {
     const dvec2 m = (l.b + l.t) * 0.5;
     l.near = std::hypot(viewer.x - m.x, viewer.z - m.y) < 900 || mine_ == int(i);
     if (!l.near) continue;
+    const bool taking = mine_ == int(i) && hang_ >= 0 && pull_ < 1;
+    l.pace += std::clamp((!taking ? 1.0 : pull_ > 0.4 ? 0.62 : 0.36) - l.pace, -1.1 * dt, 0.6 * dt);
     for (Hanger& h : l.h) {
-      h.s = wrap(h.s + SPEED * dt, l.loop());
-      const double want = h.who == Free || h.who == Kept ? 0 : 1;
+      h.s = wrap(h.s + SPEED * l.pace * dt, l.loop());
+      const double want = h.who == Free || h.who == Kept || (h.who == You && pull_ < 0.6) ? 0 : 1;
       const double was = h.ext;
       h.ext += std::clamp(want - h.ext, -1.1 * dt, 1.6 * dt);   // (pulled out when you set off, sprung back when let go)
       if (was > 0.02 && want == 0) h.swing = std::min(1.0, h.swing + dt * 2); else h.swing *= std::exp(-dt * 0.5);
@@ -154,31 +178,69 @@ int DragLifts::nearest(const dvec3& p, double r) const {
   for (size_t i = 0; i < lines_.size(); i++) { const dvec2 q = lines_[i].load(); const double d = std::hypot(p.x - q.x, p.z - q.y); if (d < r && std::fabs(p.y - lines_[i].by) < 4) { r = d; best = int(i); } }
   return best;
 }
-void DragLifts::start(size_t l, Player& p) { mine_ = int(l); hang_ = -1; speed_ = std::min(3.0, p.speed()); from_ = p.pos; joined_ = 0; }
+bool DragLifts::atQueue(size_t li, const dvec3& p) const {
+  const Line& l = lines_[li];
+  const dvec2 q = dvec2(p.x, p.z) - l.load();
+  const double u = glm::dot(q, l.dir), v = glm::dot(q, l.side);
+  return u < 0.9 && u > (l.place.empty() ? -9 : -20) && std::fabs(v) < (!l.place.empty() && u > -9.2 ? 1.25 : 2.4);   // (in the lane between the nets, or at its mouth)
+}
+void DragLifts::start(size_t l, Player& p) { mine_ = int(l); hang_ = -1; speed_ = std::min(3.0, p.speed()); from_ = me_ = p.pos; joined_ = reach_ = pull_ = 0; sceneT_ = 9; }
 void DragLifts::step(double dt, Player& p) {
   if (mine_ < 0) return;
   Line& l = lines_[size_t(mine_)];
   const double turn = std::atan2(std::sin(l.yaw - p.heading), std::cos(l.yaw - p.heading));
   const double head = p.heading + std::clamp(turn, -2.4 * dt, 2.4 * dt);
   if (hang_ < 0) {   // to the loading spot, skis up the track, and there the next free plate
-    const dvec2 q = l.load(), d(q.x - p.pos.x, q.y - p.pos.z);
-    const double dist = glm::length(d);
+    dvec2 q = l.load();
+    // (through the middle of the gate first)
+    const dvec2 f0(p.pos.x - q.x, p.pos.z - q.y);
+    const double back = glm::dot(f0, l.dir);
+    const bool lane = !l.place.empty() && back < -7.6;
+    if (lane) q += l.dir * std::min(back + 1.6 + std::fabs(glm::dot(f0, l.side)) * 0.6, -7.4);
+    const dvec2 d(q.x - p.pos.x, q.y - p.pos.z);
+    const double dist = lane ? 9 : glm::length(d);
     const double want = std::min(2.4, dist * 1.6);
     speed_ += std::clamp(want - speed_, -5 * dt, 3 * dt);
-    const dvec2 n = dist > 1e-3 ? d / dist : l.dir;
+    const dvec2 n = glm::length(d) > 1e-3 ? glm::normalize(d) : l.dir;
     const dvec2 at = dvec2(p.pos.x, p.pos.z) + n * std::min(dist, speed_ * dt);
     double h = head;
     if (dist > 1.6) { const double w = std::atan2(n.x, n.y), a = std::atan2(std::sin(w - p.heading), std::cos(w - p.heading)); h = p.heading + std::clamp(a, -2.6 * dt, 2.6 * dt); }
     p.scriptTo(dvec3(at.x, world_->groundHeight(at.x, at.y), at.y), h, speed_, true);
-    if (dist < 0.25 && std::fabs(turn) < 0.12) { const int i = nextFree(size_t(mine_)); if (i >= 0) { hang_ = i; take(size_t(mine_), i, You); joined_ = 0; from_ = p.pos; speed_ = 0; } }
+    if (dist < 0.25 && std::fabs(turn) < 0.12) {
+      // (the next free stick, as it comes round the wheel behind you)
+      for (size_t i = 0; i < l.h.size() && hang_ < 0; i++) if (l.h[i].who == Free) { const double c = wrap(Line::LOAD - l.h[i].s, l.loop()); if (c > 2.2 && c < 4.6) hang_ = int(i); }
+      if (hang_ >= 0) { take(size_t(mine_), hang_, You); l.h[size_t(hang_)].sat = false; joined_ = reach_ = pull_ = 0; from_ = p.pos; speed_ = 0; sceneT_ = 0; }
+    }
+    me_ = p.pos;
     return;
   }
+  if (pull_ < 1) {   // standing there: the look back, the hand on the stick, the plate drawn in between the legs
+    const double c = wrap(Line::LOAD - l.h[size_t(hang_)].s + l.loop() * 0.5, l.loop()) - l.loop() * 0.5;   // (m still to come)
+    if (c < 1.5) reach_ = std::min(1.0, reach_ + dt / 0.75);
+    if (c < 0.45 && reach_ > 0.95) pull_ = std::min(1.0, pull_ + dt / 2.1);
+    p.scriptTo(from_, head, 0, true);
+    me_ = p.pos; speed_ = 0; joined_ = 0;
+    return;
+  }
+  reach_ = 1;
   const Tow t = tow(size_t(mine_), hang_);
   joined_ += dt; speed_ += std::clamp(SPEED - speed_, -4 * dt, 2.2 * dt);
-  const double k = ease(0, 1.4, joined_);
+  const double k = ease(0, 1.7, joined_);
   const dvec2 at = dvec2(from_.x, from_.z) * (1 - k) + dvec2(t.pos.x, t.pos.z) * k;
   p.scriptTo(dvec3(at.x, world_->groundHeight(at.x, at.y), at.y), head, speed_, true);
+  me_ = p.pos;
   if (t.top) letGo(p);
+}
+bool DragLifts::scene(dvec3& eye, dvec3& at, double dt) {
+  if (mine_ < 0 || hang_ < 0 || sceneT_ > 30) return false;
+  sceneT_ = pull_ < 1 ? 0 : sceneT_ + dt;
+  if (sceneT_ > 1.9) { sceneT_ = 99; return false; }
+  const Line& l = lines_[size_t(mine_)];
+  const dvec2 q = l.track(Line::LOAD + 3.7, 2.1);
+  const dvec3 d(l.dir.x, 0, l.dir.y);
+  eye = dvec3(q.x, world_->groundHeight(q.x, q.y) + 1.45, q.y);
+  at = me_ + dvec3(0, 1.15, 0) - d * (0.55 * (1 - ease(0, 1, pull_)));
+  return true;
 }
 void DragLifts::letGo(Player& p) {
   if (mine_ >= 0 && hang_ >= 0) release(size_t(mine_), hang_);
@@ -187,6 +249,49 @@ void DragLifts::letGo(Player& p) {
   p.standInPlace(); p.release(v);
 }
 void DragLifts::stop() { if (mine_ >= 0 && hang_ >= 0) release(size_t(mine_), hang_); mine_ = hang_ = -1; }
+
+// ------------------------------------------------------------------ the stick
+DragLifts::Stick DragLifts::stick(const Line& l, int i) const {
+  const Hanger& h = l.h[size_t(i)];
+  const bool mine = mine_ >= 0 && &lines_[size_t(mine_)] == &l && hang_ == i;
+  Stick st;
+  dvec2& w = st.way;
+  st.out = drum(l, h.s, w) - dvec3(0, OUTLET, 0);
+  const dvec3& out = st.out;
+  const double sway = std::sin(h.s * 0.9 + double(i) * 2.1) * (0.05 + 0.28 * h.swing);
+  dvec3 end = out + dvec3(w.x * sway, -(0.35 + STICK), w.y * sway);
+  if (mine) {
+    // as one really takes it: it comes low past your left shoulder, you have it above the plate, draw it down in front of
+    // you, and the plate goes in between your legs and back under your bum
+    const dvec3 f(l.dir.x, 0, l.dir.y), left(l.dir.y, 0, -l.dir.x);
+    const double to = wrap(Line::LOAD - h.s + l.loop() * 0.5, l.loop()) - l.loop() * 0.5, low = 1 - ease(0.7, 2.4, to);
+    end = glm::mix(end, dvec3(out.x, me_.y + 1.40, out.z) + left * 0.36, pull_ > 0 ? 1.0 : low);
+    end = glm::mix(end, me_ + f * 0.46 + left * 0.27 + dvec3(0, 0.98, 0), ease(0.0, 0.42, pull_));
+    end = glm::mix(end, me_ + f * 0.40 + left * 0.03 + dvec3(0, 0.62, 0), ease(0.32, 0.68, pull_));
+    end = glm::mix(end, me_ + (h.sat ? h.seat : f * -0.17 + dvec3(0, HIP, 0)), ease(0.62, 1.0, pull_));
+  } else if (h.ext > 0.001 || h.who == You) {
+    const Tow t = tow(size_t(&l - lines_.data()), i);
+    end = glm::mix(end, t.pos + (h.sat ? h.seat : dvec3(l.dir.x * -0.17, HIP, l.dir.y * -0.17)), ease(0, 1, h.ext));
+  }
+  // (the stick's line passes HOOK in front of its plate: turned forward by that much, so that the disc is where it is
+  // held and the straight part runs up to the drum)
+  const dvec3 v = end - out;
+  const double D = std::max(STICK + 0.05, glm::length(v)), ph = std::asin(std::min(0.9, HOOK / D));
+  const dvec3 vn = v / glm::length(v), wy(w.x, 0, w.y);
+  dvec3 F = wy - vn * glm::dot(wy, vn);
+  F = glm::length(F) > 1e-6 ? glm::normalize(F) : dvec3(0, 1, 0);
+  st.a = vn * std::cos(ph) + F * std::sin(ph);
+  st.len = std::max(STICK + 0.02, D * std::cos(ph));
+  return st;
+}
+dvec3 DragLifts::stickHand(dvec3& down) const {
+  if (!waiting()) { down = dvec3(0, -1, 0); return me_; }
+  const Stick st = stick(lines_[size_t(mine_)], hang_);
+  down = st.a;
+  // (taken just above the plate; as that goes down the hand slides up to where one holds on)
+  return st.out + st.a * (st.len - (0.36 + (draggear::HOLD - 0.36) * ease(0.50, 1.0, pull_)));
+}
+double DragLifts::holding() const { return !waiting() ? 0 : pull_ < 1 ? reach_ : 1 - ease(2.6, 4.2, joined_); }   // (on the real stick until it runs as steadily as the riding pose takes it to)
 
 // ------------------------------------------------------------------ drawing
 void DragLifts::submit(Renderer& r, const dvec3& cam) {
@@ -203,6 +308,7 @@ void DragLifts::submit(Renderer& r, const dvec3& cam) {
     const dvec3 o(l.b.x, l.by, l.b.y);
     put(l.cables, o, mat4(1), l.L, 900, 0);
     put(drive_, o, Y, 7, 900, 220);
+    for (const auto& m : l.place) if (m) put(m, o, Y, 17, 420, 120);
     put(return_, dvec3(l.t.x, l.ty, l.t.y), Y, 7, 900, 220);
     for (const Tower& t : l.towers) { const dvec2 p = l.b + l.dir * t.u; put(tower_, dvec3(p.x, t.ground, p.y), Y, 6, 800, 160); }
     for (size_t i = 0; i < l.h.size(); i++) {
@@ -214,23 +320,9 @@ void DragLifts::submit(Renderer& r, const dvec3& cam) {
       const mat4 B = glm::rotate(mat4(1), float(std::atan2(w.x, w.y)), vec3(0, 1, 0));
       put(box_, p, B, 1.2, 260, 40);
       // the stick: hanging under the drum, or pulled out to the plate between your legs
-      const dvec3 out = p - dvec3(0, OUTLET, 0);
-      const double sway = std::sin(h.s * 0.9 + double(i) * 2.1) * (0.05 + 0.28 * h.swing);
-      dvec3 end = out + dvec3(w.x * sway, -(0.35 + STICK), w.y * sway);
-      if (h.ext > 0.001) {
-        const Tow t = tow(size_t(&l - lines_.data()), int(i));
-        const double k = ease(0, 1, h.ext);
-        end = glm::mix(end, t.pos + (h.sat ? h.seat : dvec3(l.dir.x * -0.17, HIP, l.dir.y * -0.17)), k);
-      }
-      // (the stick's line passes HOOK in front of its plate: turned forward by that much, so that the disc is where it is
-      // held and the straight part runs up to the drum)
-      const dvec3 v = end - out;
-      const double D = std::max(STICK + 0.05, glm::length(v)), ph = std::asin(std::min(0.9, HOOK / D));
-      const dvec3 vn = v / glm::length(v), wy(w.x, 0, w.y);
-      dvec3 F = wy - vn * glm::dot(wy, vn);
-      F = glm::length(F) > 1e-6 ? glm::normalize(F) : dvec3(0, 1, 0);
-      const dvec3 a = vn * std::cos(ph) + F * std::sin(ph);
-      const double len = std::max(STICK + 0.02, D * std::cos(ph));
+      const Stick st = stick(l, int(i));
+      const dvec3 &out = st.out, &a = st.a;
+      const double len = st.len;
       // (a frame whose -y runs along the stick, its z the way of travel)
       const vec3 yy = -vec3(a), xx = glm::normalize(glm::cross(yy, vec3(float(w.x), 0.0001f, float(w.y)))), zz = glm::cross(xx, yy);
       mat4 S(vec4(xx, 0), vec4(yy, 0), vec4(zz, 0), vec4(0, 0, 0, 1));

@@ -1,4 +1,5 @@
 #include "world/chair_station.h"
+#include "world/gondola_station.h"
 #include "engine/canvas2d.h"
 #include "engine/mesh_kit.h"
 #include "gfx/gfx.h"
@@ -182,6 +183,66 @@ void snowRoof(MeshKit& K, float x0, float x1, float z0, float z1, float y, float
 } // namespace
 
 // ------------------------------------------------------------------ the bullwheel
+std::shared_ptr<Model> buildHaulRope(gfx::Device& dev, const std::vector<std::vector<vec3>>& runs) {
+  MeshKit H(KINDS), L(KINDS);
+  const vec3 col = hexColor("#3a3f45");
+  for (const auto& r : runs) { tube(H, METAL, r, 0.045f, col, 6); tube(L, METAL, r, 0.05f, col, 3); }
+  return assemble(dev, "haul_rope", H, &L);
+}
+
+std::shared_ptr<Model> buildGondolaTerminal(gfx::Device& dev, const FontSet& fonts, const std::string& name, const std::string& place, bool top) {
+  using namespace gondgeo;
+  MeshKit K(KINDS);
+  Signs S;
+  const float s = 3.4f, Y = float(ROPE), deck = float(DECK);
+  // the rope round the wheel, level out of the hall
+  std::vector<vec3> r{vec3(s, Y, float(FLAT))};
+  for (int i = 0; i <= 20; i++) { const float t = float(PI) * float(i) / 20; r.push_back({std::cos(t) * s, Y, -std::sin(t) * s}); }
+  r.push_back({-s, Y, float(FLAT)});
+  tube(K, METAL, r, 0.03f, hexColor("#3a3f45"), 6);
+
+  Canvas2D g(2048, 1024, &fonts);
+  g.clearRect(0, 0, 2048, 1024);
+  g.textBaseline("alphabetic"); g.textAlign("center");
+  g.fillStyle("#f4f6f7"); fitText(g, upper(name), 1024, 104, 104, 1980);                      // the machine's dark band (0 .. 128)
+  // the board over the entrance: timber, the letters set on it
+  g.fillStyle("#2b3036"); g.fillRect(0, 128, 2048, 256);
+  g.fillStyle("#f4f1ea"); fitText(g, upper(name), 1024, 292, 150, 1960);
+  g.fillStyle("#c9b38f"); fitText(g, place, 1024, 356, 52, 1900);
+  auto plate = [&](float x, const char* bg, const char* de, const char* en, int arrow) {
+    g.fillStyle(bg); g.fillRect(x, 400, 640, 160);
+    g.fillStyle("#ffffff"); g.strokeStyle("#ffffff"); g.lineWidth(16); g.lineCap("round");
+    g.beginPath(); g.moveTo(x + 76, 526); g.lineTo(x + 76, 440); g.stroke();
+    const float y = arrow > 0 ? 440.f : 526.f, d = arrow > 0 ? 34.f : -34.f;
+    g.beginPath(); g.moveTo(x + 42, y + d); g.lineTo(x + 76, y); g.lineTo(x + 110, y + d); g.stroke();
+    fitText(g, de, x + 380, 486, 92, 470); fitText(g, en, x + 380, 542, 48, 470);
+  };
+  plate(0, "#0d57a6", "Einstieg", "Entrance", 1);
+  plate(700, "#3c434a", "Ausgang", "Exit", -1);
+  // the screen by the gates
+  g.fillStyle("#0a1220"); g.fillRect(0, 600, 1024, 520);
+  g.textAlign("left");
+  g.fillStyle("#ffffff"); fitText(g, name, 50, 690, 78, 930);
+  g.fillStyle("#62d08a"); fitText(g, top ? "Talfahrt nur auf Ski" : "In Betrieb", 50, 780, 62, 930);
+  g.fillStyle("#a8c3dc"); fitText(g, top ? "Down on skis only" : "Open", 50, 846, 48, 930);
+  g.fillStyle("#ffd35a"); fitText(g, "Ski in den K\xc3\xb6" "cher an der T\xc3\xbc" "r", 50, 930, 54, 930);
+  g.fillStyle("#d7dee6"); fitText(g, "Skis into the rack on the door", 50, 992, 44, 930);
+  auto uv = [](float x, float y, float w, float h) { return vec4(x / 2048, 1 - (y + h) / 1024, (x + w) / 2048, 1 - y / 1024); };
+  const vec4 band = uv(0, 0, 2048, 128);
+  for (float q : {-1.f, 1.f}) sign(S, vec3(q * 5.325f, 5.01f, 1.0f), vec3(q, 0, 0), 5.6f, 0.35f, band);
+  sign(S, vec3(0, 5.01f, 6.56f), vec3(0, 0, 1), 5.6f, 0.35f, band);
+  K.box(MATTE, -4.3f, 4.3f, 3.60f, 4.66f, float(RAMP_Z) - 0.20f, float(RAMP_Z) - 0.09f, hexColor("#5b3a20"));
+  sign(S, vec3(0, 4.13f, float(RAMP_Z) - 0.215f), vec3(0, 0, -1), 8.0f, 1.0f, uv(0, 128, 2048, 256));
+  for (int k = 0; k < 2; k++) {
+    const float x = k ? 5.36f : -5.36f;   // (up beside the name board, over everybody's head)
+    K.box(METAL, x - 0.94f, x + 0.94f, 3.85f, 4.35f, float(RAMP_Z) - 0.05f, float(RAMP_Z) + 0.05f, hexColor("#2b3036"));
+    for (float d : {-1.f, 1.f}) sign(S, vec3(x, 4.10f, float(RAMP_Z) + d * 0.062f), vec3(0, 0, d), 1.8f, 0.45f, uv(k ? 700.f : 0.f, 400, 640, 160));
+  }
+  sign(S, vec3(-4.5f, 3.45f, -8.72f), vec3(0, 0, -1), 1.42f, 0.72f, uv(0, 600, 1024, 424));
+  (void)deck;
+  return assemble(dev, "gondola_terminal_own", K, nullptr, &S, upload(dev, g), 0.55f);
+}
+
 std::shared_ptr<Model> buildBullwheel(gfx::Device& dev, float r) {
   MeshKit H(KINDS), L(KINDS);
   const Col& c = C();
@@ -318,6 +379,16 @@ std::shared_ptr<Model> buildChairTerminal(gfx::Device& dev, World& world, const 
   // ---- at the lane: the ribbed mat with its red line, the boards; at the bottom also the queue: rope posts, yellow gates
   using namespace liftgeo;
   const float lane = p.top ? s : -s;   // (where the riders get on at the bottom / off at the top)
+  if (!p.top && !p.ownLanes) {
+    // the name over the entrance: the lift's number on red, its name, what it is
+    g.fillStyle("#f4f1ea"); g.fillRect(0, 208, 1024, 141);
+    g.fillStyle("#c8202c"); g.fillRect(0, 208, 138, 141);
+    g.fillStyle("#ffffff"); g.textAlign("center"); fitText(g, std::to_string(p.number), 69, 318, 112, 120);
+    g.textAlign("left"); g.fillStyle("#17191b"); fitText(g, p.name, 176, 314, 104, 610);
+    g.textAlign("right"); g.fillStyle("#5b6166"); fitText(g, "Sessellift", 1000, 306, 54, 190);
+    sign(S, vec3(-6.725f, 2.985f, 13.478f), vec3(0, 0, 1), 4.0f, 0.55f, uv(0, 208, 1024, 141));
+    return assemble(dev, "chair_terminal_own", K, nullptr, &S, upload(dev, g), 0.35f);
+  }
   const float mz0 = p.top ? 1.2f : 0.6f, mz1 = p.top ? 5.4f : 4.4f;
   for (int i = 0; i < 9; i++) {
     const float x0 = lane - 1.35f + 0.3f * float(i), g0 = std::max(ground(x0 + 0.15f, mz0), 0.f), g1 = std::max(ground(x0 + 0.15f, mz1), 0.f), gm = std::max(g0, g1);
@@ -571,6 +642,21 @@ std::shared_ptr<Model> buildCabinDoor(gfx::Device& dev, int which) {
   K.quad(GLASS, vec3(x, ys, z0), vec3(x, ys, z1), vec3(x + 0.09f, yw, z1), vec3(x + 0.09f, yw, z0), c.white);
   K.bar(METAL, vec3(x - 0.05f, ys + 0.06f, which < 0 ? z1 - 0.07f : z0 + 0.07f), vec3(x - 0.02f, ys + 0.40f, which < 0 ? z1 - 0.07f : z0 + 0.07f), 0.028f, c.steel, true);
   return assemble(dev, "cabin_door", K, nullptr);
+}
+
+std::shared_ptr<Model> buildNameBoard(gfx::Device& dev, const FontSet& fonts, int number, const std::string& name, const char* kind, const vec3& c, const vec3& n, float w, float h) {
+  const int H = 144, W = std::clamp(int(float(H) * w / h), 256, 2048), box = H;
+  Canvas2D g(W, H, &fonts);
+  g.fillStyle("#f4f1ea"); g.fillRect(0, 0, float(W), float(H));
+  g.fillStyle("#c8202c"); g.fillRect(0, 0, float(box), float(H));
+  g.fillStyle("#ffffff"); g.textAlign("center"); fitText(g, std::to_string(number), float(box) / 2, 110, 110, float(box) - 24);
+  const float kw = float(W) * 0.2f;
+  g.textAlign("left"); g.fillStyle("#17191b"); fitText(g, name, float(box) + 34, 106, 98, float(W - box) - 34 - (*kind ? kw + 40 : 30));
+  if (*kind) { g.textAlign("right"); g.fillStyle("#5b6166"); fitText(g, kind, float(W) - 26, 98, 52, kw); }
+  Signs S;
+  sign(S, c, n, w, h, vec4(0, 0, 1, 1));
+  MeshKit K(KINDS);
+  return assemble(dev, "name_board", K, nullptr, &S, upload(dev, g), 0.35f);
 }
 
 } // namespace sl

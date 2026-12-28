@@ -42,7 +42,7 @@ struct PlayerFrameControls {
 
 enum class PlayerMode : uint8_t { Walk, Ski, Fall, Sit };   // Sit: riding a lift (lifts.js / player.js sitOn)
 
-struct PlayerEvent { enum class Type : uint8_t { Crash, Bump, Land, Pop, Step, TooSteep, SkisOn, SkisOff, Spin, Trick, Reckless, SkiGone, SkiMissing } type; float amount = 0; };
+struct PlayerEvent { enum class Type : uint8_t { Crash, Bump, Land, Pop, Step, TooSteep, SkisOn, SkisOff, Spin, Trick, Reckless, SkiGone, SkiMissing, SkisMoving, SkiClick } type; float amount = 0; };
 
 /// Crash state (player.js `fall`): drives the body's tumble in the rig.
 struct FallState {
@@ -70,6 +70,13 @@ public:
   void standInPlace() { mode = skisOn ? PlayerMode::Ski : PlayerMode::Walk; fall = FallState{}; parked = false; }
   void release(double speed) { vel = dvec3(std::sin(heading), 0, std::cos(heading)) * speed; parked = false; prevVelYaw_ = heading; }
   void setSkisOn(bool on);
+  /// taking the skis off, or stepping into them, by hand: it takes its time (SkierRig::changeLayer), standing still
+  static constexpr double SKIS_OFF_T = 5.0, SKIS_ON_T = 3.0;
+  bool changing() const { return changeT_ >= 0; }
+  void changeSkis(bool off);                                   // (a lift's scene: start it; changeTick runs it on)
+  void changeTick(double h);
+  bool changingOff() const { return changeOff_; }
+  double changeK() const { return changeT_ < 0 ? -1 : clamp(changeT_ / (changeOff_ ? SKIS_OFF_T : SKIS_ON_T), 0, 1); }
   void fixedUpdate(double h, const PlayerControls& c);
   void frameUpdate(double dt, double alpha, const PlayerFrameControls& f, const PlayerControls& c);
   void cameraFor(Camera& cam) const;
@@ -144,6 +151,8 @@ public:
   TrickResult lastTrick;             // the last judged landing with a name (a PlayerEvent::Trick says when)
   std::string trickName() const { return air ? tricks.describe() : std::string(); }
   double towEye_ = 0;
+  bool liftSeat = false;  // (on a chairlift or in a gondola: the first-person eye clear of your own collar, your whole body in view)
+  double liftPitch = 0;   // (how far down you look when you look ahead there: the safety bar and your hands on it in the picture)
   bool towed = false;  // (on a button lift: the first-person eye stays over the boots)
   double fpBack = 0;   // (first person) how far the eye sits behind the posed head on skis
   double speed() const { return glm::length(vel); }
@@ -193,6 +202,7 @@ private:
   void dollTick(double h);
   void dollUp(const DollPose& p);
   void looseSkis(double h);
+  double changeT_ = -1; bool changeOff_ = true;
   static double rnd() { return double(std::rand()) / (double(RAND_MAX) + 1); }
   static three::V3 V3d(const dvec3& a) { return three::V3(a); }
   BodySolids bodies_;

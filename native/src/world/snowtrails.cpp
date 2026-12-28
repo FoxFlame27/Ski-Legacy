@@ -25,7 +25,7 @@ void SnowTrails::groove(Track& t, const dvec2& p, float hw, float strength, floa
   TrailStamp s;
   s.pos = (p + t.last) * 0.5;
   s.dir = vec2(float(d.x / len), float(d.y / len));
-  s.halfAlong = float(len * 0.5 + hw * 0.6);
+  s.halfAlong = float(std::max(len * 0.5 + hw * 0.6, len * 0.5 / 0.84));   // (a mark fades over its last 15%: the long ones of a fast run have to overlap by that much, or the line falls apart into beads)
   s.kind = kind;
   s.strength = std::clamp(strength, 0.f, 1.f);
   s.along = float(t.along + len * 0.5);

@@ -3,6 +3,7 @@
 // clips bound (RigModel::ski): --verify-poses compares the web game's own poses and never sees any of this.
 // The run is here too (runLive). His carve, jump and 360: ski_clips_rig.cpp.
 #include "player/skier_rig.h"
+#include "world/chair_station.h"
 #include <algorithm>
 #include <cmath>
 
@@ -244,7 +245,8 @@ void SkierRig::poseSitLive(double dt, const RigState& st, const V3& fwd, const V
   rotateWorld(b[RigModel::hips], right, 0.1);
   fixPosture(right);
   const double br = std::sin(t * 1.5) * 0.008, down = ss(0.55, 0.9, std::sin(t * 0.17));
-  rotateWorld(b[RigModel::spine1], right, 0.05 + br - 0.16 * down);
+  const double k = st.bar * st.bar * (3 - 2 * st.bar);
+  rotateWorld(b[RigModel::spine1], right, 0.05 + br - 0.16 * down * (1 - k) + 0.10 * k);   // (a little forward, to the bar)
   rotateWorld(b[RigModel::spine1], fwd, 0.035 * std::sin(t * 0.31));
   for (int i = 0; i < 2; i++) {
     const int up = b[i == 0 ? RigModel::lUp : RigModel::rUp], leg = b[i == 0 ? RigModel::lLeg : RigModel::rLeg], foot = b[i == 0 ? RigModel::lFoot : RigModel::rFoot];
@@ -258,9 +260,11 @@ void SkierRig::poseSitLive(double dt, const RigState& st, const V3& fwd, const V
     const int arm = b[i == 0 ? RigModel::lArm : RigModel::rArm], fore = b[i == 0 ? RigModel::lFore : RigModel::rFore], hand = b[i == 0 ? RigModel::lHand : RigModel::rHand];
     const double side = i == 0 ? -1 : 1;
     const V3 J = wpos(b[i == 0 ? RigModel::lUp : RigModel::rUp]), K = wpos(b[i == 0 ? RigModel::lLeg : RigModel::rLeg]);
-    const V3 tgt = vlerp(J, K, i == 0 ? 0.74 : 0.66) + UP * 0.115 + right * (side * 0.03);
-    solveTwoBone(arm, fore, hand, tgt, normalize(right * side + UP * (-0.8) + fwd * (-0.5)));
-    aimHand(i, fwd + UP * (-0.3) + right * (-side * 0.15), UP * (-0.35) + right * (-side));
+    // (the safety bar down: a hand on it either side, the arms reaching out; up: the hands on the thighs)
+    const V3 lap = vlerp(J, K, i == 0 ? 0.74 : 0.66) + UP * 0.115 + right * (side * 0.03), fing = normalize(fwd * 0.90 - UP * 0.43), palm = normalize(fwd * -0.43 - UP * 0.90),
+             bar = seat + fwd * liftgeo::BAR_AHEAD + UP * liftgeo::BAR_UP + right * st.barGrip[i] - fing * 0.07 - palm * 0.035;
+    solveTwoBone(arm, fore, hand, vlerp(lap, bar, k), normalize(right * side + UP * (-0.8) + fwd * (-0.5)));
+    aimHand(i, vlerp(fwd + UP * (-0.3) + right * (-side * 0.15), fing, k), vlerp(UP * (-0.35) + right * (-side), palm, k));
   }
   const double lk = std::sin(t * 0.23) * 0.5 + std::sin(t * 0.57 + 1) * 0.2;
   rotateWorld(b[RigModel::neck], right, -0.06 - 0.2 * down);

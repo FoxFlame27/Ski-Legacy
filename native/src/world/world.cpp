@@ -2,6 +2,7 @@
 #include "core/assets_path.h"
 #include "core/log.h"
 #include "platform/platform.h"
+#include "world/gondola_station.h"
 
 #include <nlohmann/json.hpp>
 #include <stb_image.h>
@@ -799,7 +800,45 @@ double World::height(double x, double z, double spacing) const {
     const double w = d >= out ? 0 : (1 - smoothstep(5.2, out, d)) * (off > 0 ? (off > 0.9 && overTunnel && overTunnel(x, z) ? 1 - smoothstep(0.9, 1.5, off) : 1) : 1 - smoothstep(0.9, 1.5, -off));
     if (w > 0) h += (y - 0.12 - h) * w;
   }
+  if (!stationFloors_.empty()) h = stationGround(x, z, h);
   return village_.roadCut(x, z, h);
+}
+
+void World::addStationFloor(double x, double z, double yaw, double y, const glm::dvec4& pad) {
+  const int id = int(stationFloors_.size());
+  stationFloors_.push_back({x, z, std::cos(yaw), std::sin(yaw), y, pad});
+  for (int64_t i = fl((x - 44) / 64); i <= fl((x + 44) / 64); i++)
+    for (int64_t j = fl((z - 44) / 64); j <= fl((z + 44) / 64); j++) stationGrid_[cellKey(i, j)].push_back(id);
+  for (auto& v : vcache_) v.key = INT64_MIN;
+}
+
+double World::stationGround(double x, double z, double h) const {
+  const auto it = stationGrid_.find(cellKey(fl(x / 64), fl(z / 64)));
+  if (it == stationGrid_.end()) return h;
+  using namespace gondgeo;
+  for (int id : it->second) {
+    const StationFloor& f = stationFloors_[size_t(id)];
+    const double dx = x - f.x, dz = z - f.z, a = dx * f.c - dz * f.s, b = dx * f.s + dz * f.c;
+    if (f.pad.x < f.pad.y) {
+      const double d = std::hypot(std::max({f.pad.x - a, a - f.pad.y, 0.0}), std::max({f.pad.z - b, b - f.pad.w, 0.0}));
+      if (d < 7) h = lerp(h, f.y, 1 - smoothstep(0.0, clamp(2.5 + std::fabs(h - f.y) * 1.8, 2.5, 7), d));
+      continue;
+    }
+    if (std::fabs(a) > 24 || b < -36 || b > 24) continue;
+    // (up to just under the deck in the hall's back half, so that the ramp meets it; low where the cabins' trench is)
+    const double top = f.y + DECK - 0.04, in = f.y + lerp(lerp(DECK - 0.05, DECK - 0.36, smoothstep(RAMP_Z, RAMP_Z + 2.4, b)), -0.03, smoothstep(-8.6, -6.6, b));
+    const double side = std::max(std::fabs(a) - HALF_W - 0.5, 0.0), front = std::max(b - FRONT_Z - 0.9, 0.0), back = std::max(RAMP_Z - b, 0.0);
+    double t = back > 0 ? top : in, w;
+    if (back > 0) {   // the ramp: 4.5 m, longer where the hillside falls away or rises
+      const double len = clamp(std::fabs(h - top) * 4.5, RAMP_Z - FOOT_Z, 15), k = clamp(back / len, 0, 1);
+      w = (1 - (0.55 * k + 0.45 * k * k * (3 - 2 * k))) * (1 - smoothstep(0, clamp(1.6 + std::fabs(h - top) * 1.7, 1.6, 9), side));
+    } else {
+      const double d = std::hypot(side, front);
+      w = 1 - smoothstep(0, clamp(2.0 + std::fabs(h - t) * 1.8, 2.0, 11), d);
+    }
+    h = lerp(h, t, w);
+  }
+  return h;
 }
 
 void World::setVillageRelief(bool on) {
@@ -887,6 +926,13 @@ double World::standHeight(double x, double z, double yHint) {
 }
 
 double World::groundHeight(double x, double z, double yHint) {
+  if (!cabinFloors.empty())
+    for (const CabinFloor& f : cabinFloors) {
+      const double dx = x - f.x, dz = z - f.z, a = dx * f.c - dz * f.s, b = dx * f.s + dz * f.c;
+      if (a < -1.42 || a > 1.02 || std::fabs(b) > 1.25 || f.y > yHint + 0.6) continue;
+      if (a > -1.12) return f.y;
+      if (std::fabs(b) < 0.68) return f.y - 0.34 * (1 - smoothstep(-1.42, -1.12, a));   // (over the sill)
+    }
   double h = village_.yardFloor(x, z, meshHeight(x, z));
   if (roadSurface) { double r = roadSurface(x, z, h, yHint); if (!std::isnan(r)) h = r; }
   if (bankOver) h += bankOver(x, z);

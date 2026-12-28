@@ -217,10 +217,10 @@ void CloudScenery::update(double dt, const World& world, const dvec3& cam, const
 
   const double cl = wx.cloud, sn = wx.snow, mi = wx.mist;
   const double fogBank = std::max(0.0, mi - 0.2);   // real mist (not the morning haze every clear day has)
-  const double covSea = clamp(0.47 + cl * 0.18 + fogBank * 0.5 + sea * 0.25, 0, 0.97);
-  const double covBank = clamp(0.24 + cl * 0.36 - fogBank * 0.3, 0, 0.9);
+  const double covSea = clamp(0.65 * smoothstep(0.12, 0.6, cl) + fogBank * 0.5 + sea * 0.72, 0, 0.97);   // (a clear day has none: the long ranges stand free, with only haze before them)
+  const double covBank = clamp(0.5 * smoothstep(0.12, 0.6, cl) + sea * 0.24 - fogBank * 0.3, 0, 0.9);
   const double covWisp = clamp(0.02 + cl * 0.38 + fogBank * 0.4, 0, 0.8);   // (none on a clear day: alone in a blue sky they look cut out)
-  const double covRing = clamp(0.56 + cl * 0.2 + fogBank * 0.4, 0, 0.97);
+  const double covRing = clamp(0.7 * smoothstep(0.08, 0.5, cl) + sea * 0.56 + fogBank * 0.4, 0, 0.97);
   // cumulus above the peaks: cloudy days only, kept far out (9 km+) so they stand on the horizon
   const double covHigh = clamp(std::max(0.0, cl - 0.2) * 0.7 - sn * 0.6, 0, 0.45);
   const double highNear = 9000;

@@ -52,6 +52,23 @@ struct LiftLine {
   double turnA() const { return PI * 0.5 * cfg.side; }
   static constexpr double TURN_W = 16;
   double loopAt(double z) const { return turnA() + z * TURN_W / (turnA() + TURN_W); }
+  // ---- a gondola's cabin in its own frame (x across: its doors at -1.1; z the way it runs)
+  static constexpr double CABIN_FLOOR = 2.81;   // (under the rope)
+  dvec3 cabinAt(size_t car, double x, double z) const {
+    const double a = std::atan2(fwd[car].x, fwd[car].y), c = std::cos(a), s = std::sin(a);
+    return pos[car] + dvec3(x * c + z * s, -CABIN_FLOOR, -x * s + z * c);
+  }
+  dvec2 inCabin(size_t car, const dvec3& p) const {
+    const double a = std::atan2(fwd[car].x, fwd[car].y), c = std::cos(a), s = std::sin(a), dx = p.x - pos[car].x, dz = p.z - pos[car].z;
+    return {dx * c - dz * s, dx * s + dz * c};
+  }
+  /// in through the middle of its open doors as it creeps on, k 0 (from, on the platform) .. 1 (stood inside at z)
+  dvec3 stepIn(size_t car, const dvec3& from, double k, double z = 0) const;
+  /// and out again: k 0 (inside, stood at `in`) .. 1 (on the platform beside it)
+  dvec3 stepOut(size_t car, const dvec2& in, double k) const;
+  /// a cabin as it hangs there (it sways a little); one of the six tubes for skis on its door side, by seat: its bottom, its axis, the way out from the cabin
+  float swayOf(size_t car) const;
+  void rackOf(size_t car, int seat, dvec3& at, dvec3& up, dvec3& out) const;
   /// how far (m along the loop) car position q is from the nearest end
   double endDist(double q) const { const double r = std::fmod(q, L); return std::min(r, L - r); }
   void advance(size_t i, double t);
@@ -98,19 +115,22 @@ public:
   /// pickIdx >= 0 (multiplayer): the cabin you waited for and the seat the server gave you; the loop is not moved
   Seat board(LiftLine& line, bool up, bool atMid, int pickIdx = -1, int seat = -1);
   /// lifts.js boardTarget: the loop position a rider boards at
-  static double boardTarget(const LiftLine& line, bool up, bool atMid) { return atMid && line.hasMid ? (up ? line.mid.u : 2 * line.L - line.mid.u) : (up ? 0 : line.L) + line.loopAt(line.gondola ? 2.0 : 2.4); }
+  static double boardTarget(const LiftLine& line, bool up, bool atMid) { return atMid && line.hasMid ? (up ? line.mid.u : 2 * line.L - line.mid.u) : (up ? 0 : line.L) + line.loopAt(line.gondola ? 0.3 : 2.4); }
   /// multiplayer (net/transit.js hooks.lifts): s on line i's shared timeline; unset: single player. Every line crawls
   /// through its end stations while it is set
   void setMp(std::function<double(size_t line)> time);
   bool mp() const { return bool(mpTime_); }
   int rideSeat() const { return ride_.seat; }
   size_t rideIdx() const { return ride_.idx; }
+  bool rideUp() const { return ride_.up; }
   struct RideState { bool riding = false; Seat seat; bool atStop = false; std::string stopName; bool arrived = false; LiftExit exit; };
   RideState updateRide();
   bool leaveAtStop(LiftExit& out);
   bool riding() const { return ride_.line != nullptr; }
   void abort() { ride_ = Ride{}; }   // (main.js mpRaceStart: lifts.ride = null)
   LiftLine* rideLine() const { return ride_.line; }
+  double rideGrip(int hand) const;   // where your left (0) / right (1) hand holds it: the bare tube between two pads, metres right of your seat
+  double rideBar() const;        // the safety bar of the chair you ride: 0 up .. 1 down
   void skipRide();               // (single player) on to just before the far end
   double rideProgress() const;   // 0..1 along the ride
   /// (Phase 6) the cabin / chair you ride as the server's vehicle id ('L<line>-<car>'), its kind and seats; "" if none
@@ -127,7 +147,8 @@ private:
   std::vector<LiftLine> lines_;
   struct CarKind { std::shared_ptr<Model> model, far; mat4 fit{1}; InstanceBatch lod[3]; };   // far: a plain one of a few hundred triangles, down the line
   CarKind cabin_, chair_;
-  std::shared_ptr<Model> bar_, door_[2], wheel_;
+  bool clearPanes_ = false;   // (you sit in a cabin: its panes clear)
+  std::shared_ptr<Model> bar_, door_[2], wheel_, wheelG_;
   AssetManager* assets_ = nullptr;
   /// a modelled part (public/models/lift/<name>.glb), or null: then the part built in chair_station.cpp is used
   std::shared_ptr<Model> part(const std::string& name, std::vector<float> lods, int tex = 2048);

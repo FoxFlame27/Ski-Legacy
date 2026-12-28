@@ -411,6 +411,16 @@ void VillagePaving::build(gfx::Device& dev, const platform::Platform& plat, cons
     }
     return p;
   };
+  if (const char* e = std::getenv("SKI_LEGACY_MOUTH")) {   // (debug: x0,z0,x1,z1: the paving along that line)
+    double q[4] = {};
+    std::sscanf(e, "%lf,%lf,%lf,%lf", q, q + 1, q + 2, q + 3);
+    for (const Mouth& M : mouths_) if (glm::length(M.at - dvec2(q[0], q[1])) < 12) SL_INFO("paving: a mouth at (%.2f, %.2f), out (%.2f, %.2f), half %.2f", M.at.x, M.at.y, M.n.x, M.n.y, M.half);
+    for (int k = 0; k <= 24; k++) {
+      const int64_t i = int64_t(std::lround((q[0] + (q[2] - q[0]) * k / 24) / FINE)), j = int64_t(std::lround((q[1] + (q[3] - q[1]) * k / 24) / FINE));
+      const Hit h = hit(i, j); const Point p = point(i, j); const double x = double(i) * FINE, z = double(j) * FINE, top = roadTop(x, z), g = world.meshHeight(x, z);
+      SL_INFO("paving (%.2f, %.2f): d %.2f road %.2f stone %.2f along %.1f | over the ground %.3f, asphalt %.3f, lip %.3f, corner %.2f", x, z, h.d, h.road, h.stone, h.along, p.y - g, top - g, p.up, rounding ? rounding(x, z) : -1.0);
+    }
+  }
   struct Ground { vec3 p, n; vec4 data; float macro; };                      // (terrain.cpp's vertices)
   static_assert(sizeof(Vert) == 44 && sizeof(Ground) == 44);
   struct Part {
@@ -425,8 +435,10 @@ void VillagePaving::build(gfx::Device& dev, const platform::Platform& plat, cons
     if (!fresh) return it->second;
     const Hit h = hit(i, j);
     const Point p = point(i, j);
+    // (over a rounded corner's sheet too, which runs out with snow on it a good metre beside the asphalt: road_surface.cpp)
+    const double over = rounding && h.road < 1.9 ? 0.065 * smoothstep(0.0, 0.08, rounding(double(i) * FINE, double(j) * FINE)) * (1 - smoothstep(1.2, 1.9, h.road)) : 0;
     // (on the road a little higher: the road is drawn in long straight pieces)
-    P.v.push_back({vec3(dvec3(double(i) * FINE, p.y + 0.024 + p.up + 0.022 * (1 - smoothstep(-0.5, 0.2, h.road)), double(j) * FINE) - P.at), p.n, vec2(float(-h.d), float(h.half)),
+    P.v.push_back({vec3(dvec3(double(i) * FINE, p.y + over + 0.024 + p.up + 0.022 * (1 - smoothstep(-0.5, 0.2, h.road)), double(j) * FINE) - P.at), p.n, vec2(float(-h.d), float(h.half)),
                    vec3(float(h.stone), float(clamp(h.road, -4.0, 9.0)), float(h.along))});
     return it->second;
   };

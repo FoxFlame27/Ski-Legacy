@@ -468,6 +468,7 @@ class LiftLine {
     colliders.push(...st.colliders);
     (this.stationBack ??= {})[top ? 'top' : 'bottom'] = st.back; // (riders step off behind it: updateRide)
     const wheel = new THREE.Mesh(bullwheelGeometry(c.side), bullwheelMaterial());
+    wheel.name = 'gondola-wheel';
     wheel.position.set(p.x, p.y + c.stationH, p.z);
     wheel.rotation.y = yaw; // (the rope's half loop on local -z: away from the line)
     wheel.scale.y = st.shaftScale; // (its drive shaft up to the soffit, not out through the roof)

@@ -1,6 +1,8 @@
 // The player's body: player.js's feed of the skier rig (update(): the rig state from the controller, every frame),
 // the models (main.js makeRig: your character's _rigged / _anims, the equipped skis, the poles) and drawing.
+#include "world/drag_gear.h"
 #include "world/snowtrails.h"
+#include "game/pageexport.h"
 #include "player/body_check.h"
 #include "player/skier_rig.h"
 #include "player/fp_hands.h"
@@ -185,7 +187,7 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
   // skis on the feet or strapped to the back (setSkisOn), shown when owned; a gondola's rack takes them while riding
   const bool atDoor = sheltered && p.mode == PlayerMode::Walk;   // (in a room: skis and poles stay in the rack at the door)
   rig.setCarry(p.hasSkis && !p.skisOn && !atDoor);
-  bool skisShown = p.hasSkis && !bed.on && !atDoor && (p.mode != PlayerMode::Sit || skisInRide || sled);
+  bool skisShown = p.hasSkis && !bed.on && !atDoor && (p.mode != PlayerMode::Sit || skisInRide || sled || rack > 0);
   rig.setSkisVisible(skisShown);
   if (!car.on) carFrames_ = 0;
   else if (carFrames_ == 0) rig.snapPose();   // (into the seat at once: no standing up out of the roof while the poses blend)
@@ -197,7 +199,7 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
     case PlayerMode::Sit: st.mode = RigMode::Sit; break;
   }
   st.heading = p.heading + (p.mode == PlayerMode::Ski ? p.yawFx : 0);
-  st.crouch = three::clamp(p.crouch + p.absorb, -0.2, 1.1);
+  st.crouch = three::clamp(p.crouch + p.absorb + 0.55 * squat, -0.2, 1.1);
   st.lean = p.lean; st.hasEdge = true; st.edge = p.edge; st.tuck = p.tuck; st.plow = p.plow; st.skid = p.skidYaw;
   st.speed = sp;
   st.hasNormal = true;
@@ -216,14 +218,22 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
   st.tow = p.mode == PlayerMode::Ski && !p.air ? towW_ * towW_ * (3 - 2 * towW_) : 0;
   // first person (player.js: view first and not watching a crash): the head folded away, the eye the camera
   const bool fp = p.firstPerson() && !forceThird;
-  st.fpBody = fp && st.tow > 0.02 && p.fpBack < 0.14;
-  st.lookYaw = fp ? p.lookYaw() * 0.5 : 0;
+  if (p.mode == PlayerMode::Ski && !p.air) {   // (the skis taken off or put on by hand; the hand going back for a button lift's stick)
+    st.change = p.changeK(); st.changeOff = p.changingOff();
+    st.reach = reach; st.reachP = V3(reachP); st.reachDn = V3(reachDn); st.drawn = drawn; st.polesOne = polesOne;
+  }
+  st.fpBody = fp && ((st.tow > 0.02 && p.fpBack < 0.14) || (p.liftSeat && p.mode == PlayerMode::Sit) || st.change >= 0 || st.reach > 0.02);
+  st.lookYaw = fp ? p.lookYaw() * 0.5 : 0.95 * glance;   // (the look back over the left shoulder for the chair)
   st.lookPitch = fp ? p.lookPitch() * 0.4 : 0;
   st.hasSeat = p.mode == PlayerMode::Sit;
+  st.ease = st.hasSeat && p.liftSeat;
+  st.step = step;
   st.seat = V3(p.renderPos);
   if (p.mode == PlayerMode::Sit && sled) { st.hasSled = true; st.sled = sledShape; }
   st.dangle = p.mode == PlayerMode::Sit && onChair && !sled && !car.on;
+  st.bar = st.dangle ? chairBar : 0; st.barGrip[0] = chairGrip[0]; st.barGrip[1] = chairGrip[1];
   st.carry = p.hasSkis && !p.skisOn && !atDoor;
+  st.rack = p.hasSkis && !p.skisOn && !atDoor ? rack : 0; st.rackAt = V3(rackAt); st.rackUp = V3(rackUp); st.rackOut = V3(rackOut);
   st.airY = p.mode == PlayerMode::Walk ? p.footJumpY : 0;
   st.footJump = p.mode == PlayerMode::Walk; st.footWind = p.footWindK();   // (the jump on foot: foot_jump.cpp)
   st.fallT = p.fall.t / 0.6; st.fallSide = p.fallSide;
@@ -355,7 +365,7 @@ void PlayerSkier::updateFpView(double dt, const Camera& cam, const Player& p, gf
   if (o.skiing) {
     o.speed = p.speed(); o.air = p.air; o.absorb = p.absorb; o.brake = p.skidAmt();
     o.rough = p.groomedAt(p.pos.x, p.pos.z) ? 0.25 : 1;   // (a groomed run is smooth; off it the snow is rough)
-    if (state.tow > 0) { o.tow = state.tow; o.fwd = V3(std::sin(state.heading), 0, std::cos(state.heading)); o.stick = rig.stickSpot(o.fwd, state.normal, 0.68, o.stickDown); }
+    if (state.tow > 0) { o.tow = state.tow; o.fwd = V3(std::sin(state.heading), 0, std::cos(state.heading)); o.stick = rig.stickSpot(o.fwd, state.normal, draggear::HOLD, o.stickDown); }
     o.edge = p.edge; o.tuck = p.tuck ? 1 : 0; o.charge = p.charging ? p.charge : 0;
   } else if (p.view == Player::View::First && p.mode == PlayerMode::Walk && !car.on && !showcase && !cine.on && !forceThird) {
     o.foot = true; o.speed = p.speed(); o.air = state.airY > 0.02;
@@ -404,11 +414,26 @@ void PlayerSkier::updateFpView(double dt, const Camera& cam, const Player& p, gf
   rig.updateFpView(dt, V3(cam.pos), cq, o, fpHands_ && fpHands_->armsLoaded());
 }
 
+/// (through your own eyes) the body without the ponytail that lies over the shoulder, right in front of the eye
+/// (tools/people/ponytail_own_view.py: the last triangles of the woman's model)
+const Model& PlayerSkier::ownView(const Model& whole) const {
+  uint32_t tail = 0;
+  for (const Mesh& m : whole.meshes) for (const Primitive& p : m.primitives) tail += p.tail;
+  if (!tail) return whole;
+  if (!ownView_ || ownOf_ != &whole || ownGen_ != lookKey_) {
+    ownView_ = std::make_shared<Model>(whole); ownOf_ = &whole; ownGen_ = lookKey_;
+    for (Mesh& m : ownView_->meshes) for (Primitive& p : m.primitives)
+      if (p.tail && !p.lods.empty() && p.lods[0].count > p.tail) { p.lods.resize(1); p.lods[0].count -= p.tail; p.tail = 0; }
+  }
+  return *ownView_;
+}
+
 void PlayerSkier::submit(Renderer& r, bool hideBody) const {
   if (!rig.ready() || (cine.on && !cine.visible)) return;
   const dvec3 o(rig.rootPos);
   mat4 B = mat4(compose(V3(0), rig.rootQuat(), V3(1)));
-  const Model& body = dressed_ ? *dressed_ : *model_->body;
+  const Model& whole = dressed_ ? *dressed_ : *model_->body;
+  const Model& body = rig.headHidden() ? ownView(whole) : whole;
   // (in the driver's seat: shown once posed seated, the skis stowed: drive.js rigFrames > 3, gear hidden)
   // (a passenger too: carride.js board, rig.gear.visible = false: your skis stay out of the cabin)
   const bool seated = car.on && (car.passenger || carFrames_ > 0);
@@ -420,6 +445,14 @@ void PlayerSkier::submit(Renderer& r, bool hideBody) const {
   const bool driving = fpHands_ && fpHands_->driving && !hideBody;
   const bool shadowOnly = fpBack_ > 0.14 || fpFoot_ || seatBodyHidden || driving;
   if (!hideBody && !(bed.on && bed.hideBody) && rig.bodyVisible && (!car.on || car.passenger || carFrames_ > 3)) r.submitModel(body, o, B, &pose_, true, 0, !shadowOnly);
+  if (std::getenv("SKI_LEGACY_RIGDUMP")) {
+    mat4 S[2], P[2];
+    for (int s = 0; s < 2; s++) {
+      S[s] = mat4(compose(rig.skis[s].p - V3(o), rig.skis[s].q, V3(1)) * gear_->skiFit);
+      P[s] = mat4(compose(rig.poles[s].p - V3(o), rig.poles[s].q, V3(1)) * gear_->poleFit);
+    }
+    pageexport::rig().frame(dumpT_ += 1.0, o, B, pose_.joints, rig.gearVisible && !seated && rig.hasSkis() && rig.skis[0].visible, S, rig.gearVisible && !seated && rig.hasPoles() && rig.poles[0].visible, P);
+  }
   if (driving && carFrames_ > 3) fpHands_->driver.submit(r, true);
   if (fpHands_ && !hideBody) fpHands_->submit(r, rig.fpView, gear_.get());
   if (!rig.gearVisible || seated) return;

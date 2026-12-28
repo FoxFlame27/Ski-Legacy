@@ -832,9 +832,25 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
   if (tubeVerts) SL_INFO("%s: %d road vertices in the road tunnels (no snow on them)", name.c_str(), tubeVerts);
 
   // ---- the gondola stations (gondolastation.js, built here)
+  struct End { double x, z, c, s, y, yaw; };
+  std::vector<End> ends;   // (the end stations: public/models/lift/gs_*.glb, placed by the lifts; the ground shaped to them first)
+  for (auto& s : j["stations"]) if (s["kind"] != "mid") {
+    const double yaw = s["yaw"];
+    ends.push_back({s["x"], s["z"], std::cos(yaw), std::sin(yaw), s["y"], yaw});
+    const End& e = ends.back();
+    double lo = 1e9, hi = -1e9;
+    for (double a = -9; a <= 9; a += 3) for (double b = -20; b <= 7; b += 3) { const double h = world_.height(e.x + a * e.c + b * e.s, e.z - a * e.s + b * e.c) - e.y; lo = std::min(lo, h); hi = std::max(hi, h); }
+    if (lo < -1.2 || hi > 1.2) SL_INFO("gondola station %s%s: the ground %.1f .. %.1f m round its floor", s.value("name", std::string()).c_str(), s.value("top", false) ? " (top)" : "", lo, hi);
+  }
+  for (const End& e : ends) world_.addStationFloor(e.x, e.z, e.yaw, e.y);
+  auto atEnd = [&](double x, double z, double side, double z0, double z1) {
+    for (const End& e : ends) { const double dx = x - e.x, dz = z - e.z, a = dx * e.c - dz * e.s, b = dx * e.s + dz * e.c; if (std::fabs(a) < side && b > z0 && b < z1) return true; }
+    return false;
+  };
   for (auto& s : j["stations"]) {
+    if (s["kind"] != "mid") continue;
     GondolaStationParams p;
-    p.mid = s["kind"] == "mid";
+    p.mid = true;
     p.top = s.value("top", false);
     p.x = s["x"]; p.y = s["y"]; p.z = s["z"]; p.yaw = s["yaw"];
     p.mx = s.value("mx", 1);
@@ -858,6 +874,7 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
   // ---- lifts, colliders, walkable surfaces
   if (j.contains("lifts")) {
     lifts_.load(dev_, j["lifts"], &fonts_, &assets_);
+    for (auto& l : lifts_.lines()) if (!l.gondola) world_.addStationFloor(l.bottom.x, l.bottom.z, l.yaw, l.bottom.y, glm::dvec4(-14.6, -1.0, -2.6, 15.6));
     lifts_.buildStations(dev_, world_, fonts_);
     for (auto& t : lifts_.takeTowers()) addSet(t.model, t.at, 0, true);
     for (auto& l : lifts_.lines()) if (!l.gondola) for (int top = 0; top < 2; top++) {   // (the terminals' second column)
@@ -865,9 +882,61 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
       Collider k;
       k.x = o.x + l.dir.x * (top ? -5.2 : 5.2); k.z = o.z + l.dir.y * (top ? -5.2 : 5.2); k.r = 0.8;
       cols.push_back(k);
+      // the boarding station (lift/cb_*.glb): the operator's cabin; at the bottom the roof's posts and rails, the gates,
+      // benches, bins, the boards and the nets
+      const double yaw = l.yaw + (top ? PI : 0), c = std::cos(yaw), s = std::sin(yaw);
+      auto wall = [&](double x0, double z0, double x1, double z1, double half, double h) {
+        Collider w;
+        const double x = (x0 + x1) / 2, z = (z0 + z1) / 2, dx = x1 - x0, dz = z1 - z0;
+        w.x = o.x + x * c + z * s; w.z = o.z - x * s + z * c; w.hw = half; w.hd = std::hypot(dx, dz) / 2 + half;
+        w.rot = -(yaw + std::atan2(dx, dz)); w.top = o.y + h;
+        cols.push_back(w);
+      };
+      wall(-8.1, -0.1, -8.1, 1.2, 1.25, 3.0);
+      if (top) continue;
+      for (double x : {-9.1, -4.4}) { wall(x, 5.2, x, 7.5, 0.12, 1.3); wall(x, 9.1, x, 11.4, 0.12, 1.3); wall(x, 13.1, x, 13.4, 0.15, 3.0); }
+      wall(-6.63, 6.5, -6.63, 7.5, 0.16, 1.3); wall(-6.63, 9.1, -6.63, 9.3, 0.12, 1.3); wall(-6.63, 11.2, -6.63, 13.2, 0.08, 1.2);
+      wall(-13.0, 4.0, -10.9, 5.0, 0.35, 1.2); wall(-12.4, 6.95, -10.3, 6.95, 0.35, 0.9); wall(-12.4, 10.45, -10.3, 10.45, 0.35, 0.9); wall(-12.7, 12.8, -10.9, 12.8, 0.2, 1.1);
+      wall(-12.8, 15.1, -9.8, 15.1, 0.12, 2.4);
+      const size_t net = cols.size();   // (the nets: a soft bump)
+      wall(-9.1, 13.4, -9.45, 19.5, 0.07, 6.0); wall(-9.45, 19.5, -9.6, 23.3, 0.07, 9.0);
+      wall(-6.63, 13.4, -6.95, 21.3, 0.07, 8.0); wall(-4.3, 13.4, -4.05, 23.3, 0.07, 9.0);
+      for (size_t i = net; i < cols.size(); i++) cols[i].soft = true;
     }
   }
+  // the end stations' walls, balustrades, the edge of the cabins' trench, the operator's cabin and the gates; their floor
+  for (const End& e : ends) {
+    using namespace gondgeo;
+    const double deck = e.y + DECK;
+    auto wall = [&](double a, double b, double hw, double hd, double top = 1e30, double turn = 0) {
+      Collider k;
+      k.x = e.x + a * e.c + b * e.s; k.z = e.z - a * e.s + b * e.c; k.hw = hw; k.hd = hd; k.rot = -(e.yaw + turn); k.top = top;
+      cols.push_back(k);
+    };
+    for (double q : {-1.0, 1.0}) {
+      wall(q * 8.15, -4.7, 0.12, 10.3);
+      wall(q * 6.5, FRONT_Z - 0.05, 1.6, 0.08, deck + 1.1);
+      wall(q * 4.85, 2.8, 0.08, 2.8, deck + 1.0);
+      for (double x : {1.75, 3.15, 4.55, 5.95, 7.35}) if (q < 0 || x == 1.75 || x == 4.55 || x == 7.35) wall(q * x, -8.7, 0.14, 0.5, deck + 1.1);
+      wall(q * 7.55, -12.6, 0.4, 1.7, deck + 1.6);
+    }
+    for (int i = 0; i < 6; i++) { const double t = PI * (i + 0.5) / 6; wall(4.85 * std::cos(t), -4.85 * std::sin(t), 1.29, 0.08, deck + 1.0, PI / 2 - t); }
+    wall(0, RAMP_Z, 1.65, 0.1); wall(0, -10.25, 1.45, 1.4);
+    for (double x : {-2.8, -4.5, -6.2}) wall(x, -11.7, 0.05, 2.4, deck + 1.0);
+    SampledSurface S;
+    S.step = 0.25; S.base = e.y; S.nx = S.nz = 161; S.x0 = e.x - 20; S.z0 = e.z - 20;
+    S.h.resize(size_t(S.nx) * size_t(S.nz), int16_t(-32768));
+    for (int n = 0; n < S.nz; n++) for (int m = 0; m < S.nx; m++) {
+      const double dx = m * S.step - 20, dz = n * S.step - 20, a = dx * e.c - dz * e.s, b = dx * e.s + dz * e.c;
+      if (std::fabs(a) > HALF_W || b < RAMP_Z - 0.1 || b > FRONT_Z) continue;
+      const double r = b > 0 ? std::fabs(a) : std::hypot(a, b);
+      S.h[size_t(n) * size_t(S.nx) + size_t(m)] = int16_t(r > 2.1 && r < 4.7 ? 8 : 50);
+    }
+    world_.addSurface(std::move(S));
+    nSurf++;
+  }
   for (auto& c : j["colliders"]) {
+    if (!ends.empty() && atEnd(c["x"], c["z"], 8.6, -14, 7.2)) continue;   // (the old hall's)
     Collider k;
     k.x = c["x"]; k.z = c["z"];
     if (c.contains("r")) k.r = c["r"];
@@ -896,6 +965,7 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
   }
   for (auto& s : j["surfaces"]) {
     SampledSurface S;
+    if (!ends.empty() && atEnd(s["x0"].get<double>() + s["step"].get<double>() * s["nx"].get<double>() / 2, s["z0"].get<double>() + s["step"].get<double>() * s["nz"].get<double>() / 2, 6, -9, 5)) continue;   // (the old hall's floor)
     S.x0 = s["x0"]; S.z0 = s["z0"]; S.step = s["step"]; S.nx = s["nx"]; S.nz = s["nz"]; S.base = s["base"];
     size_t off = s["off"], n = size_t(S.nx) * size_t(S.nz);
     if (off + n * 2 > bin.size()) continue;

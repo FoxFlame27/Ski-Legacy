@@ -370,6 +370,7 @@ void main() {
       rock *= mix(vec3(1.0), vec3(1.05, 1.0, 0.94), saturate(smoothstep(0.56, 0.82, strata) * 0.75 + smoothstep(0.62, 0.86, faceN.a) * 0.45));
       rock = mix(rock, vec3(0.108, 0.103, 0.096), scanK * 0.6);
       rock *= mix((0.7 + 0.6 * grain) * (0.86 + 0.28 * smoothstep(0.4, 0.6, strata)), 1.0, scanK * 0.7);
+      rock *= 1.0 + 0.55 * (1.0 - smoothstep(90.0, 420.0, tDist));   // (close by: grey stone, not black)
       tCav = smoothstep(0.25, 0.75, grain * 0.6 + faces * 0.4);
       rock *= 1.0 - cracks * 0.6;
       rock *= mix(vec3(1.0), vec3(0.76, 0.75, 0.74), (1.0 - smoothstep(0.2, 0.36, streak)) * (1.0 - scanK));
@@ -733,7 +734,9 @@ void main() {
   // (Nov 14: a clearer sky blue in the shade again, on the snow only: the user missed the JS's blue shadows)
   L.iDiff *= mix(vec3(0.95, 0.96, 0.98), mix(vec3(0.76, 0.785, 0.81), vec3(0.7, 0.79, 0.94), 1.0 - tRock), sunK);
   float tTilt = pn.y - wn.y;
-  L.iDiff *= mix(1.0, (0.5 + 0.65 * tCav) * clamp(0.72 + 0.4 * pn.y + 1.4 * tTilt, 0.32, 1.3), tRock);
+  // (close by a wall in the shade still shows its rock: the snow all round lights it up)
+  float tNear = 1.0 - smoothstep(90.0, 420.0, tDist);
+  L.iDiff *= mix(1.0, (mix(0.5, 0.74, tNear) + mix(0.65, 0.5, tNear) * tCav) * clamp(0.72 + 0.4 * pn.y + 1.4 * tTilt, mix(0.32, 0.78, tNear), 1.3) * (1.0 + 0.5 * tNear), tRock);
   L.iDiff *= mix(vec3(1.0), vec3(1.16, 1.22, 1.24), tRock * smoothstep(150.0, 900.0, tDist));   // (snow all round it lights it up)
   // the wind relief's hollows: lit by less of the sky, and what reaches them is its blue (not a grey stain)
   L.iDiff *= mix(vec3(1.0), mix(vec3(0.84, 0.88, 0.94), vec3(1.03), smoothstep(0.15, 0.85, tRelV)), (1.0 - tRock) * (0.35 + 0.65 * tRelK) * (1.0 - 0.8 * tGroomed));

@@ -1,16 +1,29 @@
 from grow import *; import sys
-kw=eval('dict('+(sys.argv[2] if len(sys.argv)>2 else '')+')'); tag=sys.argv[1]; part=kw.pop('part','oi')
+kw=eval('dict('+(sys.argv[2] if len(sys.argv)>2 else '')+')'); tag=sys.argv[1]; part=kw.pop('part','oi'); wall=kw.pop('wall',3300.)
 def noise(X0,C,N,l,o,g,seed):
     # (the same field on any grid)
     r=0; a=1; rng=np.random.default_rng(seed); x=X0+np.arange(N)*C
     for k in range(o):
         q=l/2**k; n=int(40000/q)+8; t=rng.standard_normal((n,n)); u=(x+20000)/q+2; r=r+a*nd.map_coordinates(t,np.meshgrid(u,u,indexing='ij'),order=3,mode='nearest'); a*=g
     return r/r.std()
+# the main chains: long walls of snow that run on for kilometres, as across a real valley (x, z, crest height)
+CHAINS=[[(-16384,7600,1900),(-11500,9300,2300),(-7400,9900,2450),(-3300,10200,2400),(700,11200,2550),(4300,10700,2500),(8300,9700,2350),(12500,8300,2150),(16384,8800,1900)],
+ [(9200,8800,2200),(9900,5200,2250),(9100,1800,2450),(9900,-1700,2350),(9300,-5200,2300),(10200,-8800,2250),(13500,-11500,2000)],
+ [(-7300,10000,2350),(-9900,6600,2300),(-9300,3000,2350),(-10100,-600,2250),(-9500,-4300,2400),(-10300,-8200,2250),(-13500,-11200,2000)],
+ [(-16384,-11200,1900),(-10300,-8300,2250),(-5200,-10300,2450),(300,-9700,2500),(5200,-10500,2350),(10200,-8900,2250),(16384,-10800,1900)]]
+def chains(gx,gz,n,m,width):
+    o=np.zeros(gx.shape)
+    for L in CHAINS:
+        P=np.array(L,float); d=np.linspace(0,len(P)-1,(len(P)-1)*24+1); from scipy.interpolate import CubicSpline; Q=CubicSpline(np.arange(len(P)),P)(d)
+        for a,b in zip(Q[:-1],Q[1:]):
+            ex,ez=b[0]-a[0],b[1]-a[1]; t=np.clip(((gx-a[0])*ex+(gz-a[1])*ez)/(ex*ex+ez*ez),0,1); q=np.hypot(a[0]+ex*t-gx-170*m,a[1]+ez*t-gz-170*n); y=a[2]+(b[2]-a[2])*t
+            o=np.maximum(o,y*(1+.075*n)*np.clip(1-q/width,0,1)**1.08)
+    return o
 if 'o' in part:
     C=32.; N=1025; X0=-16384.; q=np.load('keep_o.npz'); h0,d,un=q['h'],q['d'],q['under']; x=X0+np.arange(N)*C; gx,gz=np.meshgrid(x,x); r=np.hypot(gx,gz-1500)
     a=noise(X0,C,N,7600.,2,.35,11); b=noise(X0,C,N,5200.,2,.4,12); lines=np.maximum(np.clip(1-np.abs(a)/.55,0,1),.8*np.clip(1-np.abs(b)/.4,0,1))
     far=sst(4300,8200,r); e0=nd.gaussian_filter(nd.maximum_filter(h0,size=int(1500/C)),600/C)
-    top=np.maximum(e0,(500+1550*lines**.8*(1+.16*noise(X0,C,N,2600.,3,.5,13)))*far); top=nd.gaussian_filter(top,240/C)
+    top=np.maximum(e0,(500+1550*lines**.8*(1+.16*noise(X0,C,N,2600.,3,.5,13)))*far); top=np.maximum(top,chains(gx,gz,noise(X0,C,N,2100.,3,.55,31),noise(X0,C,N,6000.,2,.5,32),wall)*sst(3600,6200,r)); top=nd.gaussian_filter(top,170/C)
     un,ov,tn=flanks(h0,d<=0,un,noise(X0,C,N,420.,4,.6,14),C=C,roof=q['roof']); st=.45*top+.55*nd.gaussian_filter(h0,400/C)+200*(1-1.3*np.abs(noise(X0,C,N,2600.,3,.5,21))); e=grow(h0,d,un,ov,C=C,tun=tn,start=st,env_top=top,**dict(dict(steps=44,Kb=.010,s0=.74,ribs=14.,snow=2),**kw)); stat(e,d,C); np.savez(tag+'_o.npz',h=e.astype(np.float32),top=top.astype(np.float32))
 if 'i' in part:
     o=np.load(tag+'_o.npz'); C=16.; N=1025; X0=-8192.; q=np.load('keep_i.npz'); h0,d,un=q['h'],q['d'],q['under']

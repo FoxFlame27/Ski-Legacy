@@ -174,6 +174,8 @@ void People::submit(Renderer& r, const dvec3& cam, int maxDraw, double view) {
     st.heading = p.yaw;
     SkierRig& rig = S.R.rig;
     rig.setCarry(p.pack);
+    st.step = p.step;
+    st.rack = p.pack ? p.rack : 0; st.rackAt = V3(p.rackAt); st.rackUp = V3(p.rackUp); st.rackOut = V3(p.rackOut);
     rig.setSkisVisible(p.skis || p.pack);
     switch (p.anim) {
       case PAnim::Idle: case PAnim::Wave: st.mode = RigMode::Idle; st.wave = p.anim == PAnim::Wave; break;
@@ -185,7 +187,7 @@ void People::submit(Renderer& r, const dvec3& cam, int maxDraw, double view) {
         st.hasNormal = true; st.normal = world_ ? three::normalize(V3(world_->groundNormal(p.pos.x, p.pos.z, p.pos.y + 0.5))) : three::UP;
         break;
       case PAnim::Sit:
-        st.mode = RigMode::Sit; st.hasSeat = true; st.dangle = p.car.how == CarSeatRef::None && p.skis;
+        st.mode = RigMode::Sit; st.hasSeat = true; st.dangle = p.car.how == CarSeatRef::None && p.skis; st.ease = p.car.how == CarSeatRef::None;
         if (p.car.how == CarSeatRef::Figure || p.car.how == CarSeatRef::Bench) { st.seat = V3(0); st.heading = 0; }   // (posed at the origin, as the bake)
         else st.seat = V3(p.pos) + three::UP * (p.car.how == CarSeatRef::Seated ? 0 : 0.45);
         break;
@@ -516,7 +518,7 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
 }
 
 int Npcs::dragOf(int path) const {
-  if (drags) for (size_t k = 0; k < drags->lines().size(); k++) if (drags->lines()[k].run == path) return int(k);
+  if (drags && path >= 0) for (size_t k = 0; k < drags->lines().size(); k++) if (drags->lines()[k].run == path) return int(k);
   return -1;
 }
 // At a button lift: up the queue one behind the other, onto the next free plate, pulled up on their skis, and at the top

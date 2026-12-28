@@ -283,6 +283,11 @@ log('wrote', path.join(OUT, 'world.json.zst'), (writeData(OUT, 'world.json', JSO
   const r = spawnSync(process.execPath, [path.join(HERE, 'export_resort.mjs')], { stdio: 'inherit' });
   if (r.status !== 0) { console.error('export_resort.mjs failed'); process.exitCode = 1; }
 }
+// ---------------------------------------------------------------- the mountain roads' tight hairpins, eased
+{
+  const r = spawnSync(process.execPath, [path.join(HERE, 'ease_bends.mjs')], { stdio: 'inherit' });
+  if (r.status !== 0) { console.error('ease_bends.mjs failed'); process.exitCode = 1; }
+}
 // ---------------------------------------------------------------- the rocks' reference cells (--verify-heights)
 {
   const r = spawnSync(process.execPath, [path.join(HERE, 'export_rocks.mjs')], { stdio: 'inherit' });

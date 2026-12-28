@@ -59,20 +59,22 @@ std::shared_ptr<ShopModels> shopModels(AssetManager& assets, const RoomDef& def,
                 {6.4, 8, 2.55, 4}};                                                   // the tiled stove
     return out;
   }
-  for (const char* n : {"rooms/auto_shell", "rooms/auto_frame", "rooms/auto_goods"}) if (auto m = load(assets, n)) s.parts.push_back(m);
+  // the Autohaus (Dec 28 2026, the user: "maybe completely redesign the inside of the autohaus", "the stairs up look horrible"):
+  // a timber hall with a stair 3.4 m wide straight ahead of the door, round stages, the workshop behind glass
+  for (const char* n : {"rooms/auto_shell", "rooms/auto_frame", "rooms/auto_goods", "rooms/auto_workshop", "rooms/auto_posters"}) if (auto m = load(assets, n)) s.parts.push_back(m);
   s.floor = load(assets, "rooms/auto_floor");
-  if (s.parts.size() < 3 || !s.floor) return nullptr;
-  s.house = 2;
-  // (the cars, their plates, the desk and the mezzanine's columns stand where they stood; the old plants, the office's glass wall
-  // upstairs and the old lounge are gone)
+  if (s.parts.size() < 5 || !s.floor) return nullptr;
+  s.house = 2; s.front = 3;
+  // (the cars, their screens, the desk and the mezzanine's columns stand where the room's own data have them)
   auto old = [](const RoomDef::Circle& o) { return (o.x > 13.2 && o.z > 1.0) || (o.z < -8.0 && std::fabs(o.x - 12) > 1.5); };
   for (const RoomDef::Circle& o : def.obstacles) if (!old(o)) s.round.push_back(o);
-  for (const RoomDef::Circle& o : def.obstaclesUp) if (o.r > 0.06) s.roundUp.push_back(o);
-  for (const RoomDef::Circle& o : {RoomDef::Circle{14.45, 4.70, 0.48}, {14.05, 3.47, 0.46}, {14.05, 5.94, 0.46}, {-5.45, 8.0, 0.34}, {1.5, 8.0, 0.34}}) s.round.push_back(o);
-  s.solids = {{15.05, 16, 3.65, 5.80}, {15.3, 15.75, 5.75, 6.3},                      // the sofa, the lamp and the small table by it
-              {14.85, 16, -0.25, 2.1}, {-16, -15.35, 5.55, 8.4},                      // the coffee bar, the wheels
-              {8.8, 10.4, -8.75, -8.2}, {13.6, 15.2, -8.75, -8.2}};                   // the lit wall behind the desk
-  s.solidsUp = {{11.7, 15.1, -8.75, -8.45}};
+  for (const RoomDef::Circle& o : def.obstaclesUp) if (o.r > 0.06 && o.x < 12) s.roundUp.push_back(o);
+  s.roundUp.push_back({13.3, -6.95, 0.6});                                             // the chair at the drawing table
+  for (const RoomDef::Circle& o : {RoomDef::Circle{14.50, 4.70, 0.50}, {14.00, 3.45, 0.48}, {14.00, 5.95, 0.48}, {15.38, 6.63, 0.50},
+                                   {-5.45, 8.0, 0.36}, {1.5, 8.0, 0.36}, {0.38, 8.07, 0.16}}) s.round.push_back(o);   // the lounge, the fireplace, the two trees, the umbrellas
+  s.solids = {{15.05, 16, 3.65, 5.80}, {14.85, 16, -0.30, 2.1}, {-16, -15.45, 5.55, 8.4},   // the sofa, the coffee bar, the wheels
+              {8.8, 10.4, -8.75, -8.2}, {13.6, 15.2, -8.75, -8.2}, {4.95, 13.0, 8.15, 8.55}};   // the shelves behind the desk, the troughs at the glass
+  s.solidsUp = {{11.7, 15.1, -8.75, -8.45}, {-15.2, 10.8, -8.75, -8.35}};
   return out;
 }
 

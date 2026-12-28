@@ -375,6 +375,8 @@ log('rail station buildings / canopies kept:', railKeep.length);
 for (const l of lifts.lines) for (const k of ['carNear', 'carMid', 'carFar']) if (l[k]) l[k].userData.slSkip = true;
 // (and so are the towers with the padding round their feet: chair_station.cpp, public/models/lift/)
 for (const l of lifts.lines) l.group.traverse((o) => { if (o.name === 'tower-padding') o.userData.slSkip = true; });
+// (and the gondolas' haul ropes: they run down to the ground-level stations, native/src/world/lifts.cpp buildStations)
+for (const l of lifts.lines) if (l.spec.type === 'gondola') l.group.traverse((o) => { if (o.geometry?.type === 'TubeGeometry' || o.name === 'gondola-wheel') o.userData.slSkip = true; });
 
 // ---------------------------------------------------------------- capture: a scene -> one data pack (json + bin)
 const r4 = (v) => Math.round(v * 1e4) / 1e4;

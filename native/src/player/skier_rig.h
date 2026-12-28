@@ -13,6 +13,7 @@
 // The same constants, blend times, bone names and axis conventions: `--verify-poses` replays the JS reference
 // timelines (tools/ref_poses.mjs) and compares every bone.
 #pragma once
+#include "player/step_pose.h"
 #include "player/snow_coat.h"
 #include "player/ragdoll.h"
 #include "core/math.h"
@@ -76,11 +77,23 @@ struct RigState {
   bool footJump = false;
   double footWind = 0;
   bool dangle = false; // (native) seated with nothing under the feet: a chairlift, the skis on (poseSitLive)
+  double barGrip[2]{-0.31, 0.39};   // (where along it, metres right of the middle of the seat: between its pads)
+  double bar = 0;      // (0 .. 1) on a chairlift: its safety bar is down, the hands on it
   /// (native) the body as the ragdoll has it (player/ragdoll): the crash poses are not used
   bool doll = false; DollPose dollPose;
   /// a ski lying in the snow (its binding opened): where, whatever the rest of the gear does
   bool skiLies[2] = {false, false}; three::V3 skiLiesP[2]{}; three::V3 skiLiesF[2]{}, skiLiesU[2]{};
+  /// skis and poles stood in a tube on a cabin's door (0 .. 1: from the back into it): its bottom, its axis, the way out from the cabin
+  double rack = 0; three::V3 rackAt{0}, rackUp{0, 1, 0}, rackOut{1, 0, 0};
   bool wave = false;   // (native) standing and waving (body_polish.cpp)
+  /// taking the skis off or stepping into them (0 .. 1, below 0: neither): SkierRig::changeLayer
+  double change = -1; bool changeOff = true;
+  /// (0 .. 1) the left hand reaching back for a button lift's stick, and the place on it
+  double reach = 0; three::V3 reachP{0}, reachDn{0, -1, 0};
+  double drawn = 0;        // (0 .. 1: that stick drawn down in front, its plate in between the legs)
+  StepPose step;           // (stepping into a cabin or out of it: SkierRig::stepLayer)
+  bool ease = false;       // (a seat one sits down on and gets up from for real: a lift's; SkierRig::easeSeat)
+  bool polesOne = false;   // (both poles in the right hand, the left one free for it)
   int fp = -1;   // -1: undefined (NPCs), 0 / 1 (the player)
 };
 
@@ -103,6 +116,9 @@ struct RigModel {
   three::Q footRest[2], footRestInv[2];
   int toe[2] = {-1, -1};   // (our own people's toe joints: a boot bends over the ball of the foot as it pushes off)
   struct Hand { bool ok = false; three::V3 dir{0}, normal{0}; } hand[2];
+  /// the finger and thumb joints of a hand and how each is turned when the hand is shut round a pole (its own local turn)
+  struct Finger { int node; three::Q open, shut; };
+  std::vector<Finger> fingers[2];
   three::V3 eyeOffset{0, 0.08, 0.07};
   // clips (skier.js setupClips): idle, walk, run
   struct Clip { AnimClip clip; std::vector<int> node; double speed = 0; bool ok = false; };
@@ -291,6 +307,10 @@ private:
   bool hadDoll_ = false;
   double upT_ = 1;                                     // (getting up out of the ragdoll's last pose: 0 .. 1)
   struct WorldSnap { std::vector<Q> q; V3 hips{0}; } wsnap_;
+  struct Ease { std::vector<Q> q; V3 hips{0}, foot[2]{}, from{0}; double t = 1; bool down = true, was = false, fresh = false; } ease_;   // (down onto a lift's seat, up off it)
+  void stepLayer(const RigState& st, const V3& fwd, const V3& right);
+  double rackHand_ = 0; int rackSide_ = 1;                  // (the hand that puts the skis into the tube on the door)
+  void easeSeat(double dt, const RigState& st, const V3& fwd, const V3& right);
   // (body_polish.cpp) what the body does between the animator's clips
   static constexpr V3 X_AXIS_{1, 0, 0};
   enum { WarmHands, Goggles, HandsOnHips, LookRound, Stamp, Wave };
@@ -324,6 +344,13 @@ private:
   void fixPosture(const V3& right);
   void aimHand(int i, const V3& dir, const V3& palm);
   void relaxHand(int i, const V3& palm, double curl = 0.12);
+  void changeLayer(const RigState& st, const V3& fwd, const V3& right);
+  void changeGear(const RigState& st, const V3& fwd, const V3& right);
+  void reachLayer(const RigState& st, const V3& fwd, const V3& right);
+  struct Change { bool on = false; double pole[2]{0, 0}, press[2]{0, 0}, back = 0; V3 ankle[2]; } chg_;   // (the skis coming off: a pole on a binding, the skis on their way to the back)
+  void shutHands(double dt, const RigState& st);   // (the fingers round what the hand holds: a pole, a lift's stick, its safety bar)
+  double shut_[2]{0, 0};
+  bool polesLap_ = false;   // (on a chairlift with its bar down: the poles lie on the seat)
   void pushFx(int type, const V3& p, double amount) { if (fx.size() < 24) fx.push_back({type, p, amount}); }
   double rnd() { return random ? random() : rnd01(); }
   double rnd01();
@@ -428,9 +455,15 @@ public:
   /// feet, unset = the world's)
   struct Cine { bool on = false, visible = true, skis = true, snap = false; RigState st; three::V3 pos{0}; double dtScale = 1; SkierRig::Ground ground; } cine;
   bool forceThird = false;   // (a race's intro: the racer is on show, never the first-person body)
+  StepPose step;                  // (into a cabin and out of it)
+  double glance = 0, squat = 0;   // (getting on a chairlift: the look back, the knees)
+  double reach = 0, drawn = 0; dvec3 reachP{0}, reachDn{0, -1, 0}; bool polesOne = false;   // (the left hand back to a button lift's stick, and the place on it)
   bool seatBodyHidden = false;   // (a chair whose eye sits within your own jacket, the ward's: only your shadow is drawn)
   bool seatHeadHidden = false;   // (a bus / train seat view: your own seated body below the eye, the head folded away)
+  double chairGrip[2]{-0.31, 0.39};
+  double chairBar = 0;      // (native) how far down the chair's safety bar is (0 .. 1)
   bool onChair = false;     // (native) on a chairlift: the legs hang (RigState::dangle)
+  double rack = 0; dvec3 rackAt{0}, rackUp{0, 1, 0}, rackOut{1, 0, 0};   // (in a gondola: your skis in a tube on the cabin's door, RigState::rack)
   bool skisInRide = true;   // riding: skis on the feet (a chairlift) or in the cabin's outside rack (a gondola: hidden)
   /// (outfits.js) the shop's garments: jacket base / accent, trousers base / accent, helmet, lens (sRGB 0..1, a = 0:
   /// the original piece). Baked once into the albedo (UV space, like the JS bake), the texture's shading kept.
@@ -451,11 +484,16 @@ private:
   std::shared_ptr<RigModel> model_;
   std::shared_ptr<RigGear> gear_;
   std::shared_ptr<Model> dressed_;
+  const Model& ownView(const Model& whole) const;
+  mutable std::shared_ptr<Model> ownView_;   // (the body through your own eyes, of which model, in which look)
+  mutable const Model* ownOf_ = nullptr;
+  mutable std::string ownGen_;
   std::vector<gfx::Texture> outfitTex_;
   std::string lookKey_;
   gfx::Device* dev_ = nullptr;
   double showT_ = 0;
   Pose pose_;
+  mutable double dumpT_ = 0;   // (debug: game/pageexport.h)
   int gen_ = 0;
   double grabVis_ = 0, spinVis_ = 0;
   int lastTeleport_ = -1;

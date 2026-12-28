@@ -1126,46 +1126,83 @@ void FanKit::upload(gfx::Device& dev, const Model* textured) {
       V.insert(V.end(), o, o + 20);
       return uint32_t(V.size() / 20 - 1);
     };
-    const double ZS[12] = {-1.0, -0.93, -0.6, -0.336, -0.2, -0.004, 0.0, 0.2, 0.42, 0.52, 0.6, 0.66};
+    // (Dec 28 2026: real shapes instead of flat boards: a waist, a rounded turned-up tip, a bevelled top sheet with a
+    // stripe, bindings with toe and heel piece, and the poles held along with them)
+    const vec3 A(SA[scheme][0], SA[scheme][1], SA[scheme][2]), B2(SB[scheme][0], SB[scheme][1], SB[scheme][2]);
+    auto face = [&](std::vector<float>& V, std::vector<uint32_t>& I, const dvec3& a, const dvec3& b, const dvec3& c, const dvec3& d, const vec3& out, vec3 col) {
+      vec3 n = vec3(glm::cross(c - a, d - b));
+      const float l = glm::length(n);
+      if (l < 1e-9f) return;
+      n /= l;
+      const bool flip = glm::dot(n, out) < 0;
+      if (flip) n = -n;
+      uint32_t v[4]; const dvec3* p[4] = {&a, &b, &c, &d};
+      for (int k = 0; k < 4; k++) v[k] = vtx(V, p[k]->x, p[k]->y, p[k]->z, n.x, n.y, n.z, col);
+      if (flip) for (uint32_t x : {v[0], v[2], v[1], v[0], v[3], v[2]}) I.push_back(x);
+      else for (uint32_t x : {v[0], v[1], v[2], v[0], v[2], v[3]}) I.push_back(x);
+    };
+    auto rod = [&](std::vector<float>& V, std::vector<uint32_t>& I, const dvec3& a, const dvec3& b, double r0, double r1, vec3 col) {
+      const dvec3 d = glm::normalize(b - a), u = glm::normalize(glm::cross(d, std::fabs(d.y) < 0.9 ? dvec3(0, 1, 0) : dvec3(1, 0, 0))), w = glm::cross(d, u);
+      for (int k = 0; k < 8; k++) {
+        const double t0 = 2 * PI * k / 8, t1 = 2 * PI * (k + 1) / 8;
+        const dvec3 p = u * std::cos(t0) + w * std::sin(t0), q = u * std::cos(t1) + w * std::sin(t1);
+        face(V, I, a + p * r0, a + q * r0, b + q * r1, b + p * r1, vec3(p + q), col);
+      }
+    };
+    const int NS = 40;
     for (int sxi = 0; sxi < 2; sxi++) {
       const double sx = sxi == 0 ? 1 : -1;
-      auto corners = [&](double z, double c[4][2]) {
-        double tip = std::max(0.0, (z - 0.44) / 0.22), tail = std::max(0.0, (-0.9 - z) / 0.1);
-        double ox = sx * (0.004 + 0.06 * tip * tip + 0.012 * tail), w = 0.042 * (1 - 0.25 * tip * tip), th = 0.012;
-        const double cc[4][2] = {{ox, -w}, {ox, w}, {ox + sx * th * 2, w}, {ox + sx * th * 2, -w}};
-        std::memcpy(c, cc, sizeof cc);
+      // the outline: half width, height of the base off the other ski's, thickness, at z
+      auto half = [](double z) {
+        const double t = clamp((z + 1.0) / 1.68, 0.0, 1.0);
+        double w = 0.036 + 0.021 * std::pow(std::max(0.0, (t - 0.42) / 0.45), 1.7) + 0.015 * std::pow(std::max(0.0, (0.42 - t) / 0.42), 1.7);
+        if (z > 0.52) w *= std::sqrt(std::max(0.0, 1 - std::pow((z - 0.52) / 0.162, 2.4)));
+        if (z < -0.95) w *= std::sqrt(std::max(0.12, 1 - std::pow((-0.95 - z) / 0.056, 2.0)));
+        return w;
       };
-      for (int j = 0; j + 1 < 12; j++) {
-        const double za = ZS[j], zb = ZS[j + 1], mid = ((za + zb) / 2 + 1.0) / 1.66;
-        const bool band = mid >= 0.4 && mid <= 0.6;
-        vec3 X = band ? vec3(SB[scheme][0], SB[scheme][1], SB[scheme][2]) : vec3(SA[scheme][0], SA[scheme][1], SA[scheme][2]);
-        double ca[4][2], cb[4][2];
-        corners(za, ca); corners(zb, cb);
-        uint32_t ra[4], rb[4];
-        for (int k = 0; k < 4; k++) {
-          vec3 col = glm::mix(vec3(0.02f), X, k < 2 ? 0.f : 1.f);
-          ra[k] = vtx(vb, ca[k][0], ca[k][1], za, k < 2 ? -sx : sx, 0, 0, col);
-          rb[k] = vtx(vb, cb[k][0], cb[k][1], zb, k < 2 ? -sx : sx, 0, 0, col);
-        }
-        for (int k = 0; k < 4; k++) {
-          uint32_t a = ra[k], b = ra[(k + 1) % 4], c2 = rb[(k + 1) % 4], d = rb[k];
-          if (sx > 0) for (uint32_t x : {a, d, c2, a, c2, b}) ib.push_back(x);
-          else for (uint32_t x : {a, b, c2, a, c2, d}) ib.push_back(x);
-        }
-      }
-      const double BND[2][3] = {{-0.42, -0.3, 0.05}, {-0.1, 0.03, 0.045}};
-      for (auto& bd : BND) {
-        double z0 = bd[0], z1 = bd[1], h = bd[2];
-        double x0 = sx * 0.028, x1 = sx * (0.028 + h);
-        const double q[8][3] = {{x0, -0.03, z0}, {x1, -0.03, z0}, {x1, 0.03, z0}, {x0, 0.03, z0}, {x0, -0.03, z1}, {x1, -0.03, z1}, {x1, 0.03, z1}, {x0, 0.03, z1}};
-        const int F[6][4] = {{0, 1, 2, 3}, {5, 4, 7, 6}, {1, 5, 6, 2}, {4, 0, 3, 7}, {3, 2, 6, 7}, {4, 5, 1, 0}};
-        for (auto& f : F) {
-          uint32_t v[4];
-          for (int k = 0; k < 4; k++) v[k] = vtx(vbB, q[f[k]][0], q[f[k]][1], q[f[k]][2], sx, 0, 0, vec3(1));
-          if (sx > 0) for (uint32_t x : {v[0], v[1], v[2], v[0], v[2], v[3]}) ibB.push_back(x);
-          else for (uint32_t x : {v[0], v[2], v[1], v[0], v[3], v[2]}) ibB.push_back(x);
+      auto lift = [](double z) { const double t = std::max(0.0, (z - 0.40) / 0.28), b = std::max(0.0, (-0.93 - z) / 0.07); return 0.003 + 0.062 * t * t + 0.008 * b * b; };
+      auto thick = [](double z) { return 0.007 + 0.011 * std::exp(-std::pow((z + 0.18) / 0.36, 2.0)); };
+      auto at = [&](double z, int k) {   // base edge, side top, bevel, stripe, stripe, bevel, side top, base edge
+        const double w = half(z), o = lift(z), h = thick(z);
+        const double Y[8] = {-w, -w, -0.80 * w, -0.24 * w, 0.24 * w, 0.80 * w, w, w}, X[8] = {0, 0.55 * h, h, h * 1.04, h * 1.04, h, 0.55 * h, 0};
+        return dvec3(sx * (o + X[k]), Y[k], z);
+      };
+      for (int j = 0; j < NS; j++) {
+        const double za = -1.0 + 1.68 * j / NS, zb = -1.0 + 1.68 * (j + 1) / NS, mid = (za + zb) / 2;
+        for (int k = 0; k < 8; k++) {
+          const int k1 = (k + 1) % 8;
+          const bool stripe = k == 3, side = k == 0 || k == 6, base = k == 7;
+          const bool block = (mid > 0.12 && mid < 0.40) || mid < -0.74;   // (the second colour: before the shovel and on the tail)
+          const vec3 top = stripe ? (block ? A : B2) : block ? B2 : A;
+          const vec3 col = base ? vec3(0.018f) : side ? vec3(0.03f) : top;
+          const vec3 out = base ? vec3(float(-sx), 0, 0) : vec3(float(sx) * 0.6f, k < 3 ? -0.8f : k > 3 ? 0.8f : 0.f, 0);
+          face(vb, ib, at(za, k), at(zb, k), at(zb, k1), at(za, k1), stripe || k == 2 || k == 4 ? vec3(float(sx), 0, 0) : out, col);
         }
       }
+      // the bindings: plate, toe piece, heel piece with its lever, brake arms
+      auto block = [&](double z0, double z1, double w0, double w1, double h0, double h1, double hb, vec3 col) {   // (tapered: z0 end w0/h0, z1 end w1/h1)
+        const double b = lift((z0 + z1) / 2) + thick((z0 + z1) / 2) * 0.9 + hb;
+        const dvec3 p[8] = {{sx * b, -w0, z0}, {sx * b, w0, z0}, {sx * (b + h0), w0 * 0.72, z0 + 0.006}, {sx * (b + h0), -w0 * 0.72, z0 + 0.006},
+                            {sx * b, -w1, z1}, {sx * b, w1, z1}, {sx * (b + h1), w1 * 0.72, z1 - 0.006}, {sx * (b + h1), -w1 * 0.72, z1 - 0.006}};
+        const float s = float(sx);
+        face(vbB, ibB, p[0], p[1], p[2], p[3], vec3(0, 0, -1), col); face(vbB, ibB, p[4], p[5], p[6], p[7], vec3(0, 0, 1), col);
+        face(vbB, ibB, p[3], p[2], p[6], p[7], vec3(s, 0, 0), col);
+        face(vbB, ibB, p[0], p[3], p[7], p[4], vec3(0, -1, 0), col); face(vbB, ibB, p[1], p[2], p[6], p[5], vec3(0, 1, 0), col);
+      };
+      const vec3 dark(1.f), grey(5.f), red(9.f, 1.0f, 0.8f);
+      block(-0.46, 0.05, 0.030, 0.030, 0.008, 0.008, 0, dark);
+      block(-0.035, 0.045, 0.029, 0.022, 0.040, 0.020, 0.008, dark); block(-0.055, -0.030, 0.034, 0.030, 0.026, 0.036, 0.008, grey);
+      block(-0.455, -0.385, 0.022, 0.030, 0.030, 0.062, 0.008, dark); block(-0.388, -0.360, 0.028, 0.024, 0.056, 0.030, 0.008, grey); block(-0.50, -0.452, 0.012, 0.017, 0.020, 0.044, 0.018, red);
+      for (int q = -1; q <= 1; q += 2) {
+        const double b = lift(-0.4) + thick(-0.4);
+        rod(vbB, ibB, dvec3(sx * (b + 0.010), q * 0.034, -0.37), dvec3(sx * (b - 0.004), q * 0.050, -0.50), 0.0032, 0.0032, grey);
+        rod(vbB, ibB, dvec3(sx * (b - 0.004), q * 0.050, -0.50), dvec3(sx * (b - 0.006), q * 0.052, -0.545), 0.0075, 0.006, dark);
+      }
+      // a pole on either side, its grip at the tips' end
+      const double px = sx * 0.017, py = -0.068;
+      rod(vb, ib, dvec3(px, py, -0.72), dvec3(px, py, 0.34), 0.0052, 0.0078, B2 * 0.8f + vec3(0.02f));
+      rod(vb, ib, dvec3(px, py, 0.34), dvec3(px, py, 0.46), 0.0125, 0.0150, vec3(0.02f)); rod(vb, ib, dvec3(px, py, 0.46), dvec3(px, py, 0.475), 0.0165, 0.010, vec3(0.02f));
+      rod(vb, ib, dvec3(px, py, -0.665), dvec3(px, py, -0.655), 0.030, 0.012, vec3(0.03f)); rod(vb, ib, dvec3(px, py, -0.76), dvec3(px, py, -0.72), 0.0022, 0.005, vec3(0.35f));
     }
     Material ms;
     ms.vertexColor = true; ms.metallic = 0.1f; ms.roughness = 0.35f; ms.doubleSided = true; ms.shading = 3; ms.name = "fan_skis";

@@ -3,6 +3,8 @@
 #include "core/noise.h"
 #include "engine/asset_manager.h"
 #include "world/chair_station.h"
+#include "world/gondola_station.h"
+#include "engine/mesh_kit.h"
 #include "world/world.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -38,7 +40,7 @@ dvec3 LiftLine::cableAt(double u, int sd) const {
   const dvec2 a = supports[i], b = supports[i + 1];
   double t = (u - a.x) / ((b.x - a.x) != 0 ? (b.x - a.x) : 1);
   double span = b.x - a.x;
-  double sag = span * (gondola ? 0.012 : 0.015) * 4 * t * (1 - t);
+  double sag = !gondola && span < 9 ? 0 : span * (gondola ? 0.012 : 0.015) * 4 * t * (1 - t);
   dvec3 out(B.x + dir.x * u, lerp(a.y, b.y, t) - sag, B.z + dir.y * u);
   if (hasMid) {
     double k = smoothstepd(MID_LEN / 2 + 16, MID_LEN / 2, std::fabs(u - mid.u));
@@ -83,7 +85,7 @@ void LiftLine::advance(size_t i, double t) {
 void LiftLine::setDwell(bool on) {
   if (on == hasDwell) return;
   hasDwell = on;
-  dwell = on ? (gondola ? Dwell{7, 30, 0.1} : Dwell{4, 14, 0.15}) : Dwell{};   // (lifts.js END_DWELL)
+  dwell = on ? (gondola ? Dwell{10, 30, 0.04} : Dwell{4, 14, 0.15}) : Dwell{};   // (lifts.js END_DWELL)
   loopTimes();
   if (!on && s0.size() == s.size()) s = s0;   // (single player again: its spacing back)
 }
@@ -134,6 +136,27 @@ int LiftLine::preferredSeat() const {
   for (int k = 0; k < n; k++) if (std::fabs((k - (n - 1) / 2.0) * 0.62 - 0.35) < std::fabs((best - (n - 1) / 2.0) * 0.62 - 0.35)) best = k;
   return best;
 }
+dvec3 LiftLine::stepIn(size_t car, const dvec3& from, double k, double z) const {
+  const dvec2 q = inCabin(car, from);
+  auto sm = [](double a, double b, double x) { const double t = std::clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3 - 2 * t); };
+  const double e = sm(0, 1, k);
+  return cabinAt(car, q.x + (-0.15 - q.x) * e, q.y * (1 - sm(0, 0.42, k)) + z * sm(0.7, 1, k));
+}
+dvec3 LiftLine::stepOut(size_t car, const dvec2& in, double k) const {
+  const dvec2 door(-0.45, 0), out(-2.45, 0);
+  const double a = glm::length(door - in), b = glm::length(out - door), e = k * k * (3 - 2 * k), w = e * (a + b);
+  const dvec2 p = w < a ? in + (door - in) * (w / a) : door + (out - door) * ((w - a) / b);
+  return cabinAt(car, p.x, p.y);
+}
+
+float LiftLine::swayOf(size_t i) const { return float(std::sin(s[i] * 0.15 + double(i)) * 0.025 * (inStation(s[i]) ? 0.2 : 1)); }
+void LiftLine::rackOf(size_t car, int seat, dvec3& at, dvec3& up, dvec3& out) const {
+  const glm::dmat4 M = glm::rotate(glm::rotate(glm::dmat4(1), std::atan2(fwd[car].x, fwd[car].y), dvec3(0, 1, 0)), double(swayOf(car)), dvec3(0, 0, 1));
+  const int n = std::clamp(seat, 0, 5);
+  at = pos[car] + dvec3(M * glm::dvec4(-1.31, -2.945, n < 3 ? 1.10 - 0.145 * n : -1.10 + 0.145 * (n - 3), 0));
+  up = dvec3(M[1]); out = -dvec3(M[0]);
+}
+
 Seat LiftLine::seatInto(size_t idx, int n) const {
   Seat st;
   const int sd = side[idx] != 0 ? side[idx] : 1;
@@ -202,6 +225,12 @@ std::shared_ptr<Model> Lifts::part(const std::string& name, std::vector<float> l
   return assets_->model("lift/" + name, o);
 }
 
+static void pane(Material& q, bool clear) {
+  q.baseColor = clear ? vec4(0.60f, 0.70f, 0.74f, 0.035f) : vec4(0.36f, 0.45f, 0.50f, 0.30f);
+  q.shading = clear ? 0 : 7;   // (0 and blended: plain glass, nothing but its reflection)
+  q.roughness = 0.05f; q.metallic = clear ? 0.f : 0.05f; q.alpha = Material::Alpha::Blend; q.doubleSided = true;
+}
+
 bool Lifts::load(gfx::Device& dev, const nlohmann::json& J, const FontSet* fonts, AssetManager* assets) {
   assets_ = assets;
   for (auto& j : J) {
@@ -238,8 +267,31 @@ bool Lifts::load(gfx::Device& dev, const nlohmann::json& J, const FontSet* fonts
     if (l.supports.size() < 2) continue;
     if (j.contains("towers")) for (auto& t : j["towers"]) l.towers.push_back({t[0].get<double>(), t[1].get<double>(), t[2].get<double>(), t[3].get<double>(), t.size() > 4 && t[4].get<int>() != 0});
     // (our own cars, chair_station.h: the chair's seats at knee height over the loading mat, four across)
-    if (l.gondola) { l.carSize = dvec2(2.72, 2.24); l.cfg.seatDrop = 2.54; }
+    if (l.gondola) { l.carSize = dvec2(2.72, 2.24); l.cfg.seatDrop = 2.31; }   // (the benches' cushions)
     else { l.carSize = dvec2(2.95, 1.2); l.cfg.seatDrop = liftgeo::SEAT_DROP; l.cfg.carH = liftgeo::SEAT_DROP + 0.7; }
+    if (l.gondola) {
+      // the end stations at ground level (gondola_station.h): the rope low over the platform and level through the hall,
+      // then up to the first tower; a cabin every six or seven seconds; you come out at the foot of the exit ramp
+      auto& sp = l.supports;
+      const double y0 = l.bottom.y + gondgeo::ROPE, y1 = l.top.y + gondgeo::ROPE;
+      sp.front().y = y0; sp.back().y = y1;
+      if (sp[1].x > gondgeo::FLAT + 4) sp.insert(sp.begin() + 1, dvec2(gondgeo::FLAT, y0));
+      if (sp[sp.size() - 2].x < l.L - gondgeo::FLAT - 4) sp.insert(sp.end() - 1, dvec2(l.L - gondgeo::FLAT, y1));
+      const size_t n = std::max<size_t>(4, size_t(std::lround(2 * l.L / 96)));
+      if (l.s.size() > n) { l.s.resize(n); l.side.resize(n); l.pos.resize(n); l.fwd.resize(n); }
+      auto out = [&](LiftExit& e, const dvec3& o, double yaw, double x) { const double c = std::cos(yaw), q = std::sin(yaw), z = gondgeo::FOOT_Z - 2.0; e.x = o.x + x * c + z * q; e.z = o.z - x * q + z * c; };
+      out(l.exitUp, l.top, l.yaw + PI, 4.4); out(l.exitDown, l.bottom, l.yaw, 4.4);
+    } else {
+      // (a chair: level through the station's housing, its seat at knee height all along the mat; then up in a soft bend)
+      auto& sp = l.supports;
+      constexpr double F = 7.4, BEND = 6;
+      const dvec2 a = sp.front(), b = sp[1], c = sp.back();
+      if (b.x > F + 2 * BEND) {
+        const double k = (b.y - a.y) / (b.x - F - BEND / 2);
+        for (int i = 4; i >= 0; i--) { const double u = BEND * i / 4; sp.insert(sp.begin() + 1, dvec2(F + u, a.y + k * u * u / (2 * BEND))); }
+      }
+      if (sp[sp.size() - 2].x < c.x - F - 4) sp.insert(sp.end() - 1, dvec2(c.x - F, c.y));
+    }
     // the cars crawl through both end stations, evenly spaced in time
     l.setDwell(true);
     l.placeAt(0);
@@ -253,7 +305,7 @@ bool Lifts::load(gfx::Device& dev, const nlohmann::json& J, const FontSet* fonts
   // (the modelled cabin's panes: see-through, with the sky in them)
   auto panes = [](const std::shared_ptr<Model>& m) {
     if (m) for (Material& q : m->materials) if (q.name.rfind("glass", 0) == 0) {
-      q.baseColor = vec4(0.36f, 0.45f, 0.50f, 0.30f); q.roughness = 0.05f; q.metallic = 0.05f; q.shading = 7; q.alpha = Material::Alpha::Blend; q.doubleSided = true;
+      pane(q, false);
     }
     return m;
   };
@@ -293,8 +345,28 @@ void Lifts::setMp(std::function<double(size_t)> time) {
   if (!mpTime_) for (auto& l : lines_) if (l.s0.size() == l.s.size()) l.s = l.s0;   // (single player again: its spacing back)
 }
 
+static double barOpen(const LiftLine& l, double s) { return 1 - smoothstepd(l.loopAt(6), l.loopAt(6) + 9, l.endDist(s)); }
+double Lifts::rideBar() const { return ride_.line && !ride_.line->gondola ? 1 - barOpen(*ride_.line, ride_.line->s[ride_.idx]) : 0; }
+
+double Lifts::rideGrip(int hand) const {
+  if (!ride_.line || ride_.line->gondola) return hand ? 0.3 : -0.3;
+  const LiftLine& l = *ride_.line;
+  const int m = l.seatCount(), n = std::min(ride_.seat >= 0 ? ride_.seat : l.preferredSeat(), m - 1), sd = l.side[ride_.idx] != 0 ? l.side[ride_.idx] : 1;
+  const double at = (n - (m - 1) / 2.0) * 0.62 * sd;   // (metres right of the chair's middle)
+  double best = hand ? 9 : -9;
+  for (double g : {-1.17, -0.70, 0.0, 0.70, 1.17}) { const double d = g - at; if (hand ? d > 0.08 && d < best : d < -0.08 && d > best) best = d; }
+  return std::fabs(best) > 1 ? (hand ? 0.3 : -0.3) : best;
+}
+
 void Lifts::submit(Renderer& r, const dvec3& viewer) {
   if (!hasCars_) return;
+  {   // (sitting in a cabin: clear panes to look out through, only the reflection at a slant; from outside a little tinted)
+    const bool in = ride_.line && ride_.line->gondola && glm::length(ride_.line->pos[ride_.idx] - dvec3(0, 1.8, 0) - viewer) < 1.6;
+    if (in != clearPanes_) {
+      clearPanes_ = in;
+      for (Model* m : {cabin_.model.get(), door_[0].get(), door_[1].get()}) if (m) for (Material& q : m->materials) if (q.name.rfind("glass", 0) == 0) pane(q, in);
+    }
+  }
   std::vector<InstanceBatch::Inst> lists[2][3];
   for (auto& l : lines_) {
     if (!l.near) continue;
@@ -306,7 +378,7 @@ void Lifts::submit(Renderer& r, const dvec3& viewer) {
       dvec3 ext(4);
       if (!r.visible(p - ext - dvec3(0, l.cfg.carH, 0), p + ext) && d2 > CAR_HI * CAR_HI) continue;
       const float yaw = float(std::atan2(l.fwd[i].x, l.fwd[i].y));
-      float roll = float(std::sin(l.s[i] * 0.15 + double(i)) * 0.025 * (l.inStation(l.s[i]) ? 0.2 : 1));
+      const float roll = l.swayOf(i);
       // (the LODs hand over in dithered bands, shaders.h vLodFade: a car within a band is drawn by both)
       const double d = std::sqrt(d2), b0 = std::max(CAR_HI * 0.16, 4.0), b1 = std::max(CAR_MID * 0.16, 4.0);
       const vec4 ps(float(p.x), float(p.y), float(p.z), 1.f);
@@ -314,10 +386,10 @@ void Lifts::submit(Renderer& r, const dvec3& viewer) {
         const mat4 at = glm::rotate(glm::rotate(mat4(1), yaw, vec3(0, 1, 0)), roll, vec3(0, 0, 1));
         const double e = l.endDist(l.s[i]);
         if (kind == 1 && bar_) {
-          const float open = float(1 - smoothstepd(l.loopAt(6), l.loopAt(6) + 9, e));
+          const float open = float(barOpen(l, l.s[i]));
           r.submitModel(*bar_, p, at * glm::rotate(glm::translate(mat4(1), CHAIR_BAR_HINGE), -2.0f * open, vec3(1, 0, 0)), nullptr, d < 30);
         } else if (kind == 0 && door_[0]) {
-          double o = 1 - smoothstepd(8, 12, e);
+          double o = 1 - smoothstepd(8.2, 10, e);
           if (l.hasMid) o = std::max(o, 1 - smoothstepd(5, 8, std::fabs(l.uOf(l.s[i]) - l.mid.u)));
           for (int k = 0; k < 2; k++) r.submitModel(*door_[k], p, glm::translate(at, vec3(-0.05f * float(std::min(1.0, o * 6)), 0, float((k ? 0.6 : -0.6) * o))), nullptr, false);
         }
@@ -342,18 +414,66 @@ void Lifts::submit(Renderer& r, const dvec3& viewer) {
     const bool vis = r.visible(t.pos - ext, t.pos + ext), cast = d < 400 && r.castsShadow(t.pos - ext, t.pos + ext);
     if (vis || cast) r.submitModel(*t.model, t.pos, t.local, nullptr, cast, d < 70 + t.radius ? 0 : d < 320 ? 1 : 2, vis);
   }
-  if (wheel_) for (auto& l : lines_) {
-    if (l.gondola || !l.near) continue;
+  if (const float night = r.lighting().night; night > 0.03f) for (auto& l : lines_) if (l.gondola) for (int top = 0; top < 2; top++) {   // (the halls lit in the evening)
+    const dvec3 o = top ? l.top : l.bottom;
+    if (glm::length(o - viewer) > 170) continue;
+    const double yaw = l.yaw + (top ? PI : 0), c = std::cos(yaw), q = std::sin(yaw);
+    for (const dvec3& p : {dvec3(-6.2, 4.7, -1.5), dvec3(6.2, 4.7, -1.5), dvec3(-4.2, 4.9, -11.8), dvec3(4.2, 4.9, -11.8)}) {
+      PointLight w;
+      w.pos = o + dvec3(p.x * c + p.z * q, p.y, -p.x * q + p.z * c); w.color = vec3(1.0f, 0.84f, 0.62f) * (64.f * night); w.range = 16;
+      r.addLight(w);
+    }
+  }
+  if (wheel_ && wheelG_) for (auto& l : lines_) {
+    if (!l.near) continue;
     for (int k = 0; k < 2; k++) {
-      const dvec3 c = k ? l.T : l.B;
+      const dvec3 c = l.gondola ? (k ? l.top : l.bottom) + dvec3(0, gondgeo::ROPE, 0) : k ? l.T : l.B;
       const double d = glm::length(c - viewer);
-      if (d < 500 && r.visible(c - dvec3(4), c + dvec3(4))) r.submitModel(*wheel_, c, glm::rotate(mat4(1), float(std::fmod(l.yaw + wheelA_, 2 * PI)), vec3(0, 1, 0)), nullptr, d < 60, d < 90 ? 0 : 1);
+      if (d < 500 && r.visible(c - dvec3(4), c + dvec3(4))) r.submitModel(l.gondola ? *wheelG_ : *wheel_, c, glm::rotate(mat4(1), float(std::fmod(l.yaw + (l.gondola ? wheelA_ * 0.76 : wheelA_), 2 * PI)), vec3(0, 1, 0)), nullptr, d < 60, d < 90 ? 0 : 1);
     }
   }
 }
 
+std::shared_ptr<Model> drape(gfx::Device& dev, const std::shared_ptr<Model>& m, const std::function<float(float, float)>& rise) {
+  if (!m) return m;
+  auto o = std::make_shared<Model>(*m);
+  o->bmin = vec3(1e30f); o->bmax = vec3(-1e30f);
+  for (Mesh& e : o->meshes) for (Primitive& p : e.primitives) {
+    if (!p.cpuVerts || p.stride != 32 || p.skinned) continue;
+    std::vector<float> v = *p.cpuVerts;
+    p.bmin = vec3(1e30f); p.bmax = vec3(-1e30f);
+    for (size_t i = 0; i + 7 < v.size(); i += 8) { v[i + 1] += rise(v[i], v[i + 2]); const vec3 q(v[i], v[i + 1], v[i + 2]); p.bmin = glm::min(p.bmin, q); p.bmax = glm::max(p.bmax, q); }
+    o->bmin = glm::min(o->bmin, p.bmin); o->bmax = glm::max(o->bmax, p.bmax);
+    p.cpuVerts.reset(); p.cpuIdx.reset();
+    p.vbo = dev.createBuffer(gfx::BufferUsage::Vertex, v.data(), v.size() * sizeof(float));
+    p.input = dev.createVertexInput({{0, 0, 3, gfx::AttribType::Float, false, 0, 32}, {1, 0, 3, gfx::AttribType::Float, false, 12, 32}, {2, 0, 2, gfx::AttribType::Float, false, 24, 32}}, {p.vbo}, p.ibo);
+  }
+  return o;
+}
+
+// a piece of a lift's boarding place (public/models/lift/): lit lamps and screens, clear glass
+std::shared_ptr<Model> boardingPart(AssetManager& assets, const char* n, bool cpu) {
+  ModelLoadOptions mo;
+  mo.lodRatios = {0.3f, 0.08f}; mo.maxTextureSize = mo.colorTextureSize = 2048; mo.keepCpu = cpu;
+  auto m = assets.model(std::string("lift/") + n, mo);
+  if (!m) { SL_WARN("lift/%s missing", n); return m; }
+  for (Material& q : m->materials) {
+    const std::string n0 = q.name.rfind("own_", 0) == 0 ? q.name.substr(4) : q.name;
+    if (n0.rfind("glass", 0) == 0) { pane(q, false); q.baseColor = vec4(0.50f, 0.60f, 0.65f, 0.16f); }
+    else if (n0.rfind("lamp_warm", 0) == 0) { q.emissive = hexColor("#ffdfae") * 2.4f; q.emissiveNight = vec2(0.30f, 1.0f); }
+    else if (n0.rfind("lamp_green", 0) == 0) { q.baseColor = vec4(hexColor("#0f5a2c"), 1); q.emissive = hexColor("#1fd866") * 1.3f; q.emissiveNight = vec2(0.8f, 0.9f); }
+    else if (n0.rfind("lamp_red", 0) == 0) { q.baseColor = vec4(hexColor("#5a0c0a"), 1); q.emissive = hexColor("#ff1408") * 0.35f; q.emissiveNight = vec2(0.4f, 0.4f); }
+    else if (n0.rfind("screen_sign", 0) == 0) { q.emissiveTex = q.baseTex; q.emissive = vec3(1.2f); q.emissiveNight = vec2(0.7f, 0.9f); }
+    else if (n0.rfind("screen", 0) == 0) { q.emissive = hexColor("#0d2a1c") * 1.0f; q.emissiveNight = vec2(0.5f, 0.8f); }
+    else if (n0 == "sign") { q.shading = 7; q.emissiveTex = q.baseTex; q.emissive = vec3(0.35f); q.emissiveNight = vec2(1.0f, 0.35f); }   // (lit boards: readable in the roof's shade)
+  }
+  return m;
+}
+
 void Lifts::buildStations(gfx::Device& dev, World& world, const FontSet& fonts) {
+  auto lane = [&](const char* n, bool cpu) { return assets_ && !std::getenv("SKI_LEGACY_OLDLIFTS") ? boardingPart(*assets_, n, cpu) : std::shared_ptr<Model>(); };
   wheel_ = buildBullwheel(dev, 2.6f);
+  wheelG_ = buildBullwheel(dev, 3.4f);
   for (int g = 0; g < 2; g++) {
     // (modelled ones, made for the chairlifts' 5.2 m between the ropes: the gondolas' are wider and stouter)
     auto pick = [&](const char* n, std::vector<float> lods, std::shared_ptr<Model> own) { auto m = g ? nullptr : part(n, std::move(lods)); return m ? m : own; };
@@ -376,6 +496,40 @@ void Lifts::buildStations(gfx::Device& dev, World& world, const FontSet& fonts) 
     }
     for (TowerSet* s : {&head, &seg, &foot, &pad}) if (!s->at.empty()) towerSets_.push_back(std::move(*s));
   }
+  auto put = [&](const std::shared_ptr<Model>& q, const dvec3& at, double yaw) { if (q) terminals_.push_back({q, at, glm::rotate(mat4(1), float(yaw), vec3(0, 1, 0)), glm::length(glm::max(glm::abs(q->bmin), glm::abs(q->bmax)))}); };
+  // the gondolas: their end stations (the hall, the machine, what stands in it) and the haul rope
+  std::vector<std::shared_ptr<Model>> hall;
+  for (const char* n : {"gs_floor", "gs_machine", "gs_roof", "gs_frame", "gs_fittings"}) {
+    auto m = part(n, {0.3f, 0.08f}, 4096);
+    if (!m) { SL_WARN("lift/%s missing", n); continue; }
+    for (Material& q : m->materials) {
+      const std::string n0 = q.name.rfind("own_", 0) == 0 ? q.name.substr(4) : q.name;
+      if (n0.rfind("glass", 0) == 0) { pane(q, false); q.baseColor = vec4(0.50f, 0.60f, 0.65f, 0.14f); }
+      else if (n0.rfind("lamp_warm", 0) == 0) { q.emissive = hexColor("#ffdfae") * 2.6f; q.emissiveNight = vec2(0.45f, 1.0f); }
+      else if (n0.rfind("lamp_cool", 0) == 0) { q.emissive = hexColor("#e4efff") * 2.2f; q.emissiveNight = vec2(0.40f, 0.9f); }
+      else if (n0.rfind("screen", 0) == 0) { q.emissive = hexColor("#12305a") * 1.2f; q.emissiveNight = vec2(0.5f, 0.8f); }
+    }
+    hall.push_back(std::move(m));
+  }
+  for (auto& l : lines_) {
+    if (!l.gondola) continue;
+    for (int top = 0; top < 2; top++) {
+      const dvec3 o = top ? l.top : l.bottom;
+      const double yaw = l.yaw + (top ? PI : 0);
+      for (const auto& m : hall) put(m, o, yaw + PI);   // (modelled looking the other way)
+      put(buildGondolaTerminal(dev, fonts, l.name, top ? l.topName : l.bottomName, top != 0), o, yaw);
+    }
+    const double from = gondgeo::FLAT - 0.2, to = l.L - from;
+    const int n = std::max(1, int(std::lround((to - from) / 380)));
+    for (int i = 0; i < n; i++) {
+      const double a = lerp(from, to, double(i) / n), b = lerp(from, to, double(i + 1) / n);
+      const dvec3 c = l.cableAt((a + b) / 2, 1) * 0.5 + l.cableAt((a + b) / 2, -1) * 0.5;
+      std::vector<std::vector<vec3>> runs(2);
+      const int m = std::max(2, int(std::ceil((b - a) / 7)));
+      for (int k = 0; k < 2; k++) for (int q = 0; q <= m; q++) runs[size_t(k)].push_back(vec3(l.cableAt(lerp(a, b, double(q) / m), k ? -1 : 1) - c));
+      put(buildHaulRope(dev, runs), c, 0);
+    }
+  }
   for (auto& l : lines_) {
     if (l.gondola) continue;
     for (int top = 0; top < 2; top++) {
@@ -387,8 +541,18 @@ void Lifts::buildStations(gfx::Device& dev, World& world, const FontSet& fonts) 
       const auto station = part("station", {0.2f, 0.04f}, 4096);
       p.ownPod = !station;
       auto add = [&](const std::shared_ptr<Model>& q, const dvec3& at, double yaw) { if (q) terminals_.push_back({q, at, glm::rotate(mat4(1), float(yaw), vec3(0, 1, 0)), glm::length(glm::max(glm::abs(q->bmin), glm::abs(q->bmax)))}); };
+      p.number = 1 + int(&l - lines_.data());
+      // the boarding station: roof with its gates, the loading mat, the operator's cabin, benches and the piste map, the nets
+      const auto roof = lane("cb_entrance", false), mat = lane("cb_mat", false), hut = lane("cb_cabin", false), seats = lane("cb_furniture", false), boards = lane("cb_signs", true), nets = lane("cb_approach", true);
+      p.ownLanes = !(roof && mat && nets);
       add(buildChairTerminal(dev, world, fonts, p), o, p.yaw);
       add(station, o, p.yaw);
+      add(hut, o, p.yaw);
+      if (top || p.ownLanes) continue;
+      for (const auto& m : {roof, mat, seats}) add(m, o, p.yaw);
+      const double c = std::cos(p.yaw), q = std::sin(p.yaw);
+      auto rise = [&](float x, float z) { return z < 15.5f ? 0.f : float(world.groundHeight(o.x + x * c + z * q, o.z - x * q + z * c) - o.y); };
+      for (const auto& m : {nets, boards}) add(drape(dev, m, rise), o, p.yaw);
     }
   }
 }
@@ -454,7 +618,7 @@ Lifts::RideState Lifts::updateRide() {
   double q = line.s[ride_.idx], L = line.L;
   rs.riding = true;
   rs.seat = ride_.seat >= 0 ? line.seatInto(ride_.idx, ride_.seat) : line.seatFor(ride_.idx);
-  const double off = line.loopAt(line.gondola ? 2.0 : 3.2);   // (a chair: at the unloading line)
+  const double off = line.loopAt(line.gondola ? gondgeo::ALIGHT_Z : 3.2);   // (a chair: at the unloading line; a cabin: its doors open beside the platform)
   bool arrived = ride_.up ? q >= L - off : (q >= 2 * L - off || q < 1);
   if (!arrived) {
     if (line.hasMid) {

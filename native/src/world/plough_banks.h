@@ -13,7 +13,12 @@ namespace sl {
 class PloughBanks {
 public:
   // (half: from the middle to the bank's foot; side: 0 both, else only the one, 1 on the right as you walk along it, -1 on the left)
-  struct Line { std::vector<dvec2> pts; double half = 3, low = 0.4, high = 1.0; int side = 0; };
+  struct Line { std::vector<dvec2> pts; double half = 3, low = 0.4, high = 1.0; int side = 0;
+    std::function<bool(double, double)> stop = nullptr;   // (stop(x, z): nothing of this line's bank here)
+    // (a road's: gap(x, z) is how far outside its drawn asphalt a place lies, `road` the asphalt's half width on the straight.
+    // Where a corner is rounded the asphalt is broader than that, and bank and rim keep to its edge there)
+    std::function<double(double, double)> gap = nullptr; double road = 0;
+    dvec2 foot(const dvec2& middle, const dvec2& out, double off) const; };
   /// blocked(x, z): no bank here (a door, a junction, a car park, a crossing road, a bridge or a tunnel); room(x, z): how
   /// much of its height it may have there, 0 on a paved way .. 1
   /// rims: lines of the same kind, `half` at the asphalt's edge; top(x, z): the asphalt's height, eased down to the ground

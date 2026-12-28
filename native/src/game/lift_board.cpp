@@ -1,6 +1,8 @@
 #include "game/lift_board.h"
+#include "game/lift_crowd.h"
 #include "player/player.h"
 #include "world/chair_station.h"
+#include "world/gondola_station.h"
 #include "world/world.h"
 #include <algorithm>
 #include <cmath>
@@ -8,40 +10,53 @@
 namespace sl {
 namespace { double pm(double a, double m) { return std::fmod(std::fmod(a, m) + m, m); } }
 
+void LiftBoarding::frame(const LiftLine& line, bool up) {
+  const dvec3 o = up ? line.bottom : line.top;
+  ox_ = o.x; oy_ = o.y; oz_ = o.z; yaw_ = line.yaw + (up ? 0 : PI);
+}
 dvec3 LiftBoarding::local(double x, double z) const {
   const double c = std::cos(yaw_), s = std::sin(yaw_);
   const double X = ox_ + x * c + z * s, Z = oz_ - x * s + z * c;
   return dvec3(X, floor_ > -1e29 ? floor_ : world_.groundHeight(X, Z), Z);
 }
+dvec2 LiftBoarding::into(const dvec3& p) const {
+  const double dx = p.x - ox_, dz = p.z - oz_, c = std::cos(yaw_), s = std::sin(yaw_);
+  return {dx * c - dz * s, dx * s + dz * c};
+}
+
+dvec2 LiftBoarding::mine() const { return into(player_.pos); }
+
+int LiftBoarding::laneAt(const dvec2& q) { return q.y > liftgeo::NET_MID_END ? -1 : q.x < liftgeo::NET_MID ? 0 : 1; }
+bool LiftBoarding::atQueue(const LiftLine& line, bool up, const dvec3& p) const {
+  LiftBoarding t(player_, world_, lifts_, crowd_);
+  t.frame(line, up);
+  const dvec2 q = t.into(p);
+  using namespace liftgeo;
+  if (!up) return !line.gondola && std::hypot(q.x - WAIT_X, q.y - WAIT_Z) < 7;   // (down again from a chairlift's top: nobody queues there)
+  const dvec2 end = crowd_.tail(int(&line - lifts_.lines().data()), line.gondola);
+  if (line.gondola) return q.x > -9.5 && q.x < 0.8 && q.y > gondgeo::FOOT_Z - 11 && q.y < end.y + 1.6;
+  // (between the nets: the lane you are in; in front of their mouth: either)
+  if (q.y > NET_MID_END) return q.x > NET_L - 1.6 && q.x < NET_R + 1.6 && q.y < MOUTH_Z + 6;
+  return q.x > NET_L && q.x < NET_R && q.y > crowd_.tail(int(&line - lifts_.lines().data()), false, laneAt(q)).y - 1.6;
+}
+int LiftBoarding::ahead() const { return phase_ == Phase::Queue || phase_ == Phase::Gear ? crowd_.ahead() : 0; }
 
 void LiftBoarding::path(LiftLine& line, bool up) {
   line_ = &line; up_ = up;
-  const dvec3 o = up ? line.bottom : line.top;
-  ox_ = o.x; oy_ = o.y; oz_ = o.z; yaw_ = line.yaw + (up ? 0 : PI);
+  frame(line, up);
   way_.clear(); at_ = 0; t_ = 0; speed_ = std::min(4.0, player_.mode == PlayerMode::Sit ? 0.0 : player_.speed());
+  stepper_.stop(); onPlat_ = false; skisAfter_ = true; glance_ = squat_ = 0; sceneT_ = after_ = 99; sceneLine_ = &line; sceneTop_ = !up; floor_ = -1e30;
   using namespace liftgeo;
-  // (where you sit: the seat's own place across the chair)
-  const double lat = line.gondola ? 0 : (line.preferredSeat() - (line.seatCount() - 1) / 2.0) * 0.62;
   if (line.gondola) {
-    floor_ = oy_ + 4.35;   // (the hall's deck: gondola_station.cpp)
-    wait_ = local(-line.cfg.side - 2.25, 2.0); load_ = local(-line.cfg.side - 0.2, 2.0);
-    player_.teleport(wait_.x, wait_.z, yaw_ + PI / 2);
-    player_.scriptTo(wait_, yaw_ + PI / 2, 0, false); player_.scriptTo(wait_, yaw_ + PI / 2, 0, false);
-    phase_ = Phase::Wait;
-    return;
+    wait_ = local(-gondgeo::PLAT_X, gondgeo::BOARD_Z); load_ = local(-line.cfg.side, gondgeo::BOARD_Z);
+  } else {
+    // (where you sit: the seat's own place across the chair)
+    const double lat = (line.preferredSeat() - (line.seatCount() - 1) / 2.0) * 0.62;
+    load_ = local(-line.cfg.side - lat, LOAD_Z + 0.32); wait_ = local(WAIT_X, WAIT_Z);
   }
-  floor_ = -1e30;
-  load_ = local(-line.cfg.side - lat, LOAD_Z + 0.32); wait_ = local(WAIT_X, WAIT_Z);
-  const double dx = player_.pos.x - ox_, dz = player_.pos.z - oz_, c = std::cos(yaw_), s = std::sin(yaw_);
-  const double lx = dx * c - dz * s, lz = dx * s + dz * c;
-  auto add = [&](double x, double z, double v) { const dvec3 p = local(x, z); way_.push_back(dvec3(p.x, v, p.z)); };
-  if (up && !(lx < -1.5 && lz < GATE_Z - 0.4)) {
-    if (lx > -1 && lz < QUEUE_Z) { if (lz < 9) add(std::max(lx, 3.6), 10.5, 4.2); add(0.5, QUEUE_Z + 2.0, 4.2); }
-    if (!(std::fabs(lx - WAIT_X) < 0.8 && lz < QUEUE_Z)) add(WAIT_X, QUEUE_Z + 0.8, 3.6);
-    add(WAIT_X, GATE_Z + 0.6, 2.6);
-  }
-  way_.push_back(dvec3(wait_.x, 2.2, wait_.z));
-  phase_ = Phase::Ski;
+  if (up && !shared_) crowd_.join(int(&line - lifts_.lines().data()), line.gondola, line.gondola ? -1 : laneAt(mine())); else crowd_.leave();
+  if (line.gondola && player_.skisOn) { phase_ = Phase::Gear; player_.changeSkis(true); }
+  else phase_ = up && !shared_ ? Phase::Queue : Phase::Wait;
 }
 
 void LiftBoarding::start(LiftLine& line, bool up, std::function<void(int)> onSeat) {
@@ -50,13 +65,47 @@ void LiftBoarding::start(LiftLine& line, bool up, std::function<void(int)> onSea
 }
 void LiftBoarding::startShared(LiftLine& line, bool up, int car) { shared_ = true; car_ = car; onSeat_ = nullptr; path(line, up); }
 
-void LiftBoarding::unload(const LiftExit& e, double lineYaw) {
-  way_.clear(); at_ = 0; t_ = 0; floor_ = -1e30;
+void LiftBoarding::stop() {
+  if (phase_ == Phase::Gear || phase_ == Phase::GearOn) player_.release(0);
+  phase_ = Phase::None; stepper_.stop(); crowd_.leave(); crowd_.hold(-1, -1); glance_ = squat_ = 0; sceneT_ = after_ = 99; floor_ = -1e30;
+}
+void LiftBoarding::seated() {
+  phase_ = Phase::None; stepper_.stop(); crowd_.leave(); after_ = 0; glance_ = squat_ = 0; floor_ = -1e30;
+}
+void LiftBoarding::takeOver() { if (onFoot()) { phase_ = Phase::None; stepper_.stop(); sceneT_ = after_ = 99; player_.release(std::min(speed_, 1.2)); } }
+
+void LiftBoarding::unload(const LiftExit& e, double lineYaw, LiftLine* line, bool up, int car) {
+  way_.clear(); at_ = 0; t_ = 0; floor_ = -1e30; onPlat_ = false; skisAfter_ = false;
   const dvec3 f(std::sin(player_.heading), 0, std::cos(player_.heading));
+  // (as fast as the seat that pushes you; the boots stand where they hung, in front of its edge, and you come up over them)
+  const double v = line && car >= 0 && car < int(line->s.size()) ? line->speedAt(line->s[size_t(car)]) : 1.8;
+  player_.pos += f * 0.42;
   const dvec3 a = player_.pos + f * 5.0;
-  speed_ = 1.8; offYaw_ = lineYaw;
-  way_.push_back(dvec3(a.x, 3.6, a.z));
+  speed_ = std::max(1.8, v); offYaw_ = lineYaw; car_ = -1; after_ = 99;
+  if (line && up) { line_ = line; up_ = up; sceneLine_ = line; sceneTop_ = true; sceneCar_ = car; sceneT_ = 0; } else sceneT_ = 99;
+  way_.push_back(dvec3(a.x, std::max(3.6, speed_ + 0.8), a.z));
   way_.push_back(dvec3(e.x, 5.2, e.z));
+  player_.standInPlace();
+  player_.pos.y = world_.groundHeight(player_.pos.x, player_.pos.z); player_.prevPos = player_.renderPos = player_.pos;   // (on the snow at once: the figure itself comes up off the seat)
+  phase_ = Phase::Off;
+}
+
+double LiftBoarding::racking(const LiftLine*& line, int& car) const {
+  if (!line_ || !line_->gondola || car_ < 0) return 0;
+  line = line_; car = car_;
+  return phase_ == Phase::Load ? glm::smoothstep(0.06, 0.96, t_) : phase_ == Phase::Off ? 1 - glm::smoothstep(1.55, 2.30, t_) : 0;
+}
+
+void LiftBoarding::stepOut(LiftLine& line, bool up, int car) {
+  using namespace gondgeo;
+  line_ = &line; up_ = up; frame(line, !up);   // (the station you arrive at)
+  way_.clear(); at_ = 0; t_ = 0; floor_ = -1e30; speed_ = 0.8; onPlat_ = false; skisAfter_ = player_.hasSkis; glance_ = squat_ = 0; after_ = 99;
+  car_ = car; sceneLine_ = &line; sceneTop_ = up; sceneCar_ = car; sceneT_ = 0;
+  stepper_.out(line, size_t(car), 1);   // (up off your seat)
+  crowd_.hold(int(&line - lifts_.lines().data()), car);
+  world_.cabinFloors.push_back(LiftCrowd::floorOf(line, size_t(car)));
+  auto add = [&](double x, double z, double v) { const dvec3 p = local(x, z); way_.push_back(dvec3(p.x, v, p.z)); };
+  add(6.3, -4.4, 1.5); add(OUT_X, GATE_Z, 1.5); add(4.9, RAMP_Z, 1.6); add(4.6, FOOT_Z - 1.4, 1.6);
   player_.standInPlace();
   phase_ = Phase::Off;
 }
@@ -73,72 +122,170 @@ bool LiftBoarding::go(const dvec3& to, double speed, double dt) {
   const double mix = std::fabs(off) < 0.5 ? 1.0 : 0.35;   // (nearly on it: straight to the spot)
   const double mh = h + wrapPi(want - h) * mix;
   const double X = player_.pos.x + std::sin(mh) * move, Z = player_.pos.z + std::cos(mh) * move;
-  player_.scriptTo(dvec3(X, floor_ > -1e29 ? floor_ : world_.groundHeight(X, Z), Z), h, speed_ * k, !line_ || !line_->gondola || phase_ == Phase::Off);
+  player_.scriptTo(dvec3(X, floor_ > -1e29 ? floor_ : world_.groundHeight(X, Z), Z), h, speed_ * k, player_.skisOn);
   return false;
+}
+
+// the place to go to next on the way to `to`, both in the station's own frame: round the ends of the ropes, through the gate
+static dvec2 through(bool gondola, const dvec2& p, const dvec2& to) {
+  if (gondola) {
+    using namespace gondgeo;
+    if (p.y < FOOT_Z - 0.8 && std::fabs(p.x - LANE_X) > 0.5) return {LANE_X, FOOT_Z - 0.8};
+    if (p.y < GATE_Z - 0.5 && to.y > GATE_Z) return {LANE_X, GATE_Z + 0.1};
+    return to;
+  }
+  using namespace liftgeo;
+  if (p.y > MOUTH_Z + 0.5 && to.y < MOUTH_Z && std::fabs(p.x - to.x) > 0.6) return {to.x, MOUTH_Z + 0.4};
+  if (p.y > NET_MID_END && to.y < NET_MID_END && std::fabs(p.x - to.x) > 0.4) return {to.x, NET_MID_END + 0.1};
+  if (p.y > GATE_Z - 1.0 && to.y < GATE_Z - 1.2) { const double x = p.x < NET_MID ? LANES[0] : LANES[1]; return {x, GATE_Z - 1.2}; }   // (through your lane's gate)
+  return to;
 }
 
 void LiftBoarding::step(double dt) {
   t_ += dt;
-  lastPos_ = player_.pos;
   auto stand = [&](double heading) {
     speed_ = 0;
     const double h = player_.heading + std::clamp(wrapPi(heading - player_.heading), -2.0 * dt, 2.0 * dt);
-    player_.scriptTo(player_.pos, h, 0, !line_->gondola);
+    player_.scriptTo(player_.pos, h, 0, player_.skisOn);
   };
+  if (phase_ == Phase::GearOn) {   // (into the bindings again)
+    player_.changeTick(dt);
+    if (!player_.changing()) { phase_ = Phase::None; player_.release(0); }
+    return;
+  }
   if (phase_ == Phase::Off) {
+    if (line_ && line_->gondola && car_ >= 0) {   // out of the open doors, onto the platform while the cabin creeps on
+      const bool done = stepper_.tick(*line_, dt, [&](double x, double z, double y) { return world_.groundHeight(x, z, y); });
+      player_.scriptTo(stepper_.root, stepper_.heading, std::min(stepper_.speed, 1.6), false);
+      speed_ = 0.9;
+      if (done) { car_ = -1; onPlat_ = true; t_ = 0; crowd_.hold(-1, -1); }
+      return;
+    }
+    stepper_.fade(dt);
     const dvec3 w = way_[at_];
-    if (go(dvec3(w.x, 0, w.z), w.y, dt) || t_ > 14) {
-      if (++at_ >= way_.size() || t_ > 14) { phase_ = Phase::None; player_.release(speed_); }
+    if (go(dvec3(w.x, 0, w.z), w.y, dt) || t_ > 30) {
+      if (++at_ >= way_.size() || t_ > 30) {
+        if (skisAfter_ && !player_.skisOn) { phase_ = Phase::GearOn; player_.scriptTo(player_.pos, player_.heading, 0, false); player_.changeSkis(false); if (!player_.changing()) { phase_ = Phase::None; player_.release(0); } }
+        else { phase_ = Phase::None; player_.release(speed_); }
+      }
     }
     return;
   }
   LiftLine& l = *line_;
+  const int li = int(&l - lifts_.lines().data());
   const double target = Lifts::boardTarget(l, up_, false), L2 = 2 * l.L;
+  if (phase_ == Phase::Gear) {   // the skis off by hand, in front of the ramp
+    player_.changeTick(dt);
+    crowd_.at(mine());
+    if (!player_.changing()) { if (player_.skisOn) player_.setSkisOn(false); phase_ = up_ && !shared_ ? Phase::Queue : Phase::Wait; t_ = 0; }
+    return;
+  }
   // how long the way onto the mat takes you, and the car that is at the line just after that
-  const double walk = l.gondola ? 0 : std::hypot(load_.x - wait_.x, load_.z - wait_.z) / 1.7 + 0.9;
-  if (phase_ == Phase::Ski) {
-    const dvec3 w = way_[at_];
-    if (go(dvec3(w.x, 0, w.z), w.y, dt) || t_ > 30) {
-      if (t_ > 30) { player_.teleport(wait_.x, wait_.z, yaw_); at_ = way_.size(); } else at_++;
-      if (at_ >= way_.size()) phase_ = Phase::Wait;
+  const double walk = l.gondola ? 0.95 : std::hypot(load_.x - wait_.x, load_.z - wait_.z) / 1.7 + 0.9;
+  if (phase_ == Phase::Queue) {
+    const dvec2 me = mine(), at = crowd_.place(), to = through(l.gondola, me, at);
+    crowd_.at(me);
+    eta_ = 0;
+    const double far = glm::length(at - me);
+    if (far > 0.22) go(local(to.x, to.y), l.gondola ? std::min(1.45, 0.5 + far) : std::min(3.4, 0.7 + far * 0.8), dt);
+    else {
+      stand(l.gondola ? yaw_ + (at.x < -5.4 && at.y > -6 ? PI / 2 : 0) : yaw_ + PI);
+      if (crowd_.ahead() == 0) { phase_ = Phase::Wait; t_ = 0; }
     }
-    if (!shared_) eta_ = 0;
     return;
   }
   auto timeTo = [&](int i) { return l.travelTime(l.s[size_t(i)], pm(target - l.s[size_t(i)], L2)); };
   if (phase_ == Phase::Wait) {
-    if (car_ < 0) {   // the next one there is time for
+    const dvec2 me = mine(), w = into(wait_);
+    const double far = glm::length(w - me);
+    if (up_ && !shared_) crowd_.at(me);
+    if (far > 0.25) { const dvec2 to = through(l.gondola, me, w); go(local(to.x, to.y), l.gondola ? 1.5 : 2.2, dt); if (shared_) eta_ = timeTo(car_); return; }
+    if (car_ < 0) {   // the next one there is time for that nobody else is on their way to
       double best = 1e18;
-      for (size_t i = 0; i < l.s.size(); i++) { const double d = pm(target - l.s[i], L2); if (d > L2 * 0.5) continue; const double t = timeTo(int(i)); if (t > walk && t < best) { best = t; car_ = int(i); } }
+      for (size_t i = 0; i < l.s.size(); i++) {
+        const double d = pm(target - l.s[i], L2);
+        if (d > L2 * 0.5 || (up_ && crowd_.taken(li, int(i)))) continue;
+        const double t = timeTo(int(i));
+        if (t > walk + (l.gondola ? 1.2 : 0) && t < best) { best = t; car_ = int(i); }
+      }
+      if (car_ >= 0 && up_) crowd_.take(car_);
     }
     stand(l.gondola ? yaw_ + PI / 2 : std::atan2(load_.x - wait_.x, load_.z - wait_.z));
     if (car_ < 0) return;
     eta_ = timeTo(car_);
+    sceneCar_ = car_;
+    if ((!l.gondola || eta_ < 3.4) && sceneT_ > 90) sceneT_ = 0;   // (the scene begins as the cabin comes round the wheel; at a chair as soon as you stand there)
     if (eta_ > L2 / 8) { car_ = -1; return; }   // (it went by)
-    if (l.gondola ? eta_ < 0.8 : eta_ < walk) { phase_ = Phase::Load; t_ = 0; }
+    if (eta_ < walk) { phase_ = Phase::Load; t_ = 0; stepper_.stop(); if (sceneT_ > 90) sceneT_ = 0; }
     return;
   }
-  // onto the mat, facing up the line; the car comes from behind
   eta_ = timeTo(car_);
-  if (std::hypot(load_.x - player_.pos.x, load_.z - player_.pos.z) > 0.12) { go(load_, l.gondola ? 1.3 : 1.8, dt); }
-  else stand(l.gondola ? yaw_ + PI / 2 : yaw_);
-  const double past = pm(l.s[size_t(car_)] - target, L2);
+  if (l.gondola) {   // through the open doors while the cabin creeps on
+    if (!stepper_.on) stepper_.in(l, size_t(car_), player_.pos, player_.heading, 1);
+    const bool done = stepper_.tick(l, dt, [&](double x, double z, double y) { return world_.groundHeight(x, z, y); });
+    player_.scriptTo(stepper_.root, stepper_.heading, std::min(stepper_.speed, 1.6), false);
+    if (!done || shared_) return;
+  } else {
+    // onto the mat, facing up the line; the car comes from behind
+    if (std::hypot(load_.x - player_.pos.x, load_.z - player_.pos.z) > 0.12) go(load_, 1.8, dt);
+    else stand(yaw_);
+    glance_ += std::clamp((eta_ < 2.6 && eta_ > 0.45 ? 1.0 : 0.0) - glance_, -dt / 0.45, dt / 0.5);
+    squat_ += std::clamp((eta_ < 0.5 || eta_ > L2 / 8 ? 1.0 : 0.0) - squat_, -dt / 0.3, dt / 0.45);
+  }
+  // (a chair: as its edge comes up against the back of your knees)
+  const double past = pm(l.s[size_t(car_)] - target + (l.gondola ? 0 : 0.36), L2);
   const bool here = past < L2 * 0.5 && past < 6;
-  if (here && (!l.gondola || t_ > 1.4)) {
+  if (here) {
     if (shared_) return;   // (the game seats you on the shared car)
     auto f = std::move(onSeat_);
     const int c = car_;
     seated();
     if (f) f(c);
-  } else if (past < L2 * 0.5 && past >= 6 && !shared_) { car_ = -1; phase_ = l.gondola ? Phase::Wait : Phase::Ski; way_.assign(1, dvec3(wait_.x, 2.0, wait_.z)); at_ = 0; t_ = 0; }
+  } else if (past < L2 * 0.5 && past >= 6 && !shared_) { car_ = -1; phase_ = Phase::Wait; t_ = 0; sceneT_ = 99; }
 }
 
-dvec3 LiftBoarding::seat(const dvec3& s, double dt) {
-  if (!blendSeat_) return s;
-  sitT_ += dt / 0.55;
-  if (sitT_ >= 1 || glm::length(from_ - s) > 4) { blendSeat_ = false; return s; }
-  const double k = sitT_ * sitT_ * (3 - 2 * sitT_);
-  return glm::mix(from_, s, k);
+// (you are on it at once; how the body gets down there is the figure's own: SkierRig::easeSeat)
+dvec3 LiftBoarding::seat(const dvec3& s, double) { return s; }
+
+bool LiftBoarding::scene(Camera& cam, double dt) {
+  sceneOn_ = false;
+  if (after_ < 90) after_ += dt;
+  if (sceneT_ > 90 || !sceneLine_ || shared_) return false;
+  sceneT_ += dt;
+  const LiftLine& l = *sceneLine_;
+  // (over when you sit and the car is on its way; at the top once you stand on the platform)
+  // (from behind you: a cabin is watched out of its hall, so the camera never goes through the machine and the roof)
+  // (a chair: from in front, until the view behind you is clear of the roof as well)
+  const bool watch = !sceneTop_ && player_.view != Player::View::First && sceneCar_ >= 0 && sceneCar_ < int(l.s.size()) && l.endDist(l.s[size_t(sceneCar_)]) < l.loopAt(l.gondola ? 18 : 17) && after_ < (l.gondola ? 24 : 12);
+  if (after_ < 90 ? after_ > (l.gondola ? 1.9 : 2.3) && !watch : sceneT_ > (phase_ == Phase::Off ? 2.8 : l.gondola ? 14 : 24)) { sceneT_ = after_ = 99; return false; }
+  if (phase_ == Phase::None && after_ > 90) { sceneT_ = 99; return false; }
+  LiftBoarding t(player_, world_, lifts_, crowd_);
+  t.frame(l, !sceneTop_);
+  const double g = world_.groundHeight(t.local(0, 0).x, t.local(0, 0).z);
+  dvec3 eye, at = player_.renderPos + dvec3(0, l.gondola ? 1.15 : 0.95, 0);
+  if (player_.mode == PlayerMode::Sit) at.y = player_.renderPos.y + 0.35;
+  if (!l.gondola) {   // (past the end of the roof's slatted side: you, the mat and the chair coming round; then it rides along in front of you)
+    if (phase_ == Phase::Off) {   // (off at the top: from the free side ahead of you, the chair going away round the wheel)
+      eye = t.local(l.cfg.side + 4.3, -4.6); eye.y = world_.groundHeight(eye.x, eye.z) + 1.5;
+    } else {
+    const double z = liftgeo::LOAD_Z + 3.7, on = after_ < 90 ? std::max(0.0, t.into(player_.renderPos).y + 4.2 - z) : 0.0;
+    eye = t.local(-0.85 - 0.2 * std::min(on, 3.0), z + on); eye.y = std::max(g + 1.6, world_.groundHeight(eye.x, eye.z) + 1.2);
+    if (after_ < 90) eye.y = std::max(eye.y, g + 1.6 + (player_.renderPos.y + 0.5 - g - 1.6) * std::min(1.0, on / 3.0));
+    }
+    cam.fovY = 54;
+  }
+  else {
+    const bool out = phase_ == Phase::Off;
+    eye = out ? t.local(7.35, -2.6) : t.local(-7.35, 4.3);
+    eye.y = t.oy_ + gondgeo::DECK + 1.72; cam.fovY = 58;
+    if (sceneCar_ >= 0 && sceneCar_ < int(l.pos.size())) { const dvec3 c = l.pos[size_t(sceneCar_)] - dvec3(0, 1.9, 0); const double k = glm::length(c - at) < 9 ? 0.4 : 0.0; at = at * (1 - k) + c * k; }
+  }
+  // (the look follows softly)
+  if (sceneT_ <= dt * 1.5) sceneAt_ = at; else sceneAt_ += (at - sceneAt_) * (1 - std::exp(-dt * 5));
+  cam.lookAt(eye, sceneAt_);
+  cam.nearZ = 0.1f;
+  sceneOn_ = true;
+  return true;
 }
 
 // the ride's cameras: each holds a while beside, behind or in front of you; looking round yourself takes over at once

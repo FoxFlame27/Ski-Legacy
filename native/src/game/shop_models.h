@@ -15,6 +15,7 @@ namespace sl {
 struct ShopModels {
   std::vector<std::shared_ptr<Model>> parts;                // drawn in the room (the first ones: the house itself)
   size_t house = 0;                                         // how many of them are the house: what the floor mirrors
+  size_t front = 99;                                        // how many of them lie within the hall's own walls (the workshop behind its window does not)
   std::shared_ptr<Model> floor;                             // (the Autohaus) its floor, drawn by game/showroom
   std::vector<RoomDef::Circle> round, roundUp;              // what stands on the floor, and on the mezzanine
   std::vector<std::array<double, 4>> solids, solidsUp;      // x0, x1, z0, z1

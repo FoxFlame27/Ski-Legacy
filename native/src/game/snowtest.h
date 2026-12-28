@@ -162,14 +162,14 @@ struct SnowTest {
     if (shots == 7 && t > along + 1.0) { shoot("drag_chase"); shots++; return; }
     if (shots == 8) { e.p.view = Player::View::First; e.p.debugLookPitch(-1.05); shots++; along = t; return; }
     // (looking down, straight down, ahead, over the left and the right shoulder)
-    static const double L[5][2] = {{-1.05, 0}, {-1.3, 0}, {-0.35, 0}, {-0.6, 1.1}, {-0.6, -1.1}};
-    static const char* LN[5] = {"fpdown", "fpmost", "fp", "fpleft", "fpright"};
-    if (const int q = shots - 9; q >= 0 && q < 5) {
+    static const double L[7][2] = {{-1.05, 0}, {-1.3, 0}, {-0.35, 0}, {-0.6, 1.1}, {-0.6, -1.1}, {0, 0}, {0.3, 0}};
+    static const char* LN[7] = {"fpdown", "fpmost", "fp", "fpleft", "fpright", "fpahead", "fpup"};
+    if (const int q = shots - 9; q >= 0 && q < 7) {
       e.p.debugLookPitch(L[q][0]); e.p.debugLookYaw(L[q][1]);
       if (t > along + 1.0 + 0.7 * q) { shoot(std::string("drag_") + LN[q]); shots++; }
       return;
     }
-    if (shots >= 14) { e.drags.stop(); e.p.standInPlace(); e.p.view = Player::View::Third; next(); }
+    if (shots >= 16) { e.drags.stop(); e.p.standInPlace(); e.p.view = Player::View::Third; next(); }
   }
 
   void around(Env& e, const std::string& name, int& k, int base) {   // the skier close by: front, back, both sides

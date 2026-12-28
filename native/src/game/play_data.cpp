@@ -191,6 +191,23 @@ RoomDef parseRoom(const nlohmann::json& r) {
 } // namespace
 
 namespace {
+// The Autohaus's new plan (Dec 28 2026, the owner: "the autohaus layout like the stairs up look horrible"): no more narrow
+// flight along the wall: a stair 3.4 m wide straight ahead of the door, up to the car in front of the mountain wall; the
+// car that stood in its way under the mezzanine on the right (rooms/auto_*.glb are built round exactly this)
+void grandStair(RoomDef& r) {
+  if (!r.ok || !r.hasStair) return;
+  r.stair[0] = -3.61; r.stair[1] = -0.21; r.stair[2] = -1.30; r.stair[3] = 4.58;
+  const dvec2 was(-1.49, -0.05), to(3.60, -5.50), by = to - was;
+  for (RoomDef::Car& c : r.cars)
+    if (!c.up && std::hypot(c.x - was.x, c.z - was.y) < 0.6) { c.x += by.x; c.z += by.y; c.M[3].x += by.x; c.M[3].z += by.y; }
+  for (RoomDef::Circle& o : r.obstacles)   // (it and its stand)
+    if (std::hypot(o.x - was.x, o.z - was.y) < 2.6) { o.x += by.x; o.z += by.y; }
+  // its lamp goes with it, under the mezzanine; all of them a warm white (they were amber, the whole hall brown with it)
+  for (auto& l : r.lights) {
+    if (std::fabs(l.p.x - was.x) < 0.3 && l.p.z > 0 && l.p.y > 4 && l.intensity > 60) { l.p.x = float(to.x); l.p.y = 3.1f; l.p.z = float(to.y + 1.6); l.dir = glm::normalize(glm::vec3(0, -0.8603f, -0.5098f)); l.angle = 0.8f; l.intensity = 30; l.distance = 8; }
+    if (l.intensity > 20) l.color = glm::vec3(1.0f, 0.87f, 0.70f);
+  }
+}
 RoomDef::Pane parsePane(const nlohmann::json& q) {
   RoomDef::Pane pn;
   if (q.contains("m") && q["m"].size() >= 12) for (int k = 0; k < 12; k++) pn.m[k % 4][k / 4] = q["m"][size_t(k)].get<float>();
@@ -320,7 +337,7 @@ bool PlayData::load(const nlohmann::json& j, const std::vector<uint8_t>& bin) {
   if (j.contains("rooms") && j["rooms"].is_object() && j["rooms"].contains("chalet")) chaletRoom = parseChaletRoom(j["rooms"]["chalet"]);
   if (j.contains("rooms") && j["rooms"].is_object() && j["rooms"].contains("prison")) prisonDef = parsePrison(j["rooms"]["prison"], j["rooms"].contains("prison_outside") ? &j["rooms"]["prison_outside"] : nullptr);
   if (j.contains("rooms") && j["rooms"].is_object() && j["rooms"].contains("shop")) shop = parseRoom(j["rooms"]["shop"]);
-  if (j.contains("rooms") && j["rooms"].is_object() && j["rooms"].contains("autohaus")) autohaus = parseRoom(j["rooms"]["autohaus"]);
+  if (j.contains("rooms") && j["rooms"].is_object() && j["rooms"].contains("autohaus")) { autohaus = parseRoom(j["rooms"]["autohaus"]); grandStair(autohaus); }
   if (j.contains("rooms") && j["rooms"].is_object() && j["rooms"].contains("prison")) prisonRoom = parseRoom(j["rooms"]["prison"]);
   for (auto& c : j["courses"]) { Course o = parseCourse(c, bin); if (o.line.n > 1) courses.push_back(std::move(o)); }
   for (auto& c : j["busRaces"]) { Course o = parseCourse(c, bin); if (o.line.n > 1) busRaces.push_back(std::move(o)); }

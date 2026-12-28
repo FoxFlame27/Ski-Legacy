@@ -543,6 +543,7 @@ double Heli::collide(double dt) {
     double lat = bx * l.sideV.x + bz * l.sideV.y, side = l.cfg.side;
     if (std::fabs(lat) > side + ROTOR_R + 2) continue;
     for (const dvec2& tw : l.supports) {
+      if ((tw.x > 1 && tw.x < 14) || (tw.x < l.L - 1 && tw.x > l.L - 14)) continue;   // (the rope's bend at the station: no mast)
       double tx = l.B.x + l.dir.x * tw.x, tz = l.B.z + l.dir.y * tw.x;
       vertical(tx, tz, ground(tx, tz) - 1, tw.y + 1.5, 0.9, 0.9);
     }

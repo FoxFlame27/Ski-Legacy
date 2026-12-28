@@ -669,10 +669,11 @@ double Transport::lotInside(const Lot& L, double x, double z) const {
     }
   return in;
 }
-double Transport::inside(double x, double z, double* single) const {
-  double one = ROAD_HALF - laneDistance(x, z);
-  // a corner's rounding between two edges a and b metres away (outside them)
-  auto round = [](double a, double b) { return -(std::max(KERB, std::min(a, b)) - std::hypot(std::max(0.0, KERB - a), std::max(0.0, KERB - b))); };
+namespace {
+// a corner's rounding between two edges a and b metres away (outside them)
+double rounded(double a, double b) { return -(std::max(Transport::KERB, std::min(a, b)) - std::hypot(std::max(0.0, Transport::KERB - a), std::max(0.0, Transport::KERB - b))); }
+}
+double Transport::corners(double x, double z, double one) const {
   auto arm = [&](const Joint& j) { const Road& h = roads[size_t(j.host)]; const bool first = std::hypot(h.X.front() - j.at.x, h.Z.front() - j.at.y) < std::hypot(h.X.back() - j.at.x, h.Z.back() - j.at.y);
     return glm::normalize(first ? dvec2(h.X[3], h.Z[3]) - j.at : dvec2(h.X[size_t(h.n - 4)], h.Z[size_t(h.n - 4)]) - j.at); };   // (the way the host leads off from a joint end to end)
   double e = one;
@@ -680,14 +681,22 @@ double Transport::inside(double x, double z, double* single) const {
     if (std::fabs(j.at.x - x) > 34 || std::fabs(j.at.y - z) > 34 || (j.butt && j.lean < 0.4)) continue;
     const OnRoad h = onRoad(j.host, x, z), s = onRoad(j.side, x, z);
     if (h.d > ROAD_HALF + KERB || s.d > ROAD_HALF + KERB || h.lat * j.turn < 0 || (j.butt && s.lat * onRoad(j.side, j.at.x + arm(j).x * 6, j.at.y + arm(j).y * 6).lat < 0)) continue;   // (end to end: the inside of the bend alone)
-    e = std::max(e, round(h.d - ROAD_HALF, s.d - ROAD_HALF));
+    e = std::max(e, rounded(h.d - ROAD_HALF, s.d - ROAD_HALF));
   }
+  return e;
+}
+double Transport::asphaltGap(double x, double z) const {
+  const double d = laneDistance(x, z) - ROAD_HALF;
+  return d > KERB ? d : -corners(x, z, -d);   // (on the lanes as well: no jump where the lane's edge runs through a rounded corner)
+}
+double Transport::inside(double x, double z, double* single) const {
+  double one = ROAD_HALF - laneDistance(x, z), e = corners(x, z, one);
   for (size_t l = 0; l < lots.size(); l++) {
     const Lot& L = lots[l];
     if (L.building || L.paved || std::fabs(L.x - x) > L.hw + L.hd + 12 || std::fabs(L.z - z) > L.hw + L.hd + 12) continue;
     const double in = lotInside(L, x, z);
     one = std::max(one, in); e = std::max(e, in);
-    if (in > -KERB) for (const LotGate& g : gates) if (g.lot == int(l)) { const OnRoad s = onRoad(g.road, x, z); if (s.d < ROAD_HALF + KERB) e = std::max(e, round(-in, s.d - ROAD_HALF)); }
+    if (in > -KERB) for (const LotGate& g : gates) if (g.lot == int(l)) { const OnRoad s = onRoad(g.road, x, z); if (s.d < ROAD_HALF + KERB) e = std::max(e, rounded(-in, s.d - ROAD_HALF)); }
   }
   if (single) *single = one;
   return e;

@@ -34,6 +34,19 @@ double clods(double x0, double z0) {
 }
 }
 
+// the place `off` from the line's middle, or further out where the asphalt is broader there
+dvec2 PloughBanks::Line::foot(const dvec2& middle, const dvec2& out, double off) const {
+  double at = off;
+  if (gap)
+    for (int k = 0; k < 6; k++) {
+      const dvec2 p = middle + out * at;
+      const double miss = off - road - gap(p.x, p.y);
+      if (miss < 0.02) break;
+      if ((at += miss) > off + 4) return middle + out * off;   // (another road altogether: a junction)
+    }
+  return middle + out * at;
+}
+
 void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const std::function<double(double, double)>& ground,
                         const std::function<bool(double, double)>& blocked, const std::function<double(double, double)>& room, const Rims& rims) {
   const auto began = std::chrono::steady_clock::now();
@@ -68,11 +81,11 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
         const dvec2 o = dvec2(-t.y, t.x) * double(side);
         // the plough's edge is never a ruler's: it wanders a little
         const double off = ln.half + 0.45 * wave(P[size_t(i)].x * 0.12 + 9 * side, P[size_t(i)].y * 0.12) + 0.22 * wave(P[size_t(i)].x * 0.7 + 4 * side, P[size_t(i)].y * 0.7);
-        const dvec2 f = P[size_t(i)] + o * off;
+        const dvec2 f = ln.foot(P[size_t(i)], o, off);
         D[size_t(i)] = o; F[size_t(i)] = f;
         // (thrown up unevenly, load by load; here and there it has slid down again)
         const double w = 0.55 * wave(f.x * 0.055, f.y * 0.055) + 0.45 * wave(f.x * 0.23 + 3, f.y * 0.23) - 0.45 * smoothstep(0.70, 0.86, wave(f.x * 0.14 - 31, f.y * 0.14 + 17));
-        const bool no = blocked(f.x + o.x * 0.3, f.y + o.y * 0.3) || blocked(f.x + o.x * 1.4, f.y + o.y * 1.4);
+        const bool no = blocked(f.x + o.x * 0.3, f.y + o.y * 0.3) || blocked(f.x + o.x * 1.4, f.y + o.y * 1.4) || (ln.stop && ln.stop(f.x, f.y));
         H[size_t(i)] = no ? 0 : ln.low + (ln.high - ln.low) * smoothstep(0.15, 0.85, w);
       }
       // it runs down to its openings and to its own ends, round like a heap, not in a straight ramp
@@ -184,7 +197,7 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
       for (int i = 0; i < n; i++) {
         const dvec2 t = glm::normalize(P[size_t(std::min(n - 1, i + 2))] - P[size_t(std::max(0, i - 2))]);
         const dvec2 o = dvec2(-t.y, t.x) * double(side);
-        E[size_t(i)] = P[size_t(i)] + o * ln.half; D[size_t(i)] = o;
+        E[size_t(i)] = ln.foot(P[size_t(i)], o, ln.half); D[size_t(i)] = o;
         const dvec2 q = E[size_t(i)] + o * 0.6;
         K[size_t(i)] = rims.bare(q.x, q.y) ? 0 : 1;
       }

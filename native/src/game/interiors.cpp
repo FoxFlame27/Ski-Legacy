@@ -363,21 +363,24 @@ void Interiors::fillColliders(std::vector<Collider>& out) const {
     if (d.hasStair) {
       const dvec3 p = toLocal(c_.player->pos);
       const double x0 = d.stair[0], x1 = d.stair[1], z0 = d.stair[2], z1 = d.stair[3];
-      const bool inX = p.x < x1 - 0.1 && p.x > x0 - 0.5;
+      const bool inX = p.x < x1 - 0.1 && p.x > x0 + 0.1;
       if (level_ == 0 && inX && p.z < z1 + 0.05 && p.z > z1 - 0.6) level_ = 1;
       else if (level_ == 1 && p.z > z1 + 0.1) level_ = 0;
       else if (level_ == 1 && p.z < z0 - 0.05) level_ = 2;
       else if (level_ == 2 && inX && p.z > z0 + 0.05) level_ = 1;
+      constexpr double SIDE = 0.35;   // (its stone sides)
       if (level_ == 0) {
         for (const auto& o : made_ ? made_->round : d.obstacles) circle(o);
-        wall(x1, x1 + 0.1, z0 - 0.3, z1);            // the stair's side (its rail)
-        wall(x0 - 0.2, x1 + 0.1, z0 - 0.5, z0 - 0.3); // under its head
-      } else if (level_ == 1) {
-        wall(x1, x1 + 0.1, z0 - 0.3, z1 + 0.3);
+        wall(x0 - SIDE, x0, z0 - 0.3, z1 + 0.1); wall(x1, x1 + SIDE, z0 - 0.3, z1 + 0.1);
+        wall(x0 - SIDE, x1 + SIDE, z0 - 0.5, z0 - 0.3);   // (its back, under its head)
       } else {
-        for (const auto& o : made_ ? made_->roundUp : d.obstaclesUp) circle(o);
-        if (made_) for (const auto& q : made_->solidsUp) wall(q[0], q[1], q[2], q[3]);
-        wall(x1 - 0.2, d.W / 2, d.MZ, d.MZ + 0.1);    // the balustrade
+        if (level_ == 2) {
+          for (const auto& o : made_ ? made_->roundUp : d.obstaclesUp) circle(o);
+          if (made_) for (const auto& q : made_->solidsUp) wall(q[0], q[1], q[2], q[3]);
+        }
+        // the flight's sides, the balustrade to both walls
+        wall(x0 - SIDE, x0, z0 - 0.1, z1 + 0.3); wall(x1, x1 + SIDE, z0 - 0.1, z1 + 0.3);
+        wall(-d.W / 2, x0, d.MZ, d.MZ + 0.1); wall(x1, d.W / 2, d.MZ, d.MZ + 0.1);
       }
     } else for (const auto& o : made_ ? made_->round : d.obstacles) circle(o);
     if (made_ && level_ == 0) for (const auto& q : made_->solids) wall(q[0], q[1], q[2], q[3]);
@@ -473,7 +476,7 @@ void Interiors::draw(Renderer& r) {
     const vec4 bgc(def_->background, 1);
     auto quad = [&](const vec3& c, float yaw, float w, float h) { c_.shapes->oriented(r, Shapes::Kind::Quad, o, glm::translate(mat4(1), c) * glm::rotate(mat4(1), yaw, vec3(0, 1, 0)) * glm::scale(mat4(1), vec3(w, h, 1)), bgc, 0, false); };
     quad(vec3(0, H / 2 - 0.5f, D / 2), float(PI), W, H);
-    quad(vec3(0, H / 2 - 0.5f, -D / 2), 0, W, H);
+    quad(vec3(0, H / 2 - 0.5f, made_ && made_->front < 99 ? -13.2f : -D / 2), 0, W, H);   // (past the workshop behind its window)
     quad(vec3(W / 2, H / 2 - 0.5f, 0), float(-PI / 2), D, H);
     quad(vec3(-W / 2, H / 2 - 0.5f, 0), float(PI / 2), D, H);
   }
@@ -548,6 +551,8 @@ Lighting Interiors::lighting(const Lighting& outside) const {
     // (the ski shop: interior.js scene.environment = RoomEnvironment at environmentIntensity 0.22: a neutral light
     // beside the lanterns' warm one, the wood brown rather than orange, the jackets' and skis' colours true)
     if (D == &c_.data->shop) L.roomEnv = 0.22f * SHOP_ENV;
+    // (the Autohaus: the light lines and the glass front in the paint and the polished floor; by night the lamps alone)
+    if (D == &c_.data->autohaus) L.roomEnv = 0.16f + 0.20f * day_ * (1 - 0.3f * cloud_);
     // (the Autohaus on the lower presets: not all of its spots are lit at once, a brighter fill in their place)
     if (D == &c_.data->autohaus || D == &c_.data->shop) { const float k = 1 + 0.8f * (1 - lampK_); L.sky *= k; L.ground *= k; }
     return L;

@@ -1,6 +1,7 @@
 #include "game/showroom.h"
 #include "core/log.h"
 #include "engine/asset_manager.h"
+#include "engine/canvas2d.h"
 #include "game/interiors.h"
 #include "game/room_decor.h"
 #include "game/scenefx.h"
@@ -143,11 +144,13 @@ void Showroom::camera(Camera& cam, double dt) {
   const RoomDef::Car& T = d->cars[size_t(cfg_.car)];
   if (!cfg_.dragged) cfg_.yaw += dt * 0.06;   // (a slow drift round it)
   const double a = T.yaw + cfg_.yaw, y0 = T.up ? T.y : 0;
-  dvec3 pos(T.x + std::sin(a) * cfg_.dist * std::cos(cfg_.pitch), y0 + (T.up ? 0 : 0.16) + 0.7 + std::sin(cfg_.pitch) * cfg_.dist, T.z + std::cos(a) * cfg_.dist * std::cos(cfg_.pitch));
+  // (choosing its wheels: round the front wheel, or the panel stood before it)
+  const double fwd = cfg_.step == 1 ? 1.35 : 0, mx = T.x + std::sin(T.yaw) * fwd, mz = T.z + std::cos(T.yaw) * fwd;
+  dvec3 pos(mx + std::sin(a) * cfg_.dist * std::cos(cfg_.pitch), y0 + (T.up ? 0 : 0.16) + 0.7 + std::sin(cfg_.pitch) * cfg_.dist, mz + std::cos(a) * cfg_.dist * std::cos(cfg_.pitch));
   pos.x = clamp(pos.x, -d->W / 2 + 0.4, d->W / 2 - 0.4); pos.z = clamp(pos.z, -d->D / 2 + 0.4, d->D / 2 - 0.4);
   if (T.up) pos.y = std::max(y0 + 0.4, std::min(pos.y, d->H + d->RISE * std::max(0.0, 1 - std::fabs(pos.x) / (d->W / 2)) - 0.5));   // (under the roof: ceilingAt)
   else if (pos.z < d->MZ + 0.3) pos.y = std::min(pos.y, d->FL - 0.5);   // (under the mezzanine: below its floor)
-  const dvec3 look(T.x, y0 + (cfg_.step == 1 ? 0.5 : 0.75), T.z);
+  const dvec3 look(mx, y0 + (cfg_.step == 1 ? 0.5 : 0.75), mz);
   if (cfg_.snap) { cfg_.pos = pos; cfg_.at = look; cfg_.snap = false; }
   else { const double k = 1 - std::exp(-dt * 5); cfg_.pos += (pos - cfg_.pos) * k; cfg_.at += (look - cfg_.at) * k; }
   cam.fovY = 45; cam.nearZ = 0.05f;
@@ -158,6 +161,78 @@ void Showroom::camera(Camera& cam, double dt) {
   const double cs = std::cos(shift), sn = std::sin(shift);
   const dvec3 f2(f.x * cs + f.z * sn, f.y, -f.x * sn + f.z * cs);
   cam.lookAt(rooms_.toWorld(cfg_.pos.x, cfg_.pos.y, cfg_.pos.z), rooms_.toWorld(cfg_.pos.x + f2.x, cfg_.pos.y + f2.y, cfg_.pos.z + f2.z));
+}
+
+// ---------------------------------------------------------------- the information stands
+// One screen of 22 x 31 cm on a stand beside every car: its name and its price, lit (rooms/auto_goods: "screen_stele").
+std::shared_ptr<Model> Showroom::stands(gfx::Device& dev, const RoomDef& d) {
+  struct At { float x, y, z; };   // (the middle of the glass's lower edge, in the hall's frame)
+  static constexpr At AT[] = {{-8.62f, 1.071f, 6.686f}, {5.62f, 1.071f, 6.676f}, {-8.87f, 1.071f, 1.866f}, {3.57f, 1.071f, -3.524f}, {5.85f, 1.071f, 1.856f},
+                              {-10.45f, 1.071f, -3.114f}, {-2.94f, 1.071f, -3.074f}, {-7.84f, 4.511f, -1.774f}, {-0.22f, 4.511f, -1.774f}, {7.34f, 4.511f, -1.774f}};
+  constexpr int CW = 360, CH = 512, NX = 5, NY = 2;
+  Canvas2D g(CW * NX, CH * NY, models_.fonts());
+  Geo q;
+  int cell = 0;
+  for (const At& a : AT) {
+    const RoomDef::Car* car = nullptr;
+    double best = 3.4;   // (the car this stand belongs to: the nearest one on its floor)
+    for (const RoomDef::Car& c : d.cars) {
+      if (c.up != (a.y > 3)) continue;
+      const double e = std::hypot(c.x - a.x, c.z - a.z);
+      if (e < best) { best = e; car = &c; }
+    }
+    if (!car) continue;
+    const int cx = cell % NX, cy = cell / NX;
+    const float X = float(cx * CW), Y = float(cy * CH), M = 30;
+    g.fillStyle("#12161b"); g.fillRect(X, Y, CW, CH);
+    g.fillStyle("#d8232a"); g.fillRect(X + M, Y + 40, 46, 7);
+    g.textAlign("left"); g.textBaseline("alphabetic");
+    // (the maker on one line, the model under it as large as the glass allows)
+    const size_t sp = car->label.find(' ');
+    const std::string make = sp == std::string::npos ? "" : car->label.substr(0, sp), model = sp == std::string::npos ? car->label : car->label.substr(sp + 1);
+    g.fillStyle("#aeb7c0"); g.font("600 40px Barlow"); g.fillText(make, X + M, Y + 104);
+    g.fillStyle("#ffffff");
+    std::vector<std::string> rows(1);
+    g.font("700 58px Barlow");
+    for (size_t i = 0; i <= model.size();) {
+      size_t e = model.find(' ', i); if (e == std::string::npos) e = model.size();
+      const std::string w = model.substr(i, e - i), t = rows.back().empty() ? w : rows.back() + " " + w;
+      if (rows.back().empty() || g.measureText(t) <= CW - 2 * M) rows.back() = t; else rows.push_back(w);
+      i = e + 1;
+    }
+    float px = 58;
+    for (const std::string& r : rows) while (px > 30) { g.font("700 " + std::to_string(int(px)) + "px Barlow"); if (g.measureText(r) <= CW - 2 * M) break; px -= 2; }
+    g.font("700 " + std::to_string(int(px)) + "px Barlow");
+    float y = Y + 104 + px + 8;
+    for (const std::string& r : rows) { g.fillText(r, X + M, y); y += px + 4; }
+    g.fillStyle("#3a434c"); g.fillRect(X + M, Y + 356, CW - 2 * M, 3);
+    std::string p = std::to_string(car->price);
+    for (int i = int(p.size()) - 3; i > 0; i -= 3) p.insert(size_t(i), ",");
+    g.fillStyle("#aeb7c0"); g.font("600 30px Barlow"); g.fillText("Price", X + M, Y + 404);
+    g.fillStyle("#ffffff"); g.font("700 60px Barlow"); g.fillText("$" + p, X + M, Y + 464);
+    // (the glass leans back by 0.14: 1.5 mm in front of it)
+    const vec3 n = glm::normalize(vec3(0, 0.14f, 0.99f)), up = glm::normalize(vec3(0, 0.99f, -0.14f)), o = vec3(a.x, a.y, a.z) + n * 0.0015f + up * 0.008f;
+    const float w = 0.105f, h = 0.300f, u0 = X / float(CW * NX), u1 = (X + CW) / float(CW * NX), v0 = 1 - (Y + CH) / float(CH * NY), v1 = 1 - Y / float(CH * NY);
+    const uint32_t b = uint32_t(q.pos.size());
+    const vec3 P[4] = {o - vec3(w, 0, 0), o + vec3(w, 0, 0), o + vec3(w, 0, 0) + up * h, o - vec3(w, 0, 0) + up * h};
+    const vec2 U[4] = {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}};
+    for (int i = 0; i < 4; i++) { q.pos.push_back(P[i]); q.nor.push_back(n); q.uv.push_back(U[i]); }
+    for (uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u}) q.idx.push_back(b + i);
+    cell++;
+  }
+  if (!cell) return nullptr;
+  const auto& src = g.pixels();
+  const size_t row = size_t(g.width()) * 4;
+  std::vector<uint8_t> flip(src.size());
+  for (int y = 0; y < g.height(); y++) std::copy_n(&src[size_t(g.height() - 1 - y) * row], row, &flip[size_t(y) * row]);
+  gfx::TextureDesc t;
+  t.width = g.width(); t.height = g.height(); t.format = gfx::TexFormat::SRGBA8; t.wrap = gfx::Wrap::Clamp; t.anisotropy = 8;
+  Material m;
+  m.name = "screen_text"; m.baseColor = vec4(1); m.roughness = 0.22f; m.metallic = 0; m.shading = 7;
+  m.baseTex = dev.createTexture(t, flip.data()); m.emissiveTex = m.baseTex; m.emissive = vec3(0.75f);
+  std::vector<std::pair<Geo, Material>> parts;
+  parts.push_back({std::move(q), m});
+  return buildModel(dev, parts, "autohaus stands");
 }
 
 // ---------------------------------------------------------------- drawing
@@ -206,6 +281,10 @@ void Showroom::draw(Renderer& r, SceneFx& sfx, gfx::Device& dev, const Camera& c
     shown_++;
   }
   vd.submit(r, dev, cam.pos);
+  if (made) {
+    if (!stands_) stands_ = stands(dev, *d);
+    if (stands_) r.submitModel(*stands_, o, mat4(1), nullptr, false);
+  }
   // the sliding doors' leaves (setDoors: smoothstep of the eased t)
   const double open = doorT_ * doorT_ * (3 - 2 * doorT_);
   for (const RoomDef::Leaf& l : d->doors)
@@ -289,7 +368,7 @@ void Showroom::drawOutside(Renderer& r, gfx::Device& dev, const dvec3& cam) {
     // (the hall behind its glass: its rooms by the light of its lamps, a little of their own)
     if (dist < 160)
       if (const auto made = rooms_.made(false)) {
-        if (litHall_.empty()) { for (const auto& m : made->parts) litHall_.push_back(ShopModels::lit(m, 0.42f)); litHall_.push_back(ShopModels::lit(made->floor, 0.42f)); }
+        if (litHall_.empty()) { for (size_t i = 0; i < made->parts.size(); i++) if (i != made->front) litHall_.push_back(ShopModels::lit(made->parts[i], 0.42f)); litHall_.push_back(ShopModels::lit(made->floor, 0.42f)); }
         const dvec3 at(H * glm::dvec4(0, 0.045, 0, 1));
         for (const auto& m : litHall_) r.submitModel(*m, at, glm::rotate(mat4(1), float(std::atan2(fx0, fz0)), vec3(0, 1, 0)), nullptr, false);
       }
@@ -308,8 +387,20 @@ void Showroom::drawOutside(Renderer& r, gfx::Device& dev, const dvec3& cam) {
 
 void Showroom::fillColliders(std::vector<Collider>& out, const dvec3& near) const {
   const Transport* t = c_.transport;
-  if (!t || !t->hasAutohaus || !truck_ || glm::length(dvec2(near.x - t->autohaus.x, near.z - t->autohaus.z)) > 120) return;
+  if (!t || !t->hasAutohaus || glm::length(dvec2(near.x - t->autohaus.x, near.z - t->autohaus.z)) > 120) return;
   const double fx = t->autohausDir.x, fz = t->autohausDir.y, yaw = std::atan2(fx, fz) + PI / 2;
+  // (what stands along the hall's outer walls, in the hall's frame, z toward the road: the steel stair with the tyre rack
+  // and the heat pumps under it, the reel, gas and bins; the workshop's guard posts; the porch's bench; bicycles, chargers)
+  static constexpr double OUT[][4] = {{4.25, 12.5, -10.55, -9.0}, {12.4, 15.85, -10.2, -9.0}, {-13.9, -13.2, -9.55, -9.0}, {-9.8, -8.2, -9.55, -9.0}, {-4.8, -4.1, -9.55, -9.0}, {2.5, 4.25, -10.15, -9.0},
+                                      {-17.85, -16.3, -0.95, 3.95}, {-16.72, -16.3, -5.6, -4.2}, {16.3, 16.86, -3.9, -2.7}};
+  for (const auto& b : OUT) {
+    const double lx = (b[0] + b[1]) / 2, lz = HALL_Z + (b[2] + b[3]) / 2;
+    Collider c;
+    c.x = t->autohaus.x + fz * lx + fx * lz; c.z = t->autohaus.z - fx * lx + fz * lz;
+    c.hw = (b[1] - b[0]) / 2; c.hd = (b[3] - b[2]) / 2; c.rot = -std::atan2(fx, fz);
+    out.push_back(c);
+  }
+  if (!truck_) return;
   for (double lz : TOW_Z) {
     Collider c;
     c.x = t->autohaus.x + fz * TOW_X + fx * lz; c.z = t->autohaus.z - fx * TOW_X + fz * lz;

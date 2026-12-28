@@ -401,8 +401,21 @@ bool frameCarConfig(Ui& ui, const UiNav& nav, const Input& in, CarCfgView& v, do
         if (has(g.id)) { product(ui, g.id, cx - 4 * k, ry + 4 * k, 98 * k, carRowH - 8 * k, body); tx += 100 * k; }
         else { paintForm(ui, cx, ry + 14 * k, 52 * k, carRowH - 28 * k, carPaintOf(g.paint)); tx += 60 * k; }
         const float avail = right - 10 * k - tx;
-        ui.textLH(tx, ry + 10 * k, 28 * k, 24 * k, UiFont::CondBold, sel ? blue : ink, uiw::ellipsis(ui, g.label, 24 * k, UiFont::CondBold, avail));
-        ui.textLH(tx, ry + 37 * k, 24 * k, 20 * k, UiFont::Cond, quiet, uiw::ellipsis(ui, g.plate, 20 * k, UiFont::Cond, avail));
+        // (a long name whole: a little smaller, then on two lines, the plate under them)
+        const float wide = ui.textWidth(g.label, 24 * k, UiFont::CondBold), fs = wide > avail ? std::max(20 * k, 24 * k * avail / wide) : 24 * k;
+        const size_t cut = wide * fs / (24 * k) > avail + 0.5f ? g.label.find_first_of(" -", 3) : std::string::npos;
+        if (cut != std::string::npos) {
+          const bool dash = g.label[cut] == '-';
+          std::string a = g.label.substr(0, cut + (dash ? 1 : 0)), b = g.label.substr(cut + 1);
+          for (size_t q = b.find(' '); q != std::string::npos; q = b.find(' ')) {   // (as much as goes on the first line)
+            const std::string more = a + (dash ? "" : " ") + b.substr(0, q);
+            if (ui.textWidth(more, 21 * k, UiFont::CondBold) > avail) break;
+            a = more; b = b.substr(q + 1); break;
+          }
+          ui.textLH(tx, ry + 3 * k, 22 * k, 21 * k, UiFont::CondBold, sel ? blue : ink, uiw::ellipsis(ui, a, 21 * k, UiFont::CondBold, avail));
+          ui.textLH(tx, ry + 23 * k, 22 * k, 21 * k, UiFont::CondBold, sel ? blue : ink, uiw::ellipsis(ui, b, 21 * k, UiFont::CondBold, avail));
+        } else ui.textLH(tx, ry + 10 * k, 28 * k, fs, UiFont::CondBold, sel ? blue : ink, uiw::ellipsis(ui, g.label, fs, UiFont::CondBold, avail));
+        ui.textLH(tx, ry + (cut != std::string::npos ? 43 : 37) * k, 24 * k, 20 * k, UiFont::Cond, quiet, uiw::ellipsis(ui, g.plate, 20 * k, UiFont::Cond, avail));
       }
       y += garHead + float(nCars) * carRowH + 10 * k;
     }

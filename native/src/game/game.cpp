@@ -3877,7 +3877,7 @@ int runGame(const GameOptions& opt) {
         c.clear(); rig.coatHeld = true;
         if (k == 1) for (int i = 0; i < 240; i++) c.ski(0.5, 13, 0.12f, 0.15f);
         if (k == 2) { for (int i = 0; i < 240; i++) c.ski(0.5, 13, 0.95f, 0.3f); for (int i = 0; i < 300; i++) c.sky(0.5, 0.8f); }
-        if (k == 3) { for (int i = 0; i < 240; i++) c.ski(0.5, 13, 0.2f, 0.15f); for (int b = 0; b < SnowCoat::NB; b++) for (int i = 0; i < 40; i++) c.lie(b, 0.05, b == SnowCoat::head ? 0.25 : 0.05, 5, 0.8f); c.sx = 1; c.sz = -0.2f; }
+        if (k == 3) { for (int i = 0; i < 240; i++) c.ski(0.5, 13, 0.2f, 0.15f); c.crash(7); for (int i = 0; i < 40; i++) { for (int b = 0; b < SnowCoat::NB; b++) c.lie(b, 0.05, vec3(float(i) * 0.25f, 0, 0), b == SnowCoat::head ? 0.25 : 0.05, 0.8f); c.lay(); } c.sx = 1; c.sz = -0.2f; }
       };
       snowTest.control(te);
       input.inject(Action::Forward, snowTest.moveY > 0.5f); input.inject(Action::Back, snowTest.moveY < -0.5f); input.inject(Action::Jump, false); input.inject(Action::Sprint, false);
@@ -4172,6 +4172,7 @@ int runGame(const GameOptions& opt) {
     pt0 = perfMs();
     if (started && !paused) {
       weather.update(frameDt);
+      renderer.gameTime += frameDt;
       {   // (user, Dec 25 2026: "in the forest sometimes misty, sometimes sunny, sometimes snowing") banks of mist and
           // showers drift over the mountain; among the trees and in the lanes you ski into them and out again
         static double airT = 0;
@@ -5167,7 +5168,7 @@ int runGame(const GameOptions& opt) {
       else if (!drags.pulled() && input.takePressed(Action::Back)) drags.stop();
     } else if (int dl = -1; rideKind == Ride::None && prompt.empty() && !boarding.active() && (player.mode == PlayerMode::Ski || player.mode == PlayerMode::Walk) && !player.air && (dl = drags.nearest(player.pos, 8)) >= 0) {
       const std::string& nm = drags.lines()[size_t(dl)].name;
-      if (player.skisOn) { prompt = nm + " \xC2\xB7 Free"; if (interact) { interact = false; if (player.view == Player::View::First) rig.bakeLap(); drags.start(size_t(dl), player); } }
+      if (player.skisOn) { prompt = nm + " \xC2\xB7 Free"; if (interact) { interact = false; drags.start(size_t(dl), player); } }
       else prompt = nm + " \xC2\xB7 put your skis on first";
     } else if (rideKind == Ride::None && prompt.empty() && !boarding.active() && player.mode != PlayerMode::Sit && player.mode != PlayerMode::Fall && !lifts.lines().empty()) {
       Lifts::Station st = lifts.nearestStation(player.pos);

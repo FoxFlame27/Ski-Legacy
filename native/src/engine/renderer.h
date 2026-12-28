@@ -168,6 +168,8 @@ private:
 
 class Renderer {
 public:
+  /// the game's own time (s; it stands still in a pause): the marks in the snow fill in by it
+  double gameTime = 0;
   /// The scanned surfaces of the snow (RG powder's slope, BA wind crust's slope) and the cliffs (RG slope, B hollows,
   /// A brightness); set before init, freed by it. Without them the renderer bakes its own from noise.
   struct Surface { int w = 0, h = 0; std::vector<uint8_t> px; };

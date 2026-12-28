@@ -274,7 +274,7 @@ void SnowTrails::update(double dt, Renderer& r, const dvec3& focus, const World*
       skiMarks(m, {P.pos, P.vel, P.heading, P.edge, P.plow, P.sideslip, P.lean, P.speed});
       if (wasAir_) {   // landing: a crater of compressed snow, powder thrown up
         TrailStamp s;
-        s.pos = c; s.dir = vec2(f); s.halfAlong = 0.55f; s.halfAcross = 0.5f; s.kind = 0; s.extra = 0.22f; s.strength = 0.8f; s.seed = rnd() * 100;
+        s.pos = c; s.dir = vec2(f); s.halfAlong = 1.0f + 0.25f * rnd(); s.halfAcross = 0.55f + 0.15f * rnd(); s.kind = 8; s.strength = 0.8f; s.seed = rnd() * 100;
         pending_.push_back(s);
         emitSpray(P.pos, v * 0.3, 16, 0.20f, 2.4f, 1.5f);
         // (and a ring pressed out from under the skis on both sides)
@@ -307,7 +307,9 @@ void SnowTrails::update(double dt, Renderer& r, const dvec3& focus, const World*
       if (fallT_ < 0 || time_ - fallT_ > 0.25) {   // the body ploughs a sitzmark
         fallT_ = time_;
         TrailStamp s;
-        s.pos = c; s.dir = vec2(f); s.halfAlong = 0.9f; s.halfAcross = 0.6f; s.kind = 0; s.extra = 0.28f; s.strength = 0.7f; s.seed = rnd() * 100;
+        const double tilt = (rnd() - 0.5) * 2.2;   // (a tumbling body lies every way across its slide)
+        s.pos = c + dvec2(rnd() - 0.5, rnd() - 0.5) * 0.35; s.dir = vec2(f * std::cos(tilt) + rt * std::sin(tilt));
+        s.halfAlong = 0.85f + 0.45f * rnd(); s.halfAcross = 0.5f + 0.35f * rnd(); s.kind = 8; s.strength = 0.55f + 0.35f * rnd(); s.seed = rnd() * 100;
         pending_.push_back(s);
         if (sp > 2) emitSpray(P.pos, v * 0.4, 6, 0.2f, 2.f, 1.2f);
       }

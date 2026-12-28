@@ -52,6 +52,7 @@ struct RigState {
   bool hasFlipHeading = false; double flipHeading = 0;
   double grab = 0; GrabType grabType = GrabType::None;
   double spinVel = 0, charge = 0;
+  bool fpBody = false;                            // (first person) your own whole body is what you see: its arms and poles too, only the head left out
   double tow = 0;                                 // (0 .. 1) on a button lift: the seat plate behind the thighs (SkierRig::towLayer)
   bool hasFall = false;
   struct Fall { double ball = 0, getUp = 0, pitch = 0, roll = 0; } fall;
@@ -189,8 +190,6 @@ public:
   three::V3 plateSpot(const three::V3& fwd) const;
   /// ... and its stick, running up to the drum on the rope (world/drag_lifts): the point s metres up it, and its way down
   three::V3 stickSpot(const three::V3& fwd, const three::V3& normal, double s, three::V3& down) const;
-  /// (first person on a button lift) the body from the waist up folded away: the jacket's collar stood in front of the eye
-  void foldUpper(Pose& out) const;
   /// (first person) the point a flip turns the body about (the hips, 8 cm up; skier.js fpFlipC), valid once set
   three::V3 fpFlipC{0};
   bool hasFpFlipC = false;
@@ -437,7 +436,6 @@ public:
   bool showcase = false;
   int generation() const { return gen_; }
   bool dressed() const { return bool(dressed_); }
-  void bakeLap();
   bool polesVisible() const { return rig.hasPoles() && rig.poles[0].visible && rig.gearVisible; }
   SkierRig rig;
   RigState state;
@@ -448,19 +446,18 @@ private:
   std::shared_ptr<RigModel> model_;
   std::shared_ptr<RigGear> gear_;
   std::shared_ptr<Model> dressed_;
-  std::shared_ptr<Model> lap_;   // (dressed_ for the look down on a button lift)
-  std::vector<gfx::Texture> outfitTex_, lapTex_;
-  std::string lookKey_, lapKey_;
+  std::vector<gfx::Texture> outfitTex_;
+  std::string lookKey_;
   gfx::Device* dev_ = nullptr;
   double showT_ = 0;
-  Pose pose_, fpPose_;
+  Pose pose_;
   int gen_ = 0;
   double grabVis_ = 0, spinVis_ = 0;
   int lastTeleport_ = -1;
   int carFrames_ = 0;                  // (drive.js rigFrames: hidden until posed seated)
   OutfitLook look_;
   std::shared_ptr<class FpHands> fpHands_;
-  bool fpTow_ = false;    // (first person on a button lift: your legs, the hands on their stick)
+  bool fpTow_ = false;    // (first person on a button lift: your own whole body)
   bool fpFoot_ = false;   // (first person on foot: only your shadow is drawn)
   double fpBack_ = 0, towW_ = 0;
   std::string fpColourKey_;

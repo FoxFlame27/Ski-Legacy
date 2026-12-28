@@ -285,7 +285,7 @@ void main() {
     // the runs: the day's tracks in the groomed snow
     if (tGroomed > 0.02 && tDist < 420.0) {
       tTrk = pisteTracks(vWPos.xz, normalize(vData.zw + 1e-4), tDx.xz, tDy.xz);
-      float on = tGroomed * (1.0 - 0.75 * uSnowCover) * (1.0 - smoothstep(240.0, 420.0, tDist));
+      float on = tGroomed * (1.0 - smoothstep(0.12, 0.80, uSnowCover)) * (1.0 - smoothstep(240.0, 420.0, tDist));
       tTrk *= on;
       snow *= mix(vec3(1.0), vec3(0.80, 0.845, 0.90), tTrk.b);
       snow *= 1.0 - tTrk.a * 0.09;
@@ -499,6 +499,7 @@ void main() {
     }
     // distant forests: dark conifer green tint fading in where the real trees become impostors
     float forestFar = vData.x * smoothstep(160.0, 420.0, tDist), massK = smoothstep(650.0, 1900.0, tDist);
+    forestFar = mix(forestFar, smoothstep(0.0, 0.50, forestFar), smoothstep(700.0, 2400.0, tDist));   // (from kilometres away a thin wood closes to the eye: soft edges, no torn white patches)
     if (forestFar > 0.001) {
       // (crowns 8 m across, darker and lighter stands 150 m across; band-limited, so far off it settles to its mean)
       float cr1 = nTexG(vWPos.xz * 0.12, tDx.xz * 0.12, tDy.xz * 0.12).r, cr2 = nTexG(vWPos.xz * 0.0065 + 4.4, tDx.xz * 0.0065, tDy.xz * 0.0065).r;
@@ -512,14 +513,16 @@ void main() {
       // (single crowns near by, farther off groups of them, always a few pixels wide: a wood never turns to flat paint)
       float gl = clamp(log2(max(tFw, 1e-3) * 0.30), 0.0, 6.0), g0 = floor(gl), gf = smoothstep(0.2, 0.8, gl - g0), q0 = 0.12 * exp2(-g0), q1 = q0 * 0.5;
       float crP = mix(nTexG(vWPos.xz * q0 + 0.618 * g0, tDx.xz * q0, tDy.xz * q0).r, nTexG(vWPos.xz * q1 + 0.618 * (g0 + 1.0), tDx.xz * q1, tDy.xz * q1).r, gf);
-      forestCol *= mix(1.0, mix(0.78, 1.3, smoothstep(0.36, 0.66, cr3)), smoothstep(800.0, 2200.0, tDist));
+      forestCol *= mix(1.0, mix(0.78, 1.3, smoothstep(0.36, 0.66, cr3)), smoothstep(800.0, 2200.0, tDist) * (1.0 - 0.55 * smoothstep(2400.0, 5000.0, tDist)));
       // the wood's edge and the tree line: the crowns' own pattern eats into it, so it thins out into groups and single trees
       float grain3 = cr3 * 0.35 + crP * 0.65;
-      float cover = smoothstep(-0.05, 0.13, forestFar * 1.15 - 0.10 - (grain3 - 0.36) * 2.6 * (1.0 - smoothstep(0.38, 0.85, forestFar)));
+      float farS = 0.26 * smoothstep(900.0, 3000.0, tDist);   // (single trees melt together with the distance: the edge of a far wood is soft)
+      float cover = smoothstep(-0.05 - farS, 0.13 + farS, forestFar * 1.15 - 0.10 - (grain3 - 0.36) * 2.6 * (1.0 - smoothstep(0.38, 0.85, forestFar)));
       // (the owner, of dark ground with pale trees on it: "a printed pattern": under the trees lies snow, in their shade)
       vec3 floorC = snow * mix(vec3(0.40, 0.46, 0.53), vec3(0.62, 0.68, 0.75), smoothstep(0.42, 0.62, crP)) * 0.9;
       forestCol *= 0.75 + 0.7 * smoothstep(0.50, 0.60, crP);
-      forestCol = mix(vec3(0.225, 0.26, 0.295), forestCol, 0.12 + 0.88 * smoothstep(0.39, 0.47, crP));   // (snowy gaps between the crowns)
+      // (snowy gaps between the crowns; from kilometres away they melt into the dark mass, no print of little dashes)
+      forestCol = mix(vec3(0.225, 0.26, 0.295), forestCol, mix(0.12 + 0.88 * smoothstep(0.39, 0.47, crP), 0.86, 0.80 * smoothstep(1400.0, 4200.0, tDist)));
       alb = mix(alb, mix(floorC, forestCol, massK), cover * mix(0.9, 0.95, massK));
     }
 #if TERRAIN_FX >= 1
@@ -645,15 +648,23 @@ void main() {
 #endif
     }
 #endif
-    vec2 pd = normalize(vData.zw + 1e-4);
-    float across = dot(vWPos.xz, vec2(-pd.y, pd.x));
     // (the tiller's grooves are 4.5 cm apart: seen underfoot and a few metres on, never as stripes down the hill; the
     // day's skiing has worn them away in patches)
-    float cord = cos(across * 6.2831 / 0.045);
-    float fw = fwidth(across) / 0.045;
-    float cordKept = smoothstep(0.40, 0.62, nTexG(vWPos.xz * 0.045 + 2.2, tDx.xz * 0.045, tDy.xz * 0.045).r);
-    float cordFade = (1.0 - smoothstep(0.15, 0.4, fw)) * (1.0 - smoothstep(14.0, 55.0, tDist)) * tGroomed * (1.0 - 0.9 * saturate(tTrk.a * 1.6 + tTrk.b));
-    g += vec2(-pd.y, pd.x) * cord * 0.22 * cordFade * (0.12 + 0.88 * cordKept);
+    float cordKept = smoothstep(0.44, 0.68, nTexG(vWPos.xz * 0.045 + 2.2, tDx.xz * 0.045, tDy.xz * 0.045).r);
+    float cordFade = (1.0 - smoothstep(14.0, 55.0, tDist)) * tGroomed * (1.0 - 0.9 * saturate(tTrk.a * 1.6 + tTrk.b)) * (1.0 - 0.85 * smoothstep(0.25, 0.95, uSnowCover)) * (0.05 + 0.95 * cordKept);
+    if (cordFade > 0.004) {
+      // (laid in one of 64 fixed directions, the two nearest to the run's own cross-faded, as the ski tracks are: turned
+      // with the run point by point they shear, kilometres from the origin, and whole triangles of the ground lost them)
+      vec2 pd = normalize(vData.zw + 1e-4);
+      float qa = atan(pd.y, pd.x) * 10.1859164, qk = floor(qa), qf = smoothstep(0.40, 0.60, qa - qk);
+      for (int i = 0; i < 2; i++) {
+        float w = i == 0 ? 1.0 - qf : qf;
+        if (w < 0.004) continue;
+        float an = (qk + float(i)) / 10.1859164; vec2 pp = vec2(-sin(an), cos(an));
+        float fw = (abs(dot(tDx.xz, pp)) + abs(dot(tDy.xz, pp))) / 0.045;
+        g += pp * (cos(dot(vWPos.xz, pp) * 139.62634) * 0.22 * w * cordFade * (1.0 - smoothstep(0.15, 0.4, fw)));
+      }
+    }
 #if TERRAIN_FX >= 1
     if (fade * onSnow > 0.0) {
       vec2 gq = mat2(0.6, -0.8, 0.8, 0.6) * vWPos.xz;

@@ -155,6 +155,8 @@ public:
   double lookPitch() const { return lookPitch_; }
   /// the first-person view turned to a heading and a pitch at once (the autotest's stand-in for the mouse)
   void debugLookPitch(double p) { lookPitch_ = p; }   // (debug shots: looking down in first person)
+  void debugLookYaw(double y) { lookYaw_ = y; }
+  void debugCrash(int side, FallState::Kind k, double pitchVel) { crash(side, k, true, 0, pitchVel); }
   double camYaw() const { return camYaw_; }
   double camPitch() const { return camPitch_; }
   void debugCamYaw(double y) { camYaw_ = y; }   // (debug shots: the third-person camera round to the side)

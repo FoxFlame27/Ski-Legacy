@@ -18,7 +18,7 @@ vec3 skyColor(vec3 d, bool withSun) {
   vec2 dh = d.xz * inversesqrt(max(dot(d.xz, d.xz), 1e-8));
   vec2 sh = sunD.xz * inversesqrt(max(dot(sunD.xz, sunD.xz), 1e-8));
   float az = dot(dh, sh) * 0.5 + 0.5;
-  vec3 col = mix(uSkyZenith.rgb, uSkyMid.rgb, exp(-h * 2.5));
+  vec3 col = mix(uSkyZenith.rgb, uSkyMid.rgb, exp(-h * 3.3));
   vec3 hz = mix(uSkyHorizon.rgb, uSkyGlow.rgb, az * az * az);
   col = mix(col, hz, exp(-h * uSkyMid.w));
   col += uSkyGlow.rgb * (uSkyZenith.w * 0.35) * (az * az * az * az) * exp(-h * 7.0);

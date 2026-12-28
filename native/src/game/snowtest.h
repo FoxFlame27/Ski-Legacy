@@ -61,6 +61,8 @@ struct SnowTest {
     else if (n == "drag") drag(e, first);
     else if (n == "clothes") clothes(e, first);
     else if (n == "walk") walk(e, first);
+    else if (n == "fall") falls(e, first);
+    else if (n == "tracks") tracks(e, first);
     else if (n == "puffs") puffs(e, first);
     else next();
   }
@@ -159,10 +161,15 @@ struct SnowTest {
     if (shots == 6) { camOn = false; e.p.view = Player::View::Third; shots++; along = t; return; }
     if (shots == 7 && t > along + 1.0) { shoot("drag_chase"); shots++; return; }
     if (shots == 8) { e.p.view = Player::View::First; e.p.debugLookPitch(-1.05); shots++; along = t; return; }
-    if (shots == 9) { e.p.debugLookPitch(-1.05); if (t > along + 1.0) { shoot("drag_fpdown"); shots++; } return; }
-    if (shots == 10) { e.p.debugLookPitch(-1.3); if (t > along + 1.6) { shoot("drag_fpmost"); shots++; } return; }
-    if (shots == 11) { e.p.debugLookPitch(-0.35); if (t > along + 2.2) { shoot("drag_fp"); shots++; } return; }
-    if (shots >= 12) { e.drags.stop(); e.p.standInPlace(); e.p.view = Player::View::Third; next(); }
+    // (looking down, straight down, ahead, over the left and the right shoulder)
+    static const double L[5][2] = {{-1.05, 0}, {-1.3, 0}, {-0.35, 0}, {-0.6, 1.1}, {-0.6, -1.1}};
+    static const char* LN[5] = {"fpdown", "fpmost", "fp", "fpleft", "fpright"};
+    if (const int q = shots - 9; q >= 0 && q < 5) {
+      e.p.debugLookPitch(L[q][0]); e.p.debugLookYaw(L[q][1]);
+      if (t > along + 1.0 + 0.7 * q) { shoot(std::string("drag_") + LN[q]); shots++; }
+      return;
+    }
+    if (shots >= 14) { e.drags.stop(); e.p.standInPlace(); e.p.view = Player::View::Third; next(); }
   }
 
   void around(Env& e, const std::string& name, int& k, int base) {   // the skier close by: front, back, both sides
@@ -185,6 +192,69 @@ struct SnowTest {
     if (c >= (snowOn ? 4 : 1)) { next(); return; }
     if (snowOn && shots % 4 == 0) snowOn(c);
     around(e, N[c], shots, c * 4);
+  }
+
+  // real crashes on the run, slow to fast: how you look when you are back on your feet
+  void falls(Env& e, bool first) {
+    static double stood = 0;
+    static const struct { double v; FallState::Kind k; double spin; } C[6] = {{2.5, FallState::Kind::Slam, 0}, {9, FallState::Kind::Slam, 0}, {9, FallState::Kind::Tumble, 6}, {15, FallState::Kind::Tumble, 8}, {24, FallState::Kind::Roll, 10}, {24, FallState::Kind::Tumble, 9}};
+    dvec3 g(0), d(0, 0, 1);
+    e.sfx.gunNear(dvec3(0, 0, -300), g, d);
+    if (first) { hour = 11; wx = "clear"; leg = 0; step = 0; }
+    if (leg >= 6) { next(); return; }
+    if (step == 0) {
+      const CorridorHit h = e.world.corridorAt(g.x + d.x * 14, g.z + d.z * 14);
+      double yaw = std::atan2(h.dx, h.dz);
+      if (e.world.height(g.x + std::sin(yaw) * 20, g.z + std::cos(yaw) * 20) > e.world.height(g.x, g.z)) yaw += PI;
+      e.p.view = Player::View::Third; e.p.hasSkis = true; e.p.skisBack(); e.p.setSkisOn(true); e.p.teleport(g.x + d.x * 14, g.z + d.z * 14, yaw);
+      e.skier.rig.coat.clear(); camOn = false; step = 1; along = t; shots = 0;
+    } else if (step == 1 && t > along + 0.4) {
+      const dvec3 f(std::sin(e.p.heading), 0, std::cos(e.p.heading));
+      const double dy = (e.world.height(e.p.pos.x + f.x * 2, e.p.pos.z + f.z * 2) - e.world.height(e.p.pos.x, e.p.pos.z)) / 2;
+      e.p.vel = glm::normalize(dvec3(f.x, dy, f.z)) * C[leg].v;
+      e.p.debugCrash(leg % 2 ? 1 : -1, C[leg].k, C[leg].spin);
+      step = 2; along = t;
+    } else if (step == 2 && e.p.mode != PlayerMode::Fall) { step = 3; stood = t; }
+    else if (step == 3) {
+      e.p.vel = dvec3(0); e.p.parked = true;
+      if (t < stood + 0.7) return;
+      if (shots == 0) {
+        const SnowCoat& c = e.skier.rig.coat;
+        std::string l; for (int b = 0; b < SnowCoat::NB; b++) l += " " + std::to_string(int(std::lround(c.clod[b] * 100)));
+        SL_INFO("[snowtest] fall %d at %.0f km/h: %.1f s, skis off %d, rolled %.1f, dragged %.0f m, snow%s", leg, C[leg].v * 3.6, stood - along, int(e.p.skiOut[0]) + int(e.p.skiOut[1]), c.turned, c.far, l.c_str());
+      }
+      const dvec3 P = e.p.renderPos; const double h = e.p.heading;
+      static const double A[3] = {0.45, PI - 0.45, -PI / 2 - 0.2};
+      static const char* N[3] = {"front", "back", "side"};
+      camera(P + dvec3(std::sin(h + A[shots]) * 2.3, 1.25, std::cos(h + A[shots]) * 2.3), P + dvec3(0, 0.92, 0), 50);
+      shoot("fall" + std::to_string(leg) + "_" + N[shots]);
+      if (++shots == 3) { leg++; step = 0; e.p.parked = false; }
+    }
+  }
+
+  // your own trail and the day's tracks on the run, then it snows
+  void tracks(Env& e, bool first) {
+    dvec3 g(0), d(0, 0, 1);
+    e.sfx.gunNear(dvec3(0, 0, -300), g, d);
+    static double yaw = 0; static dvec3 a(0);
+    if (first) {
+      hour = 11; wx = "clear"; step = 0; shots = 0;
+      const CorridorHit h = e.world.corridorAt(g.x + d.x * 14, g.z + d.z * 14);
+      yaw = std::atan2(h.dx, h.dz);
+      if (e.world.height(g.x + std::sin(yaw) * 20, g.z + std::cos(yaw) * 20) > e.world.height(g.x, g.z)) yaw += PI;
+      a = dvec3(g.x + d.x * 14, 0, g.z + d.z * 14);
+      e.p.view = Player::View::Third; e.p.hasSkis = true; e.p.setSkisOn(true); e.p.teleport(a.x, a.z, yaw);
+    }
+    const dvec3 f(std::sin(yaw), 0, std::cos(yaw)), s(f.z, 0, -f.x);
+    if (step == 0) { moveY = 1; moveX = float(0.7 * std::sin(t * 2.2)); if (t > 7) { moveX = moveY = 0; e.p.setSkisOn(false); e.p.teleport(a.x + s.x * 2.5, a.z + s.z * 2.5, yaw); step = 1; along = t; } return; }
+    if (step == 1) { moveY = 1; if (t > along + 5) { moveY = 0; e.p.teleport(a.x - f.x * 12, a.z - f.z * 12, yaw); step = 2; along = t; } return; }
+    static const double AT[4] = {0.8, 25, 50, 90};
+    const dvec3 eye = ground(e.world, a.x - f.x * 3.5 + s.x * 1.0, a.z - f.z * 3.5 + s.z * 1.0, 2.0), to = ground(e.world, a.x + f.x * 7 + s.x * 1.0, a.z + f.z * 7 + s.z * 1.0, 0.0);
+    camera(eye, to, 60);
+    if (shots >= 5) { next(); return; }
+    if (shots == 4) { wx = "clear"; if (t > along + 90 + 1.0) { shoot("tracks_after"); shots++; } return; }
+    if (shots > 0) wx = "heavy";
+    if (t > along + AT[shots]) { shoot("tracks_" + std::to_string(int(AT[shots]))); shots++; }
   }
 
   void walk(Env& e, bool first) {

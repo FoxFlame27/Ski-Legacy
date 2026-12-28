@@ -55,6 +55,7 @@ void Weather::snap(int w) {
   if (w != cur_) { cur_ = w; next_ = pick(w); }
   frozen = true;
   snow = W.snow; cloud = W.cloud; mist = W.mist; wind = W.wind; clearAir = W.clear; wet = W.wet; frost = W.frost; sea = W.sea;
+  if (snow > 0.08) fresh = std::min(1.0, 0.35 + 1.1 * snow);   // (snapped to a clear sky the new snow still lies)
 }
 
 int Weather::pick(int w) { const auto& o = NEXT[w]; return o[size_t(rnd() * double(o.size())) % o.size()]; }
@@ -85,6 +86,8 @@ void Weather::update(double dt) {
   double k = std::min(1.0, dt * 0.06);   // ~20 s transitions
   snow += (W.snow - snow) * k; cloud += (W.cloud - cloud) * k; mist += (W.mist - mist) * k; wind += (W.wind - wind) * k;
   clearAir += (W.clear - clearAir) * k; wet += (W.wet - wet) * k; frost += (W.frost - frost) * k * 0.5; sea += (W.sea - sea) * k;
+  // (Dec 28 2026, the user: "if it snows the snow tracks should go away": a minute of heavy snow covers everything)
+  if (snow > 0.08) fresh = std::min(std::min(1.0, 0.35 + 1.1 * snow), std::max(fresh, 0.0) + dt * snow / 55); else fresh = std::max(0.0, fresh - dt / 420);
   if (icyWx(cur_)) icy = std::min(1.0, icy + dt / 40); else icy = std::max(0.0, icy - dt / 240);
   gustT_ += dt;
   double gust = wind * std::max(0.0, 0.55 + 0.45 * std::sin(gustT_ * 0.9) * std::sin(gustT_ * 0.37 + 1.3)) * 0.3;
@@ -121,7 +124,7 @@ void Weather::apply(Lighting& L, double sunH) const {
   L.exposure *= float(lerp(1, 0.71, smoothstep(-0.02, 0.22, sunH) * clearSky));
   // (the renderer's sky model: sky.js's clouds, halo, sun disc and IBL from the weather)
   L.overcast = float(overcast); L.snow = float(snow); L.mist = float(mist); L.cloud = float(cloud); L.wind = float(wind);
-  L.icy = float(icy); L.frost = float(frost); L.clearAir = float(clearAir); L.snowCover = float(std::max(snow, cloud * 0.2));
+  L.icy = float(icy); L.frost = float(frost); L.clearAir = float(clearAir); L.snowCover = float(std::max({snow, cloud * 0.2, fresh}));
 }
 
 void Weather::drawSnow(Renderer& r, VehicleDraw& vd, gfx::Device& dev, Shapes& shapes, const Camera& cam, double dt, bool indoors) {

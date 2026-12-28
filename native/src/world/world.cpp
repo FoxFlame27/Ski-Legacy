@@ -1091,7 +1091,8 @@ double World::groves(double x, double z, double h, double slope, const CorridorH
   double g = 0;
   {
     const double m = N2_.fbm(x * 0.0019 + 71, z * 0.0019 - 23, 3) * 0.5 + 0.5, lane = N_.noise(x * 0.011 + 9, z * 0.011) * 0.5 + 0.5;
-    g = smoothstep(0.27, 0.40, m) * (0.6 + 0.4 * smoothstep(0.20, 0.38, lane)) * (0.55 + 0.45 * smoothstep(0.04, 0.16, slope)) * 0.96;   // (as on the Bavarian and Tyrolean mountains: closed spruce forest, the runs are lanes cut into it)
+    // (the user's own picture of the Alps: the hills in front of the white range are wooded all over, one dark mass)
+    g = smoothstep(0.27 - 0.09 * wild, 0.40 - 0.06 * wild, m) * (0.6 + 0.4 * smoothstep(0.20, 0.38, lane)) * (0.55 + 0.45 * smoothstep(0.04, 0.16, slope)) * 0.96;   // (as on the Bavarian and Tyrolean mountains: closed spruce forest, the runs are lanes cut into it)
   }
   if (c.any && c.kind == CorridorKind::Lift) {
     // (the lift line's own lane: cut just wide enough for the cabins, its edge in and out as the wood has grown back;

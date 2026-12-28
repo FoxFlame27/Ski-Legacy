@@ -1148,7 +1148,9 @@ void Player::updateFirstPerson(double dt, const PlayerFrameControls& f, double s
   // looking down tips the head forward over the chest: the eyes come forward and down a little
   const double nod = sstep(0.45, 1.4, -(fpBase_ + lookPitch_));
   towEye_ += std::clamp((towed ? 1.0 : 0.0) - towEye_, -h / 0.5, h / 0.6);
-  const double ahead = 1 - towEye_;   // (pulled up a button lift there is no collar in the way: the eye stays over the boots)
+  const double ahead = 1 - towEye_;
+  // (pulled up a button lift you see your own whole body: the eye well clear of its collar and hood)
+  eye.x += std::sin(yaw0) * 0.21 * towEye_; eye.z += std::cos(yaw0) * 0.21 * towEye_; eye.y -= 0.03 * towEye_;
   if (nod > 0) { double yl = yaw0 + lookYaw_; eye.x += std::sin(yl) * 0.085 * nod * ahead; eye.z += std::cos(yl) * 0.085 * nod * ahead; eye.y -= 0.03 * nod; }
   const double leadT = skiing && !air ? clamp(turnRate_ * FP_LEAD, -FP_LEAD_MAX, FP_LEAD_MAX) * sstep(3, 9, sp) : 0;
   spring(S.lead, S.leadV, leadT, 6.5, h);

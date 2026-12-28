@@ -215,6 +215,7 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
   st.tow = p.mode == PlayerMode::Ski && !p.air ? towW_ * towW_ * (3 - 2 * towW_) : 0;
   // first person (player.js: view first and not watching a crash): the head folded away, the eye the camera
   const bool fp = p.firstPerson() && !forceThird;
+  st.fpBody = fp && st.tow > 0.02 && p.fpBack < 0.14;
   st.lookYaw = fp ? p.lookYaw() * 0.5 : 0;
   st.lookPitch = fp ? p.lookPitch() * 0.4 : 0;
   st.hasSeat = p.mode == PlayerMode::Sit;
@@ -282,8 +283,7 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
   p.fpRig.flipCOff = dvec3(rig.fpFlipC - rig.rootPos);
   if (!coatHeld) updateCoat(dt, p, world);
   rig.writePose(pose_);
-  fpTow_ = fp && st.tow > 0.02 && rig.firstPerson();
-  if (fpTow_) { fpPose_ = pose_; rig.foldUpper(fpPose_); }
+  fpTow_ = st.fpBody && rig.firstPerson();
 }
 
 // the snow on your clothes (player/snow_coat.h): what this frame put there and what fell off
@@ -299,9 +299,12 @@ void PlayerSkier::updateCoat(double dt, Player& p, World& world) {
   const float soft = std::max(0.f, SnowTrails::softness(world, p.pos.x, p.pos.z));
   if (p.mode == PlayerMode::Ski && !p.air && v > 1.5) c.ski(dt, v, soft, float(std::clamp(p.skidAmt(), 0.0, 1.0)));
   else if (p.mode == PlayerMode::Walk && v > 0.3) c.walk(dt, v, soft);
-  else if (p.mode == PlayerMode::Fall) {
+  if (p.mode != PlayerMode::Fall) c.falling_ = false;
+  else {
     const RigModel& m = rig.model();
-    for (int b = 0; b < RigModel::NB; b++) if (m.b[b] >= 0) { const V3 q(rig.worldMatrix(m.b[b])[3]); c.lie(b, dt, q.y - world.height(q.x, q.z), v, 0.35f + 0.65f * soft); }
+    if (!c.falling_) { static unsigned crashes = 0; c.crash(unsigned(std::lround(std::fabs(p.pos.x) * 131 + std::fabs(p.pos.z) * 77)) + 7919u * ++crashes); }
+    c.lost(int(p.doll.lost[0]) + int(p.doll.lost[1]));
+    for (int b = 0; b < RigModel::NB; b++) if (m.b[b] >= 0) { const V3 q(rig.worldMatrix(m.b[b])[3]); c.lie(b, dt, vec3(q), q.y - world.height(q.x, q.z), 0.25f + 0.75f * soft); }
     // (which side is down: the way to the ground in the chest's own frame)
     if (m.b[RigModel::spine2] >= 0 && !pose_.joints.empty()) {
       const Model& md = *m.body;
@@ -309,9 +312,11 @@ void PlayerSkier::updateCoat(double dt, Player& p, World& world) {
         const glm::dmat3 R = glm::dmat3(glm::mat3_cast(rig.rootQuat())) * glm::dmat3(glm::mat3(pose_.joints[j]));
         const V3 dn = glm::transpose(R) * V3(0, -1, 0);
         c.side(dt, dn.x, dn.z);
+        c.roll(vec3(dn));
         break;
       }
     }
+    c.lay();
   }
 }
 
@@ -343,7 +348,7 @@ void PlayerSkier::updateFpView(double dt, const Camera& cam, const Player& p, gf
   SkierRig::FpViewState o;
   fpBack_ = rig.firstPerson() ? p.fpBack : 0;
   fpFoot_ = rig.firstPerson() && p.mode == PlayerMode::Walk && !bed.on && !car.on && !showcase && !cine.on && !forceThird;
-  o.skiing = p.view == Player::View::First && p.mode == PlayerMode::Ski && !showcase && !cine.on && !forceThird;
+  o.skiing = p.view == Player::View::First && p.mode == PlayerMode::Ski && !fpTow_ && !showcase && !cine.on && !forceThird;
   if (o.skiing) {
     o.speed = p.speed(); o.air = p.air; o.absorb = p.absorb; o.brake = p.skidAmt();
     o.rough = p.groomedAt(p.pos.x, p.pos.z) ? 0.25 : 1;   // (a groomed run is smooth; off it the snow is rough)
@@ -392,29 +397,8 @@ void PlayerSkier::updateFpView(double dt, const Camera& cam, const Player& p, gf
     }
     fpHands_->driver.pose(dt, car.g, car.t, std::clamp(-car.steer * 3, -1.75, 1.75), 0);
   }
-  if (fpTow_) bakeLap();
   const glm::dquat cq = glm::dquat(glm::quat_cast(cam.basis));
   rig.updateFpView(dt, V3(cam.pos), cq, o, fpHands_ && fpHands_->armsLoaded());
-}
-
-// looking down on a button lift: what is left of the jacket's hem round your thighs wears the trousers' colour, so that
-// you see a lap and not its torn edge. Baked once per outfit: as you reach for the plate, standing still
-void PlayerSkier::bakeLap() {
-  if (!dev_ || !model_ || lapKey_ == std::to_string(gen_) + "|" + lookKey_) return;
-  lapKey_ = std::to_string(gen_) + "|" + lookKey_;
-  for (auto& t : lapTex_) dev_->destroy(t);
-  lapTex_.clear();
-  OutfitLook L = look_;
-  if (!L.trousers) {
-    vec3 c = hexColor("#23262b");
-    fpRigColour(*model_, model_->b[RigModel::lUp], c);
-    auto b = [](float v) { const double x = std::clamp(double(v), 0.0, 1.0); return uint32_t(std::lround(255 * (x <= 0.0031308 ? x * 12.92 : 1.055 * std::pow(x, 1 / 2.4) - 0.055))); };
-    L.tBase = (b(c.x) << 16) | (b(c.y) << 8) | b(c.z);
-  }
-  L.jacket = true; L.jBase = L.jAccent = L.tBase;
-  const auto t0 = std::chrono::steady_clock::now();
-  lap_ = dressModel(*dev_, *model_, L, lapTex_);
-  SL_INFO("button lift: your lap in #%06x, %.0f ms", unsigned(L.tBase), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
 }
 
 void PlayerSkier::submit(Renderer& r, bool hideBody) const {
@@ -431,10 +415,9 @@ void PlayerSkier::submit(Renderer& r, bool hideBody) const {
   // pieces when you looked down. Dec 25 2026, the user's picture from the medical centre: "this is bad")
   // (at the wheel, seen from the seat: player/cabin_driver.h is the body you see)
   const bool driving = fpHands_ && fpHands_->driving && !hideBody;
-  const bool shadowOnly = fpBack_ > 0.14 || fpFoot_ || seatBodyHidden || driving || fpTow_;
+  const bool shadowOnly = fpBack_ > 0.14 || fpFoot_ || seatBodyHidden || driving;
   if (!hideBody && !(bed.on && bed.hideBody) && rig.bodyVisible && (!car.on || car.passenger || carFrames_ > 3)) r.submitModel(body, o, B, &pose_, true, 0, !shadowOnly);
   if (driving && carFrames_ > 3) fpHands_->driver.submit(r, true);
-  if (fpTow_ && !driving && !hideBody && fpBack_ < 0.14 && !seatBodyHidden) r.submitModel(lap_ ? *lap_ : body, o, B, &fpPose_, false);   // (looking down: your legs, the stick coming up between them)
   if (fpHands_ && !hideBody) fpHands_->submit(r, rig.fpView, gear_.get());
   if (!rig.gearVisible || seated) return;
   if (rig.hasSkis())

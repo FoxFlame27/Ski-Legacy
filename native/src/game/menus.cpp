@@ -468,43 +468,50 @@ void Menus::frame(const UiNav& navIn, double dt, double now) {
   if (!items_.empty()) focus_ = std::clamp(focus_, 0, int(items_.size()) - 1);
 }
 
-// The main menu stands at the top of a run: the summit's sign, snow on it, your own skier beside it and the range behind
-// (game.cpp: the summit's camera). The board over the arrows is the game's name; an arrow you choose swings out, PLAY red
-// (the action), the others blue.
+// The main menu stands at the top of a run, your own skier beside it and the range behind (game.cpp: the summit's
+// camera). The game's name stands in the picture by itself; the boards under it come in from the screen's left edge, snow
+// lying on them. The one you choose reaches out further: PLAY red (the action), the others blue.
+// (Dec 28 2026, the user: "remove those metal buttons and the ski legacy text shouldn't have a [background]")
 void Menus::summitSign(const std::vector<Way>& ways) {
-  const float k = kit::unit(ui_), H = float(ui_.height()), postX = 96 * k;
+  const float k = kit::unit(ui_), H = float(ui_.height()), tx0 = 58 * k;
   if (!loading.empty()) return;
-  kit::post(ui_, postX, 236 * k, H, 13 * k);
-  // (the board's own place in the picture: 20 from its left, 52 from its top, the post 56 further on)
-  ui_.roundRect(46 * k, 54 * k, 366 * k, 206 * k, 0, vec4(0.035f, 0.055f, 0.110f, 0.30f));
-  kit::picture(ui_, "summit_sign", 20 * k, -4 * k, 412 * k, 276 * k);
+  {   // (the two words as wide as each other's weight asks: SKI small over LEGACY, both leaning the same way)
+    const float s1 = 74 * k, s2 = 132 * k, y1 = 40 * k, y2 = y1 + 52 * k;
+    const vec4 sh(0.03f, 0.07f, 0.16f, 0.50f), near(0.03f, 0.07f, 0.16f, 0.35f);
+    auto word = [&](const char* w, float x, float y, float s, float track) {
+      ui_.textShadow(x, y, s, UiFont::CondHeavy, w, UiAlign::Left, track, 0, 3 * k, 26 * k, sh);
+      ui_.textShadow(x, y, s, UiFont::CondHeavy, w, UiAlign::Left, track, 0, 2 * k, 5 * k, near);
+      ui_.text(x, y, s, UiFont::CondHeavy, vec4(1), w, UiAlign::Left, track);
+    };
+    word("SKI", tx0 + 14 * k, y1, s1, 0.02f);
+    word("LEGACY", tx0 - 2 * k, y2, s2, 0.0f);
+  }
   float y = 270 * k;
   for (size_t i = 0; i < ways.size(); i++) {
     const Way& s = ways[i];
     const int idx = int(items_.size());
     const float f = focusAmt(idx, idx == focus_, 0.16f), h = s.h * k, tip = h * 0.42f;
     const std::string text = kit::word(s.label);
-    const float w = std::max(s.minW * k, ui_.textWidth(text, s.fs * k, UiFont::CondHeavy) + 92 * k) + 24 * k * f, x = 40 * k;
-    const double age = t_ - enterT_ - 0.03 * double(i);   // (each swings to rest a moment after the one over it)
-    ui_.pushAlpha(kit::settle(age, 0.12));
-    ui_.pushRotate(postX, y + h / 2, (age < 0 ? -9.f : -9.f * float(std::exp(-age * 9.0) * std::cos(age * 13.0))) * 3.14159265f / 180.f);
-    const vec4 c = kit::mix(kit::white, i == 0 ? kit::red : kit::blue, f), sh(0.035f, 0.055f, 0.110f, 0.34f);
+    const float x = -12 * k, w = tx0 - x + std::max(s.minW * k - 86 * k, ui_.textWidth(text, s.fs * k, UiFont::CondHeavy)) + tip + 22 * k + 26 * k * f;
+    const float in = kit::settle(t_ - enterT_ - 0.035 * double(i), 0.22);   // (each comes in a moment after the one over it)
+    ui_.pushAlpha(std::min(1.f, in * 1.6f));
+    ui_.pushTranslate(-(1 - in) * 90 * k, 0);
+    const vec4 c = kit::mix(kit::white, i == 0 ? kit::red : kit::blue, f), sh(0.035f, 0.055f, 0.110f, 0.30f);
     auto board = [&](float ox, float oy, const vec4& q) {
       ui_.roundRect(x + ox, y + oy, w - tip, h, 0, q);
       ui_.tri(vec2(x + ox + w - tip, y + oy), vec2(x + ox + w, y + oy + h / 2), vec2(x + ox + w - tip, y + oy + h), q);
     };
-    board(5 * k, 6 * k, sh);
+    board(4 * k, 6 * k, sh);
     board(0, 0, c);
     ui_.polyAA({vec2(x + w - tip - 1, y), vec2(x + w - tip, y), vec2(x + w, y + h / 2), vec2(x + w - tip, y + h), vec2(x + w - tip - 1, y + h)}, c);
     ui_.rect(x, y, w - tip, 5 * k, vec4(0.05f, 0.09f, 0.20f, 0.20f));   // (the snow's shade on the board)
-    kit::picture(ui_, "screw", postX - 8 * k, y + 8 * k, 16 * k, 16 * k); kit::picture(ui_, "screw", postX - 8 * k, y + h - 20 * k, 16 * k, 16 * k);
-    ui_.textLH(postX + 30 * k, y + 1.5f * k, h, s.fs * k, UiFont::CondHeavy, kit::mix(kit::ink, kit::white, f), text);
+    ui_.textLH(tx0, y + 1.5f * k, h, s.fs * k, UiFont::CondHeavy, kit::mix(kit::ink, kit::white, f), text);
     const float sk = (w - tip + 6 * k) / 390;   // (390 of the strip's 400 are snow, its foot 24.4 down)
     kit::stretched(ui_, "summit_snow", x - 3 * k - 5 * sk, y - 21.5f * k, 400 * sk, 32 * k, i % 2 == 1);
     ui_.popTransform();
     ui_.popAlpha();
     Item it;
-    it.x = x; it.y = y; it.w = w; it.h = h; it.label = s.label; it.activate = s.act;
+    it.x = std::max(0.f, x); it.y = y; it.w = w + x - it.x; it.h = h; it.label = s.label; it.activate = s.act;
     items_.push_back(std::move(it));
     y += h + 15 * k;
   }

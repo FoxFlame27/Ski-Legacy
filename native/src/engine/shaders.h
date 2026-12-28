@@ -335,12 +335,15 @@ vec3 applyFog(vec3 col, vec3 rel) {
   float kv = abs(xv) > 1e-4 ? (1.0 - exp(-xv)) / xv : 1.0;
   amount += uFogParams.x * 0.3 * dist * min(kv, 7.0);
   // (the reference video) kilometres of cold air: each range behind stands paler than the one before it
-  amount += 0.34 * smoothstep(700.0, 9000.0, dist) + 0.000022 * max(dist - 500.0, 0.0) + 0.045 * smoothstep(500.0, 2400.0, dist);
+  // (and the thinner the higher up they are: the wooded feet of a range lie in the blue, its snow stands white over them,
+  // as in the user's own picture of the Alps)
+  float thin = 1.0 - 0.72 * smoothstep(240.0, 1050.0, rel.y + uCamPos.y);
+  amount += (0.34 * smoothstep(700.0, 9000.0, dist) + 0.000022 * max(dist - 500.0, 0.0) + 0.045 * smoothstep(500.0, 2400.0, dist)) * thin;
   float f = clamp(1.0 - exp(-amount), 0.0, 1.0);
   float farK = smoothstep(6000.0, 14000.0, dist);
   if (farK > 0.0) {
     float hb = 1.0 - exp(-uFogParams.x * exp(-camY * uFogParams.y) * (7000.0 + dist * 1.05) * k * 0.4);
-    f = mix(f, hb, farK);
+    f = mix(f, hb * mix(1.0, thin, 0.8), farK);
   }
   vec3 fc = uFogColor.rgb;
   // (native) aerial perspective: the haze near by is a light blue-grey (the fog colour arrives at 40 % saturation),
@@ -1190,12 +1193,22 @@ void main() {
       if (hg < 0.42 * d * smoothstep(dt - 0.24, dt + 0.02, patchN + 0.10 * (n2 - 0.5))) grain = (1.0 - smoothstep(rg, rg + 0.16 + fw * 170.0, length(pg - ig - 0.30 - 0.4 * vec3(rkHash(ig + 3.1), rkHash(ig + 6.3), rkHash(ig + 9.7))))) * fine * 0.85;
     }
     // the side you lay on: snow pressed into the cloth in torn patches, crumbs and clods sticking to it
+    // (vSnowOn.w: the side, and in whole turns which crash it was x 4 + how far round it rolled: player/snow_coat.h. Every
+    // crash has its clumps in other places, some as big as a hand, and bare cloth between them)
+    float crash = floor(vSnowOn.w / 6.2831853 + 0.5), rolled = mod(crash, 4.0);
+    vec3 off = (crash - rolled) * vec3(0.3425, 0.5275, 0.1825);
     vec2 sd = vec2(sin(vSnowOn.w), cos(vSnowOn.w));
     float nl = length(bn.xz), onSide = smoothstep(0.42, 0.88, mix(0.50, dot(bn.xz, sd) / max(nl, 0.02) * 0.5 + 0.5, nl));
-    float C = vSnowOn.y * (0.06 + 0.94 * onSide), lump = 0.0;
+    float C = vSnowOn.y * mix(onSide, 1.0, 0.06 + 0.26 * rolled), lump = 0.0;
+    float cakeN = patchN;
+    if (C > 0.02) {
+      vec3 qo = q + off;
+      cakeN = rkN(qo * 9.0) * 0.42 + rkN(qo * 31.0 + 3.0) * 0.30 + n3 * 0.17 + n4 * 0.11;
+      C *= 0.30 + 0.95 * smoothstep(0.36, 0.62, rkN(qo * 4.6 + 1.7) * 0.7 + rkN(qo * 11.0) * 0.3);
+    }
     if (C > 0.04)
       for (int o = 0; o < 2; o++) {   // (crumbs of 1 .. 4 cm, thrown about)
-        vec3 pc = q * (o == 0 ? 24.0 : 58.0) + float(o) * 5.0 + (vec3(n2, n3, n4) - 0.5) * 0.9, ic = floor(pc - 0.5);
+        vec3 pc = (q + off) * (o == 0 ? 24.0 : 58.0) + float(o) * 5.0 + (vec3(n2, n3, n4) - 0.5) * 0.9, ic = floor(pc - 0.5);
         for (int k = 0; k < 8; k++) {
           vec3 c = ic + vec3(k & 1, (k >> 1) & 1, k >> 2);
           float h = rkHash(c + 0.31), h2 = rkHash(c + 11.7);
@@ -1204,7 +1217,7 @@ void main() {
           lump = max(lump, (1.0 - length(pc - at) / (0.22 + 0.42 * h2 * h2)) * (o == 0 ? 1.0 : 0.45));
         }
       }
-    float ct = mix(0.92, 0.47, C), caked = smoothstep(ct - 0.02, ct + 0.09, patchN + 0.02) * step(0.02, C);
+    float ct = mix(0.92, 0.47, C), caked = smoothstep(ct - 0.02, ct + 0.09, cakeN + 0.02) * step(0.02, C);
     float T = vSnowOn.z, topA = T <= 0.01 ? 0.0 : smoothstep(0.30, 0.72, bn.y + (patchN - 0.5) * 1.5) * smoothstep(-0.03, 0.10, patchN - mix(0.80, 0.40, T));
     float lumpA = smoothstep(0.02, 0.20, lump), sA = clamp(max(max(dustA, grain), max(max(caked * (0.80 + 0.20 * n4), lumpA), topA)), 0.0, 1.0);
     // (its own relief: it lies on the cloth, a few millimetres to a clod's height)

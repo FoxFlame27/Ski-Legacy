@@ -103,6 +103,21 @@ void main() {
     float lumps = 0.7 + 0.3 * h1(floor(xm * 18.0) * 17.0 + floor(am * 18.0) + vC.w);
     o.g = m * m * s * lumps;
     o.a = m * s;
+  } else if (kind == 8) {
+    // where a body landed or slid to a stop: an uneven hollow, the snow thrown up round it in lumps, no two alike
+    vec2 m = vec2(xm, y * vHalfM.x) + vC.w * 7.3;
+    float n1 = vn2(m * 2.4), n2 = vn2(m * 6.5 + 19.0), n3 = mix(0.5, vn2(m * 17.0 + 5.0), 1.0 - smoothstep(0.03, 0.09, uTexel));
+    float l = length(vLocal), r = l * (0.74 + 0.66 * n1 + 0.26 * n2);
+    float hollow = 1.0 - smoothstep(0.22, 0.70, r), out1 = 1.0 - smoothstep(0.74, 1.0, l);
+    float rim = smoothstep(0.46, 0.70, r) * (1.0 - smoothstep(0.72, 1.05, r)) * smoothstep(0.28, 0.66, vn2(m * 3.4 + 41.0));
+    float crumbs = smoothstep(0.66, 0.84, n3) * smoothstep(0.50, 0.66, r);
+    // (shallow and churned up: deep and even it would read as a dark stain, in the shade above all)
+    float lump = smoothstep(0.30, 0.72, vn2(m * 5.0 + 61.0) * 0.65 + n3 * 0.35);
+    o.r = hollow * (0.07 + 0.24 * (1.0 - lump) + 0.05 * n3) * s;
+    o.g = (rim * (0.45 + 0.55 * n3) * 0.75 + crumbs * 0.35 + hollow * lump * (0.12 + 0.25 * n3)) * out1 * s;
+    o.b = hollow * s * 0.4;
+    o.a = max(hollow * 0.6, rim) * out1 * s;
+    o *= out1;
   } else if (kind == 6 || kind == 7) {
     // a sole pressed into the snow (6: a winter boot, 7: a ski boot); strength: how deep (1: 12 cm), extra: how soft
     // the snow is (its rim, the crumbs, the drag of a foot lifted through deep snow), seed < 0: the left foot

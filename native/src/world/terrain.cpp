@@ -100,6 +100,7 @@ void Terrain::build(const Key& k, CpuNode& out) const {
   // (terrain.js marks the groomed runs on the 128-512 m nodes only; here also on the coarser ones out to 2 km nodes,
   // so the pistes read as smooth bright bands down the far slopes)
   const bool near = size <= 2048;
+  const auto lane = [&](const CorridorHit& c) { return st <= 12 ? 1.0 : std::clamp(c.w / st, 0.0, 1.0); };
   // terrain.js macro slope: the slope without the crags' cliff bands and small bumps (heights band-limited to
   // 40 m on a coarse grid every MS vertices); the shader tells cliff zones from open slopes by it
   const int MS = 4, MV = SEG / MS + 1, mw = MV + 2;
@@ -130,16 +131,16 @@ void Terrain::build(const Key& k, CpuNode& out) const {
       // (the closed woods along the runs too, less the runs and lift lanes themselves: the far slopes' dark canopy)
       const double grove = world_.groves(wx, wz, h, std::sqrt(std::max(0.0, 1 - ny * ny)) / std::max(ny, 0.05), CorridorHit{});
       if (grove > forest) forest = grove;
-      if (!near && forest > 0.05) { const CorridorHit c = world_.corridorAt(wx, wz); if (c.any && c.kind == CorridorKind::Lift && c.w > 6) { if (c.d < 2) forest *= 0.45; } else if (c.any && c.d < 3) forest = 0; }
+      if (!near && forest > 0.05) { const CorridorHit c = world_.corridorAt(wx, wz); if (c.any && c.kind == CorridorKind::Lift && c.w > 6) { if (c.d < 2) forest *= 0.45; } else if (c.any && c.d < 3) forest *= 1 - lane(c); }   // (on the coarse far tiles a lane takes only the share of the wood it really cuts: no broad white stripes on the mountains across the valley)
       double g = 0, dx = 0, dz = 0;
       if (near) {
         CorridorHit c = world_.corridorAt(wx, wz);
         if (c.any && c.groomed) {
-          g = 1 - std::min(1.0, std::max(0.0, (c.d + 3) / 6));
+          g = lane(c) * (1 - std::min(1.0, std::max(0.0, (c.d + 3) / 6)));
           forest *= 1 - g;
           double m = 4 + std::max(-100.0, std::min(100.0, c.lat)) / 50;
           dx = c.dx * m; dz = c.dz * m;
-        } else if (c.any && c.d < 4) forest *= c.kind == CorridorKind::Lift && c.w > 6 ? 0.45 : 0.0;
+        } else if (c.any && c.d < 4) forest *= c.kind == CorridorKind::Lift && c.w > 6 ? 0.45 : 1 - lane(c);
         double pad = world_.padInfluence(wx, wz);
         if (pad > 0.02 && pad > g) { g = std::min(1.0, pad * 1.5); forest = 0; if (dx == 0 && dz == 0) dx = 1; }
       }

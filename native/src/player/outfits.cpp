@@ -627,7 +627,8 @@ std::shared_ptr<OutfitZones> analyze(const RigModel& rig) {
     bool onFace = std::fabs(P[i * 3]) < face.x && y > face.y0 && y < face.y1 && P[i * 3 + 2] > face.z0;
     if (onFace) {}
     else if (y > yNeck - 0.1 && J2.has(k) && !Hc.has(k)) {}
-    else if (hand) { if (jSet.has(k) && !gloveC.has(k)) eJ = 1; }
+    // (the cuff's last patch, moved by the hand: the jacket's own strong colour is jacket there too, not glove)
+    else if (hand) { if (jSet.has(k) && (!gloveC.has(k) || (chroma(k) > 0.05 && std::find(roles_[0]->begin(), roles_[0]->end(), k) != roles_[0]->end()))) eJ = 1; }
     else if (foot) { if (tSet.has(k) && !bootC.has(k)) eT = 1; }
     else if (y > yNeck - 0.02) { eH = 1; if (jSet.has(k) && !crownJ.has(k) && y < yTop - 0.06) eJ = 1; }
     else {

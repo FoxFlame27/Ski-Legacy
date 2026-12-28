@@ -711,7 +711,7 @@ void SkierRig::update(double dt, const RigState& st) {
   if (R.b[RigModel::neck] >= 0) s_[size_t(R.b[RigModel::neck])] = V3(1);   // (placeDriver folds it away)
   // "first person with the pole view model: the body's own arms fold away (one pair of hands, and nothing to glitch);
   // on foot too (the walk / run clips pump the forearms right in front of the eye)"
-  bool armsAway = fp_ && (fpView.visible || mode_ == Mode::Move || mode_ == Mode::Foot);
+  bool armsAway = fp_ && !st.fpBody && (fpView.visible || mode_ == Mode::Move || mode_ == Mode::Foot);
   s_[size_t(R.b[RigModel::lArm])] = s_[size_t(R.b[RigModel::rArm])] = V3(armsAway ? 0.001 : 1);
   hipsBase_.q = r_[size_t(R.b[RigModel::hips])];
   hipsBase_.p = t_[size_t(R.b[RigModel::hips])];
@@ -739,7 +739,7 @@ void SkierRig::update(double dt, const RigState& st) {
     const V3 f = normalize(st.skiLiesF[i]), u = normalize(st.skiLiesU[i] - f * glm::dot(f, st.skiLiesU[i]));
     skis[i].q = glm::quat_cast(glm::dmat3(glm::cross(u, f), u, f));
   }
-  bool polesOn = !fp_ && (!hasSkis_ || skis[0].visible) && !polesHidden;
+  bool polesOn = (!fp_ || st.fpBody) && (!hasSkis_ || skis[0].visible) && !polesHidden;
   poles[0].visible = poles[1].visible = polesOn;
   if (mode == Mode::Ski && st.flip != 0) flipBody(st);
 }
@@ -1671,21 +1671,6 @@ const std::vector<uint8_t>& SkierRig::regions() const {
   return M_->coatRegion;
 }
 
-void SkierRig::foldUpper(Pose& out) const {
-  const std::vector<uint8_t>& reg = regions();
-  const int L = M_->b[RigModel::lUp], R = M_->b[RigModel::rUp], H = M_->b[RigModel::hips];
-  if (L < 0 || R < 0 || H < 0 || size_t(std::max({L, R, H})) >= out.global.size()) return;
-  // (jacket and all into one point inside the seat of the trousers, so that what you see is your thighs, the stick
-  // between them and the plate behind)
-  const vec3 a = vec3(out.global[size_t(L)][3]), b = vec3(out.global[size_t(R)][3]), c = (a + b) * 0.5f + vec3(0, -0.28f, -0.20f);
-  for (size_t j = 0; j < out.joints.size() && j < reg.size(); j++)
-    if (reg[j] < RigModel::lUp) {
-      mat4& m = out.joints[j];
-      for (int k = 0; k < 3; k++) m[k] = vec4(0, 0, 0, m[k].w);
-      m[3] = vec4(c, m[3].w);
-    }
-}
-
 // pulled up a button lift: standing on the skis, leaning back a little against the plate, the knees soft, one hand on the
 // stick, in the other both poles
 void SkierRig::towLayer(const RigState& st, const V3& fwd, const V3& right) {
@@ -1714,9 +1699,11 @@ void SkierRig::towLayer(const RigState& st, const V3& fwd, const V3& right) {
   // the left hand on the stick's rubber grip in front of the chest
   V3 dn(0);
   const V3 grip = stickSpot(fwd, st.hasNormal ? st.normal : UP, 0.68, dn);
-  const V3 palmL = normalize(fwd * 0.75 - UP * 0.5);
-  solveTwoBone(b[RigModel::lArm], b[RigModel::lFore], b[RigModel::lHand], vlerp(wpos(b[RigModel::lHand]), grip - right * 0.045 - fwd * 0.055, w), UP * -0.9 - right * 0.55);
-  aimHand(0, normalize(fwd * 0.62 + right * 0.62 + UP * 0.28), palmL);
+  // (a fist round it, thumb up: the stick runs through the palm, square to the fingers)
+  const V3 ahead = normalize(fwd - dn * glm::dot(fwd, dn)), in = normalize(right - dn * glm::dot(right, dn));
+  const V3 fing = normalize(ahead * 0.88 + in * 0.47), palmL = normalize(in * 0.88 - ahead * 0.47);
+  solveTwoBone(b[RigModel::lArm], b[RigModel::lFore], b[RigModel::lHand], vlerp(wpos(b[RigModel::lHand]), grip - fing * 0.075 - palmL * 0.012, w), UP * -0.9 - right * 0.55);
+  aimHand(0, fing, palmL);
   // the right one low beside the hip, the poles in it
   const V3 hr = wpos(b[RigModel::rUp]) + right * 0.24 + fwd * 0.13 - UP * 0.02;
   solveTwoBone(b[RigModel::rArm], b[RigModel::rFore], b[RigModel::rHand], vlerp(wpos(b[RigModel::rHand]), hr, w), -fwd + right * 0.35);

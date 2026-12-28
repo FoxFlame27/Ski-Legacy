@@ -1496,11 +1496,12 @@ void Renderer::trailPass() {
     inst.clear();
   }
   // fade: the snow settles and the wind fills the tracks over minutes (faster in a snowfall)
-  // (Dec 26 2026: they stay three times as long; a snowfall fills them in a few minutes)
-  const double halfLife = 600.0 * (1.0 - 0.8 * std::min(1.0, double(light_.snow)));
-  if (fadeWas_ >= 0) fadeClock_ += std::clamp(time_ - fadeWas_, 0.0, 1.0) / halfLife;
-  fadeWas_ = time_;
-  trailFadeT_ += 1.0 / 60.0;
+  // (Dec 26 2026: they stay three times as long. Dec 28, "if it snows the snow tracks should go away": in heavy snow a
+  // track is half filled after 10 seconds and gone within the minute, in a flurry in three or four)
+  const double halfLife = std::max(8.0, 600.0 * std::exp(-5.2 * std::sqrt(std::clamp(double(light_.snow), 0.0, 1.0)))), gone = fadeWas_ >= 0 ? std::max(0.0, gameTime - fadeWas_) : 0.0;   // (all of the time gone by: also what you spent indoors)
+  fadeClock_ += gone / halfLife;
+  fadeWas_ = gameTime;
+  trailFadeT_ += gone;
   if (trailFadeT_ > 0.5) {
     float k = std::pow(0.5f, float(trailFadeT_ / halfLife));
     trailFadeT_ = 0;

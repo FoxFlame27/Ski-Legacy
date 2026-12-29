@@ -29,6 +29,8 @@ public:
     double start = 9;        // s since you got in
     double hour = 12;
     const CarDyn* dyn = nullptr;
+    /// the helicopter's (pitch + nose down, roll + right side down, heading 0 .. 2 pi clockwise from north, heights in metres above the sea)
+    struct Air { double pitch = 0, roll = 0, heading = 0, alt = 0, agl = 0, climb = 0, rotor = 0, power = 0, fuel = 0.8; bool landed = true; } air;
   };
   Cockpit(VehicleModels& m, const World& w, const Transport& t);
   ~Cockpit();
@@ -46,7 +48,7 @@ private:
   struct Screen { vec3 o, R, U, N; };
   struct Glyph { vec2 u0{0}, u1{0}; float w = 0, adv = 0; };
   struct Look {   // one car's instruments
-    Screen s[4];
+    Screen s[20];
     std::shared_ptr<Model> panels;            // the glass and the painted faces
     std::shared_ptr<Model> trim, wheelTrim;   // (the Model 3: vents, seams, the steering wheel's scroll wheels; the RS 6: the rings on its hub)
     std::array<vec3, NCOL> col;
@@ -78,6 +80,8 @@ private:
   void number(int layer, Col c, int v, vec2 p, float h, int align = 1, float slant = 0) { text(layer, c, std::to_string(v), p, h, align, 2, slant); }
   void path(int layer, Col c, const std::vector<vec2>& pts, float t0, float t1, float w);
   void limitSign(vec2 p, float r);
+  void air(const char* clock);              // the helicopter's gauges
+  void turned(int layer, Col c, const std::string& s, vec2 m, float r, float t, float h);   // written round a dial
   void lamps(vec2 p, float size, float gap);
   void map(float a0, float b0, float a1, float b1, float across, float w, Col edge = Dark, Col me = Accent);
   void gatherMap(double dt);

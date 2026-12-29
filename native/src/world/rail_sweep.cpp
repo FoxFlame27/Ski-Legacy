@@ -9,7 +9,7 @@
 namespace sl {
 
 namespace {
-constexpr double CHUNK = 250, STEP = 4, SLEEPER_GAP = 0.65, SLEEPER_R = 320;
+constexpr double CHUNK = 250, STEP = 4;
 int64_t ckey(int64_t a, int64_t b) { return (a << 32) ^ (b & 0xffffffff); }
 
 // a cross-section [(lateral u, height v)...] swept between s0 and s1 along `frame` (position + right vector), as a
@@ -42,8 +42,9 @@ void sweep(Geo& g, const std::vector<dvec2>& sec, double s0, double s1, F frame,
       else { g.idx.insert(g.idx.end(), {a, b, c, b, d, c}); }
     }
 }
-// a rail: a 7 cm x 15 cm box section under the rail top at lateral u
-std::vector<dvec2> railSec(double u) { return {{u - 0.035, -0.15}, {u - 0.035, 0}, {u + 0.035, 0}, {u + 0.035, -0.15}}; }
+// a rail from afar, a little inside the near one's outline (world/track_near.cpp): its rusty sides, its bright top
+std::vector<dvec2> railSide(double u, double e) { return {{u + e * 0.028, e > 0 ? -0.004 : -0.15}, {u + e * 0.028, e > 0 ? -0.15 : -0.004}}; }
+std::vector<dvec2> railTop(double u) { return {{u - 0.028, -0.004}, {u + 0.028, -0.004}}; }
 struct Spans { const std::vector<Span>* v; double len; bool ring; };
 bool inSpans(const std::vector<Span>& v, double s, double len, bool ring) {
   for (const Span& t : v) {
@@ -56,22 +57,23 @@ bool inSpans(const std::vector<Span>& v, double s, double len, bool ring) {
 
 void RailSweep::build(gfx::Device& dev, const Transport& t) {
   dev_ = &dev;
-  Material ballast, slab, steel, lining;
-  ballast.baseColor = vec4(1); ballast.roughness = 0.97f; ballast.metallic = 0; ballast.vertexColor = true;
-  slab = ballast; slab.roughness = 0.85f;
-  steel = ballast; steel.roughness = 0.4f; steel.metallic = 0.8f;
-  lining = ballast; lining.roughness = 0.9f; lining.doubleSided = true;
-  const vec3 cBallast = hexColor("#6f6a63"), cSlab = hexColor("#9a9893"), cSteel = hexColor("#77797c"), cLining = hexColor("#8f8c86");
+  Material slab, lining;
+  slab.baseColor = vec4(1); slab.roughness = 0.85f; slab.metallic = 0; slab.vertexColor = true;
+  lining = slab; lining.roughness = 0.9f; lining.doubleSided = true;
+  const vec3 cSlab = hexColor("#9a9893"), cRust = hexColor("#503528"), cLining = hexColor("#8f8c86");
 
   auto doLine = [&](const Line& L, const std::vector<Span>& tunnels, const std::vector<Span>& bridges, bool express) {
     if (L.n < 2) return;
     const double TO = express ? t.express.trackOff : 0;
+    const Way *way = nullptr, *way2 = nullptr;
+    for (const Way& w : ways_) if (w.line == &L) (w.loop ? way2 : way) = &w;
+    if (!way) return;
     auto centre = [&](double s, dvec3& p, dvec3& r) { Line::P q = L.at(s); p = dvec3(q.x, q.y, q.z); r = dvec3(-q.dz, 0, q.dx); };
     for (double c0 = 0; c0 < L.length - 0.5; c0 += CHUNK) {
       double c1 = std::min(L.length, c0 + CHUNK);
       Line::P m = L.at((c0 + c1) / 2);
       dvec3 o(m.x, m.y, m.z);
-      Geo bed, det, lin;
+      Geo bed, flat, det, side, lin;
       // split the chunk at the tunnels' and viaducts' ends
       std::vector<double> cuts{c0, c1};
       for (const auto* list : {&tunnels, &bridges})
@@ -79,10 +81,11 @@ void RailSweep::build(gfx::Device& dev, const Transport& t) {
       std::sort(cuts.begin(), cuts.end());
       for (size_t k = 0; k + 1 < cuts.size(); k++) {
         double a = cuts[k], b = cuts[k + 1], mid = (a + b) / 2;
-        bool tn = inSpans(tunnels, mid, L.length, L.ring), br = inSpans(bridges, mid, L.length, L.ring);
+        bool tn = inSpans(tunnels, mid, L.length, L.ring);
         if (express) {
-          if (tn || br) {
-            for (double side : {-1.0, 1.0}) sweep(bed, {{side * TO - 1.4, -0.55}, {side * TO - 1.4, -0.25}, {side * TO + 1.4, -0.25}, {side * TO + 1.4, -0.55}}, a, b, centre, o, cSlab);
+          if (!tn) farBed(bed, *way, a, b, o);
+          if (tn) {
+            if (tn) for (double side : {-1.0, 1.0}) sweep(flat, {{side * TO - 1.4, -0.55}, {side * TO - 1.4, -0.25}, {side * TO + 1.4, -0.25}, {side * TO + 1.4, -0.55}}, a, b, centre, o, cSlab);
             if (tn) {
               // the double-track tube (expresstrack.js TUBE: walls at TW 5.7 to TS 2.6, the vault to TC 7.0, the floor at -0.62)
               std::vector<dvec2> tube{{-5.7, -0.62}, {-5.7, 2.6}};
@@ -91,8 +94,11 @@ void RailSweep::build(gfx::Device& dev, const Transport& t) {
               sweep(lin, tube, a, b, centre, o, cLining, true);
               sweep(lin, {{5.7, -0.62}, {-5.7, -0.62}}, a, b, centre, o, cSlab, true);
             }
-          } else sweep(bed, {{-TO - 2.45, -0.74}, {-TO - 1.6, -0.30}, {TO + 1.6, -0.30}, {TO + 2.45, -0.74}}, a, b, centre, o, cBallast);
-          for (double side : {-1.0, 1.0}) for (double g : {-0.5, 0.5}) sweep(det, railSec(side * TO + g), a, b, centre, o, cSteel);
+          }
+          for (double tr : {-1.0, 1.0}) for (double g : {-0.5, 0.5}) {
+            sweep(det, railTop(tr * TO + g), a, b, centre, o, vec3(1));
+            for (double e : {-1.0, 1.0}) sweep(side, railSide(tr * TO + g, e), a, b, centre, o, cRust);
+          }
         } else {
           // the Wolkenspitzbahn (railroute.js trackTop): ballast crest -0.36 to 1.55 m, shoulders to -0.74 at 2.25 m;
           // the tunnels' slab -0.42 to 1.9 m; the passing loop's second track beside it
@@ -105,7 +111,7 @@ void RailSweep::build(gfx::Device& dev, const Transport& t) {
             if (which > 0 && (b <= t.rail.loop.s0 || a >= t.rail.loop.s1)) continue;
             double la = which > 0 ? std::max(a, t.rail.loop.s0) : a, lb = which > 0 ? std::min(b, t.rail.loop.s1) : b;
             auto fr = [&](double s, dvec3& p, dvec3& r) { centre(s, p, r); p += r * (which > 0 ? t.loopOffset(s) : 0.0); };
-            if (tn) sweep(bed, {{-1.9, -0.42}, {1.9, -0.42}}, la, lb, fr, o, cSlab);
+            if (tn) sweep(flat, {{-1.9, -0.42}, {-1.9, -0.25}, {1.9, -0.25}, {1.9, -0.42}}, la, lb, fr, o, cSlab);
             if (tn && which == 0 && a < RAIL_MOUTH_OLD + 1.6 && b > RAIL_MOUTH) {   // (the stretch from the tunnel's new mouth to its old one: railtrack.js tubeProfile)
               auto tube = [&](double k) {
                 const double fx = 1 + k * 0.3 / 2.55, fy = 1 + k * 0.3 / 6.2;
@@ -127,8 +133,11 @@ void RailSweep::build(gfx::Device& dev, const Transport& t) {
                 for (uint32_t k = 0; k + 1 < uint32_t(wide.size()); k++) for (uint32_t i : {0u, 1u, 2u, 1u, 3u, 2u}) lin.idx.push_back(k0 + k * 2 + i);
               }
             }
-            if (!tn && !br) sweep(bed, {{-2.25, -0.74}, {-1.55, -0.36}, {1.55, -0.36}, {2.25, -0.74}}, la, lb, fr, o, cBallast);
-            for (double g : {-0.5, 0.5}) sweep(det, railSec(g), la, lb, fr, o, cSteel);
+            if (!tn && (which == 0 || way2)) farBed(bed, which > 0 ? *way2 : *way, la, lb, o);
+            for (double g : {-0.5, 0.5}) {
+              sweep(det, railTop(g), la, lb, fr, o, vec3(1));
+              for (double e : {-1.0, 1.0}) sweep(side, railSide(g, e), la, lb, fr, o, cRust);
+            }
           }
           (void)track;
         }
@@ -141,9 +150,14 @@ void RailSweep::build(gfx::Device& dev, const Transport& t) {
         parts.push_back({std::move(g), mt});
         return buildModel(dev, parts, "track");
       };
-      c.bed = up(bed, ballast); c.detail = up(det, steel); c.lining = up(lin, lining);
+      c.bed = up(bed, bedMat_); c.slab = up(flat, slab); c.lining = up(lin, lining);
+      if (!det.empty()) {
+        std::vector<std::pair<Geo, Material>> parts;
+        parts.push_back({std::move(det), steel_}); parts.push_back({std::move(side), rust_});
+        c.detail = buildModel(dev, parts, "track");
+      }
       dvec3 mn(1e30), mx(-1e30);
-      for (auto* mdl : {c.bed.get(), c.detail.get(), c.lining.get()}) if (mdl) { mn = glm::min(mn, o + dvec3(mdl->bmin)); mx = glm::max(mx, o + dvec3(mdl->bmax)); }
+      for (auto* mdl : {c.bed.get(), c.slab.get(), c.detail.get(), c.lining.get()}) if (mdl) { mn = glm::min(mn, o + dvec3(mdl->bmin)); mx = glm::max(mx, o + dvec3(mdl->bmax)); }
       if (mn.x > mx.x) continue;
       c.bmin = mn; c.bmax = mx;
       chunks_.push_back(std::move(c));
@@ -155,12 +169,12 @@ void RailSweep::build(gfx::Device& dev, const Transport& t) {
       bool tn = inSpans(tunnels, s, L.length, L.ring);
       for (double side : express ? std::vector<double>{-1, 1} : std::vector<double>{0}) {
         double off = side * TO;
-        double top = express ? -0.15 : (tn ? -0.24 : -0.24);
-        sleeperSpots_.push_back({dvec3(q.x - q.dz * off, q.y + top, q.z + q.dx * off), yaw, pitch});
+        const float snow = float(tn ? 0 : snowCover(*way, s));
+        sleeperSpots_.push_back({dvec3(q.x - q.dz * off, q.y - RAIL_H, q.z + q.dx * off), yaw, pitch, express, snow});
       }
       if (!express && s > t.rail.loop.s0 && s < t.rail.loop.s1) {
         double off = t.loopOffset(s);
-        if (off > 1.2) sleeperSpots_.push_back({dvec3(q.x - q.dz * off, q.y - 0.24, q.z + q.dx * off), yaw, pitch});
+        if (off > 1.2) sleeperSpots_.push_back({dvec3(q.x - q.dz * off, q.y - RAIL_H, q.z + q.dx * off), yaw, pitch, false, float(snowCover(*way, s))});
       }
     }
   };
@@ -171,16 +185,6 @@ void RailSweep::build(gfx::Device& dev, const Transport& t) {
     auto it = cellIndex_.find(k);
     if (it == cellIndex_.end()) { it = cellIndex_.emplace(k, int(sleeperCells_.size())).first; sleeperCells_.emplace_back(); }
     sleeperCells_[size_t(it->second)].push_back(int(i));
-  }
-  {
-    Geo g = boxGeo(2.4f, 0.16f, 0.26f);   // express: 2.4 m concrete sleepers; the metre gauge's look the same from a train
-    g.translate(0, -0.08f, 0);
-    for (auto& c : g.col) c = vec3(1);
-    if (g.col.size() < g.pos.size()) g.col.assign(g.pos.size(), vec3(1));
-    Material m; m.baseColor = vec4(hexColor("#8f8c86"), 1); m.roughness = 0.9f; m.metallic = 0;
-    std::vector<std::pair<Geo, Material>> parts{{g, m}};
-    sleeper_ = buildModel(dev, parts, "sleeper");
-    if (sleeper_) sleepers_.init(dev, *sleeper_, 6000);
   }
   SL_INFO("rail sweep: %zu track chunks, %zu sleepers", chunks_.size(), sleeperSpots_.size());
 }
@@ -326,27 +330,6 @@ void RailSweep::railsOff(const Transport& t, double now) {
   }
 }
 
-void RailSweep::rebuildSleepers(const dvec3& cam) {
-  lastCam_ = cam;
-  sleeperOrigin_ = dvec3(std::floor(cam.x), std::floor(cam.y), std::floor(cam.z));
-  std::vector<MatrixInstanceBatch::Inst> inst;
-  int64_t cx = int64_t(std::floor(cam.x / 128)), cz = int64_t(std::floor(cam.z / 128));
-  int R = int(std::ceil(SLEEPER_R / 128));
-  for (int64_t gx = cx - R; gx <= cx + R; gx++)
-    for (int64_t gz = cz - R; gz <= cz + R; gz++) {
-      auto it = cellIndex_.find(ckey(gx, gz));
-      if (it == cellIndex_.end()) continue;
-      for (int i : sleeperCells_[size_t(it->second)]) {
-        const Sleeper& sp = sleeperSpots_[size_t(i)];
-        if (glm::length(sp.p - cam) > SLEEPER_R) continue;
-        glm::dmat4 M = glm::translate(glm::dmat4(1), sp.p) * glm::rotate(glm::dmat4(1), sp.yaw, dvec3(0, 1, 0)) * glm::rotate(glm::dmat4(1), -sp.pitch, dvec3(1, 0, 0));
-        inst.push_back(MatrixInstanceBatch::pack(M, sleeperOrigin_));
-        if (inst.size() >= 6000) break;
-      }
-    }
-  sleepers_.upload(*dev_, inst);
-}
-
 void RailSweep::submit(Renderer& r, const dvec3& cam) {
   submitPlatforms(r, cam);
   submitTunnelLamps(r, cam);
@@ -357,6 +340,7 @@ void RailSweep::submit(Renderer& r, const dvec3& cam) {
     bool vis = r.visible(c.bmin, c.bmax), cast = d < 250 && r.castsShadow(c.bmin, c.bmax);
     if (!vis && !cast) continue;
     if (c.bed) r.submitModel(*c.bed, c.origin, mat4(1), nullptr, false, 0, vis);
+    if (c.slab) r.submitModel(*c.slab, c.origin, mat4(1), nullptr, false, 0, vis);
     if (c.detail && d < 800) r.submitModel(*c.detail, c.origin, mat4(1), nullptr, cast, 0, vis);
     if (c.lining && d < 900) r.submitModel(*c.lining, c.origin, mat4(1), nullptr, false, 0, vis);
   }
@@ -368,10 +352,7 @@ void RailSweep::submit(Renderer& r, const dvec3& cam) {
     const bool vis = r.visible(c.bmin, c.bmax), cast = d < 250 && r.castsShadow(c.bmin, c.bmax);
     if (vis || cast) r.submitModel(*c.model, c.origin, mat4(1), nullptr, cast, 0, vis);
   }
-  if (sleeper_ && dev_) {
-    if (glm::length(cam - lastCam_) > 30) rebuildSleepers(cam);
-    if (sleepers_.count()) r.submitInstances(sleepers_, sleeperOrigin_, 0, false);
-  }
+  submitNear(r, cam);
 }
 
 } // namespace sl

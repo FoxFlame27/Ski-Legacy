@@ -21,6 +21,7 @@
 // something takes it over (mustTake). Online you wait at the stop for a real bus going your way and ride it (mpBoard)
 // in the seat the server gave you; bus 0 (single player's own bus, in its bay at the depot) is not used online.
 #pragma once
+#include "game/trains.h"
 #include "game/vehicles.h"
 #include <functional>
 #include <map>
@@ -29,6 +30,7 @@ namespace sl {
 class Drive;
 class Traffic;
 
+class People;
 class BusLine {
 public:
   BusLine(World& w, Transport& t, VehicleModels& m) : world_(w), t_(t), models_(m) {}
@@ -45,7 +47,24 @@ public:
   /// destinations from a stop (stop indices with a route)
   std::vector<int> destinations(int from) const;
   bool board(int from, int to);
+  /// (Dec 29 2026, the user: "when you step in the door like opens and there plays an stepping in animation") single
+  /// player: a bus for your trip drives in to the stop where you stand (or one waits there already); ready once it
+  /// stands there with its door open: board() then
+  bool callIn(int from, int to);
+  bool ready(int from) const;
+  void dropCall() { if (call_.on) { if (call_.in) call_ = Call{}; else call_.gone = true; } }   // (still on its way: it drives on to the stop first)
+  /// the bus you ride as your way in or out needs it (game/train_walk.h): its frame, your seat, the door; settled: you
+  /// sit (the bus waits for it, its door stays open while you are on the steps)
+  TrainRide walkRide() const;
+  bool settled = true;
+  /// how far the door of the bus you ride is open (0..1)
+  double doorOpen() const { return ride_.on ? fleet_[size_t(ride_.bus)].door : 0; }
   bool riding() const { return ride_.on; }
+  /// (bus_inside.cpp) the driver and the skiers riding along, in the buses near you
+  void addPeople(People& people, const dvec3& cam) const;
+  std::function<std::vector<int>(int bus)> takenOn;   // (multiplayer) the players' seats on a bus: nobody else sits there
+  /// (bus_inside.cpp) the sign over the aisle, the driver's instruments: your trip in the bus you ride
+  void drawInfo(gfx::Device& dev, const FontSet& fonts);
   int rideBus() const { return ride_.on ? ride_.bus : -1; }   // (Phase 6: the seat registry's 'bus:<n>')
   /// the shared timeline's line of the bus you ride ('R<round>': the server's warp 'bus|R<round>'), "" for bus 0
   std::string rideLine() const;
@@ -77,6 +96,7 @@ public:
   bool mpBoard(int bus, int from, int to);
   /// (debug) every bus of the fleet: id, x, z, speed, the stop it stands at
   std::string debugFleet() const;
+  std::string debugRide() const;
   /// (multiplayer) the others about, on foot / on skis (ped) or in their cars: the buses stop for them too
   struct ExtraOb { double x, y, z, yaw, hw, hd, v; bool ped; };
   std::vector<ExtraOb> extraObs;
@@ -176,7 +196,15 @@ private:
     double hold = 0, lag = 0, lagS = 0, sq = 0, dist = 1e18, vPrev = 0;
     double ownAt = 0, gaveUp = -1e18, repAt = 0, repD = 0, repDD = 0;
     bool repPass = false, repRam = false;
+    // its front door (0 shut .. 1 open); turning round at a stop: how far round (0: not), from where
+    double door = 0, turn = 0;
+    mutable dvec3 atWheel{1e9, 0, 0}; mutable double wheel = 0;   // (addPeople: where it was, x, z and its yaw; the driver's wheel)
+    Pose from{dvec3(1e9), 0, 0}, drawn{dvec3(1e9), 0, 0};
   };
+  void doorsAndTurns(double dt, const dvec3& player);
+  double standsFor(const Bus& b) const;
+  static glm::dmat4 frameOf(const Pose& p);
+  struct Call { bool on = false; int bus = 0, from = -1, to = -1; bool in = false, gone = false; double held = 0; std::vector<Leg> way; } call_;
   std::vector<Ob> obs_;
   Drive* you_ = nullptr;
   Traffic* traffic_ = nullptr;
@@ -189,8 +217,10 @@ private:
   bool mpOn_ = false;
   Mp mp_;
   std::map<std::string, Hold> holds_;
-  struct Ride { bool on = false, mp = false, departed = false; int bus = 0, from = -1, to = -1, seat = -1; double wait = 0, arrive = 0; bool done = false, exitSent = false; } ride_;
+  struct Ride { bool on = false, mp = false, departed = false; int bus = 0, from = -1, to = -1, seat = -1; double wait = 0, arrive = 0, held = 0; bool done = false, exitSent = false; } ride_;
   vec3 seatLocal_{-0.9f, 1.4f, 0.5f};
+  std::string infoKey_;
+  gfx::Texture infoTex_{}, idleTex_{};
 };
 
 } // namespace sl

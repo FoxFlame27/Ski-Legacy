@@ -21,7 +21,11 @@ struct TrainRide { bool on = false; dvec3 seat{0}, fwd{0, 0, 1}; std::string hin
                    // (railway.js / express.js seat view) the car you sit in (its frame leans with the track) and your
                    // seat in it (the seat's surface, the way it faces)
                    glm::dmat4 car{1}; dvec3 seatLocal{0}; double seatYaw = 0;
-                   int doorSide = 1; };   // (the side of the car, +1: its +x, whose doors open at a platform)
+                   int doorSide = 1;      // (the side of the car, +1: its +x, whose doors open at a platform)
+                   double doorZ = 1e9; }; // (the doorway you got on by, along the car; 1e9: the one nearest your seat)
+
+/// the two doorways of a side, along the trains' own frame
+inline constexpr double TRAIN_DOORS[2] = {4.10, -7.05};
 
 /// the chase camera's state (railway.js / express.js this.chase): the orbit, its smoothed offset from the train
 /// how high you sit over a carriage's floor (its cushions)
@@ -50,6 +54,15 @@ public:
   int stationNear(const dvec3& p) const;
   std::string label(int st, bool down) const;
   bool board(int st, bool up);
+  /// you get on by the open door nearest to p (the other players getting on with you at `with`: by a door of the same carriage)
+  void byDoor(const dvec3& p, const std::vector<dvec3>& with = {});
+  /// which doorway of the train you ride is nearest to p (its number on the whole train), how far off it is
+  int doorNear(const dvec3& p, double* dist = nullptr) const;
+  /// single player: the timetable moves on so that a train for you pulls in within `in` seconds (one that stands there stays)
+  void bringIn(int st, bool up, double in);
+  /// a train going your way stands at the platform with its doors open
+  bool doorsOpen(int st, bool up) const;
+  bool settled = false;   // (you sit: single player, the train does not keep you waiting for the rest of its stop)
   TrainRide ride() const;
   bool leaveAtStop(dvec3& exit);
   void abort() { ride_.on = false; }
@@ -106,7 +119,7 @@ private:
   struct Train { double phase; State st; double doors = 0; int stop = -1; };   // doors: how far open (0..1), stop: the station they opened at
   std::vector<Train> trains_;
   int ncars_ = 4;
-  struct Ride { bool on = false; int train = 0, car = 0, from = -1, dest = -1; bool up = true, departed = false, exitSent = false; int seat = -1; } ride_;
+  struct Ride { bool on = false; int train = 0, car = 0, from = -1, dest = -1; bool up = true, departed = false, exitSent = false; int seat = -1; double door = 1e9; } ride_;
   std::string infoKey_;
   gfx::Texture infoTex_{};
   mutable std::vector<std::array<double, 4>> windows_;   // (nextTrain) station, up, start and length of the stop
@@ -126,6 +139,12 @@ public:
   size_t stationCount() const { return t_.express.stations.size(); }
   /// board at station `from` for `to` (the quicker way round): a train is brought in and waits for you
   bool board(int from, int to);
+  void byDoor(const dvec3& p, const std::vector<dvec3>& with = {});   // (as Railway's)
+  int doorNear(const dvec3& p, double* dist = nullptr) const;
+  void bringIn(int from, int to, double in);
+  bool doorsOpen(int from, int to) const;
+  bool settled = false;
+  int rideCar() const { return ride_.car; }
   TrainRide ride() const;
   void abort() { ride_.on = false; walk_.on = false; }
   bool riding() const { return ride_.on; }
@@ -176,7 +195,7 @@ public:
   bool seatWorld(const std::string& id, int n, dvec3& pos, double& yaw) const;
   /// (multiplayer) as Railway's: the server's seat, the one to ask for, the others' seats, the next train for `to`
   void setRideSeat(int n);
-  int rideSeat() const { return ride_.on ? seat_ : -1; }   // (you may have sat down elsewhere after a walk)
+  int rideSeat() const { return ride_.on && seat_ >= 0 ? ride_.car * int(t_.rail.seats.size()) + seat_ : -1; }   // (you may have sat down elsewhere after a walk)
   int pickSeat(int after = 0) const;   // (after: how many who get in with you choose before you)
   std::function<std::vector<int>(int train)> takenOn;   // (multiplayer) the players' seats on any other train
   std::vector<int> taken;
@@ -213,7 +232,7 @@ private:
   double t_now_ = 0, off_[2] = {0, 0};
   struct Train { int dir; double phase; State st; double doors = 0; int stop = -1; double seen = -1; };
   std::vector<Train> trains_;
-  struct Ride { bool on = false; int train = 0, from = -1, to = -1; bool departed = false, exitSent = false; } ride_;
+  struct Ride { bool on = false; int train = 0, car = 0, from = -1, to = -1; bool departed = false, exitSent = false; double door = 1e9; } ride_;
   std::string infoKey_;
   gfx::Texture infoTex_{};
   TrainChase chase_{0, 0.16, 46};

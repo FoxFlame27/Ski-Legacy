@@ -12,8 +12,10 @@
 namespace sl {
 
 namespace {
-enum Car { Golf, Rs6, Tesla, X3, Yaris, Sls, Huracan, Etron, Gls, NCAR };
-const char* const NAMES[NCAR] = {"car_vw_golf_gti", "car_audi_rs6", "car_tesla_m3", "car_bmw_x3", "car_toyota_gr_yaris", "car_mercedes_sls", "car_lamborghini_huracan", "car_audi_etron_gt", "car_mercedes_gls"};
+enum Car { Golf, Rs6, Tesla, X3, Yaris, Sls, Huracan, Etron, Gls, H125, NCAR };
+// the helicopter's gauges, in the order of its screens
+enum Gauge { Asi, Horizon, Alti, Vario, Hsi, Rotor, Aux0, Aux1, Aux2, Aux3, Aux4, Clock, Compass, Gps, VemdT, VemdB, Warn, ExitL, ExitR };
+const char* const NAMES[NCAR] = {"car_vw_golf_gti", "car_audi_rs6", "car_tesla_m3", "car_bmw_x3", "car_toyota_gr_yaris", "car_mercedes_sls", "car_lamborghini_huracan", "car_audi_etron_gt", "car_mercedes_gls", "heli_h125"};
 constexpr float DEGF = 0.01745329f;
 constexpr int MAXQ = 12000;
 
@@ -366,6 +368,109 @@ void Cockpit::map(float a0, float b0, float a1, float b1, float across, float w,
   icon(2, Grey, Arrow, n, w * 2.6f, float(s_.yaw) + float(PI));
 }
 
+// ---------------------------------------------------------------- the helicopter's
+void Cockpit::turned(int layer, Col c, const std::string& s, vec2 m, float r, float t, float h) {
+  auto& v = ink_[layer][c];
+  const size_t n0 = v.size();
+  text(layer, c, s, m + vec2(0, r), h, 1, 1);
+  const vec3 o = at(m.x, m.y, layer);
+  const float cs = std::cos(t), sn = std::sin(t);
+  for (size_t i = n0; i < v.size(); i++) {
+    const vec3 d = v[i].p - o;
+    const float a = glm::dot(d, cur_.R), b = glm::dot(d, cur_.U);
+    v[i].p = o + cur_.R * (a * cs + b * sn) + cur_.U * (-a * sn + b * cs);
+  }
+}
+
+void Cockpit::air(const char* clock) {
+  const Look& L = *look_;
+  const State::Air& A = s_.air;
+  char buf[48];
+  const float rpm = float(std::max(A.rotor, sweep_)), kt = float(kmh_ / 1.852), ft = float(A.alt * 3.28084), fpm = float(A.climb * 196.85);
+  const float hd = float(A.heading), hdeg = float(std::fmod(hd / DEGF + 360, 360.0));
+  auto hand = [&](vec2 m, float t, float r1, float w) { needle(3, White, m, t, -0.0085f, r1, w, w * 0.45f); disc(4, Dark, m, 0.0042f); };
+  // ---- airspeed, knots
+  on(L.s[Asi]); hand({0, 0}, (-150 + 300 * sat(std::max(kt, float(sweep_) * 200) / 200)) * DEGF, 0.0310f, 0.0014f);
+  // ---- the artificial horizon: the ball in strips across the leaning horizon, its ladder, the little aircraft
+  {
+    on(L.s[Horizon]);
+    const float R = 0.0318f, k = 0.00078f / DEGF, up = clamp(float(A.pitch) * k, -R * 0.86f, R * 0.86f), lean = float(A.roll);   // (nose down: the horizon climbs; right side down: it leans left)
+    const vec2 X(std::cos(lean), std::sin(lean)), Y(-X.y, X.x), u = (solid_.u0 + solid_.u1) * 0.5f;
+    constexpr int N = 30;
+    auto P = [&](float a, float b) { return X * a + Y * b; };
+    for (int i = 0; i < N; i++) {
+      const float a = -R + 2 * R * float(i) / N, b = a + 2 * R / N, ha = std::sqrt(std::max(0.f, R * R - a * a)), hb = std::sqrt(std::max(0.f, R * R - b * b));
+      const float qa = clamp(up, -ha, ha), qb = clamp(up, -hb, hb);
+      if (ha > qa || hb > qb) quad(0, Accent, {P(a, qa), P(b, qb), P(b, hb), P(a, ha)}, {u, u, u, u});
+      if (qa > -ha || qb > -hb) quad(0, Accent2, {P(a, -ha), P(b, -hb), P(b, qb), P(a, qa)}, {u, u, u, u});
+    }
+    const float hw = std::sqrt(std::max(0.f, R * R - up * up)) * 0.98f;
+    line(1, White, P(-hw, up), P(hw, up), 0.0006f);
+    for (int d = -30; d <= 30; d += 5) {
+      const float b = up + float(d) * DEGF * k, w = d % 10 ? 0.0042f : 0.0086f;
+      if (d == 0 || std::fabs(b) > R - 0.0075f) continue;
+      line(1, White, P(-w, b), P(w, b), 0.00045f);
+    }
+    needle(2, White, {0, 0}, -lean, R - 0.0046f, R - 0.0002f, 0.0014f, 0.0001f);
+    line(3, Amber, {-0.0190f, 0}, {-0.0075f, 0}, 0.0013f); line(3, Amber, {0.0075f, 0}, {0.0190f, 0}, 0.0013f); line(3, Amber, {-0.0075f, 0}, {-0.0075f, -0.0030f}, 0.0011f); line(3, Amber, {0.0075f, 0}, {0.0075f, -0.0030f}, 0.0011f); disc(3, Amber, {0, 0}, 0.0010f);
+  }
+  // ---- height in feet: the long hand a thousand a turn, the short one ten thousand
+  on(L.s[Alti]);
+  std::snprintf(buf, sizeof buf, "%05d", std::max(0, int(ft / 10) * 10)); text(2, White, buf, {0.0002f, -0.0128f}, 0.0066f, 1, 1);
+  needle(3, White, {0, 0}, std::fmod(ft, 10000.f) / 10000 * float(TAU), -0.0060f, 0.0190f, 0.0021f, 0.0011f); hand({0, 0}, std::fmod(ft, 1000.f) / 1000 * float(TAU), 0.0315f, 0.0013f);
+  // ---- climb, 100 ft a minute; heading; the rotor
+  on(L.s[Vario]); hand({0, 0}, (-90 + 168 * clamp(fpm / 6000, -1.f, 1.f)) * DEGF, 0.0305f, 0.0013f);
+  on(L.s[Hsi]);
+  for (int d = 0; d < 360; d += 10) {
+    const float t = float(d) * DEGF - hd;
+    const bool big = d % 30 == 0;
+    line(1, White, pol({0, 0}, 0.0330f, t), pol({0, 0}, big ? 0.0288f : 0.0306f, t), big ? 0.00062f : 0.00038f);
+    if (big) turned(1, d % 90 ? White : Amber, d % 90 ? std::to_string(d / 10) : std::string(1, "NESW"[d / 90]), {0, 0}, 0.0243f, t, d % 90 ? 0.0058f : 0.0074f);
+  }
+  line(3, Amber, {0, -0.0150f}, {0, 0.0135f}, 0.0012f); line(3, Amber, {-0.0115f, 0.0030f}, {0.0115f, 0.0030f}, 0.0012f); line(3, Amber, {-0.0050f, -0.0118f}, {0.0050f, -0.0118f}, 0.0011f);
+  on(L.s[Rotor]);
+  { const float t = (-140 + 280 * sat(rpm * 390 / 450)) * DEGF, q = (-140 + 280 * sat(std::min(1.f, rpm * 1.08f) * 392 / 450)) * DEGF; needle(2, Amber, {0, 0}, q, -0.0050f, 0.0235f, 0.0017f, 0.0008f); hand({0, 0}, t, 0.0305f, 0.0013f); }
+  // ---- the five small ones: fuel, oil's heat and pressure, volts, the hydraulics
+  const float warm = float(1 - std::exp(-s_.start / 60)), run = sat(rpm * 1.3f), val[5] = {float(A.fuel), 0.28f + 0.30f * warm, 0.62f * run, 0.30f + 0.34f * run, 0.66f * sat(rpm * 1.6f)};
+  for (int i = 0; i < 5; i++) { on(L.s[Aux0 + i]); needle(3, White, {0, -0.0022f}, (-100 + 200 * sat(val[i])) * DEGF, -0.0022f, 0.0100f, 0.0008f, 0.0003f); disc(4, Dark, {0, -0.0022f}, 0.0019f); }
+  on(L.s[Clock]);
+  { const float h = float(std::fmod(s_.hour, 12.0)), mi = float(std::fmod(s_.hour * 60, 60.0)); needle(2, White, {0, 0}, h / 12 * float(TAU), -0.0030f, 0.0120f, 0.0013f, 0.0007f); needle(3, White, {0, 0}, mi / 60 * float(TAU), -0.0040f, 0.0188f, 0.0009f, 0.0004f); disc(4, Dark, {0, 0}, 0.0021f); }
+  // ---- the whisky compass on the windscreen's post
+  on(L.s[Compass]);
+  for (int d = 0; d < 360; d += 10) {
+    const float t = wrapPi(float(d) * DEGF - hd);
+    if (std::fabs(t) > 0.62f) continue;
+    const float a = std::sin(t) * 0.0225f;
+    line(1, White, {a, -0.0068f}, {a, d % 30 ? -0.0040f : -0.0020f}, 0.0005f);
+    if (d % 30 == 0 && std::fabs(a) < 0.0112f) text(1, White, d % 90 ? std::to_string(d / 10) : std::string(1, "NESW"[d / 90]), {a, 0.0040f}, 0.0072f);
+  }
+  line(3, Amber, {0, -0.0100f}, {0, 0.0100f}, 0.0006f);
+  // ---- the moving map
+  on(L.s[Gps]);
+  map(-0.0715f, -0.0420f, 0.0715f, 0.0300f, 1150, 0.0017f, Dark, Amber);
+  std::snprintf(buf, sizeof buf, "%d km/h", shown_); text(2, White, buf, {-0.0700f, 0.0372f}, 0.0070f, -1);
+  std::snprintf(buf, sizeof buf, "%03d\xC2\xB0", int(hdeg)); text(2, Amber, buf, {0, 0.0372f}, 0.0076f);
+  std::snprintf(buf, sizeof buf, "%d m", int(A.alt)); text(2, White, buf, {0.0700f, 0.0372f}, 0.0070f, 0);
+  // ---- the engine's two screens
+  const float tq = sat(0.10f * rpm + float(A.power) * 0.9f), ng = 0.62f * sat(rpm * 1.5f) + 0.36f * tq, t4 = rpm < 0.02f ? 20.f : 430 + 330 * tq;
+  on(L.s[VemdT]);
+  { const vec2 M(-0.0180f, -0.0060f); const float t = (-120 + 240 * sat(ng * 1.02f)) * DEGF; needle(3, ng > 0.95f ? Amber : White, M, t, 0.0050f, 0.0255f, 0.0011f, 0.0005f); std::snprintf(buf, sizeof buf, "%.1f", double(ng * 10)); text(2, White, buf, {M.x, M.y - 0.0155f}, 0.0078f); }
+  std::snprintf(buf, sizeof buf, "%d", int(tq * 100)); text(2, Green, buf, {0.0470f, 0.0190f}, 0.0082f, 0); std::snprintf(buf, sizeof buf, "%d", int(t4)); text(2, Green, buf, {0.0470f, 0.0010f}, 0.0082f, 0); std::snprintf(buf, sizeof buf, "%.1f", double(ng * 100)); text(2, Green, buf, {0.0470f, -0.0170f}, 0.0082f, 0);
+  on(L.s[VemdB]);
+  rect(1, A.fuel < 0.12 ? Red : Accent, -0.0440f, -0.0250f, -0.0330f, -0.0250f + 0.0440f * float(A.fuel));
+  std::snprintf(buf, sizeof buf, "%d %%", int(A.fuel * 100)); text(2, White, buf, {-0.0385f, 0.0245f}, 0.0066f);
+  std::snprintf(buf, sizeof buf, "%d", int(rpm * 390)); text(2, White, buf, {0.0460f, 0.0190f}, 0.0074f, 0); std::snprintf(buf, sizeof buf, "%d\xC2\xB0", temp_); text(2, White, buf, {0.0460f, 0.0060f}, 0.0074f, 0);
+  std::snprintf(buf, sizeof buf, "%d m", int(A.agl)); text(2, A.agl < 12 && !A.landed ? Amber : White, buf, {0.0460f, -0.0070f}, 0.0074f, 0); text(2, White, clock, {0.0460f, -0.0200f}, 0.0074f, 0);
+  // ---- the captions that are lit: all of them for a moment as it wakes up, the oil and the generator until it turns
+  on(L.s[Warn]);
+  {
+    static const char* W[12] = {"GOV", "ENG P", "HYDR", "GENE", "MGB P", "MGB T", "BATT", "FUEL P", "FUEL", "PITOT", "DOORS", "HORN"};
+    const bool test = s_.start > 0.35 && s_.start < 1.8, slow = rpm < 0.55f;
+    const bool lit[12] = {false, slow, slow, slow, slow, false, false, slow && rpm < 0.2f, A.fuel < 0.12, A.landed, false, slow};
+    for (int i = 0; i < 12; i++) if (test || lit[i]) { const float a = -0.0345f + 0.0345f * float(i % 3), b = 0.0195f - 0.0130f * float(i / 3); text(2, i == 1 || i == 4 || i == 5 || i == 2 ? Red : Amber, W[i], {a, b}, 0.0068f); }
+  }
+}
+
 // ---------------------------------------------------------------- a frame's values and what they look like in this car
 void Cockpit::update(double dt, const State& s) {
   s_ = s;
@@ -391,6 +496,7 @@ void Cockpit::update(double dt, const State& s) {
   }
   gatherMap(dt);
   for (auto& l : ink_) for (auto& v : l) v.clear();
+  if (kind_ == H125) { char t[16]; std::snprintf(t, sizeof t, "%d:%02d", int(s.hour) % 24, int(s.hour * 60) % 60); air(t); return; }
 
   const Look& L = *look_;
   const float rk = float(std::max(rpm_, sweep_ * red)), v = float(std::max(kmh_, sweep_ * 250)), rf = sat(rk / float(red));
@@ -649,9 +755,10 @@ void Cockpit::use(const std::string& car, const VehicleModel* vm) {
   for (auto& l : ink_) for (auto& v : l) v.clear();
   if (car == car_ && look_) return;
   car_ = car; look_ = nullptr; kind_ = -1;
-  if (!vm) vm = models_.car(car);   // (most cars have their interior in their one model: no full-detail one beside it)
+  const bool heli = car == NAMES[H125];
+  if (!vm && !heli) vm = models_.car(car);   // (most cars have their interior in their one model: no full-detail one beside it)
   for (int i = 0; i < NCAR; i++) if (car == NAMES[i]) kind_ = i;
-  if (kind_ < 0 || !vm || !models_.device() || !models_.fonts()) { kind_ = -1; return; }
+  if (kind_ < 0 || (!vm && !heli) || !models_.device() || !models_.fonts()) { kind_ = -1; return; }
   if (!made_) { made_ = true; atlas(); buffers(); }
   for (auto& q : looks_) if (q.first == car) look_ = &q.second;
   if (!look_) { looks_.reserve(NCAR); looks_.emplace_back(car, build(car, vm)); look_ = &looks_.back().second; }
@@ -925,6 +1032,100 @@ Cockpit::Look Cockpit::build(const std::string&, const VehicleModel* vm) {
       L.ambient = {0.72f, 0.34f, 1.0f};
       break;
     }
+    case H125: {   // (from photographs of an H125's panel: round gauges in two rows of three, the caution panel, two small engine screens, the GPS)
+      theme({"#f4f6f7", "#9aa3ad", "#4a525a", "#2f86d6", "#7b4a22", "#ff3527", "#46d160", "#ffb224", "#0a0b0d", "#6f7a86", "#dfe6ec", "#41505f"});
+      const vec3 n(0, 0.2079f, -0.9781f), front(0, 0, -1);
+      const vec3 at6[6] = {{-0.28f, 0.8400f, 0.7259f}, {-0.37f, 0.8400f, 0.7259f}, {-0.46f, 0.8400f, 0.7259f},   // (airspeed on the left, height on the right)
+                           {-0.46f, 0.7450f, 0.7057f}, {-0.37f, 0.7450f, 0.7057f}, {-0.28f, 0.7450f, 0.7057f}};
+      for (int i = 0; i < 6; i++) L.s[Asi + i] = screen(at6[i], n);
+      for (int i = 0; i < 5; i++) L.s[Aux0 + i] = screen({-0.253f - 0.049f * float(i), 0.9094f, 0.7406f}, n);
+      L.s[Clock] = screen({-0.55f, 0.7695f, 0.7109f}, n); L.s[Compass] = screen({0, 1.2449f, 0.5413f}, front); L.s[Gps] = screen({0.06f, 0.8000f, 0.7156f}, n);
+      L.s[VemdT] = screen({-0.13f, 0.8217f, 0.7202f}, n); L.s[VemdB] = screen({-0.13f, 0.7317f, 0.7011f}, n); L.s[Warn] = screen({-0.13f, 0.9150f, 0.7401f}, n);
+      const char* ink = "#f3f5f6"; const char* fine = "#aab2ba"; const char* red = "#ff3527";
+      auto dial = [&](Face& f, float r) { f.bg("#0c0d0f", "#08090a"); f.disc({0, 0}, r, "#0b0c0e"); f.arc({0, 0}, r * 0.985f, 0, 6.283f, r * 0.02f, "#25282c"); };
+      auto done = [&](int i, Face& f, float r) { put(L.s[i], ringOf({0, 0}, r), f, 0.0009f, true); };
+      {
+        Face f(-0.040f, -0.040f, 0.040f, 0.040f, 5200, fonts); dial(f, 0.0392f);
+        f.arc({0, 0}, 0.0372f, (-150 + 300 * 0.2f) * D, (-150 + 300 * 155.f / 200) * D, 0.0017f, "#2fa84a");
+        f.scale({0, 0}, 0.0362f, -150 * D, 150 * D, 0, 200, 20, 10, 1e9f, 0.0262f, 0.0070f, ink, fine, red);
+        { const float t = (-150 + 300 * 155.f / 200) * D; const vec2 p = pol({0, 0}, 0.0382f, t), q = pol({0, 0}, 0.0310f, t); f.line(p.x, p.y, q.x, q.y, 0.0011f, red); }
+        f.text("KNOTS", 0, 0.0128f, 0.0050f, ink); f.text("AIRSPEED", 0, -0.0135f, 0.0044f, fine); done(Asi, f, 0.0392f);
+      }
+      {
+        Face f(-0.040f, -0.040f, 0.040f, 0.040f, 5200, fonts); dial(f, 0.0392f);
+        for (int t : {-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60}) { const vec2 p = pol({0, 0}, 0.0380f, float(t) * D), q = pol({0, 0}, t % 30 ? 0.0348f : 0.0330f, float(t) * D); f.line(p.x, p.y, q.x, q.y, t % 30 ? 0.0006f : 0.0011f, ink); }
+        done(Horizon, f, 0.0392f);
+      }
+      {
+        Face f(-0.040f, -0.040f, 0.040f, 0.040f, 5200, fonts); dial(f, 0.0392f);
+        f.scale({0, 0}, 0.0374f, 0, 360 * D, 0, 9.8f, 1, 0.2f, 1e9f, 0.0278f, 0.0088f, ink, fine, red);
+        f.text("ALT", 0, 0.0142f, 0.0052f, ink); f.text("100 FEET", 0, 0.0092f, 0.0036f, fine); f.rect(-0.0112f, -0.0172f, 0.0112f, -0.0084f, 0.0008f, "#000000"); f.frame(-0.0112f, -0.0172f, 0.0112f, -0.0084f, 0.0008f, 0.0004f, "#555c64"); done(Alti, f, 0.0392f);
+      }
+      {
+        Face f(-0.040f, -0.040f, 0.040f, 0.040f, 5200, fonts); dial(f, 0.0392f);
+        for (int v = -60; v <= 60; v += 5) {
+          const float t = (-90 + 168 * float(v) / 60) * D; const bool big = v % 20 == 0; const vec2 p = pol({0, 0}, 0.0374f, t), q = pol({0, 0}, big ? 0.0320f : 0.0346f, t); f.line(p.x, p.y, q.x, q.y, big ? 0.0009f : 0.0005f, big ? ink : fine);
+          if (big && std::abs(v) < 60) { const vec2 m = pol({0, 0}, 0.0262f, t); f.text(std::to_string(std::abs(v) / 10), m.x, m.y, 0.0082f, ink, "center", true); }
+        }
+        f.text("6", 0.0270f, 0, 0.0082f, ink, "center", true); f.text("UP", -0.0125f, 0.0098f, 0.0042f, fine); f.text("DOWN", -0.0125f, -0.0098f, 0.0042f, fine); f.text("CLIMB", 0.0090f, 0.0072f, 0.0046f, ink); f.text("1000 FT/MIN", 0.0090f, -0.0075f, 0.0036f, fine); done(Vario, f, 0.0392f);
+      }
+      {
+        Face f(-0.040f, -0.040f, 0.040f, 0.040f, 5200, fonts); dial(f, 0.0392f);
+        for (int t = 0; t < 360; t += 45) { const vec2 p = pol({0, 0}, 0.0384f, float(t) * D), q = pol({0, 0}, 0.0350f, float(t) * D); f.line(p.x, p.y, q.x, q.y, t ? 0.0007f : 0.0016f, t ? fine : "#ffb224"); }
+        done(Hsi, f, 0.0392f);
+      }
+      {
+        Face f(-0.040f, -0.040f, 0.040f, 0.040f, 5200, fonts); dial(f, 0.0392f);
+        auto tt = [&](float v) { return (-140 + 280 * v / 450) * D; };
+        f.arc({0, 0}, 0.0372f, tt(375), tt(405), 0.0021f, "#2fa84a"); f.arc({0, 0}, 0.0372f, tt(320), tt(375), 0.0021f, "#e0a020");
+        f.scale({0, 0}, 0.0362f, -140 * D, 140 * D, 0, 450, 50, 10, 1e9f, 0.0258f, 0.0062f, ink, fine, red);
+        for (float v : {320.f, 430.f}) { const vec2 p = pol({0, 0}, 0.0383f, tt(v)), q = pol({0, 0}, 0.0318f, tt(v)); f.line(p.x, p.y, q.x, q.y, 0.0010f, red); }
+        f.text("ROTOR", 0, 0.0115f, 0.0048f, ink); f.text("RPM", 0, -0.0130f, 0.0046f, fine); done(Rotor, f, 0.0392f);
+      }
+      const char* small[5] = {"FUEL", "OIL \xC2\xB0""C", "OIL BAR", "VOLT", "HYD"};
+      for (int i = 0; i < 5; i++) {
+        Face f(-0.0152f, -0.0152f, 0.0152f, 0.0152f, 7000, fonts); dial(f, 0.0148f);
+        const vec2 m(0, -0.0022f);
+        f.arc(m, 0.0118f, -100 * D, 100 * D, 0.0004f, fine); f.arc(m, 0.0125f, (i == 0 ? -72 : -45) * D, (i == 0 ? 100 : 62) * D, 0.0011f, "#2fa84a"); f.arc(m, 0.0125f, -100 * D, (i == 0 ? -84 : -72) * D, 0.0011f, red);
+        for (int t = -100; t <= 100; t += 25) { const vec2 p = pol(m, 0.0118f, float(t) * D), q = pol(m, t % 50 ? 0.0104f : 0.0094f, float(t) * D); f.line(p.x, p.y, q.x, q.y, 0.0004f, ink); }
+        f.text(small[i], 0, -0.0088f, 0.0040f, ink, "center", true); done(Aux0 + i, f, 0.0148f);
+      }
+      {
+        Face f(-0.0275f, -0.0275f, 0.0275f, 0.0275f, 5600, fonts); dial(f, 0.0269f);
+        for (int i = 0; i < 60; i++) { const float t = float(i) * 6 * D; const vec2 p = pol({0, 0}, 0.0250f, t), q = pol({0, 0}, i % 5 ? 0.0238f : 0.0222f, t); f.line(p.x, p.y, q.x, q.y, i % 5 ? 0.0003f : 0.0008f, i % 5 ? fine : ink); }
+        for (int i = 1; i <= 12; i++) { const vec2 q = pol({0, 0}, 0.0182f, float(i) * 30 * D); f.text(std::to_string(i), q.x, q.y, 0.0056f, ink, "center", true); }
+        done(Clock, f, 0.0269f);
+      }
+      { Face f(-0.020f, -0.020f, 0.020f, 0.020f, 5600, fonts); f.bg("#101214", "#070809"); f.rect(-0.0145f, -0.0110f, 0.0145f, 0.0110f, 0.0015f, "#17191c"); f.line(-0.0130f, -0.0072f, 0.0130f, -0.0072f, 0.0003f, fine); done(Compass, f, 0.0196f); }
+      {
+        Face f(-0.075f, -0.0475f, 0.075f, 0.0475f, 4200, fonts); f.bg("#0a1016", "#070b10"); f.rect(-0.0715f, -0.0420f, 0.0715f, 0.0300f, 0.0006f, "#101b22"); f.line(-0.0715f, 0.0313f, 0.0715f, 0.0313f, 0.0003f, "#33414d");
+        put(L.s[Gps], box(-0.0738f, -0.0462f, 0.0738f, 0.0462f, 0.002f), f, 0.0009f);
+      }
+      {
+        Face f(-0.0525f, -0.040f, 0.0525f, 0.040f, 5200, fonts); f.bg("#050607", "#030404");
+        const vec2 M(-0.0180f, -0.0060f);
+        f.arc(M, 0.0275f, -120 * D, 100 * D, 0.0011f, "#46d160"); f.arc(M, 0.0275f, 100 * D, 116 * D, 0.0011f, "#ffb224"); f.arc(M, 0.0275f, 116 * D, 122 * D, 0.0018f, red);
+        for (int i = 0; i <= 10; i++) { const float t = (-120 + 24 * float(i)) * D; const vec2 p = pol(M, 0.0272f, t), q = pol(M, 0.0248f, t), w = pol(M, 0.0214f, t); f.line(p.x, p.y, q.x, q.y, 0.0005f, ink); if (i % 2 == 0) f.text(std::to_string(i), w.x, w.y, 0.0052f, ink); }
+        f.text("FLI", 0.0310f, 0.0320f, 0.0056f, "#7fc4ff"); f.text("TRQ %", 0.0470f, 0.0262f, 0.0044f, fine, "right"); f.text("T4 \xC2\xB0""C", 0.0470f, 0.0082f, 0.0044f, fine, "right"); f.text("NG %", 0.0470f, -0.0098f, 0.0044f, fine, "right"); f.line(0.0175f, 0.0360f, 0.0175f, -0.0260f, 0.0003f, "#2c333a");
+        put(L.s[VemdT], box(-0.0512f, -0.0386f, 0.0512f, 0.0386f, 0.0015f), f, 0.0009f);
+        Face g(-0.0525f, -0.040f, 0.0525f, 0.040f, 5200, fonts); g.bg("#050607", "#030404");
+        g.frame(-0.0445f, -0.0255f, -0.0325f, 0.0195f, 0.0004f, 0.0004f, ink); for (int i = 1; i < 4; i++) g.line(-0.0325f, -0.0255f + 0.01125f * float(i), -0.0300f, -0.0255f + 0.01125f * float(i), 0.0004f, ink);
+        g.text("FUEL", -0.0385f, 0.0325f, 0.0050f, "#7fc4ff"); g.text("NR RPM", 0.0020f, 0.0190f, 0.0050f, fine, "left"); g.text("OAT", 0.0020f, 0.0060f, 0.0050f, fine, "left"); g.text("HEIGHT", 0.0020f, -0.0070f, 0.0050f, fine, "left"); g.text("TIME", 0.0020f, -0.0200f, 0.0050f, fine, "left"); g.text("VEHICLE", 0.0240f, 0.0325f, 0.0050f, "#7fc4ff"); g.line(-0.0080f, 0.0360f, -0.0080f, -0.0300f, 0.0003f, "#2c333a");
+        put(L.s[VemdB], box(-0.0512f, -0.0386f, 0.0512f, 0.0386f, 0.0015f), g, 0.0009f);
+      }
+      {
+        Face f(-0.055f, -0.030f, 0.055f, 0.030f, 5200, fonts); f.bg("#0d0e10", "#08090a");
+        static const char* W[12] = {"GOV", "ENG P", "HYDR", "GENE", "MGB P", "MGB T", "BATT", "FUEL P", "FUEL", "PITOT", "DOORS", "HORN"};
+        for (int i = 0; i < 12; i++) { const float a = -0.0345f + 0.0345f * float(i % 3), b = 0.0195f - 0.0130f * float(i / 3); f.rect(a - 0.0160f, b - 0.0055f, a + 0.0160f, b + 0.0055f, 0.0005f, "#141619"); f.text(W[i], a, b, 0.0068f, "#3b4046", "center", true); }
+        put(L.s[Warn], box(-0.0540f, -0.0290f, 0.0540f, 0.0290f, 0.001f), f, 0.0009f, true);
+      }
+      for (int i = 0; i < 2; i++) {   // the doors' signs: written once
+        const float q = i ? -1.f : 1.f; Screen e; e.o = vec3(0.7446f * q, 1.2798f, -0.062f); e.N = vec3(-0.9824f * q, -0.1867f, 0); e.R = vec3(0, 0, q); e.U = glm::normalize(vec3(-0.1867f * q, 0.9824f, 0)); L.s[ExitL + i] = e;
+        Face f(-0.073f, -0.020f, 0.073f, 0.020f, 3600, fonts); f.bg("#0f7a3c", "#0c6a33"); f.frame(-0.0695f, -0.0168f, 0.0695f, 0.0168f, 0.002f, 0.0009f, "#eaf6ee"); f.text("EXIT", 0, 0, 0.0225f, "#ffffff", "center", true); put(e, box(-0.0722f, -0.0192f, 0.0722f, 0.0192f, 0.002f), f, 0.0008f, true);
+      }
+      L.ambient = {0.9f, 0.86f, 0.74f}; L.lampA = {-0.36, 1.05, 0.45}; L.lampB = {0.10, 1.05, 0.45};
+      break;
+    }
     default: {   // the GLS (from photographs of the real one): two 12.3 inch screens under one pane of black glass; behind the wheel two
       // round instruments of fine rays with the trip between them in blue, beside them the map with the search field and the climate
       L.s[0] = screen({0.2093f, 1.2108f, 0.8065f}, {0.007f, 0.108f, -0.994f});
@@ -958,8 +1159,8 @@ Cockpit::Look Cockpit::build(const std::string&, const VehicleModel* vm) {
   }
   L.panels = buildModel(dev, faces, "cockpit_faces");
   L.mid = L.s[0].o;
-  L.steerC = vm->steerC; L.steerAxis = glm::normalize(vm->steerAxis);
-  L.eye = L.steerC + vec3(0, 0.27f, -0.6f);
+  if (vm) { L.steerC = vm->steerC; L.steerAxis = glm::normalize(vm->steerAxis); }
+  L.eye = vm ? L.steerC + vec3(0, 0.27f, -0.6f) : vec3(-0.36f, 1.20f, 0);
   L.lampA = dvec3(L.s[0].o) + dvec3(0, -0.42, -0.12); L.lampB = dvec3(-double(L.s[0].o.x), double(L.s[0].o.y) - 0.42, double(L.s[0].o.z) - 0.12);
   return L;
 }

@@ -86,6 +86,55 @@ void CabinDriver::setColours(const vec3& jacket, const vec3& trousers, const vec
   }
 }
 
+// lit as the cabin round it (engine/shaders.h, kind 14)
+void CabinDriver::dress(const CabinShape& c) {
+  shape_ = std::make_shared<CabinShape>(c);
+  auto on = [&](Model& m, float mode) { for (Material& q : m.materials) { q.shading = 14; q.cabin = shape_; q.cab = vec4(float(q.name == "glove" ? CabClass::Leather : q.name == "zip" ? CabClass::Metal : CabClass::Fabric), 1, 0, mode); } };
+  on(*body_, 2);
+  for (auto& h : glove_) on(*h, 3);
+}
+
+// ---- a hand on a rod: B its frame there (y along the rod, the thumb's end up, z ahead), turned about the rod so that the
+// forearm runs to where the elbow hangs; then the arm up to the shoulder
+void CabinDriver::hand(int i, const dvec3& sh, const dvec3& grip, const glm::dmat3& B, const dvec3& pole, double dt, std::vector<glm::dmat4>& J) {
+  const dvec3 tan = B[1], mir(i == 0 ? 1 : -1, 1, 1);   // (the right glove is the left one's mirror image: its own points mirrored in x)
+  auto handAt = [&](double a) { return glm::dmat3(glm::rotate(glm::dmat4(1), a, tan)) * B; };
+  double best = 1e9, al = 0;
+  for (int k = -14; k <= 14; k++) {
+    const double a = k * 0.05;
+    const glm::dmat3 Q = handAt(a);
+    const dvec3 w = grip + Q * ((G_WRIST + G_ARM * 0.012) * mir), e = bend(sh, w, UA, FA, pole);
+    const double off = 1 - glm::dot(glm::normalize(e - w), Q * (G_ARM * mir)) + 0.10 * a * a;
+    if (off < best) { best = off; al = a; }
+  }
+  alpha_[i] = set_ ? alpha_[i] + (al - alpha_[i]) * (1 - std::exp(-dt * 12)) : al;
+  const glm::dmat3 Q = handAt(alpha_[i]);
+  gloveM_[i] = glm::translate(glm::dmat4(1), grip) * glm::dmat4(Q);
+  const dvec3 w = grip + Q * ((G_WRIST + G_ARM * 0.012) * mir);
+  // the shoulder comes forward for a far wheel and gives way for a near one
+  dvec3 s1 = sh;
+  const double L = glm::length(w - sh), Lmax = (UA + FA) * 0.965;
+  if (L > Lmax) s1 += glm::normalize(w - sh) * std::min(L - Lmax, 0.10);
+  const dvec3 e = bend(s1, w, UA, FA, pole);
+  const dvec3 e0 = bend(SH[i], WR[i], UA, FA, pole);
+  const dvec3 n0 = glm::cross(e0 - SH[i], WR[i] - e0), n1 = glm::cross(e - s1, w - e);
+  J[size_t(1 + 2 * i)] = carry(SH[i], frame(e0 - SH[i], n0), s1, frame(e - s1, n1));
+  J[size_t(2 + 2 * i)] = carry(e0, frame(WR[i] - e0, n0), e, frame(w - e, n1));
+}
+
+// a leg from the hip to the ankle (no further than it reaches)
+void CabinDriver::leg(int i, const dvec3& H, const dvec3& ankle, const dvec3& pole, std::vector<glm::dmat4>& J) const {
+  const double l1 = glm::length(KN[i] - HP[i]), l2 = glm::length(AN[i] - KN[i]);
+  const dvec3 h = H + HP[i];
+  dvec3 an = ankle;
+  const double reach = (l1 + l2) * 0.985, dy = an.y - h.y, dx = an.x - h.x;
+  an.z = std::min(an.z, h.z + std::sqrt(std::max(0.01, reach * reach - dy * dy - dx * dx)));
+  const dvec3 k = bend(h, an, l1, l2, pole);
+  const dvec3 n0 = glm::cross(KN[i] - HP[i], AN[i] - KN[i]), n1 = glm::cross(k - h, an - k);
+  J[size_t(5 + 2 * i)] = carry(HP[i], frame(KN[i] - HP[i], n0), h, frame(k - h, n1));
+  J[size_t(6 + 2 * i)] = carry(KN[i], frame(AN[i] - KN[i], n0), k, frame(an - k, n1));
+}
+
 void CabinDriver::pose(double dt, const glm::dmat4& g, const CarTemplate& t, double turn, double lat) {
   if (!ok() || !t.S || !t.steering) { shown_ = false; return; }
   shown_ = true;
@@ -93,17 +142,7 @@ void CabinDriver::pose(double dt, const glm::dmat4& g, const CarTemplate& t, dou
   const CarSeats& S = *t.S;
   if (car_ != S.name) {
     car_ = S.name; set_ = false;
-    // lit as the cabin round it (engine/shaders.h, kind 14)
-    if (const CabinSpec* c = cabinOf(car_)) {
-      auto dress = [&](Model& m, float mode) {
-        auto sh = std::make_shared<CabinShape>(c->shape);
-        m.materials.shrink_to_fit();
-        for (Material& q : m.materials) { q.shading = 14; q.cabin = sh; q.cab = vec4(float(q.name == "glove" ? CabClass::Leather : q.name == "zip" ? CabClass::Metal : CabClass::Fabric), 1, 0, mode); }
-        return sh;
-      };
-      shape_ = dress(*body_, 2);
-      for (auto& h : glove_) { auto sh = dress(*h, 3); for (Material& q : h->materials) q.cabin = shape_; (void)sh; }
-    }
+    if (const CabinSpec* c = cabinOf(car_)) dress(c->shape);
   }
   three::V3 hip;
   carSeatHip(t, 0.1, 0.42, hip);
@@ -127,51 +166,35 @@ void CabinDriver::pose(double dt, const glm::dmat4& g, const CarTemplate& t, dou
     const double at = 0.10;   // (a little above the middle: a quarter to three)
     const dvec3 rad = dvec3(Rw * glm::dvec4(glm::normalize(Xw * (side * std::cos(at)) + Uw * std::sin(at)), 0));
     const dvec3 tan = dvec3(Rw * glm::dvec4(glm::normalize(Uw * std::cos(at) - Xw * (side * std::sin(at))), 0));
-    const dvec3 grip = C + rad * r;
-    const dvec3 sh = H + dvec3(lean * glm::dvec4(SH[i], 0));
-    // the hand's own frame on the rim: y along it (the thumb's side up), x outward, z ahead; turned about the rim so the
-    // forearm runs to where the elbow hangs
-    glm::dmat3 B(rad * side, tan, glm::cross(rad * side, tan));
-    if (side < 0) B = glm::dmat3(-rad, tan, glm::cross(-rad, tan));
-    auto handAt = [&](double a) { return glm::dmat3(glm::rotate(glm::dmat4(1), a, tan)) * B; };
-    const dvec3 mir(side, 1, 1);   // (the right glove is the left one's mirror image: its own points mirrored in x)
-    const dvec3 pole = glm::normalize(dvec3(side * 0.55, -1.0, -0.15));
-    double best = 1e9, al = 0;
-    for (int k = -14; k <= 14; k++) {
-      const double a = k * 0.05;
-      const glm::dmat3 Q = handAt(a);
-      const dvec3 w = grip + Q * ((G_WRIST + G_ARM * 0.012) * mir), e = bend(sh, w, UA, FA, pole);
-      const double off = 1 - glm::dot(glm::normalize(e - w), Q * (G_ARM * mir)) + 0.10 * a * a;
-      if (off < best) { best = off; al = a; }
-    }
-    alpha_[i] = set_ ? alpha_[i] + (al - alpha_[i]) * (1 - std::exp(-dt * 12)) : al;
-    const glm::dmat3 Q = handAt(alpha_[i]);
-    gloveM_[i] = glm::translate(glm::dmat4(1), grip) * glm::dmat4(Q);
-    const dvec3 w = grip + Q * ((G_WRIST + G_ARM * 0.012) * mir);
-    // the shoulder comes forward for a far wheel and gives way for a near one
-    dvec3 s1 = sh;
-    const double L = glm::length(w - sh), Lmax = (UA + FA) * 0.965;
-    if (L > Lmax) s1 += glm::normalize(w - sh) * std::min(L - Lmax, 0.10);
-    const dvec3 e = bend(s1, w, UA, FA, pole);
-    const dvec3 e0 = bend(SH[i], WR[i], UA, FA, pole);
-    const dvec3 n0 = glm::cross(e0 - SH[i], WR[i] - e0), n1 = glm::cross(e - s1, w - e);
-    J[size_t(1 + 2 * i)] = carry(SH[i], frame(e0 - SH[i], n0), s1, frame(e - s1, n1));
-    J[size_t(2 + 2 * i)] = carry(e0, frame(WR[i] - e0, n0), e, frame(w - e, n1));
+    // the hand's own frame on the rim: y along it (the thumb's side up), x outward, z ahead
+    const glm::dmat3 B(rad * side, tan, glm::cross(rad * side, tan));
+    hand(i, H + dvec3(lean * glm::dvec4(SH[i], 0)), C + rad * r, B, glm::normalize(dvec3(side * 0.55, -1.0, -0.15)), dt, J);
   }
   // ---- the legs: down into this car's footwell, the right foot at the pedals
+  for (int i = 0; i < 2; i++)
+    leg(i, H, dvec3(H.x + AN[i].x, S.floor[0] + 0.095, std::max(H.z + 0.56, C.z + 0.24 + (i ? 0.03 : 0.0))), dvec3(i ? -0.20 : 0.24, 1.0, 0.12), J);
+  finish(J, g);
+}
+
+void CabinDriver::posePilot(double dt, const glm::dmat4& g, const std::shared_ptr<CabinShape>& cabin, const dvec3& H, const Grip (&grip)[2], const dvec3 (&ball)[2]) {
+  if (!ok() || !cabin) { shown_ = false; return; }
+  shown_ = true;
+  g_ = g;
+  if (car_ != "helicopter") { car_ = "helicopter"; set_ = false; dress(*cabin); }
+  shape_->a = cabin->a; shape_->d = vec4(vec3(H), 0);
+  std::vector<glm::dmat4> J(9, glm::translate(glm::dmat4(1), H));
+  const glm::dmat4 lean = glm::rotate(glm::dmat4(1), -0.10, dvec3(1, 0, 0));
+  J[0] = J[0] * lean;
   for (int i = 0; i < 2; i++) {
-    const double l1 = glm::length(KN[i] - HP[i]), l2 = glm::length(AN[i] - KN[i]);
-    const dvec3 h = H + HP[i];
-    dvec3 an(H.x + AN[i].x, S.floor[0] + 0.095, std::max(H.z + 0.56, C.z + 0.24 + (i ? 0.03 : 0.0)));
-    const double reach = (l1 + l2) * 0.985, dy = an.y - h.y, dx = an.x - h.x;
-    an.z = std::min(an.z, h.z + std::sqrt(std::max(0.01, reach * reach - dy * dy - dx * dx)));
-    const dvec3 pole(i ? -0.20 : 0.24, 1.0, 0.12), rp = glm::normalize(KN[i] - (HP[i] + AN[i]) * 0.5);
-    const dvec3 k = bend(h, an, l1, l2, pole);
-    const dvec3 n0 = glm::cross(KN[i] - HP[i], AN[i] - KN[i]), n1 = glm::cross(k - h, an - k);
-    (void)rp;
-    J[size_t(5 + 2 * i)] = carry(HP[i], frame(KN[i] - HP[i], n0), h, frame(k - h, n1));
-    J[size_t(6 + 2 * i)] = carry(KN[i], frame(AN[i] - KN[i], n0), k, frame(an - k, n1));
+    const dvec3 y = glm::normalize(grip[i].along), z = glm::normalize(grip[i].ahead - y * glm::dot(grip[i].ahead, y));
+    // (the left elbow close at your side, the right forearm resting on the thigh)
+    hand(i, H + dvec3(lean * glm::dvec4(SH[i], 0)), grip[i].at, glm::dmat3(glm::cross(y, z), y, z), glm::normalize(i == 0 ? dvec3(0.42, -0.9, -0.45) : dvec3(-0.60, -1.0, -0.10)), dt, J);
+    leg(i, H, ball[i] + dvec3(0, -0.055, -0.135), dvec3(i ? -0.34 : 0.34, 1.0, 0.10), J);   // (the knees apart: the stick stands between them)
   }
+  finish(J, g);
+}
+
+void CabinDriver::finish(const std::vector<glm::dmat4>& J, const glm::dmat4& g) {
   pose_.joints.resize(9);
   for (size_t k = 0; k < 9; k++) pose_.joints[k] = mat4(J[k]);
   set_ = true;

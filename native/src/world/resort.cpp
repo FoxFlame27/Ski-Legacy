@@ -461,6 +461,16 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
     // their far copy at 8% fell to the sloppy simplifier (the UV seams stop the clean one) and melted into shards;
     // a gentler copy by the clean simplifier only
     if (name.rfind("trees/", 0) == 0) { ModelLoadOptions t; t.maxTextureSize = 2048; return t; }   // (as world/scenery loads them)
+    if (name.rfind("rail/", 0) == 0) {   // (the railway stations: tools/rail_station_kit.mjs)
+      ModelLoadOptions t = mo;
+      const int cap = textureCap < 2048 ? 2048 : 4096;
+      const bool house = name.rfind("rail/station_", 0) == 0;
+      t.solid = true; t.keepShape = true; t.lodSloppy = false; t.lodRatios = {0.4f, 0.12f, 0.03f};
+      if (house && name.find("_lit") == std::string::npos) { t.colorTextureSize = 4096; t.capFloor = cap; }
+      else if (name == "rail/platform_roof") { t.colorTextureSize = 4096; t.capFloor = 2048; }
+      else if (name == "rail/shelter") t.colorTextureSize = 2048;
+      return t;
+    }
     if (name == "village/clinic" || name == "village/autohaus_out") { o.lodSloppy = false; o.lodRatios = {0.3f, 0.08f, 0.025f}; o.colorTextureSize = 4096; }   // (modelled, baked at 4096)
     // (Dec 26, the user: the hotel's front "smeared into stripes") no house is thinned past what moves its shape or its
     // texture by a few cm, whatever the preset's triangle budget, and the baked sheets keep enough pixels to be sharp:
@@ -705,6 +715,19 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
       q.baseColor = vec4(0.30f, 0.38f, 0.42f, 0.34f); q.roughness = 0.05f; q.metallic = 0.05f; q.shading = model->name.rfind("village/", 0) == 0 ? 12 : 7; q.alpha = Material::Alpha::Blend; q.doubleSided = true;
       // (the Autohaus's glass front, the ski shop's windows: one clear sheet, what stands behind it is what one looks at)
       if (model->name == "village/autohaus_out" || model->name == "village/sports_shop") { q.baseColor = vec4(0.10f, 0.13f, 0.14f, 0.12f); q.shading = 7; q.roughness = 0.04f; q.metallic = 0; q.doubleSided = false; }
+    }
+    if (model->name.rfind("rail/", 0) == 0) {   // (the stations: clear panes, lanterns, the lit rooms behind their windows)
+      const bool lit = model->name.find("_lit") != std::string::npos;
+      for (auto* mats : {&model->materials, &model->lodMaterials}) for (Material& q : *mats) {
+        const std::string n = q.name.rfind("own_", 0) == 0 ? q.name.substr(4) : q.name;
+        if (n.rfind("glass", 0) == 0) { q.baseColor = vec4(0.16f, 0.20f, 0.22f, 0.20f); q.roughness = 0.05f; q.metallic = 0.05f; q.shading = 7; q.alpha = Material::Alpha::Blend; q.doubleSided = true; }
+        else if (n.rfind("lamp", 0) == 0) { q.emissive = hexColor("#ffdfae") * 2.4f; q.emissiveNight = vec2(0.22f, 1.0f); }
+        else if (lit) { q.shading = 7; q.emissiveTex = q.baseTex; q.emissive = hexColor("#ffe2b4") * 1.15f; q.emissiveNight = vec2(0.16f, 0.95f); }
+      }
+      if (model->name == "rail/lamp") for (const glm::dmat4& M : inst) lamps_.push_back(dvec3(M * glm::dvec4(0, 3.36, 0.80, 1)));
+      if (model->name == "rail/platform_roof") for (const glm::dmat4& M : inst) for (double x : {-12.0, -4.5, 4.5, 12.0}) lamps_.push_back(dvec3(M * glm::dvec4(x, 2.95, 2.0, 1)));
+      if (model->name == "rail/station_halt") for (const glm::dmat4& M : inst) for (double x : {-5.6, 1.6, 7.0}) lamps_.push_back(dvec3(M * glm::dvec4(x, 2.7, 1.6, 1)));
+      if (model->name == "rail/shelter") for (const glm::dmat4& M : inst) lamps_.push_back(dvec3(M * glm::dvec4(0, 2.35, 0.1, 1)));
     }
     if (glow > 0) { auto m2 = std::make_shared<Model>(*model); for (auto& mt : m2->materials) mt.glow = glow; model = m2; }
     if (model->name == "lamp_post") {   // (Phase 7) the head: the top of the bounds, over the box's centre

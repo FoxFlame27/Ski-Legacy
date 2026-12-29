@@ -230,6 +230,7 @@ dvec3 Railway::trackPoint(double s, bool loop) const {
 void Railway::update(double dt, bool fast, const dvec3&) {
   if (trains_.empty()) return;
   double scale = ride_.on && fast ? 6 : 1;
+  if (!mpTime && ride_.on && !ride_.departed && settled && scale < 4) { double left = 0; nextTrain(ride_.from, ride_.up, left); if (left > 6) scale = 4; }   // (single player: it does not keep you waiting)
   if (mpTime) t_now_ = std::fmod(mpTime(), t_.rail.cycle * 1000);   // (multiplayer: the shared timeline)
   else t_now_ = std::fmod(t_now_ + dt * scale, t_.rail.cycle * 1000);
   const double el = mpTime && seen_ >= 0 ? std::clamp(t_now_ - seen_, 0.0, 10.0) : dt * scale;
@@ -289,34 +290,119 @@ bool Express::seatWorld(const std::string& id, int n, dvec3& pos, double& yaw) c
 
 static double pmod(double a, double m) { return std::fmod(std::fmod(a, m) + m, m); }
 // the seat to ask the server for in car `car`: the usual window seat, or, with others aboard, the free one closest to them
-static int seatBeside(const Transport::RailData& R, int car, std::vector<int> taken, int after) {
-  for (; after > 0; after--) { const int k = seatBeside(R, car, taken, 0); if (k < 0) break; taken.push_back(k); }
+static int seatBeside(const Transport::RailData& R, int car, std::vector<int> taken, int after, double door) {
+  for (; after > 0; after--) { const int k = seatBeside(R, car, taken, 0, door); if (k < 0) break; taken.push_back(k); }
   const int per = int(R.seats.size());
   if (!per) return car * 48;
   std::vector<char> used(size_t(per), 0);
   std::vector<dvec3> friends;
+  std::vector<char> sat(size_t(per), 0);   // (a passenger drawn there)
+  if (!R.passengers.empty()) for (const auto& q : R.passengers[size_t(car) % R.passengers.size()]) if (q.seat >= 0 && q.seat < per) sat[size_t(q.seat)] = 1;
   for (int n : taken) if (n / per == car) { used[size_t(n % per)] = 1; friends.push_back(dvec3(R.seats[size_t(n % per)])); }
   int best = -1;
   double bd = 1e18;
   for (int k = 0; k < per; k++) {
     if (used[size_t(k)]) continue;
     const dvec3 p(R.seats[size_t(k)]);
-    double d = 0.05 * glm::length(p - dvec3(R.seat)), n = friends.empty() ? 0 : 1e9;
+    double d = (door < 1e8 ? 0.12 * std::fabs(p.z - door) : 0.05 * glm::length(p - dvec3(R.seat))) + (sat[size_t(k)] ? 2.5 : 0), n = friends.empty() ? 0 : 1e9;
     for (const dvec3& f : friends) n = std::min(n, glm::length(p - f));
     d += n + (std::fabs(p.x) < 0.8 ? 0.3 : 0);   // (the first takes the window, the next one sits down beside them: nobody climbs over anyone)
     if (d < bd) { bd = d; best = k; }
   }
   return best < 0 ? -1 : car * per + best;
 }
-int Railway::pickSeat(int after) const { return ride_.on ? seatBeside(t_.rail, ride_.car, taken, after) : -1; }
-int Express::pickSeat(int after) const { return ride_.on ? seatBeside(t_.rail, 0, taken, after) : -1; }
+int Railway::pickSeat(int after) const { return ride_.on ? seatBeside(t_.rail, ride_.car, taken, after, ride_.door) : -1; }
+int Express::pickSeat(int after) const { return ride_.on ? seatBeside(t_.rail, ride_.car, taken, after, ride_.door) : -1; }
+
+// (the doorways of a whole train on the platform's side: car * 2 + 0 / 1, the nearest to p)
+template <class CarM> static int nearestDoor(const dvec3& p, int car0, int car1, const CarM& carM, double* dist) {
+  int best = -1;
+  double bd = 1e18;
+  for (int c = car0; c < car1; c++) {
+    glm::dmat4 M;
+    carM(c, M);
+    const dvec3 q = dvec3(glm::inverse(M) * glm::dvec4(p, 1));
+    for (int k = 0; k < 2; k++) {
+      const double d = std::hypot(std::max(0.0, std::fabs(q.x) - 1.3), q.z - TRAIN_DOORS[k]);
+      if (d < bd) { bd = d; best = c * 2 + k; }
+    }
+  }
+  if (dist) *dist = bd;
+  return best;
+}
+int Railway::doorNear(const dvec3& p, double* dist) const {
+  return ride_.on ? nearestDoor(p, 0, ncars_, [&](int c, glm::dmat4& M) { carMatrix(ride_.train, c, M); }, dist) : -1;
+}
+int Express::doorNear(const dvec3& p, double* dist) const {
+  return ride_.on ? nearestDoor(p, 0, 4, [&](int c, glm::dmat4& M) { carMatrix(ride_.train, c, M); }, dist) : -1;
+}
+// (friends getting on together go into the same carriage, each by its door nearest to them)
+void Railway::byDoor(const dvec3& p, const std::vector<dvec3>& with) {
+  if (!ride_.on) return;
+  int d = doorNear(p);
+  if (!with.empty()) { const int c = doorNear(with[0]) / 2; d = nearestDoor(p, c, c + 1, [&](int k, glm::dmat4& M) { carMatrix(ride_.train, k, M); }, nullptr); }
+  if (d < 0) return;
+  ride_.car = d / 2; ride_.door = TRAIN_DOORS[d % 2];
+  if (const int s = seatBeside(t_.rail, ride_.car, taken, int(with.size()), ride_.door); s >= 0 && !t_.rail.seats.empty()) ride_.seat = s % int(t_.rail.seats.size());
+}
+void Express::byDoor(const dvec3& p, const std::vector<dvec3>& with) {
+  if (!ride_.on) return;
+  int d = doorNear(p);
+  if (!with.empty()) { const int c = doorNear(with[0]) / 2; d = nearestDoor(p, c, c + 1, [&](int k, glm::dmat4& M) { carMatrix(ride_.train, k, M); }, nullptr); }
+  if (d < 0) return;
+  ride_.car = d / 2; ride_.door = TRAIN_DOORS[d % 2];
+  if (const int s = seatBeside(t_.rail, ride_.car, taken, int(with.size()), ride_.door); s >= 0 && !t_.rail.seats.empty()) seat_ = s % int(t_.rail.seats.size());
+}
+bool Railway::doorsOpen(int st, bool up) const {
+  const int nst = int(t_.rail.stations.size()), dir = up ? 1 : -1;
+  for (const auto& tr : trains_) if (tr.st.at == st && tr.doors > 0.3 && (tr.st.dir == dir || st == 0 || st == nst - 1)) return true;
+  return false;
+}
+bool Express::doorsOpen(int from, int to) const {
+  const int dir = rideTime(from, to, 1) <= rideTime(from, to, -1) ? 1 : -1;
+  for (const auto& tr : trains_) if (tr.dir == dir && tr.st.at == from && tr.doors > 0.3 && tr.st.left >= 4) return true;
+  return false;
+}
+void Railway::bringIn(int st, bool up, double in) {
+  if (mpTime || trains_.empty()) return;
+  double left = 0;
+  const double next = nextTrain(st, up, left);
+  if (next < 0 || (next == 0 && left > 12) || (next > 0 && next <= in)) return;
+  const int nst = int(t_.rail.stations.size());
+  if (st == 0) up = true;
+  if (st == nst - 1) up = false;
+  double u0 = 0, dur = 0;
+  if (!windowAt(t_.rail.stations[size_t(st)].id, up, u0, dur)) return;
+  const double C = t_.rail.cycle;
+  double best = 1e18;
+  for (const auto& tr : trains_) best = std::min(best, pmod(u0 - in - pmod(t_now_ / C + tr.phase, 1.0) * C, C));   // (the soonest one that is not there yet)
+  t_now_ += best;
+  for (auto& tr : trains_) { tr.st = trainState(t_now_, tr.phase); tr.doors = tr.st.at >= 0 ? 1 : 0; if (tr.st.at >= 0) tr.stop = tr.st.at; }
+}
+void Express::bringIn(int from, int to, double in) {
+  if (mpTime || trains_.empty()) return;
+  double left = 0;
+  const double next = nextTrain(from, to, left);
+  if (next < 0 || (next == 0 && left > 12) || (next > 0 && next <= in)) return;
+  const int dir = rideTime(from, to, 1) <= rideTime(from, to, -1) ? 1 : -1;
+  const Way& w = way(dir);
+  for (const Seg& g : w.segs) {
+    if (!g.dwell || g.st != from) continue;
+    double best = 1e18;
+    for (size_t k = 0; k < trains_.size(); k++) if (trains_[k].dir == dir) best = std::min(best, pmod(g.t0 - in - u(int(k)), w.loop));
+    if (best < 1e17) { off_[dir > 0 ? 0 : 1] += best; update(0, false, dvec3(0)); }
+    return;
+  }
+}
 void Railway::setRideSeat(int n) {
   const int per = std::max(1, int(t_.rail.seats.size()));
   if (!ride_.on || n < 0 || n / per >= ncars_ || t_.rail.seats.empty()) return;
   ride_.car = n / per; ride_.seat = n % per;
 }
 void Express::setRideSeat(int n) {
-  if (ride_.on && n >= 0 && n < int(t_.rail.seats.size())) seat_ = n;
+  const int per = std::max(1, int(t_.rail.seats.size()));
+  if (!ride_.on || n < 0 || n / per >= 4) return;
+  ride_.car = n / per; seat_ = n % per;
 }
 double Railway::nextTrain(int st, bool up, double& left) const {
   left = 0;
@@ -362,6 +448,10 @@ int Railway::stationNear(const dvec3& p) const {
   for (size_t i = 0; i < t_.rail.stations.size(); i++) {
     const auto& st = t_.rail.stations[i];
     if (st.hasBoard && std::hypot(p.x - st.board.x, p.z - st.board.y) <= 9) return int(i);
+    if (st.underground) continue;
+    // (Dec 29 2026: anywhere on its platform, every carriage has its doors)
+    const Line::Near nn = t_.rail.line.nearest(p.x, p.z, 10);
+    if (nn.d <= 6.2 && nn.d >= 1.5 && nn.s > st.s - 36 && nn.s < st.s + 36 && std::fabs(t_.rail.line.at(nn.s).y - p.y) < 3) return int(i);
   }
   return -1;
 }
@@ -390,7 +480,9 @@ bool Railway::board(int st, bool up) {
   if (st == nst - 1) up = false;
   int dir = up ? 1 : -1;
   int train = 0;
-  if (mpTime) {
+  bool there = false;
+  for (const auto& tr : trains_) there = there || (tr.st.at == st && tr.doors > 0.2 && (tr.st.dir == dir || st == 0 || st == nst - 1));
+  if (mpTime || there) {
     // multiplayer (transit.js): nobody brings or holds a train: the one standing at this platform, going your way
     train = -1;
     for (size_t k = 0; k < trains_.size(); k++)
@@ -419,7 +511,7 @@ TrainRide Railway::ride() const {
   const dvec3 seatL = given ? dvec3(R.seats[size_t(ride_.seat)]) : dvec3(R.seat);
   const double seatYaw = given ? double(R.seats[size_t(ride_.seat)].w) : R.seatYaw;
   r.seat = dvec3(M * glm::dvec4(seatL, 1));
-  r.car = M; r.seatLocal = seatL; r.seatYaw = seatYaw;
+  r.car = M; r.seatLocal = seatL; r.seatYaw = seatYaw; r.doorZ = ride_.door;
   dvec3 f = dvec3(M * glm::dvec4(std::sin(seatYaw), 0, std::cos(seatYaw), 0));
   r.fwd = glm::normalize(dvec3(f.x, 0, f.z) + dvec3(1e-9));
   const State& st = trains_[size_t(ride_.train)].st;
@@ -489,6 +581,7 @@ static double carDist(const glm::dmat4& M, const dvec3& cam, double half) {
   const dvec3 d = cam - dvec3(M[3]), f(M[2]);
   return glm::length(d - f * std::clamp(glm::dot(d, f), -half, half));
 }
+static constexpr double NOSE_Z = 8.79, NOSE_Y = 0.68;   // (the coupler head at a carriage's nose)
 static constexpr double PASSENGERS = 42;   // (that near they are seen through the windows)
 
 void Railway::addPeople(People& people, const dvec3& cam) const {
@@ -513,7 +606,7 @@ void Express::addPeople(People& people, const dvec3& cam) const {
     for (int c = 0; c < 4; c++) {
       glm::dmat4 M;
       carMatrix(int(t), c, M);
-      if (!(own && insideView && c == 0) && carDist(M, cam, t_.rail.car.half) > (own && insideView ? 16 : PASSENGERS)) continue;
+      if (!(own && insideView && c == ride_.car) && carDist(M, cam, t_.rail.car.half) > (own && insideView ? 16 : PASSENGERS)) continue;
       if (!asked) { asked = true; held = own ? taken : takenOn ? takenOn(int(t)) : std::vector<int>(); }
       seatPassengers(people, t_.rail, size_t(c), M, held);
     }
@@ -531,6 +624,14 @@ void Railway::addDraw(VehicleDraw& draw, const dvec3& cam) const {
       if (models_.rail.coach.ok() && (d < 900 || riding)) {
         const Train& tr = trains_[t];
         models_.drawCoach(draw, M, cam, false, riding && insideView, tr.doors, tr.doors > 0 && tr.stop >= 0 ? platformSide(M, t_.rail.line, &t_.rail.stations[size_t(tr.stop)]) : 0);
+        if (k % 2 == 1 && k + 1 < ncars_ && d < 90 && models_.rail.coach.coupler) {   // (the next unit's nose is right behind this one's: coupled)
+          glm::dmat4 N;
+          carMatrix(int(t), k + 1, N);
+          const double e = glm::dot(dvec3(N[3]) - dvec3(M[3]), dvec3(M[2])) > 0 ? NOSE_Z : -NOSE_Z, g = glm::dot(dvec3(M[3]) - dvec3(N[3]), dvec3(N[2])) > 0 ? NOSE_Z : -NOSE_Z;
+          const dvec3 a = dvec3(M * glm::dvec4(0, NOSE_Y, e, 1)), b = dvec3(N * glm::dvec4(0, NOSE_Y, g, 1));
+          const dvec3 z = glm::normalize(b - a), x = glm::normalize(glm::cross(dvec3(M[1]), z)), m = (a + b) * 0.5;
+          draw.add(models_.rail.coach.coupler.get(), glm::dmat4(glm::dvec4(x, 0), glm::dvec4(glm::cross(z, x), 0), glm::dvec4(z, 0), glm::dvec4(m, 1)), d < 25 ? 0 : 1);
+        }
         continue;
       }
       if (d > 220 && !riding) { if (models_.rail.lo) draw.add(models_.rail.lo.get(), M, 0); continue; }
@@ -620,6 +721,7 @@ double Express::u(int k) const {
 void Express::update(double dt, bool fast, const dvec3&) {
   if (trains_.empty()) return;
   double scale = ride_.on && fast ? t_.express.fast : 1;
+  if (!mpTime && ride_.on && !ride_.departed && settled && trains_[size_t(ride_.train)].st.left > 6) scale = std::max(scale, 4.0);   // (single player: it does not keep you waiting)
   timeScale_ = scale;
   t_now_ = std::fmod(t_now_ + dt * scale, up_.loop * 1000);
   for (size_t k = 0; k < trains_.size(); k++) {
@@ -680,7 +782,9 @@ bool Express::board(int from, int to) {
     double d = std::remainder(want - u(int(k)), L);
     if (std::fabs(d) < std::fabs(best)) { best = d; bk = int(k); }
   }
-  if (mpTime) {
+  bool there = false;
+  for (const auto& tr : trains_) there = there || (tr.dir == dir && tr.st.at == from && tr.doors > 0.2 && tr.st.left >= 4);
+  if (mpTime || there) {
     // multiplayer: the train standing at this platform now (at least 4 s before it leaves, transit.js BOARD_MIN)
     bk = -1;
     for (size_t k = 0; k < trains_.size(); k++)
@@ -721,13 +825,13 @@ TrainRide Express::ride() const {
   if (!ride_.on) return r;
   r.on = true;
   glm::dmat4 M;
-  carMatrix(ride_.train, 0, M);
+  carMatrix(ride_.train, ride_.car, M);
   const auto& R = t_.rail;
   const bool moved = seat_ >= 0 && size_t(seat_) < R.seats.size();   // (sat down somewhere else after a walk)
   const dvec3 seatL = moved ? dvec3(R.seats[size_t(seat_)]) : dvec3(R.seat);
   const double seatYaw = moved ? double(R.seats[size_t(seat_)].w) : R.seatYaw;
   r.seat = dvec3(M * glm::dvec4(seatL, 1));
-  r.car = M; r.seatLocal = seatL; r.seatYaw = seatYaw;
+  r.car = M; r.seatLocal = seatL; r.seatYaw = seatYaw; r.doorZ = ride_.door;
   dvec3 f = dvec3(M * glm::dvec4(std::sin(seatYaw), 0, std::cos(seatYaw), 0));
   r.fwd = glm::normalize(dvec3(f.x, 0, f.z) + dvec3(1e-9));
   const State& st = trains_[size_t(ride_.train)].st;
@@ -762,14 +866,14 @@ void Express::addDraw(VehicleDraw& draw, const dvec3& cam) const {
       double d = glm::length(dvec3(M[3]) - cam);
       if (models_.rail.coach.ok() && (d0 < 900 || mine)) {
         const Train& tr = trains_[k];
-        models_.drawCoach(draw, M, cam, true, mine && c == 0 && insideView, tr.doors, tr.doors > 0 && tr.stop >= 0 ? platformSide(M, t_.express.line, nullptr) : 0);
+        models_.drawCoach(draw, M, cam, true, mine && c == ride_.car && insideView, tr.doors, tr.doors > 0 && tr.stop >= 0 ? platformSide(M, t_.express.line, nullptr) : 0);
         continue;
       }
       if (d0 > 420 && !mine) {   // (express.js place: the whole train by its distance, the far version in the blue livery)
         if (models_.rail.loExpress) draw.add(models_.rail.loExpress.get(), M, 0, vec4(hexColor("#1546c8"), 1));
         continue;
       }
-      if (mine && c == 0 && insideView && (models_.rail.cabinExpress || models_.rail.cabin)) { draw.add((models_.rail.cabinExpress ? models_.rail.cabinExpress : models_.rail.cabin).get(), M, 0); continue; }   // (the Express's own furnished cabin)
+      if (mine && c == ride_.car && insideView && (models_.rail.cabinExpress || models_.rail.cabin)) { draw.add((models_.rail.cabinExpress ? models_.rail.cabinExpress : models_.rail.cabin).get(), M, 0); continue; }   // (the Express's own furnished cabin)
       // (Phase 7) the Legacy Express in its blue livery (the Wolkenspitzbahn keeps the red)
       if (models_.rail.express.ok()) draw.add(models_.rail.express.model.get(), M * glm::dmat4(models_.rail.express.fit), 0, vec4(hexColor("#1546c8"), 1));
       else if (models_.rail.body.ok()) draw.add(models_.rail.body.model.get(), M * glm::dmat4(models_.rail.body.fit), 0);

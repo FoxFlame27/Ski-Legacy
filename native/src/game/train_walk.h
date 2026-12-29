@@ -1,4 +1,4 @@
-// Getting on and off a train with your own eyes: from the platform up the steps, through the open door, along the aisle
+// Getting on and off a train (and the ski bus) with your own eyes: from the platform up the steps, through the open door, along the aisle
 // and down onto your seat (and the same way out). The way lies in the carriage's own frame, so it stays right however the
 // train stands or moves.
 #pragma once
@@ -6,27 +6,67 @@
 #include "game/trains.h"
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <vector>
 
 namespace sl {
 
 struct TrainWalk {
+  /// the way in of a kind of vehicle, in its own frame, measured from its centre line out: where you stand before the
+  /// door and your eyes' height there, the steps (across, eyes' height), the heights in the aisle and beside the seat,
+  /// how high your eyes are over your feet, how far in you are through the door, how far out you may stand on your way there
+  struct Way {
+    double stand, eyes; std::vector<dvec2> steps; double aisle, row, up, thru, edge, deck, far; bool train;
+  };
+  static const Way& trainWay() { static const Way w{2.25, 1.76, {{1.72, 2.10}, {1.05, 2.63}}, 2.64, 2.58, 1.66, 1.1, 2.6, 0.15, 4.4, true}; return w; }
+  // (the ski bus: three steps up behind its front door, public/models/bus/front.glb; its floor is 1.01 m over the road)
+  static const Way& busWay() { static const Way w{1.72, 1.64, {{0.95, 2.03}, {0.61, 2.23}, {0.27, 2.43}, {0.03, 2.62}}, 2.62, 2.34, 1.61, 0.95, 1.95, 0.0, 3.2, false}; return w; }
+  Way way = trainWay();
   bool on = false, out = false;
   double t = 0;
 
-  /// wait: seconds you stand and let the others in first (several get on at the same door)
-  void in(const TrainRide& tr, const dvec3& eye, const dvec3& dir, double eyeUp, double wait = 0) {
+  /// feet: where you stand; eye, dir: the camera as it is (it comes to your own eyes in the first steps); wait: seconds you
+  /// stand and let the others in first (several get on at the same door); free: may you walk straight from a to b (world)
+  void in(const TrainRide& tr, const dvec3& feet, const dvec3& eye, const dvec3& dir, double eyeUp, double wait = 0,
+          const std::function<bool(const dvec3&, const dvec3&)>& free = nullptr) {
     const glm::dmat4 I = glm::inverse(tr.car);
-    const dvec3 a = dvec3(I * glm::dvec4(eye, 1));
+    const dvec3 a = dvec3(I * glm::dvec4(feet + dvec3(0, 1.66, 0), 1));
     dir0_ = glm::normalize(dvec3(I * glm::dvec4(dir, 0)));
-    const double s = a.x < 0 ? -1 : 1, dz = door(tr.seatLocal.z);
-    dvec3 from(s * 4.4, 1.78, dz + std::clamp(a.z - dz, -2.6, 2.6));   // (from wherever you stood: at most a few steps along the platform)
-    if (glm::length(a - from) < 3.5) from = a;
+    const double s = way.train ? (a.x < 0 ? -1 : 1) : (tr.doorSide < 0 ? -1 : 1), dz = tr.doorZ < 1e8 ? tr.doorZ : door(tr.seatLocal.z);
+    dvec3 from(s * way.far, way.eyes + 0.02, dz + std::clamp(a.z - dz, -2.6, 2.6));   // (the top station: its terrace lies far over the train)
+    by_.clear();
+    if (std::hypot(a.x - s * 1.7, a.z - dz) < 16 && std::fabs(a.y - way.eyes) < 1.2) {
+      from = a;
+      // round whatever stands on the platform (posts, benches, people's bags): out to its edge first, then along it
+      auto W = [&](const dvec3& p) { return dvec3(tr.car * glm::dvec4(p.x, way.deck, p.z, 1)); };
+      const dvec3 front(s * way.edge, way.eyes + 0.02, dz);
+      if (!way.train && a.x * s < 1.5) {   // (the bus stands between you and its door: round its nose, or its tail if that is nearer)
+        const double nose = 5.5, tail = -5.5, side = a.x * s < -1.5 ? -1 : 0;
+        const bool byNose = std::fabs(nose - a.z) + std::fabs(nose - dz) <= std::fabs(a.z - tail) + std::fabs(dz - tail);
+        const double z = byNose ? nose : tail;
+        if (side < 0 && std::fabs(a.z) < 5.2) by_.push_back(dvec3(-s * std::max(1.95, std::fabs(a.x) * 0.8), way.eyes, byNose ? 4.9 : -4.9));
+        if (side < 0) by_.push_back(dvec3(-s * 0.9, way.eyes, z));
+        by_.push_back(dvec3(s * 1.5, way.eyes, z));
+        by_.push_back(dvec3(s * (way.edge + 0.15), way.eyes, byNose ? 4.3 : -4.3));
+      } else if (free && !free(W(a), W(front))) {
+        double best = 1e18;
+        dvec3 b(0), c(0);
+        for (double x : {way.edge + 0.1, way.edge + 0.7, way.edge + 1.3}) for (double o = -7; o <= 7.01; o += 0.5) {
+          const dvec3 q(s * x, way.eyes + 0.02, a.z + o);
+          const double l = glm::length(q - a) + glm::length(front - q);
+          if (l < best && free(W(a), W(q)) && free(W(q), W(front))) { best = l; b = q; }
+        }
+        if (best < 1e17) by_.push_back(b);
+      }
+      if (std::fabs(a.z - dz) > 1.2 && std::fabs(a.x) < way.edge - 0.1 && by_.empty()) by_.push_back(dvec3(s * way.edge, way.eyes + 0.02, dz + (a.z < dz ? -0.9 : 0.9)));   // (right beside the train: not along its skin into the door)
+    }
     from_ = from; s_ = s; dz_ = dz; quick_ = 1;
+    look_ = dvec3(I * glm::dvec4(eye, 1)) - from;
+    if (glm::length(look_) > 9) look_ = dvec3(0);
     plan(tr, eyeUp);
     // about to leave: at a jog, and closer behind the others, so that everybody is through the door before it shuts
     double thru = 0;
-    for (size_t i = 0; i < P_.size(); i++) if (std::fabs(P_[i].x) < 1.1) { thru = T_[i]; break; }
+    for (size_t i = 0; i < P_.size(); i++) if (std::fabs(P_[i].x) < way.thru) { thru = T_[i]; break; }
     if (tr.left > 0 && wait + thru > tr.left - 1) { quick_ = std::clamp((tr.left - 1) / (wait + thru), 0.5, 1.0); wait *= quick_; plan(tr, eyeUp); }
     begin(false);
     t = -wait;
@@ -34,14 +74,14 @@ struct TrainWalk {
   /// another seat than you set out for (online: the server gave it to a friend): the same way in, on to the new one
   void again(const TrainRide& tr, double eyeUp) { if (on && !out && glm::length(tr.seatLocal - for_) > 0.05) plan(tr, eyeUp); }
   /// the train rolls off: whoever still stands on the platform or the step is inside at once
-  void rolling() { if (on && !out && outside()) for (size_t i = 0; i < P_.size(); i++) if (std::fabs(P_[i].x) < 1.1) { t = std::max(t, T_[i]); break; } }
+  void rolling() { if (on && !out && outside()) for (size_t i = 0; i < P_.size(); i++) if (std::fabs(P_[i].x) < way.thru) { t = std::max(t, T_[i]); break; } }
   /// which of a car's two doors is yours from a seat at z
   static double door(double z) { return std::fabs(z - 4.10) < std::fabs(z + 7.05) ? 4.10 : -7.05; }
   /// wait: seconds you stay seated and let the one on the aisle beside you out first
   void leave(const TrainRide& tr, double side, double eyeUp, double wait = 0) {
-    const double s = side < 0 ? -1 : 1, dz = door(tr.seatLocal.z);
-    P_.clear(); T_.clear();
-    add(dvec3(s * 1.05, 2.63, dz), 0);
+    const double s = side < 0 ? -1 : 1, dz = way.train || tr.doorZ > 1e8 ? door(tr.seatLocal.z) : tr.doorZ;
+    P_.clear(); T_.clear(); look_ = dvec3(0); by_.clear();
+    add(dvec3(s * way.steps.back().x, way.steps.back().y, dz), 0);
     inside(tr, dz, eyeUp);
     std::reverse(P_.begin(), P_.end());
     std::vector<double> d;
@@ -49,9 +89,9 @@ struct TrainWalk {
     std::reverse(d.begin(), d.end());
     T_.assign(1, 0);
     for (double q : d) T_.push_back(T_.back() + q);
-    add(dvec3(s * 1.72, 2.10, dz), WALK * 0.62);
-    add(dvec3(s * 2.25, 1.76, dz), WALK * 0.62);
-    add(dvec3(s * 3.6, 1.78, dz), WALK);
+    for (size_t i = way.steps.size() - 1; i-- > 0;) add(dvec3(s * way.steps[i].x, way.steps[i].y, dz), WALK * 0.62);
+    add(dvec3(s * way.stand, way.eyes, dz), WALK * 0.62);
+    add(dvec3(s * (way.stand + 1.35), way.eyes + 0.02, dz), WALK);
     dir0_ = seat_;
     begin(true);
     t = -wait;
@@ -66,7 +106,7 @@ struct TrainWalk {
     const double e = T_.back(), k = std::clamp(t, 0.0, e);
     dvec3 p = at(k);
     const dvec3 v = t < 0 ? dvec3(0) : (at(std::min(e, k + 0.1)) - p) / 0.1;
-    p.y = std::fabs(p.x) < 1.2 ? tr.seatLocal.y - TRAIN_SEAT : p.y - 1.66;
+    p.y = way.train && std::fabs(p.x) < 1.2 ? tr.seatLocal.y - TRAIN_SEAT : p.y - way.up;
     foot = dvec3(tr.car * glm::dvec4(p, 1));
     const dvec3 d = dvec3(tr.car * glm::dvec4(last_, 0));
     yaw = std::atan2(d.x, d.z);
@@ -82,6 +122,7 @@ struct TrainWalk {
     dvec3 d = glm::length(q) > 0.08 ? glm::normalize(glm::normalize(q) + dvec3(0, -0.10, 0)) : out ? last_ : seat_;
     d = turn(dir0_, d, smooth(k / 0.7));
     if (!out) d = turn(d, seat_, smooth((k - (e - 2.2)) / 1.3));
+    if (!out && look_ != dvec3(0)) p += look_ * (1 - smooth((t + 0.05) / 0.75));   // (from the camera behind you into your own eyes)
     p.y -= 0.022 * std::fabs(std::sin(k * 1.9 * PI)) * smooth(k / 0.4) * smooth((e - k) / 1.0);   // (your steps)
     last_ = d;
     eye = dvec3(tr.car * glm::dvec4(p, 1));
@@ -106,19 +147,28 @@ private:
     P_.clear(); T_.clear();
     for_ = tr.seatLocal;
     add(from_, 0);
-    add(dvec3(s_ * 2.25, 1.76, dz_), WALK);
-    add(dvec3(s_ * 1.72, 2.10, dz_), WALK * 0.62);
-    add(dvec3(s_ * 1.05, 2.63, dz_), WALK * 0.62);
+    double l = 0;
+    { dvec3 q = from_; for (const dvec3& b : by_) { l += glm::length(b - q); q = b; } l += glm::length(dvec3(s_ * way.stand, way.eyes, dz_) - q); }
+    const double go = std::clamp(l / 2.6, WALK, 3.0);   // (from farther along the platform at a brisk pace)
+    for (const dvec3& b : by_) add(b, go);
+    add(dvec3(s_ * way.stand, way.eyes, dz_), go);
+    for (const dvec2& q : way.steps) add(dvec3(s_ * q.x, q.y, dz_), WALK * 0.62);
     for (double& q : T_) q *= quick_;
     inside(tr, dz_, eyeUp);
   }
   void inside(const TrainRide& tr, double dz, double eyeUp) {
     const double sx = tr.seatLocal.x, sz = tr.seatLocal.z, f = std::cos(tr.seatYaw);
     seat_ = dvec3(std::sin(tr.seatYaw), -0.04, std::cos(tr.seatYaw));
-    add(dvec3(0.12 * (sx < 0 ? -1 : 1), 2.64, dz), WALK * 0.8);
+    if (way.train) add(dvec3(0.12 * (sx < 0 ? -1 : 1), way.aisle, dz), WALK * 0.8);
+    else add(dvec3(0.02, way.aisle, dz - 0.25), WALK * 0.8);
     const double row = sz + f * 0.42;   // (in front of the seat, where its legroom is)
-    add(dvec3(0, 2.64, dz + (row - dz) * 0.9), WALK);
-    add(dvec3(sx * 0.62, 2.58, row), WALK * 0.7);
+    if (way.train) add(dvec3(0, way.aisle, dz + (row - dz) * 0.9), WALK);
+    else {   // (the bus: you duck under the luggage rack over the seats)
+      const double z1 = row + (dz > row ? 0.55 : -0.55);
+      if ((dz - z1) * (dz > row ? 1 : -1) > 0.3) add(dvec3(0, way.aisle, z1), WALK);
+      add(dvec3(0.04 * (sx < 0 ? -1 : 1), way.aisle - 0.20, row + (dz > row ? 0.08 : -0.08)), WALK * 0.7);
+    }
+    add(dvec3(sx * 0.62, way.row, row), WALK * 0.7);
     add(dvec3(sx, tr.seatLocal.y + eyeUp, sz + f * 0.19), 1.0);
   }
   void begin(bool o) { on = true; out = o; t = 0; last_ = dir0_; }
@@ -131,7 +181,8 @@ private:
   }
   std::vector<dvec3> P_;
   std::vector<double> T_;
-  dvec3 dir0_{0, 0, 1}, seat_{0, 0, 1}, from_{0}, for_{0};
+  std::vector<dvec3> by_;
+  dvec3 dir0_{0, 0, 1}, seat_{0, 0, 1}, from_{0}, for_{0}, look_{0};
   double s_ = 1, dz_ = 0, quick_ = 1;
   mutable dvec3 last_{0, 0, 1};
 };

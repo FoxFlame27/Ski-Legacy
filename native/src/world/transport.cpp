@@ -879,10 +879,10 @@ double Transport::railDeckHeight(double x, double z) const {
   double lat = (x - p.x) * -p.dz + (z - p.z) * p.dx;
   bool slab = inRailTunnel(s);
   auto trackTop = [&](double a, bool sl) -> double {
-    if (a <= 0.525) return -0.24;
-    if (sl) return a <= 1.9 ? -0.42 : std::nan("");
-    if (a <= 1.55) return -0.36;
-    return a <= 2.25 ? -0.36 - (a - 1.55) / 0.7 * 0.38 : std::nan("");
+    if (a <= 1.05) return -0.17;
+    if (sl) return a <= 1.9 ? -0.25 : std::nan("");
+    if (a <= 1.45) return -0.19;
+    return a <= 2.4 ? -0.19 - (a - 1.45) * 0.56 : std::nan("");
   };
   double top = trackTop(std::fabs(lat), slab);
   double off = loopOffset(s);
@@ -914,8 +914,8 @@ double Transport::expressDeckHeight(double x, double z) const {
   double w = express.line.wrap(s), L = express.line.length;
   for (const Span& b : express.bridges) if ((w > b.s0 && w < b.s1) || (w - L > b.s0 && w - L < b.s1)) bridge = true;
   double top = std::nan("");
-  if (bridge) { if (a <= 6.6) top = t <= 0.95 ? -0.15 : t <= 1.4 ? -0.25 : -0.55; }
-  else if (a <= TO + 2.45) top = t <= 0.95 && a <= TO + 0.95 ? -0.15 : a <= TO + 1.6 ? -0.30 : -0.30 - (a - TO - 1.6) / 0.85 * 0.44;
+  if (bridge) { if (a <= 6.6) top = t <= 1.2 ? -0.17 : t <= 1.5 || a < TO ? -0.20 : -0.55; }
+  else if (a <= TO + 2.4) top = t <= 1.2 ? -0.17 : a <= TO + 1.45 ? -0.19 : -0.19 - (a - TO - 1.45) * 0.56;
   else if (std::fabs(a - TO - 3.9) <= 0.3) top = -0.5;
   return std::isnan(top) ? top : p.y + top;
 }

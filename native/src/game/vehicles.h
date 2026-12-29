@@ -117,12 +117,16 @@ public:
   /// windows, or as you sit in it; the doors on the platform's side (side: +1 / -1 along x, 0: none) open so far (0..1)
   void drawCoach(class VehicleDraw& draw, const glm::dmat4& M, const dvec3& cam, bool express, bool inside, double doors, int side) const;
   VehicleModel bus;
+  /// (bus_inside.cpp) the ski bus's inside, in its own frame; yours: the bus you ride (its screens show your trip)
+  struct BusIn { std::shared_ptr<Model> shell, seats, front, fittings, live, idle; bool ok() const { return shell && seats && front && fittings; } } busIn;
+  void drawBusInside(class VehicleDraw& draw, const glm::dmat4& M, const dvec3& cam, bool yours) const;
+  std::shared_ptr<Model> busDoor;   // (its front door, tools/bus/split_door.mjs: opens at the stops, game/buses.cpp)
   struct Rail { VehicleModel body, express; std::shared_ptr<Model> cabin, cabinExpress, frame, bogie, lo, loExpress;
     // (Dec 29 2026, the user: "better train model", "the whole train mechanic better inside") the carriage by Astra
     // (public/models/train/car_*.glb), its nose at -z as exported: the shell with real glass, the inside, a pair of seats and
     // its mirror image, the two leaves of a door, a bogie; X: the Legacy Express's blue
     struct Coach {
-      std::shared_ptr<Model> out, outX, shell, fittings, seat, seatM, leaf[2], leafX[2], bogie, info, infoX, stepLow, stepUp;   // (the folding steps under a door)
+      std::shared_ptr<Model> out, outX, shell, fittings, seat, seatM, leaf[2], leafX[2], bogie, info, infoX, stepLow, stepUp, coupler;   // (the folding steps under a door; what joins two units nose to nose)
       struct Place { bool mirror; glm::dmat4 at; };
       std::vector<Place> seats;
       bool ok() const { return out && shell && fittings && seat && seatM && leaf[0] && leaf[1] && bogie; }
@@ -136,6 +140,8 @@ private:
   mutable std::unordered_map<const VehicleModel*, const VehicleModel*> rimBase_;
   struct CabinMat { Model* model; size_t i; vec3 lamp; };
   std::vector<CabinMat> cabinMats_;
+  std::vector<CabinMat> busInMats_;   // (the ski bus's inside: its walls, seats and fittings)
+  void loadBusInside();
   float cabinK_ = -1;
   int busGlassIn_ = -1;
   std::vector<int> busGlassMats_;

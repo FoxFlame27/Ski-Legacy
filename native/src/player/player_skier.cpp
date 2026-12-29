@@ -396,7 +396,7 @@ void PlayerSkier::updateFpView(double dt, const Camera& cam, const Player& p, gf
     }
   }
   // at the wheel of your car, seen from its seat: your own arms, lap and legs (player/cabin_driver.h), in your outfit
-  const bool drv = car.on && !car.passenger && car.inside && p.mode == PlayerMode::Sit;
+  const bool fly = pilot.on && p.mode == PlayerMode::Sit, drv = fly || (car.on && !car.passenger && car.inside && p.mode == PlayerMode::Sit);
   if (drv && !fpHands_) { fpHands_ = std::make_shared<FpHands>(); fpColourKey_.clear(); }
   if (drv && !fpHands_->driver.loaded()) fpHands_->driver.load(dev, assets);
   if (fpHands_) fpHands_->driving = drv && fpHands_->driver.ok();
@@ -411,7 +411,11 @@ void PlayerSkier::updateFpView(double dt, const Camera& cam, const Player& p, gf
       if (look_.trousers) trousers = hex(look_.tBase); else if (fpRigColour(*model_, model_->b[RigModel::lUp], c)) trousers = c;
       fpHands_->driver.setColours(jacket, trousers, glove);
     }
-    fpHands_->driver.pose(dt, car.g, car.t, std::clamp(-car.steer * 3, -1.75, 1.75), 0);
+    if (fly) {
+      CabinDriver::Grip h[2];
+      for (int i = 0; i < 2; i++) h[i] = {pilot.at[i], pilot.along[i], pilot.ahead[i]};
+      fpHands_->driver.posePilot(dt, pilot.g, pilot.cabin, pilot.hip, h, pilot.ball);
+    } else fpHands_->driver.pose(dt, car.g, car.t, std::clamp(-car.steer * 3, -1.75, 1.75), 0);
   }
   const glm::dquat cq = glm::dquat(glm::quat_cast(cam.basis));
   rig.updateFpView(dt, V3(cam.pos), cq, o, fpHands_ && fpHands_->armsLoaded());
@@ -446,7 +450,7 @@ void PlayerSkier::submit(Renderer& r, bool hideBody) const {
   // pieces when you looked down. Dec 25 2026, the user's picture from the medical centre: "this is bad")
   // (at the wheel, seen from the seat: player/cabin_driver.h is the body you see)
   const bool driving = fpHands_ && fpHands_->driving && !hideBody;
-  const bool shadowOnly = fpBack_ > 0.14 || fpFoot_ || seatBodyHidden || driving;
+  const bool shadowOnly = fpBack_ > 0.14 || fpFoot_ || seatBodyHidden || driving || pilot.on;
   if (!hideBody && !(bed.on && bed.hideBody) && rig.bodyVisible && (!car.on || car.passenger || carFrames_ > 3)) r.submitModel(body, o, B, &pose_, true, 0, !shadowOnly);
   if (std::getenv("SKI_LEGACY_RIGDUMP")) {
     mat4 S[2], P[2];
@@ -456,9 +460,9 @@ void PlayerSkier::submit(Renderer& r, bool hideBody) const {
     }
     pageexport::rig().frame(dumpT_ += 1.0, o, B, pose_.joints, rig.gearVisible && !seated && rig.hasSkis() && rig.skis[0].visible, S, rig.gearVisible && !seated && rig.hasPoles() && rig.poles[0].visible, P);
   }
-  if (driving && carFrames_ > 3) fpHands_->driver.submit(r, true);
+  if (driving && (pilot.on || carFrames_ > 3)) fpHands_->driver.submit(r, true);
   if (fpHands_ && !hideBody) fpHands_->submit(r, rig.fpView, gear_.get());
-  if (!rig.gearVisible || seated) return;
+  if (!rig.gearVisible || seated || pilot.on) return;
   if (rig.hasSkis())
     for (int s = 0; s < 2; s++) {
       if (!rig.skis[s].visible) continue;

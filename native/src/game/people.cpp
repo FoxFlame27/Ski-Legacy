@@ -212,6 +212,7 @@ void People::submit(Renderer& r, const dvec3& cam, int maxDraw, double view) {
         rig.snapPose();
         rig.update(0, st);
         rig.poseSeated(SkierRig::SeatedKind(std::clamp(p.car.look, 0, 3)), p.car.x, p.car.vary, p.car.wall);
+        if (p.car.driver) rig.poseAtWheel(p.car.t.steerC, p.car.t.tilt, p.car.t.rimR, p.car.steer);
       } else {
         rig.rootPos = V3(p.pos);
         rig.update(std::min(S.R.animAcc, 0.25), st);

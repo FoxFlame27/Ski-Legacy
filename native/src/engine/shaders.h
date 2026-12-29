@@ -1008,6 +1008,59 @@ void main() {
     rough = 0.86;
   }
 #ifndef SL_PINE
+  if (kind == 16) {
+    // the railways' ballast (world/track_near.cpp): crushed stone, the snow in its gaps first, then over all of it.
+    // vUV: metres across and along the track; vColor: x how much snow, y rust from the rails, z how wet and swept
+    vec2 Wp = vRel.xz + uCamPos.xz;
+    float px = max(length(dFdx(vUV)), length(dFdy(vUV))), seen = 1.0 - smoothstep(0.010, 0.045, px);
+    vec4 a = texture(uNoise, Wp * 0.041 + 0.13), b = texture(uNoise, mat2(0.8, -0.6, 0.6, 0.8) * Wp * 0.19 + 0.4), c = texture(uNoise, Wp * 0.87), f = texture(uNoise, Wp.yx * 3.1 + 0.3);
+    // (two lays of the same stones, turned: where the one lies higher it shows, so no tile comes back)
+    const mat2 TURN = mat2(0.7547, 0.656, -0.656, 0.7547);
+    vec2 s1 = vUV * 0.5, s2 = TURN * vUV * 0.5 + 0.37;
+    vec4 t1 = texture(uBase, s1), t2 = texture(uBase, s2);
+    float pick = smoothstep(-0.12, 0.12, t2.a - t1.a + (b.r - 0.5) * 2.4);
+    vec4 st = mix(t1, t2, pick);
+    vec4 u1 = texture(uMR, s1), u2 = texture(uMR, s2);
+    vec2 nx = mix(u1.xy * 2.0 - 1.0, (u2.xy * 2.0 - 1.0) * TURN, pick);
+    vec3 stone = st.rgb * mix(0.78, 1.22, smoothstep(0.34, 0.66, a.r * 0.6 + b.b * 0.4)) * mix(vec3(1.05, 1.0, 0.94), vec3(0.95, 0.99, 1.04), smoothstep(0.4, 0.6, a.b));
+    stone = mix(stone, dot(stone, vec3(0.35, 0.5, 0.15)) * vec3(1.42, 0.92, 0.66), 0.62 * vColor.y * smoothstep(0.30, 0.62, c.r * 0.5 + b.a * 0.5 + 0.12));
+    float damp = clamp(0.25 + 0.6 * vColor.z * smoothstep(0.35, 0.62, b.g * 0.6 + a.a * 0.4), 0.0, 1.0);
+    stone *= mix(1.0, 0.62, damp);
+    float high = mix(0.5, st.a, seen), soft = mix(0.30, 0.13, seen);
+    float lie = vColor.x * 1.5 - 0.22 + (c.g - 0.5) * 0.55 + (f.r - 0.5) * 0.30 * seen + 0.45 * uMisc.y;
+    lying = smoothstep(high - soft, high + soft, lie) * smoothstep(0.02, 0.10, vColor.x + uMisc.y);
+    vec3 snowC = mix(vec3(0.80, 0.80, 0.80), vec3(0.88, 0.875, 0.865), smoothstep(0.35, 0.95, vColor.x)) * (0.93 + 0.14 * c.a) * mix(0.90, 1.0, smoothstep(0.2, 0.9, lying));
+    snowC = mix(snowC, snowC * vec3(0.86, 0.79, 0.72), 0.5 * vColor.y * smoothstep(0.42, 0.62, b.a));
+    base = vec4(mix(stone, snowC, lying), 1.0);
+    metallic = 0.0;
+    rough = mix(mix(0.92, 0.55, damp), 0.80, lying);
+    vec3 tn = vec3(nx * (1.0 - 0.93 * lying) * seen * 1.15, 0.0);
+    float ns = 1.0 - smoothstep(18.0, 60.0, dist);
+    tn.xy -= ((b.gb - 0.5) * 0.30 + ((c.gb - 0.5) * 0.45 + (f.gb - 0.5) * 0.35) * ns) * lying;
+    tn.z = sqrt(max(1.0 - dot(tn.xy, tn.xy), 0.05));
+    n = perturbNormal(n, vRel, vUV, normalize(tn));
+  }
+  if (kind == 17) {
+    // the stations' paving (world/platforms.cpp): slabs swept by hand. The snow stays in the joints, lies in thin trodden
+    // films that fade out over the stone, and closes towards the heap along the back. vColor.x: how much of it lies here
+    vec2 Wp = vRel.xz + uCamPos.xz;
+    float px = max(length(dFdx(Wp)), length(dFdy(Wp))), seen = 1.0 - smoothstep(0.012, 0.05, px);
+    vec4 a = texture(uNoise, Wp * 0.053 + 0.31), b = texture(uNoise, mat2(0.8, -0.6, 0.6, 0.8) * Wp * 0.23 + 0.4), c = texture(uNoise, Wp * 0.91 + 0.2), f = texture(uNoise, Wp.yx * 3.7 + 0.3);
+    vec3 st = texture(uBase, vUV).rgb;
+    float joint = (1.0 - smoothstep(0.05, 0.13, dot(st, vec3(0.3333)))) * seen;
+    float lie = vColor.x * 1.45 - 0.24 + ((b.r - 0.5) * 0.55 + (c.g - 0.5) * 0.45 + (f.r - 0.5) * 0.35 * seen) * (1.0 - 0.7 * smoothstep(0.75, 1.0, vColor.x)) + 0.30 * uMisc.y;
+    float has = smoothstep(0.02, 0.12, vColor.x);
+    lying = smoothstep(0.26, 0.86, lie + 0.34 * joint) * has;
+    float damp = smoothstep(0.02, 0.42, lie + 0.12 * (a.a - 0.5)) * has * (1.0 - lying);
+    st *= mix(vec3(1.0), vec3(0.60, 0.61, 0.64), 0.8 * damp) * mix(0.92, 1.07, smoothstep(0.36, 0.64, a.r * 0.6 + b.b * 0.4));
+    vec3 snowC = mix(vec3(0.74, 0.735, 0.725), vec3(0.88, 0.875, 0.865), smoothstep(0.35, 1.0, vColor.x)) * (0.94 + 0.12 * c.a);
+    base = vec4(mix(st, snowC, lying), 1.0);
+    metallic = 0.0;
+    rough = mix(mix(0.86, 0.42, damp), 0.80, lying);
+    float ns = 1.0 - smoothstep(14.0, 50.0, dist);
+    vec3 sn = normalize(gn + vec3((c.g - 0.5) * 0.28 + (f.g - 0.5) * 0.26 * seen, 0.0, (c.b - 0.5) * 0.28 + (f.b - 0.5) * 0.26 * seen) * ns);
+    n = normalize(mix(n, sn, 0.94 * lying));
+  }
   if (kind == 13) {
     // the village's streets (world/village_paving.h): granite setts under what the day has left of the snow. It fills the
     // joints first, lies in trodden patches and is gone soonest along the middle, where everybody walks: there the stone is
@@ -1420,7 +1473,7 @@ void main() {
     L.dSpec *= 0.35; L.iSpec *= 0.55;
     L.dDiff += L.sunE * (saturate((ndl + 0.4) / 1.4) - saturate(ndl)) * vec3(0.66, 0.82, 1.0) * 0.5 * base.rgb * RECIPROCAL_PI;
   }
-  if (kind == 13 || kind == 8) {
+  if (kind == 13 || kind == 8 || kind == 16 || kind == 17) {
     // (the snow on the streets and roads: lit as the ground's, shaders_terrain.h)
     float sunK = smoothstep(0.4, 2.8, dot(uSunColor.rgb / max(uHemiGround.w, 0.05), vec3(0.3333)) * uHemiGround.w), ndl = dot(n, uSunDir.xyz);
     L.iDiff *= mix(vec3(1.0), mix(vec3(0.95, 0.96, 0.98), vec3(0.7, 0.79, 0.94), sunK) * vec3(0.94, 0.955, 0.985), lying);

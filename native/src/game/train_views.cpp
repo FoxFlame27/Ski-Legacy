@@ -300,7 +300,7 @@ int Express::nearestFreeSeat() const {
   int best = -1;
   double bd = 1.6 * 1.6;   // (within reach: 1.6 m)
   for (size_t k = 0; k < R.seats.size(); k++) {
-    bool held = std::find(taken.begin(), taken.end(), int(k)) != taken.end();   // (another player's)
+    bool held = std::find(taken.begin(), taken.end(), ride_.car * int(R.seats.size()) + int(k)) != taken.end();   // (another player's)
     if (!mpTime && !R.passengers.empty()) for (const auto& q : R.passengers[0]) held = held || q.seat == int(k);
     if (held && int(k) != seat_) continue;
     const double d = (double(R.seats[k].x) - walk_.x) * (double(R.seats[k].x) - walk_.x) + (double(R.seats[k].z) - walk_.z) * (double(R.seats[k].z) - walk_.z);
@@ -336,7 +336,7 @@ void Express::walkStep(double dt, double fwd, double side, bool run) {
 bool Express::walker(dvec3& feet, double& heading, double& speed, bool& shown) const {
   if (!ride_.on || !walk_.on) return false;
   glm::dmat4 M;
-  carMatrix(ride_.train, 0, M);
+  carMatrix(ride_.train, ride_.car, M);
   feet = dvec3(M * glm::dvec4(walk_.x, t_.rail.car.floor, walk_.z, 1));
   const dvec3 f = dvec3(M * glm::dvec4(std::sin(walk_.yaw), 0, std::cos(walk_.yaw), 0));
   heading = std::atan2(f.x, f.z); speed = walk_.speed; shown = !walk_.first;
@@ -375,7 +375,7 @@ bool Express::walkCamera(Camera& cam, double dt, float lookX, float lookY, float
     dir = -off;
   }
   glm::dmat4 M;
-  carMatrix(ride_.train, 0, M);
+  carMatrix(ride_.train, ride_.car, M);
   const dvec3 e = dvec3(M * glm::dvec4(eye, 1)), dw = glm::normalize(dvec3(M * glm::dvec4(dir, 0)));
   cam.lookAt(e, e + dw, vec3(glm::normalize(dvec3(M * glm::dvec4(0, 1, 0, 0)))));
   chase_.fov = chase_.fov < 0 ? 70 : chase_.fov + (70 - chase_.fov) * (1 - std::exp(-dt * 6));

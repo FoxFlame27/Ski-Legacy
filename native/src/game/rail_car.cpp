@@ -62,6 +62,7 @@ void VehicleModels::loadCoach() {
   c.leaf[1] = part("car_leaf_b", {});
   c.bogie = part("car_bogie", {0.20f, 0.04f});
   if (!c.ok()) return;
+  c.coupler = part("car_coupler", {0.12f});
   c.out->castsFar = true;
   auto blue = [](const std::shared_ptr<Model>& m) { auto b = std::make_shared<Model>(*m); for (Material& q : b->materials) if (q.name == "baked") q.paint = 2; return b; };
   c.outX = blue(c.out);

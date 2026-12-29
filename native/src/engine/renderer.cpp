@@ -1271,6 +1271,8 @@ void Renderer::setMaterial(const Material& m, bool pine, float height) {
     dev_->setVec4("uCabE", glm::value_ptr(e));
   }
   else if (m.shading == 15) kind = 15;   // (icicles)
+  else if (m.shading == 17) kind = 17;   // (the stations' paving and the snow on it: world/platforms)
+  else if (m.shading == 16) kind = 16;   // (the railways' ballast and the snow in it: world/track_near)
   else if (m.shading == 12) kind = 12;   // (a house's window panes: lit from inside at night, some of them)
   else if (m.shading == 13) kind = 13;   // (the village's streets, their setts and the snow on them: world/village_paving)
   else if (m.shading == 11) kind = 11;   // (the streets' setts: the snow on them by the place in the world)

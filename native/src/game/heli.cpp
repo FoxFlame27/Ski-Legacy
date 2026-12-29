@@ -186,7 +186,10 @@ void Heli::board() {
   Player& p = *c_.player;
   if (!p.skisOn) p.setSkisOn(true);
   prevView_ = int(p.view);
-  p.view = Player::View::Third;
+  if (models_ && assets_ && !cockpit_) cockpit_ = std::make_unique<HeliCockpit>(*models_, *c_.world, *c_.transport);
+  if (cockpit_ && cockpit_->load(*assets_)) cockpit_->boarded();
+  p.view = cockpit_ && cockpit_->ok() && (c_.save->data("heli").value("inside", false) || p.view == Player::View::First) ? Player::View::First : Player::View::Third;   // (as you flew last)
+  inside_ = p.view == Player::View::First;
   updateSeat();
   p.sitOn(seatPos_, seatFwd_);
   loadRack();
@@ -230,11 +233,21 @@ void Heli::checkJump() {
   J.ok = true; J.label = "Jump out and ski";
 }
 
+// The view on the way out. From your own seat it begins outside the open door already, never through the body.
+void Heli::leaveCamera() {
+  handPos_ = camPos_; handLook_ = camLook_; handFov_ = camFovNow_; handoff_ = 1.4;
+  if (!inside()) return;
+  const HeliFlight& f = flight;
+  const dvec3 out(-std::cos(f.yaw), 0, std::sin(f.yaw)), ahead(std::sin(f.yaw), 0, std::cos(f.yaw)), door = f.world(anchorDoor);
+  handPos_ = dvec3(door.x, std::max(camPos_.y, snow(door.x, door.z) + 1.7), door.z) + out * 0.7;
+  handLook_ = handPos_ + glm::normalize(out + ahead * 0.55 + dvec3(0, -0.12, 0)) * 12.0;
+}
+
 void Heli::jumpOut() {
   Player& p = *c_.player;
   const HeliFlight& f = flight;
   dvec3 door = f.world(anchorDoor);
-  handPos_ = camPos_; handLook_ = camLook_; handFov_ = camFovNow_; handoff_ = 1.4;
+  leaveCamera();
   bool onPad = jump_.onPad;
   // face down the fall line (or the way the helicopter points on flat ground)
   const double e = 3;
@@ -268,7 +281,7 @@ void Heli::getOut() {
   HeliFlight& f = flight;
   dvec3 door = f.world(anchorDoor);
   double x = door.x - std::cos(f.yaw) * 1.6, z = door.z + std::sin(f.yaw) * 1.6;   // a step out to the right
-  handPos_ = camPos_; handLook_ = camLook_; handFov_ = camFovNow_; handoff_ = 1.4;
+  leaveCamera();
   const double e = 3;
   double gx = (snow(x + e, z) - snow(x - e, z)) / (2 * e), gz = (snow(x, z + e) - snow(x, z - e)) / (2 * e);
   double heading = std::hypot(gx, gz) > 0.05 ? std::atan2(-gx, -gz) : std::atan2(-std::cos(f.yaw), std::sin(f.yaw));
@@ -381,6 +394,12 @@ void Heli::update(double dt, bool fly) {
     if (land_.t <= 0) { land_.t = 0.12; landCheck(); }
     f.hold = land_.hold;
     checkJump();
+    if (fly && cockpit_ && cockpit_->ok() && c_.input && c_.input->takePressed(Action::View)) {   // (R: your own eyes, or from outside; as it was the next time too)
+      inside_ = !inside_;
+      p.view = inside_ ? Player::View::First : Player::View::Third;
+      c_.save->data("heli")["inside"] = inside_;
+    }
+    if (cockpit_ && cockpit_->ok()) cockpit_->update(dt, f, c, rpm, c_.hour, true);
     placeCamera(dt, false, fly);
     char b[96];
     if (!spun_) { std::snprintf(b, sizeof b, "Starting the turbine \xC2\xB7 rotor %d%%", int(std::round(rpm * 100))); promptText_ = b; }
@@ -650,6 +669,15 @@ bool Heli::seat(dvec3& pos, dvec3& fwd) const {
 void Heli::placeCamera(double dt, bool snap, bool input) {
   const HeliFlight& f = flight;
   Cam& C = cam;
+  if (inside()) {   // (from your seat)
+    if (input && c_.input) { const double sens = 0.0022 * std::max(0.2, c_.save ? c_.save->setting("sensitivity", 1) : 1.0); cockpit_->look(c_.input->lookX() * sens, c_.input->lookY() * sens); }
+    dvec3 to;
+    cockpit_->camera(f, camPos_, to, camUp_);
+    camLook_ = camPos_ + to * 3.0;
+    camFovNow_ = C.fov = 66;
+    camSet_ = true;
+    return;
+  }
   if (input && c_.input) {
     const Input& in = *c_.input;
     const double sens = 0.0022 * std::max(0.2, c_.save ? c_.save->setting("sensitivity", 1) : 1.0);
@@ -688,8 +716,8 @@ bool Heli::camera(Camera& out) const {
     return true;
   }
   if (camSet_ && (state == State::Flying || state == State::Rescue)) {
-    out.lookAt(camPos_, camLook_);
-    out.fovY = float(camFovNow_); out.nearZ = 0.1f;
+    out.lookAt(camPos_, camLook_, inside() ? camUp_ : vec3(0, 1, 0));
+    out.fovY = float(camFovNow_); out.nearZ = inside() ? 0.05f : 0.1f;
     return true;
   }
   if (handoff_ > 0) {   // the blend back to the skier's camera after getting out
@@ -821,7 +849,9 @@ void Heli::draw(Renderer& r, const Camera& camera) {
   const HeliFlight& f = flight;
   if (glm::length(f.pos - camP) > 6000) return;
   const mat4 R = mat4(glm::mat4_cast(glm::quat(f.quat)));
-  r.submitModel(*parts_.body, f.pos, R, nullptr, true);
+  const bool in = inside();
+  if (in) cockpit_->draw(r, f);
+  r.submitModel(*parts_.body, f.pos, R, nullptr, true, 0, !in);   // (from inside: only its shadow)
   // the airframe's frame (model.js: reference units, K m each, its centre of mass at the root's origin)
   const mat4 A = R * glm::translate(mat4(1), airPos_) * glm::scale(mat4(1), vec3(float(K_)));
   const double blur = smooth(0.28, 0.9, rpm);
@@ -934,7 +964,7 @@ void Heli::hud(Ui& ui, float) {
   if (!ok_ || state != State::Flying) return;
   if (!promptText_.empty()) drawFlightPrompt(ui, promptText_, promptKey_, promptWarn_);
   if (keysT_ > 0) drawFlightKeys(ui, {{{c_.K(Action::Forward), c_.K(Action::Back)}, "Speed up, slow down"}, {{c_.K(Action::Left), c_.K(Action::Right)}, "Turn"},
-                                      {{c_.K(Action::Jump)}, "Climb"}, {{c_.K(Action::Sprint)}, "Descend, land on flat snow"}, {{"MOUSE"}, "Look around"},
+                                      {{c_.K(Action::Jump)}, "Climb"}, {{c_.K(Action::Sprint)}, "Descend, land on flat snow"}, {{"MOUSE"}, "Look around"}, {{c_.K(Action::View)}, "Your own eyes, or from outside"},
                                       {{c_.K(Action::Interact)}, "Get out, or jump out when hovering low"}}, float(clamp(keysT_ / 0.25, 0.0, 1.0)));
 }
 

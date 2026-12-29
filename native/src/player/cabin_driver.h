@@ -7,6 +7,7 @@
 #include "player/car_seat.h"
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace sl {
 class AssetManager;
@@ -22,9 +23,17 @@ public:
   void setColours(const vec3& jacket, const vec3& trousers, const vec3& glove);
   /// g: the car's frame, turn: the steering wheel's angle about its column (as drawn)
   void pose(double dt, const glm::dmat4& g, const CarTemplate& t, double turn, double lat);
+  /// at the controls of a helicopter: g its frame, the hips, the two grips (left first: the middle of the fist, the rod's
+  /// way through it with the thumb's end up, the way the knuckles look), the balls of the feet
+  struct Grip { dvec3 at{0}, along{0, 1, 0}, ahead{0, 0, 1}; };
+  void posePilot(double dt, const glm::dmat4& g, const std::shared_ptr<CabinShape>& cabin, const dvec3& hip, const Grip (&grip)[2], const dvec3 (&ball)[2]);
   void submit(Renderer& r, bool inside) const;
 
 private:
+  void hand(int i, const dvec3& sh, const dvec3& grip, const glm::dmat3& B, const dvec3& pole, double dt, std::vector<glm::dmat4>& J);
+  void leg(int i, const dvec3& H, const dvec3& ankle, const dvec3& pole, std::vector<glm::dmat4>& J) const;
+  void dress(const CabinShape& c);
+  void finish(const std::vector<glm::dmat4>& J, const glm::dmat4& g);
   bool tried_ = false, set_ = false, shown_ = false;
   std::shared_ptr<Model> glove_[2], body_;
   std::shared_ptr<CabinShape> shape_;   // (the cabin round it, with the place of its hips)

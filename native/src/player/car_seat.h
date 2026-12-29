@@ -72,6 +72,7 @@ struct CarSeatRef {
   int look = 0;             // (Figure) carpeople.js LOOKS index: the passengers' hands (lap / thighs) and head turn
   double x = 0;             // (Figure) the seat's x: the driver's side +, the passenger's -
   double vary = 0.5;        // (Bench) poseSeated's variation
+  double steer = 0;         // (Bench, driver: the bus's: t.steerC, tilt, rimR in the seat's frame) how far the wheel is turned
   int wall = 0;             // (Bench) the carriage's side right beside the seat: -1 on the left, 1 on the right (RigState::Bench::wall)
 };
 

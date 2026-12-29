@@ -11,6 +11,7 @@ namespace sl {
 
 namespace {
 constexpr double BAY = 7;
+constexpr double BUS_DOOR_Z = 2.63;   // (the front door's middle, along the bus)
 // bus.js: braking for something in the lane (m/s^2), the gap it stops at behind something moving / standing (m), how
 // long it waits behind something standing before it pulls out (s), its speed round it (m/s), the horn (s), held up
 // this long in all it drives on through (s) at RAM_V (m/s); roads.js ROAD_HALF: half the plowed width
@@ -388,9 +389,123 @@ void BusLine::update(double dt, const dvec3& player, Drive* you, Traffic* traffi
   // depot, out of the way of the buses coming in to the stop (bus.js updateFleet); online it is out of the game
   Bus& b0 = fleet_[0];
   if (mpOn_) b0.visible = false;
-  else if (!(ride_.on && ride_.bus == 0) && b0.at == 0 && b0.visible && !t_.fleet.parkX.empty() && std::hypot(b0.pose.pos.x - player.x, b0.pose.pos.z - player.z) > 90) parkBus0();
+  else if (!(ride_.on && ride_.bus == 0) && !(call_.on && call_.bus == 0) && b0.at >= 0 && b0.visible && !t_.fleet.parkX.empty() && std::hypot(b0.pose.pos.x - player.x, b0.pose.pos.z - player.z) > 90) parkBus0();
   updateFleet(dt, player);
+  // (single player) the bus that drives in for you, as far as the stop
+  if (call_.on && !call_.in) {
+    Bus& b = fleet_[size_t(call_.bus)];
+    Leg& L = call_.way[0];
+    const int i = legIndex(L.S, b.s);
+    const size_t j = std::min(L.S.size() - 1, size_t(i) + 1);
+    const double f = clamp((b.s - L.S[size_t(i)]) / std::max(1e-3, L.S[j] - L.S[size_t(i)]), 0, 1);
+    double vt = std::max(b.s < L.s1 - 0.4 ? 0.7 : 0.0, L.V[size_t(i)] + (L.V[j] - L.V[size_t(i)]) * f);
+    vt = std::min(vt, clearAhead(L, b, dt, vt, call_.bus, true));
+    b.v += clamp(vt - b.v, -t_.bus.brake * 2 * dt, t_.bus.acc * 1.5 * dt);
+    b.s = std::min(L.s1, b.s + b.v * dt);
+    b.pose = place(L, b.s, 0, 0, b.v);
+    call_.held = b.v < 0.1 ? call_.held + dt : 0;
+    if (b.s >= L.s1 - 0.05 || (call_.held > 5 && L.s1 - b.s < 25)) {   // (somebody in its way right before the stop: it opens its door there)
+      call_.in = true; b.v = 0; b.at = call_.from;
+      if (call_.gone) call_ = Call{};
+    }
+  }
+  // (a bus you got off that left its round for you: back on it once you are well away)
+  for (size_t k = 1; k < fleet_.size(); k++) {
+    Bus& b = fleet_[k];
+    if (b.taken && !(ride_.on && ride_.bus == int(k)) && !(call_.on && call_.bus == int(k)) && std::hypot(b.pose.pos.x - player.x, b.pose.pos.z - player.z) > 130) { b.taken = false; b.st = false; b.legs.clear(); }
+  }
+  doorsAndTurns(dt, player);
   if (ride_.on && ride_.mp && fleet_[size_t(ride_.bus)].at != ride_.from) ride_.departed = true;
+}
+
+glm::dmat4 BusLine::frameOf(const Pose& p) { return glm::translate(glm::dmat4(1), p.pos) * glm::rotate(glm::dmat4(1), p.yaw, dvec3(0, 1, 0)) * glm::rotate(glm::dmat4(1), p.pitch, dvec3(1, 0, 0)); }
+// how long still a bus of the fleet stands at its stop with its door open, s (0: it drives, or is about to)
+double BusLine::standsFor(const Bus& b) const {
+  if (b.fi < 0 || b.mark < 0 || b.at < 0) return 0;
+  const Target T = fleetTarget(b);
+  const auto& m = way(b, b.dir).marks[size_t(b.mark)];
+  const double rate = mpOn_ && mp_.rate ? std::max(0.1, mp_.rate(t_.fleet.buses[size_t(b.fi)].line)) : 1;
+  return T.dir == b.dir && T.mark == b.mark ? std::max(0.0, m.t + m.dwell - T.tau) / rate : std::max(0.0, b.hold - b.dwell);
+}
+// The doors: open while a bus stands at a stop, shut before it leaves (by the timetable, so the same for everybody
+// online). At the end of a road a bus turns round: out of the lane it came in on into the other one in a curve over
+// 3.6 s, instead of standing the other way round from one moment to the next
+void BusLine::doorsAndTurns(double dt, const dvec3& player) {
+  for (size_t k = 0; k < fleet_.size(); k++) {
+    Bus& b = fleet_[k];
+    const bool mine = ride_.on && ride_.bus == int(k), called = call_.on && call_.bus == int(k);
+    if (!b.visible) { b.door = 0; b.turn = 0; b.drawn.pos = dvec3(1e9); continue; }
+    if (std::hypot(b.pose.pos.x - b.drawn.pos.x, b.pose.pos.z - b.drawn.pos.z) < 20 && std::fabs(wrapPi(b.pose.yaw - b.drawn.yaw)) > 1.6 && b.turn <= 0 &&
+        std::hypot(b.pose.pos.x - player.x, b.pose.pos.z - player.z) < 300) { b.from = b.drawn; b.turn = 1e-6; }
+    if (b.turn > 0) {
+      b.turn += dt / 3.6;
+      if (b.turn >= 1) b.turn = 0;
+      else {
+        const double u = b.turn * b.turn * (3 - 2 * b.turn), side = std::sin(b.turn * PI) * 2.2;
+        double dy = std::fmod(b.pose.yaw - b.from.yaw, 2 * PI);
+        if (dy < 0) dy += 2 * PI;   // (to the left, across the road)
+        const dvec3 fw(std::sin(b.from.yaw), 0, std::cos(b.from.yaw));
+        b.pose.pos = b.from.pos + (b.pose.pos - b.from.pos) * u + fw * side;
+        b.pose.yaw = b.from.yaw + dy * u;
+        b.pose.pitch = b.from.pitch * (1 - u) + b.pose.pitch * u;
+      }
+    }
+    b.drawn = b.pose;
+    bool open = false;
+    if (b.v < 0.05 && b.turn <= 0) {
+      if (mine && !ride_.mp) open = b.at >= 0 && (ride_.done || !settled || ride_.wait > 1.2);
+      else if (called) open = call_.in;
+      else if (b.st && b.mark >= 0) open = standsFor(b) > (mine && !settled ? 0.4 : 1.5);
+    }
+    b.door = clamp(b.door + (open ? dt : -dt) / 1.1, 0.0, 1.0);
+  }
+}
+bool BusLine::callIn(int from, int to) {
+  std::vector<Leg> L;
+  if (fleet_.empty() || mpOn_ || !legs(from, to, L)) return false;
+  call_ = Call{};
+  call_.on = true; call_.from = from; call_.to = to;
+  // one that stands there already
+  for (size_t k = 0; k < fleet_.size(); k++) {
+    const Bus& b = fleet_[k];
+    if (b.at != from || !b.visible) continue;
+    if (k > 0 && !b.taken && (b.fi < 0 || standsFor(b) < 2)) continue;
+    call_.bus = int(k); call_.in = true;
+    Bus& c = fleet_[k];
+    if (k > 0) { c.taken = true; c.st = false; c.mark = -1; }
+    c.v = 0;
+    return true;
+  }
+  // else bus 0, on the road you will leave by, towards the stop
+  const auto up = toRoot(from), down = toRoot(to);
+  std::vector<const Road*> u = up, d = down;
+  while (!u.empty() && !d.empty() && u.back() == d.back()) { u.pop_back(); d.pop_back(); }
+  const bool rev = !u.empty();
+  const Road* r = rev ? u.front() : d.empty() ? nullptr : d.back();
+  if (!r) { call_ = Call{}; return false; }
+  Leg A = leg(*r, !rev);
+  Bus& b = fleet_[0];
+  resetPass(b);
+  b.legs.clear(); b.li = 0; b.at = -1; b.visible = true; b.turn = 0; b.door = 0; b.drawn.pos = dvec3(1e9);
+  b.s = std::max(0.0, A.s1 - 75);
+  b.v = A.V[size_t(legIndex(A.S, b.s))];
+  b.pose = place(A, b.s);
+  call_.bus = 0; call_.way.push_back(std::move(A));
+  return true;
+}
+bool BusLine::ready(int from) const { return call_.on && call_.in && call_.from == from && fleet_[size_t(call_.bus)].door > 0.55; }
+TrainRide BusLine::walkRide() const {
+  TrainRide tr;
+  if (!ride_.on) return tr;
+  const Bus& b = fleet_[size_t(ride_.bus)];
+  tr.on = true;
+  tr.car = frameOf(b.pose);
+  tr.seatLocal = dvec3(ride_.seat >= 0 && size_t(ride_.seat) < t_.bus.seats.size() ? t_.bus.seats[size_t(ride_.seat)].p : seatLocal_);
+  tr.seatYaw = 0; tr.doorSide = -1; tr.doorZ = BUS_DOOR_Z;
+  tr.speed = b.turn > 0 ? 3 : b.v;
+  tr.left = ride_.mp ? standsFor(b) : 0;
+  tr.trainPos = b.pose.pos; tr.trainYaw = b.pose.yaw;
+  return tr;
 }
 
 // single player: the bus you ride (bus 0, or a fleet bus taken off its round) drives the legs of your trip
@@ -398,14 +513,22 @@ void BusLine::driveRide(double dt, bool fast) {
   Bus& b = fleet_[size_t(ride_.bus)];
   const int k = ride_.bus;
   const double h = dt * (fast ? 8 : 1);
+  if (ride_.done) return;   // (at your stop: it stands there with its door open)
   if (b.at >= 0) {
+    if (!settled) return;   // (you are on the steps or in the aisle)
     ride_.wait -= dt;
-    if (ride_.wait > 0) return;
+    if (ride_.wait > 0 || b.door > 0) return;
     b.at = -1;
+    b.pose = place(b.legs[size_t(b.li)], b.s);
+    return;
   }
+  if (b.turn > 0) { b.pose = place(b.legs[size_t(b.li)], b.s); return; }   // (turning round)
   if (b.legs.empty()) return;
   Leg& t = b.legs[size_t(b.li)];
-  if (b.s >= t.s1 - 0.05) {
+  // (another bus standing at your stop: after a moment yours opens its door behind it)
+  const bool last = b.li + 1 >= int(b.legs.size());
+  ride_.held = last && b.v < 0.1 && t.s1 - b.s < 40 ? ride_.held + dt : 0;
+  if (b.s >= t.s1 - 0.05 || ride_.held > 3) {
     // at the end of a leg: on to the next (it turns at the stop), or arrived
     if (b.li + 1 < int(b.legs.size())) {
       ride_.arrive -= dt;
@@ -776,6 +899,12 @@ std::string BusLine::rideLine() const {
   return t_.fleet.buses[size_t(fleet_[size_t(ride_.bus)].fi)].line;
 }
 void BusLine::setRideSeat(int n) { if (ride_.on) ride_.seat = n; }
+std::string BusLine::debugRide() const {
+  char s[220];
+  const Bus& b = fleet_[size_t(ride_.on ? ride_.bus : call_.on ? call_.bus : 0)];
+  std::snprintf(s, sizeof s, "%s at %d, s %.1f, %.1f m/s, door %.2f, turn %.2f, (%.1f, %.1f, %.1f) yaw %.2f; call %d in %d", b.id.c_str(), b.at, b.s, b.v, b.door, b.turn, b.pose.pos.x, b.pose.pos.y, b.pose.pos.z, b.pose.yaw, int(call_.on), int(call_.in));
+  return s;
+}
 std::string BusLine::debugFleet() const {
   std::string s, h;
   char buf[128];
@@ -848,13 +977,16 @@ bool BusLine::board(int from, int to) {
   // (single player) a bus of the fleet waiting at that stop: you get on that one, it leaves its round while you ride
   // it (bus.js board); else bus 0 comes to you
   int bi = 0;
-  if (!(fleet_[0].at == from && fleet_[0].visible))
+  if (call_.on && call_.from == from && call_.in) bi = call_.bus;   // (the one that came in for you)
+  else if (!(fleet_[0].at == from && fleet_[0].visible))
     for (size_t k = 1; k < fleet_.size(); k++) if (fleet_[k].fi >= 0 && !fleet_[k].taken && fleet_[k].at == from && fleet_[k].visible) { bi = int(k); break; }
   Bus& b = fleet_[size_t(bi)];
+  const bool stands = b.at == from && b.visible;   // (it stays as it stands until it leaves)
   if (bi > 0) { b.taken = true; b.st = false; b.mark = -1; }
   resetPass(b);
   b.legs = std::move(L); b.li = 0; b.s = b.legs[0].s0; b.v = 0; b.at = from; b.visible = true;
-  b.pose = place(b.legs[0], b.s);
+  if (!stands) b.pose = place(b.legs[0], b.s);
+  call_ = Call{}; settled = true;
   ride_ = Ride{};
   ride_.on = true; ride_.bus = bi; ride_.from = from; ride_.to = to; ride_.wait = 2.2;
   return true;
@@ -862,7 +994,7 @@ bool BusLine::board(int from, int to) {
 void BusLine::abort() {
   if (!ride_.on) return;
   Bus& b = fleet_[size_t(ride_.bus)];
-  if (!ride_.mp && ride_.bus > 0) { b.taken = false; b.st = false; b.legs.clear(); }   // (back on its round, where its timetable has it)
+  if (!ride_.mp && ride_.bus > 0 && b.at < 0) { b.taken = false; b.st = false; b.legs.clear(); }   // (back on its round, where its timetable has it; standing at your stop: once you are away, update)
   ride_ = Ride{};
 }
 
@@ -870,7 +1002,7 @@ BusLine::RideState BusLine::rideState() const {
   RideState rs;
   if (!ride_.on) return rs;
   const Bus& b = fleet_[size_t(ride_.bus)];
-  glm::dmat4 M = glm::translate(glm::dmat4(1), b.pose.pos) * glm::rotate(glm::dmat4(1), b.pose.yaw, dvec3(0, 1, 0)) * glm::rotate(glm::dmat4(1), b.pose.pitch, dvec3(1, 0, 0));
+  const glm::dmat4 M = frameOf(b.pose);
   const vec3 sl = ride_.seat >= 0 && size_t(ride_.seat) < t_.bus.seats.size() ? t_.bus.seats[size_t(ride_.seat)].p : seatLocal_;   // (online: the seat the server gave you)
   rs.seat = dvec3(M * glm::dvec4(dvec3(sl), 1));
   rs.fwd = dvec3(std::sin(b.pose.yaw), 0, std::cos(b.pose.yaw));
@@ -910,7 +1042,7 @@ BusLine::RideState BusLine::rideState() const {
   double left = 0;
   if (!b.legs.empty()) { left = std::max(0.0, b.legs[size_t(b.li)].s1 - b.s); for (size_t k = size_t(b.li) + 1; k < b.legs.size(); k++) left += b.legs[k].s1 - b.legs[k].s0; }
   char buf[200];
-  if (b.at == ride_.from && ride_.wait > 0) std::snprintf(buf, sizeof buf, "Ski bus to %s - doors closing", to.c_str());
+  if (b.at == ride_.from && ride_.wait > 0) std::snprintf(buf, sizeof buf, ride_.wait > 2.5 ? "Ski bus to %s - people getting on" : "Ski bus to %s - doors closing", to.c_str());
   else std::snprintf(buf, sizeof buf, "Ski bus to %s - %.1f km - %.0f km/h", to.c_str(), left / 1000, b.v * 3.6);
   rs.hint = buf;
   return rs;
@@ -949,6 +1081,11 @@ void BusLine::addDraw(VehicleDraw& draw, const dvec3& cam) const {
     if (d > 900) continue;
     glm::dmat4 M = glm::translate(glm::dmat4(1), b.pose.pos) * glm::rotate(glm::dmat4(1), b.pose.yaw, dvec3(0, 1, 0)) * glm::rotate(glm::dmat4(1), b.pose.pitch, dvec3(1, 0, 0));
     draw.add(models_.bus.model.get(), M * glm::dmat4(models_.bus.fit), d < 90 ? 0 : 1);
+    if (models_.busDoor) {   // (a plug door: a hand's breadth out, then back along its side)
+      const double k = b.door * b.door * (3 - 2 * b.door), o = std::min(1.0, k / 0.22), s = std::max(0.0, (k - 0.12) / 0.88);
+      draw.add(models_.busDoor.get(), M * glm::translate(glm::dmat4(1), dvec3(-0.085 * o, 0, -0.84 * s)) * glm::dmat4(models_.bus.fit), d < 90 ? 0 : 1);
+    }
+    models_.drawBusInside(draw, M, cam, ride_.on && &b == &fleet_[size_t(ride_.bus)]);
   }
 }
 

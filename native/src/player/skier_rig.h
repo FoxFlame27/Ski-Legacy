@@ -249,6 +249,8 @@ public:
   enum class SeatedKind : uint8_t { Thighs, Lap, Crossed, Phone };
   /// seatpose.js poseSeated (the rig at the origin facing +z, its seat at the origin)
   void poseSeated(SeatedKind kind, double look, double rnd, int wall = 0);   // (wall: as RigState::Bench)
+  /// after poseSeated: the bus's driver, hands on the wheel (c, tilt, rim in the seat's frame), the right foot on the pedal
+  void poseAtWheel(const three::V3& c, double tilt, double rim, double steer);
   /// carpeople.js bakeOne + fill: one of the traffic's seated figures, posed at the origin (heading 0) after a 'sit'
   /// update there; carFig: where its seat point goes in the car (originAt, under the roof), its head top
   void poseCarFigure(const CarSeatRef& c);
@@ -453,6 +455,8 @@ public:
   void submit(Renderer& r, bool hideBody) const;
   /// (drive.js placeRig) you at the wheel of your car: set by the game every frame while you drive (on = false when
   /// out); the rig is posed in the seat after its update, its eyes (in the car's frame) come back in eyeRig
+  /// at the helicopter's controls, seen through your own eyes (game/heli_cockpit): your arms, lap and legs
+  struct PilotSeat { bool on = false; glm::dmat4 g{1}; std::shared_ptr<CabinShape> cabin; glm::dvec3 hip{0}, at[2] = {{0, 0, 0}, {0, 0, 0}}, along[2] = {{0, 1, 0}, {0, 1, 0}}, ahead[2] = {{0, 0, 1}, {0, 0, 1}}, ball[2] = {{0, 0, 0}, {0, 0, 0}}; } pilot;
   struct CarSeat { bool on = false, inside = false, passenger = false; glm::dmat4 g{1}; CarTemplate t; double steer = 0; int seat = 1; } car;
   bool eyeRigOk = false;
   three::V3 eyeRig{0};

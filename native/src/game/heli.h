@@ -11,6 +11,7 @@
 //   Ambulance   heli/ambulance.js: waits beside the pad, drives the Rettungsweg with its lights flashing, steering
 //               round what is in its way
 #pragma once
+#include "game/heli_cockpit.h"
 #include "game/heli_flight.h"
 #include "game/play.h"
 #include "game/trailmap.h"
@@ -159,6 +160,12 @@ public:
   State state = State::Parked;
   /// you are flying it (seated in the cabin with the controls)
   bool active() const { return state == State::Flying; }
+  /// ... seen through your own eyes, from its right seat (R)
+  bool inside() const { return active() && cockpit_ && cockpit_->ok() && inside_; }
+  const HeliCockpit* cockpit() const { return cockpit_.get(); }
+  /// the instruments' screens and the map in them (game/vehicles, world, transport)
+  void setModels(VehicleModels& m) { models_ = &m; }
+  void debugLook(double yaw, double pitch) { if (cockpit_) cockpit_->aim(yaw, pitch); }
   bool rescuing() const { return state == State::Rescue; }
   /// seated in it or carried by the rescue (the game seats the player at seat())
   bool riding() const { return state == State::Flying || (state == State::Rescue && (rescue.inCabin || rescue.seated)); }
@@ -231,6 +238,7 @@ public:
 
 private:
   void board();
+  void leaveCamera();
   void jumpOut();
   void getOut();
   void callHome(bool quiet);
@@ -270,6 +278,10 @@ private:
   std::string promptText_, promptKey_;
   bool promptWarn_ = false;
   int prevView_ = 0;
+  std::unique_ptr<HeliCockpit> cockpit_;
+  VehicleModels* models_ = nullptr;
+  bool inside_ = false;
+  vec3 camUp_{0, 1, 0};
   // heli/fx.js Downwash: the powder blown out from under the rotor when it is close to the snow
   struct Puff { dvec3 p{0}, v{0}; double age = 1e9, life = 1, s0 = 1, s1 = 2; };
   std::vector<Puff> puffs_, smoke_;   // smoke_: fx.js SmokeFlare, the red smoke on the drop zone

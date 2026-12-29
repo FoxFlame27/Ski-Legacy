@@ -309,6 +309,28 @@ void SkierRig::poseSeated(SeatedKind kind, double look, double rnd, int wall) {
   rotW(b[RigModel::head], yawRight, -bow);
 }
 
+void SkierRig::poseAtWheel(const V3& c, double tilt, double rim, double steer) {
+  const int* b = M_->b;
+  if (b[RigModel::hips] < 0) return;
+  const double ca = std::cos(tilt), sa = std::sin(tilt), turn = clamp(steer, -0.6, 0.6);
+  const V3 A(0, -sa, ca), U(0, ca, sa);   // (along the column, up the wheel's face; +x to the left)
+  for (int i = 0; i < 2; i++) {
+    const int arm = b[i == 0 ? RigModel::lArm : RigModel::rArm], fore = b[i == 0 ? RigModel::lFore : RigModel::rFore], hand = b[i == 0 ? RigModel::lHand : RigModel::rHand];
+    const double side = i == 0 ? 1 : -1, phi = side * 1.30 + turn;
+    const V3 radial = V3(std::sin(phi), 0, 0) + U * std::cos(phi);
+    carTwoBone(arm, fore, hand, c + radial * (rim + 0.030) + A * (-0.070), normalize(V3(side * 0.75, -1, -0.35)));
+    aimHand(i, normalize(A * 0.8 + radial * (-0.45)), normalize(radial * (-0.75) + A * 0.35));
+  }
+  // the right foot on the throttle, the left flat beside the column
+  const double floor = wpos(b[RigModel::lFoot]).y;
+  for (int i = 0; i < 2; i++) {
+    const int up = b[i == 0 ? RigModel::lUp : RigModel::rUp], leg = b[i == 0 ? RigModel::lLeg : RigModel::rLeg], foot = b[i == 0 ? RigModel::lFoot : RigModel::rFoot];
+    const double side = i == 0 ? 1 : -1;
+    carTwoBone(up, leg, foot, V3(side * (i ? 0.09 : 0.17), floor + (i ? 0.035 : 0), i ? 0.52 : 0.42), normalize(V3(side * 0.28, 0.5, 1)));
+    if (foot >= 0) setWorldQuat(foot, mul(axisAngle(RIGHT, i ? 0.42 : -0.04), M_->footRest[i]));
+  }
+}
+
 // ------------------------------------------------------------------- carpeople.js bakeOne + fill (live)
 void SkierRig::poseCarFigure(const CarSeatRef& c) {
   const RigModel& R = *M_;

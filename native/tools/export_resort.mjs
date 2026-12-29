@@ -29,6 +29,7 @@ globalThis.SL_FOREST_RUNS = true;   // (layout.js: this version's narrower runs,
 import './alps_dem.mjs';   // (SL_ALPS: this version's mountains)
 
 register('./resort_hooks.mjs', import.meta.url);
+import { makeKit } from './rail_station_kit.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../..');
@@ -240,6 +241,7 @@ function loadGLB(name) {
   return glbCache.get(name);
 }
 globalThis.__slLoadGLB = loadGLB;
+globalThis.__slKit = makeKit(THREE);   // (the railway stations' models: rail_station_kit.mjs)
 
 // baked geometry: model + fit; transforms applied later keep the tag up to date
 globalThis.__slTagBake = (gltf, opts, r) => {
@@ -571,7 +573,7 @@ function makePack(name, opt = {}) {
       const f = new THREE.Matrix4().fromArray(o.userData.slFit.fit);
       let glow = 0;
       o.traverse((q) => { if (q.isMesh && q.material?.userData?.slGlow) glow = q.material.userData.slGlow; });
-      addProp(o.userData.slFit.model, glow, o.matrixWorld.clone().multiply(f));
+      { const W = o.matrixWorld.clone().multiply(f); addProp(o.userData.slFit.model, glow, W); globalThis.__slKit?.sign(o, W); }
       for (const c of o.children) if (c.userData.slInFit) visit(c); // (a part added to a fitted model: the trail map's face)
       return;
     }
@@ -873,6 +875,8 @@ if (globalThis.SL_CLINIC_MODEL && busRoads.hospital) { // (the clinic's house: a
   const surfaces = transport.sampleSurfaces(surfSet);
   log('transport surfaces', surfaces.length);
   const net = await (await import('./export_net.mjs')).exportNet({ THREE, SRC, world, L, busRoads, skibus, parking, roadTunnels, railStations, xtrack, models, freeMod, loadGLB, pack: transport, log, r4, scene: tScene });
+  net.railSigns = globalThis.__slKit.signs;   // (the stations' lettering: native/src/world/rail_signs.cpp)
+  log('station signs', net.railSigns.length);
   transport.finish({ colliders: transport.colliderOut(tCols), surfaces, net });
 }
 // ================================================================ pack 3: the gameplay data (Phase 5)

@@ -200,7 +200,17 @@ void VehicleModels::load(gfx::Device& dev, AssetManager& assets, Transport& t, R
   int nSplit = 0;
   for (const auto& [n, vm] : cars_) nSplit += vm.split();
   if (t.bus.ok) {
-    if (auto base = assets.model(t.bus.model, mo)) {
+    // (Dec 29 2026) the bus without its front door, and the door by itself
+    std::string name = t.bus.model;
+    std::shared_ptr<Model> door;
+    if (const size_t at = name.find("ski_bus_micruss"); at != std::string::npos) {
+      ModelLoadOptions dm = mo;
+      dm.lodRatios = {0.7f};
+      std::string dn = name;
+      dn.replace(at, 15, "ski_bus_door");
+      if (auto d = assets.model(dn, dm)) { door = std::make_shared<Model>(*d); name.replace(at, 15, "ski_bus_body"); }
+    }
+    if (auto base = assets.model(name, mo)) {
       auto m = std::make_shared<Model>(*base);
       // bus.js buildMicruss: its glass dark tinted from outside, its white paint post-bus yellow (micrussPaint)
       for (int i : t.busGlass) if (i >= 0 && size_t(i) < m->materials.size()) {
@@ -229,7 +239,9 @@ void VehicleModels::load(gfx::Device& dev, AssetManager& assets, Transport& t, R
         busCabinMats_.push_back(int(i));
       }
       SL_INFO("vehicles: bus cabin materials %zu (plain, lit)", busCabinMats_.size());
+      if (door && door->materials.size() == m->materials.size()) { door->materials = m->materials; busDoor = door; }   // (the same paint, glass and light)
       bus.model = m; bus.fit = t.bus.fit; bus.size = vec3(float(t.bus.width), 3.0f, float(t.bus.len));
+      loadBusInside();
     }
   }
   if (t.rail.ok) {
@@ -334,15 +346,17 @@ const VehicleModel* VehicleModels::cabinView(const VehicleModel* vm, const std::
 void VehicleModels::setBusGlassInside(bool in) {
   if (!bus.model || int(in) == busGlassIn_) return;
   busGlassIn_ = int(in);
-  for (int i : busGlassMats_) bus.model->materials[size_t(i)].baseColor = in ? vec4(hexColor("#6f8796"), 0.16f) : vec4(hexColor("#0e151b"), 0.82f);
+  for (Model* q : {bus.model.get(), busDoor.get()}) if (q)
+    for (int i : busGlassMats_) q->materials[size_t(i)].baseColor = in ? vec4(hexColor("#6f8796"), 0.16f) : vec4(hexColor("#0e151b"), 0.82f);
 }
 
 void VehicleModels::setCabinLight(float k) {
   if (std::fabs(k - cabinK_) < 0.004f) return;
   cabinK_ = k;
   for (const CabinMat& c : cabinMats_) c.model->materials[c.i].emissive = c.lamp * (0.8f + 3.2f * k);
-  if (bus.model) for (int i : busCabinMats_) {
-    Material& q = bus.model->materials[size_t(i)];
+  for (const CabinMat& c : busInMats_) c.model->materials[c.i].emissive = vec3(0.05f + 0.20f * k);
+  for (Model* bm : {bus.model.get(), busDoor.get()}) if (bm) for (int i : busCabinMats_) {
+    Material& q = bm->materials[size_t(i)];
     const vec3 alb = q.emissiveTex ? vec3(1) : vec3(q.baseColor);
     q.emissive = alb * vec3(q.baseColor) * (0.06f + 0.22f * k);
   }

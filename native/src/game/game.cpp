@@ -4902,8 +4902,9 @@ int runGame(const GameOptions& opt) {
         if (g == 300) { const dvec3 hd = dvec3(rig.rig.eyeStable - rig.rig.rootPos); SL_INFO("[railwalk] your eyes: %.2f m ahead of the seat's point, %.2f over it", hd.x * tr.fwd.x + hd.z * tr.fwd.z, hd.y); }
         if (g > 310) input.inject(Action::Jump, !went || (!tr.atStop && !tr.arrived));
         { static int under = 0; under = world.height(tr.seat.x, tr.seat.z) > tr.seat.y + 8 ? under + 1 : 0; seatYaw = under > 3 ? 0.9 : 0; seatPitch = -0.08; if (under == 14 || under == 60) { SL_INFO("[railwalk] under the mountain at %.0f km/h", tr.speed * 3.6); shot(under == 14 ? "w_tunnel1" : "w_tunnel2"); } }
-        if (went && tr.atStop) { input.inject(Action::Interact, true); if (trainStep.on) { o = 1; input.inject(Action::Interact, false); } }
-      } else if (o) {
+        if (went && tr.atStop) { input.inject(Action::Interact, true); if (trainStep.on) o = 1; }
+      } else if (o || (g && rideKind != Ride::Rail)) {
+        if (o < 2) { input.inject(Action::Interact, false); input.inject(Action::Jump, false); o = 1; }   // (you are off the ride as soon as you walk)
         if (o == 1) SL_INFO("[railwalk] getting off: %s", railway.doorsLog().c_str());
         for (int i = 0; i < 8; i++) if (o == 6 + i * 26) shot("w_out" + std::to_string(i));
         if (o == 260) { SL_INFO("[railwalk] off: ride %d at (%.1f, %.1f, %.1f), ground %.2f", int(rideKind), player.pos.x, player.pos.y, player.pos.z, world.groundHeight(player.pos.x, player.pos.z, player.pos.y + 1)); shot("w_off"); }
@@ -4987,8 +4988,8 @@ int runGame(const GameOptions& opt) {
         // (Dec 29 2026) off the Express you stand on the platform outside your own door, looking along it: the stations'
         // own points lie right behind their houses, and the camera stood inside
         dvec3 e = to;
-        if (rideKind == Ride::Express) {
-          const dvec3 p = dvec3(tr.car * glm::dvec4((tr.doorSide < 0 ? -1 : 1) * 5.4, 0, TrainWalk::door(tr.seatLocal.z), 1)), ax = dvec3(tr.car[2]);
+        if (rideKind == Ride::Express || tr.outdoors) {   // (the mountain train's too: under the eaves of its station the roof hid you)
+          const dvec3 p = dvec3(tr.car * glm::dvec4((tr.doorSide < 0 ? -1 : 1) * (tr.outdoors ? 3.7 : 5.4), 0, TrainWalk::door(tr.seatLocal.z), 1)), ax = dvec3(tr.car[2]);
           e = dvec3(p.x, p.z, std::atan2(ax.x, ax.z) + (ax.x * (to.x - p.x) + ax.z * (to.y - p.z) < 0 ? PI : 0));
         }
         if (!seatView || (rideKind == Ride::Express && express.walking())) { offAt(e, what, guide); return; }

@@ -426,6 +426,7 @@ TrainRide Railway::ride() const {
   r.speed = st.speed;
   r.trainPos = dvec3(M[3]); r.trainYaw = std::atan2(M[2][0], M[2][2]);
   if (const int near = st.at >= 0 ? st.at : ride_.dest; near >= 0) r.doorSide = platformSide(M, t_.rail.line, &t_.rail.stations[size_t(near)]);
+  r.outdoors = st.at >= 0 && (st.at == 0 || R.stations[size_t(st.at)].halt);   // (the top station lies in the rock: out on its terrace)
   if (ride_.departed && st.at == ride_.dest) {
     const auto& s = R.stations[size_t(ride_.dest)];
     r.arrived = true; r.exit = s.hasExit ? s.exit : dvec3(s.board.x, s.board.y, 0);

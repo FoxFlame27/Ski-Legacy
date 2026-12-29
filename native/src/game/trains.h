@@ -16,7 +16,7 @@ struct FontSet;
 namespace gfx { class Device; }
 class People;
 
-struct TrainRide { bool on = false; dvec3 seat{0}, fwd{0, 0, 1}; std::string hint, stop; bool atStop = false, arrived = false; dvec3 exit{0}; double speed = 0, left = 0;   // (left: s until it leaves the platform you got on at)
+struct TrainRide { bool on = false; dvec3 seat{0}, fwd{0, 0, 1}; std::string hint, stop; bool atStop = false, arrived = false, outdoors = false; dvec3 exit{0}; double speed = 0, left = 0;   // (left: s until it leaves the platform you got on at)
                    dvec3 trainPos{0}; double trainYaw = 0;
                    // (railway.js / express.js seat view) the car you sit in (its frame leans with the track) and your
                    // seat in it (the seat's surface, the way it faces)

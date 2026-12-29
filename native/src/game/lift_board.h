@@ -31,7 +31,7 @@ public:
   void startShared(LiftLine& line, bool up, int car, int seat, int rank, std::function<void(int)> onSeat);
   /// (multiplayer) how long you take from here until you can get on, s
   double needs(const LiftLine& line, bool up) const;
-  int seatNo() const { return shared_ && seat_ >= 0 ? seat_ : 1; }
+  int seatNo() const { return shared_ && seat_ >= 0 ? seat_ : line_ && line_->gondola ? line_->preferredSeat() : 1; }
   /// off the chair at the unloading line: a glide to e, then the skis are yours again
   void unload(const LiftExit& e, double lineYaw, LiftLine* line = nullptr, bool up = true, int car = -1);
   /// out of the cabin at the top: onto the platform while it creeps on, out of the hall and back into the skis

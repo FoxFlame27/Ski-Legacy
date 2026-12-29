@@ -130,7 +130,8 @@ int LiftLine::seatCount() const {
   return std::max(1, std::min(6, int(std::floor((w * 0.85) / 0.62))));
 }
 int LiftLine::preferredSeat() const {
-  if (gondola) return 1;
+  static const char* dbg = std::getenv("SKI_LEGACY_SEAT");   // (debug: a cabin's seat for the boarding test's recordings)
+  if (gondola) return dbg ? std::clamp(std::atoi(dbg), 0, 5) : 1;
   const int n = seatCount();
   int best = 0;
   for (int k = 0; k < n; k++) if (std::fabs((k - (n - 1) / 2.0) * 0.62 - 0.35) < std::fabs((best - (n - 1) / 2.0) * 0.62 - 0.35)) best = k;

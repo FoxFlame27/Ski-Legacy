@@ -319,8 +319,9 @@ void SkierRig::benchArmsLive(const RigState& st, const V3& fwd, const V3& right,
   const double t = gait_.t + seatPh_;
   double P[8], yaw, nod;
   seatWay(t, st.bench.recline >= 0.3 || st.bench.legsOut, P, yaw, nod);
-  const bool own = st.fp >= 1;
-  if (own) { P[0] = std::min(P[0], 0.0); P[1] = P[2] = 0; yaw = nod = 0; }
+  const bool own = st.fp >= 1 || st.ownSeat;
+  if (own) { P[0] = std::min(P[0], -0.02); P[1] = P[2] = 0; yaw = nod = 0; }
+  if (st.bench.wall) { P[1] *= 0.35; P[2] *= 0.4; }
   const double br = std::sin(t * 1.55) * 0.012, sway = own ? 0 : std::sin(t * 0.83) * 0.014;
   rotateWorld(b[RigModel::spine0], right, -(P[0] * 0.55 + br));
   rotateWorld(b[RigModel::spine0], UP, (P[2] + yaw * 0.10) * 0.6);
@@ -338,7 +339,7 @@ void SkierRig::benchArmsLive(const RigState& st, const V3& fwd, const V3& right,
     const double u = lean > 0.4 ? 0.5 : std::max(0.36, P[6]) + 0.05 * (std::sin(seatPh_ * 7 + i * 2.4) * 0.5), j = lean > 0.4 ? 0 : clamp(P[7], 0, 1);
     const V3 rest = vlerp(J, K, u) + UP * (0.115 + br * 0.4) + right * (side * 0.012);
     const V3 mid = vlerp((lJ + rJ) * 0.5, (lK + rK) * 0.5, std::min(0.98, u + 0.10)) + UP * (u > 0.7 ? 0.075 : 0.145) + right * (side * 0.085);
-    solveTwoBone(arm, fore, hand, vlerp(rest, mid, j), normalize(right * (side * 0.72) + UP * (-1.0) + fwd * (-0.38)));
+    solveTwoBone(arm, fore, hand, vlerp(rest, mid, j), normalize(right * (side * (side == st.bench.wall ? 0.10 : 0.72)) + UP * (-1.0) + fwd * (-0.38)));
     aimHand(i, normalize(vlerp(normalize(along + right * (-side * 0.26) + UP * (-0.10)), normalize(fwd * 0.6 + right * (-side * 0.78) + UP * (-0.12)), j)), normalize(vlerp(-UP, normalize(right * (-side * 0.55) + UP * (-0.55) - fwd * 0.6), j)));
   }
   rotateWorld(b[RigModel::head], right, P[0] * 0.40 - nod * 0.6);

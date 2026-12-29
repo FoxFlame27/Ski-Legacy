@@ -69,6 +69,10 @@ function nameSign(nb, wM, o, yaw, colliders, { bottom = 2.3 } = {}) {
   g.position.set(o.x, o.y, o.z); g.rotation.y = yaw;
   nb.position.set(0, bottom + hM / 2, 0);
   g.add(nb);
+  // the name on its back too, between the two posts (seen from the station's own terrace it was a black panel)
+  const rear = new THREE.Mesh(new THREE.PlaneGeometry(wM - 0.94, (wM - 0.94) / 4), nb.children[1].material);
+  rear.position.z = -0.05; rear.rotation.y = Math.PI;
+  nb.add(rear);
   const top = bottom + hM + 0.06, cx = Math.cos(yaw), cz = -Math.sin(yaw), bx = -Math.sin(yaw), bz = -Math.cos(yaw);
   for (const sx of [-1, 1]) {
     const x = sx * (wM / 2 - 0.35), wx = o.x + cx * x + bx * -pz, wz = o.z + cz * x + bz * -pz;

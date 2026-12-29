@@ -108,7 +108,12 @@ void Railway::tunnelLights(Renderer& r) const {
   const bool onLoop = st.dir < 0 && st.s > t_.rail.loop.s0 && st.s < t_.rail.loop.s1;
   const double L = t_.rail.line.length;
   tubeLamps(r, t_.rail.tunnels, st.s, st.s - dirSign * 20, 18, 0, 6, 26.f, 24.f,
-            [&](double ls) { return trackPoint(clamp(ls, 0, L), onLoop) + dvec3(0, 4.7, 0); });
+            [&](double ls) {   // (at the luminaires on the left wall: world/tunnel_lamps.cpp; in the top station's hall over the middle)
+              const dvec3 p = trackPoint(clamp(ls, 0, L), onLoop);
+              if (ls > t_.rail.stations.back().s0 - 12) return p + dvec3(0, 4.7, 0);
+              const Line::P q = t_.rail.line.at(clamp(ls, 0, L));
+              return p + dvec3(q.dz * 1.55, 3.75, -q.dx * 1.55);
+            });
 }
 
 void Express::tunnelLights(Renderer& r) const {
@@ -295,9 +300,9 @@ int Express::nearestFreeSeat() const {
   int best = -1;
   double bd = 1.6 * 1.6;   // (within reach: 1.6 m)
   for (size_t k = 0; k < R.seats.size(); k++) {
-    bool taken = false;
-    if (!mpTime && !R.passengers.empty()) for (const auto& q : R.passengers[0]) taken = taken || q.seat == int(k);
-    if (taken && int(k) != seat_) continue;
+    bool held = std::find(taken.begin(), taken.end(), int(k)) != taken.end();   // (another player's)
+    if (!mpTime && !R.passengers.empty()) for (const auto& q : R.passengers[0]) held = held || q.seat == int(k);
+    if (held && int(k) != seat_) continue;
     const double d = (double(R.seats[k].x) - walk_.x) * (double(R.seats[k].x) - walk_.x) + (double(R.seats[k].z) - walk_.z) * (double(R.seats[k].z) - walk_.z);
     if (d < bd) { bd = d; best = int(k); }
   }

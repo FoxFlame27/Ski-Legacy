@@ -20,6 +20,10 @@ public:
   void build(gfx::Device& dev, const Transport& t);
   /// the roads' guardrails (bus.js Guardrails: a galvanised W-beam on posts along busRoads.rails), swept per 256 m cell
   void buildGuardrails(gfx::Device& dev, const Transport& t, const class World& world);
+  /// the Wolkenspitzbahn's platforms (world/platforms.cpp)
+  void buildPlatforms(gfx::Device& dev, const Transport& t);
+  /// its tunnels' lamps and cable tray (world/tunnel_lamps.cpp)
+  void buildTunnelLamps(gfx::Device& dev, const Transport& t);
   void submit(Renderer& r, const dvec3& cam);
   /// (world/breakables.js) the sections of the rail lines broken through (Guardrail::offUntil past now: back) hidden
   void railsOff(const Transport& t, double now);
@@ -29,6 +33,10 @@ public:
   size_t chunkCount() const { return chunks_.size(); }
 
 private:
+  struct Plat { std::shared_ptr<Model> body, fine; dvec3 origin{0}, bmin{0}, bmax{0}; };
+  std::vector<Plat> plats_, tubes_;
+  void submitTunnelLamps(Renderer& r, const dvec3& cam);
+  void submitPlatforms(Renderer& r, const dvec3& cam);
   struct Chunk { std::shared_ptr<Model> bed, detail, lining; dvec3 origin; dvec3 bmin, bmax; };
   struct Sleeper { dvec3 p; double yaw, pitch; };
   struct RailCell { std::vector<int> segs; std::shared_ptr<Model> model; dvec3 origin{0}, bmin{0}, bmax{0}; };

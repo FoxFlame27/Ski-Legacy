@@ -48,6 +48,9 @@ public:
   /// (net/transit.js seat) seat n of the shared vehicle v (kind k: gondola / chair / train / express / bus) as it is drawn
   /// here: the players riding it sit in it without lag; false: unknown (they are drawn where their own rows put them)
   std::function<bool(const std::string& k, const std::string& v, int n, dvec3& pos, double& yaw)> transitSeat;
+  /// the tube on a cabin's door that holds the skis of whoever sits in its seat n
+  std::function<bool(const std::string& v, int n, dvec3& at, dvec3& up, dvec3& out)> cabinRack;
+  std::function<int(int n)> trainWall;   // (a train seat's side wall: trains.h seatWall)
   gfx::Device* dev = nullptr;
   ~MpView();
   void addPeople(const Multiplayer& mp, People& people, const dvec3& cam, const std::string& interior, double dt);
@@ -86,6 +89,7 @@ public:
   int rigsDrawn = 0, rescuesDrawn = 0;
   /// (mptest) where addPeople left each player this frame: "pid:hidden / nokind / ambulance / figure / rig"
   std::string trace;
+  std::string seatsLog() const;   // (tests: everybody's seat and where their body is drawn)
   /// (mptest) the rig state a player was last posed with ("" none): "ski crouch 0.20 lean -0.31 skis carry ..."
   std::string describe(int pid) const;
 private:
@@ -93,7 +97,7 @@ private:
   mutable std::vector<std::pair<int, double>> phases_;
   struct Doll { Ragdoll d; BodySolids b; double acc = 0, t = 0; };
   struct Av { std::string skiId, outfitKey; std::shared_ptr<Model> dressed; std::vector<gfx::Texture> tex; std::shared_ptr<RigGear> gear;
-              RigInst R; int kind = -1, skis = -1, carry = -1; bool built = false, snap = true, mHas = false; std::shared_ptr<Doll> doll; double animAcc = 0, mx = 0, mz = 0, mspd = 0, dist = 0; uint64_t frame = 0; RigState st; };
+              RigInst R; int kind = -1, skis = -1, carry = -1; bool built = false, snap = true, mHas = false; std::shared_ptr<Doll> doll; double restY = 0, restT = 0, airY = 0; bool stands = false; double animAcc = 0, mx = 0, mz = 0, mspd = 0, dist = 0; uint64_t frame = 0; RigState st; };
   std::unordered_map<int, Av> avs_;
   uint64_t frame_ = 1;
   struct Resc { int seq = -1; double age = 0, t = 0, rpm = 0, ambT = 0, clock = 0;
@@ -103,7 +107,7 @@ private:
   std::unordered_map<int, Resc> rescues_;
   // (remote.js attach: the name card is a child of the rig's root, 2.15 m up) where each player's rig stands as drawn
   // this frame: on foot, on the winch hook, in the cabin's seat, in a hospital bed; none in a car
-  struct Tag { int pid = 0; dvec3 at{0}; double d = 0; bool paused = false; };
+  struct Tag { int pid = 0; dvec3 at{0}; double d = 0; bool paused = false; std::string k, v; int n = -1; };   // k, v, n: the seat of a cabin, chair or train they are in
   std::vector<Tag> tags_;
   std::vector<RescueDraw> helis_;
   struct Eased { double x = 0, y = 0, z = 0, yaw = 0, tx = 0, ty = 0, tz = 0, tyaw = 0, tv = 0, age = 0; bool posed = false, show = false; };

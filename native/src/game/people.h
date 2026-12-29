@@ -46,7 +46,7 @@ struct Person {
   bool skis = false, pack = false;
   float lean = 0;        // skiing: into the turn (-1..1, + right, npcs.js s.lean)
   bool poles = false;    // carries poles (race bots)
-  float rack = 0; dvec3 rackAt{0}, rackUp{0, 1, 0}, rackOut{1, 0, 0};   // (with pack: the skis in a tube on a cabin's door, RigState::rack)
+  float rack = 0; int rackHand = 1; dvec3 rackAt{0}, rackUp{0, 1, 0}, rackOut{1, 0, 0};   // (with pack: the skis in a tube on a cabin's door, RigState::rack)
   double speed = -1;     // m/s (-1: from the motion)
   StepPose step;         // (into a cabin, out of it: game/cabin_step.h)
   /// in a car (player/car_seat.h): Figure, one of the traffic's seated people (posed as carpeople.js bakes them, placed

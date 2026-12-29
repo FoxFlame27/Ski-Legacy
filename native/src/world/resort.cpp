@@ -8,6 +8,7 @@
 #include "gfx/gfx.h"
 #include "platform/platform.h"
 #include "world/gondola_station.h"
+#include "world/transport.h"
 #include "world/world.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -746,9 +747,43 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
   auto ownLift = [](const std::string& m) { return m == "lift_tower" || m == "chair_terminal" || m == "chair_bullwheel"; };
   for (auto& p : j["props"]) if (!ownLift(p["model"].get<std::string>())) addSet(assets_.model(p["model"].get<std::string>(), optFor(p["model"].get<std::string>())), instList(p, bin), p.value("glow", 0.f), true);
   std::vector<int> instSet;   // (the pack's instanced set k -> props_ index, -1: not drawn)
+  // the Wolkenspitzbahn's platforms (world/platforms.cpp builds them): how far in from the edge a point lies on one
+  Line railLine;
+  std::vector<RailStop> railStops;
+  if (name == "transport" && j.contains("net")) Transport::readRailLine(j["net"], bin, railLine, railStops);
+  auto platformAt = [&](double x, double z, double& over, double y) {
+    if (railStops.empty()) return -1.0;
+    const Line::Near q = railLine.nearest(x, z, 12);
+    if (q.d > 9) return -1.0;
+    const Line::P p = railLine.at(q.s);
+    for (const RailStop& t : railStops) if (q.s > t.s0 + 1 && q.s < t.s1 - 1) { over = y - p.y; return ((x - p.x) * -p.dz + (z - p.z) * p.dx) * t.side; }
+    return -1.0;
+  };
+  // (their lamps: the packed ones are the street lamp's snow cap and lantern only, the post was lost: the whole model)
+  std::shared_ptr<Model> lampModel = railStops.empty() ? nullptr : assets_.model("lamp_post", optFor("lamp_post"));
+  size_t platformLamps = 0;
   for (auto& m : j["instanced"]) {
     const size_t n0 = props_.size();
-    addSet(modelFromBin(dev_, bin.data(), bin.size(), m, matAt(m["mat"]), nullptr, nullptr, true), instList(m, bin), 0, true);
+    std::vector<glm::dmat4> at = instList(m, bin);
+    if (lampModel && !at.empty() && at.size() < 80) {
+      size_t on = 0;
+      for (const glm::dmat4& M : at) { double over = 0; const double l = platformAt(M[3][0], M[3][2], over, M[3][1]); if (l > 5.0 && l < 5.6 && std::fabs(over - 0.06) < 0.12) on++; }
+      if (on == at.size()) {
+        std::shared_ptr<Model> part = modelFromBin(dev_, bin.data(), bin.size(), m, matAt(m["mat"]), nullptr, nullptr, true);
+        if (part && part->bmin.y > 3) { instSet.push_back(-1); continue; }   // (the lantern: in the whole model)
+        const double k = 4.3 / std::max(0.1, double(lampModel->bmax.y - lampModel->bmin.y));
+        for (glm::dmat4& M : at) M = M * glm::translate(glm::dmat4(1), dvec3(0, Transport::PLATFORM_TOP - 0.06 - double(lampModel->bmin.y) * k, 0)) * glm::scale(glm::dmat4(1), dvec3(k));
+        platformLamps += at.size();
+        addSet(lampModel, at, 0, true);
+        instSet.push_back(props_.size() > n0 ? int(n0) : -1);
+        continue;
+      }
+    }
+    {   // (the railway tunnels' floodlight heads: world/tunnel_lamps.cpp hangs proper luminaires in their place)
+      const int mi = m["mat"];
+      if (!railStops.empty() && mi >= 0 && size_t(mi) < matWhat.size() && matWhat[size_t(mi)] == "glb floodlight_head_c") { instSet.push_back(-1); continue; }
+    }
+    addSet(modelFromBin(dev_, bin.data(), bin.size(), m, matAt(m["mat"]), nullptr, nullptr, true), at, 0, true);
     instSet.push_back(props_.size() > n0 ? int(n0) : -1);
   }
 
@@ -790,6 +825,8 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
   };
   int tubeVerts = 0;
 
+  if (platformLamps) SL_INFO("%s: %zu platform lamps", name.c_str(), platformLamps);
+  size_t oldPlatform = 0;
   // ---- baked procedural meshes
   // (Phase 7) kept packed on the CPU and uploaded when the camera comes near (streamChunks)
   for (auto& m : j["meshes"]) {
@@ -799,15 +836,45 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
     bool i16 = m.value("i16", false);
     size_t ib = tris * 3 * (i16 ? 2 : 4);
     if (vOff + verts * 28 > bin.size() || iOff + ib > bin.size() || !verts || !tris) continue;
-    vec3 mn(1e30f), mx(-1e30f);
-    for (size_t i = 0; i < verts; i++) { vec3 q; std::memcpy(&q, bin.data() + vOff + i * 28, 12); mn = glm::min(mn, q); mx = glm::max(mx, q); }
+    std::vector<uint8_t> rawb(verts * 28 + ib);
+    std::memcpy(rawb.data(), bin.data() + vOff, verts * 28);
     c.origin = dvec3(m["origin"][0].get<double>(), m["origin"][1].get<double>(), m["origin"][2].get<double>());
+    if (!railStops.empty() && verts < 1200) {   // (the first tunnel's portal, its dark mouth and its name: meshes of their own, moved to where the tunnel begins now)
+      const Line::P a = railLine.at(RAIL_MOUTH_OLD), b = railLine.at(RAIL_MOUTH);
+      auto get = [&](size_t i) { vec3 q; std::memcpy(&q, rawb.data() + i * 28, 12); return c.origin + dvec3(q); };
+      bool all = true;
+      for (size_t i = 0; i < verts && all; i++) { const dvec3 q = get(i); all = std::hypot(q.x - a.x, q.z - a.z) < 20 && std::fabs(q.y - a.y) < 14; }
+      if (all) {
+        for (size_t i = 0; i < verts; i++) {
+          const dvec3 q = get(i);
+          const double u = (q.x - a.x) * a.dx + (q.z - a.z) * a.dz, l = (q.x - a.x) * -a.dz + (q.z - a.z) * a.dx;
+          const vec3 w = vec3(dvec3(b.x + b.dx * u - b.dz * l, q.y - a.y + b.y, b.z + b.dz * u + b.dx * l) - c.origin);
+          std::memcpy(rawb.data() + i * 28, &w, 12);
+        }
+        SL_INFO("%s: a part of the first tunnel's portal (%zu vertices) moved to its new mouth", name.c_str(), verts);
+      }
+    }
+    if (!railStops.empty() && M.emissive.x > 4.9f && M.emissive.x < 5.1f) {   // (their glowing glasses go with them; the top station's hall keeps its lamps)
+      const double hall = railStops.back().s0 - 10;
+      std::vector<size_t> out;
+      size_t near = 0;
+      vec3 keep(0);
+      bool kept = false;
+      for (size_t i = 0; i < verts; i++) {
+        vec3 q; std::memcpy(&q, rawb.data() + i * 28, 12);
+        const Line::Near k = railLine.nearest(c.origin.x + q.x, c.origin.z + q.z, 12);
+        if (k.d < 4) near++;
+        if (k.d < 4 && k.s < hall) out.push_back(i); else if (!kept) { keep = q; kept = true; }
+      }
+      if (near && !kept) continue;
+      if (near) for (size_t i : out) std::memcpy(rawb.data() + i * 28, &keep, 12);
+    }
+    vec3 mn(1e30f), mx(-1e30f);
+    for (size_t i = 0; i < verts; i++) { vec3 q; std::memcpy(&q, rawb.data() + i * 28, 12); mn = glm::min(mn, q); mx = glm::max(mx, q); }
     c.bmin = c.origin + dvec3(mn); c.bmax = c.origin + dvec3(mx);
     c.shadow = M.alpha != Material::Alpha::Blend;
     c.mat = M; c.verts = verts; c.tris = tris; c.i16 = i16; c.raw = verts * 28 + ib;
     { const int mi = m["mat"]; c.what = name + " mesh, mat " + std::to_string(mi) + (mi >= 0 && size_t(mi) < matWhat.size() ? " " + matWhat[size_t(mi)] : std::string()); }
-    std::vector<uint8_t> rawb(c.raw);
-    std::memcpy(rawb.data(), bin.data() + vOff, verts * 28);
     if (!tubes.empty() && M.roadSnow == 1)
       for (size_t i = 0; i < verts; i++) {
         float q[3];
@@ -820,6 +887,29 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
         tubeVerts++;
       }
     std::memcpy(rawb.data() + verts * 28, bin.data() + iOff, ib);
+    if (!railStops.empty()) {   // (the packed platforms: out; the lamps' light pools up onto the new ones)
+      std::vector<int8_t> on(verts, 0);   // (1: of a platform's slab, 2: a light pool on it)
+      bool any = false;
+      for (size_t i = 0; i < verts; i++) {
+        float q[3];
+        std::memcpy(q, rawb.data() + i * 28, 12);
+        double over = 0;
+        const double l = platformAt(c.origin.x + q[0], c.origin.z + q[2], over, c.origin.y + q[1]);
+        if (l < 1.6) continue;
+        if (M.alpha == Material::Alpha::Blend) { if (std::fabs(over - 0.09) < 0.03) { q[1] += float(Transport::PLATFORM_TOP - 0.06); std::memcpy(rawb.data() + i * 28, q, 12); } }
+        else if ((l < 7.5) && (std::fabs(over - 0.06) < 0.012 || std::fabs(over + 0.62) < 0.012 || std::fabs(over + 2.74) < 0.012)) { on[i] = 1; any = true; }
+      }
+      if (any) {
+        uint8_t* ix = rawb.data() + verts * 28;
+        auto at = [&](size_t k) -> size_t { if (i16) { uint16_t v; std::memcpy(&v, ix + k * 2, 2); return v; } uint32_t v; std::memcpy(&v, ix + k * 4, 4); return v; };
+        for (size_t t = 0; t < tris; t++) {
+          const size_t a = at(t * 3), b = at(t * 3 + 1), d = at(t * 3 + 2);
+          if (!on[a] || !on[b] || !on[d]) continue;
+          std::memset(ix + t * 3 * (i16 ? 2 : 4), 0, 3 * (i16 ? 2 : 4));
+          oldPlatform++;
+        }
+      }
+    }
     c.packed.resize(ZSTD_compressBound(c.raw));
     size_t n = ZSTD_compress(c.packed.data(), c.packed.size(), rawb.data(), rawb.size(), 1);
     if (ZSTD_isError(n)) continue;
@@ -829,6 +919,7 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
     chunks_.push_back(std::move(c));
   }
   stream_.chunks = chunks_.size();
+  if (oldPlatform) SL_INFO("%s: %zu triangles of the packed platforms taken out", name.c_str(), oldPlatform);
   if (tubeVerts) SL_INFO("%s: %d road vertices in the road tunnels (no snow on them)", name.c_str(), tubeVerts);
 
   // ---- the gondola stations (gondolastation.js, built here)
@@ -998,10 +1089,11 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
               auto idx = [&](size_t k) { uint32_t v = 0; if (i16) { uint16_t q; std::memcpy(&q, bin.data() + io + k * 2, 2); v = q; } else std::memcpy(&v, bin.data() + io + k * 4, 4); return std::min<size_t>(v, nv - 1); };
               if (nv && nt < 3000 && p.value("mat", -1) != 299)   // (not the plants)
                 for (size_t t = 0; t < nt; t++) {
-                  vec3 c(0);
-                  for (size_t k = 0; k < 3; k++) { vec3 q; std::memcpy(&q, bin.data() + vo + idx(t * 3 + k) * 28, 12); c += q / 3.f; }
+                  vec3 c(0), lo(1e9f), hi(-1e9f);
+                  for (size_t k = 0; k < 3; k++) { vec3 q; std::memcpy(&q, bin.data() + vo + idx(t * 3 + k) * 28, 12); c += q / 3.f; lo = glm::min(lo, q); hi = glm::max(hi, q); }
                   for (const auto& b : box)
-                    if (c.x > b[0] && c.x < b[1] && c.y > b[2] && c.y < b[3] && c.z > b[4] && c.z < b[5]) {   // (folded to nothing)
+                    if (c.x > b[0] && c.x < b[1] && c.y > b[2] && c.y < b[3] && c.z > b[4] && c.z < b[5] &&
+                        lo.x > b[0] - 0.5 && hi.x < b[1] + 0.5 && lo.z > b[4] - 0.5 && hi.z < b[5] + 0.5) {   // (folded to nothing; never the floor or a wall that only has its middle here: half the office's tiles were gone)
                       const size_t w = i16 ? 2 : 4;
                       for (size_t k = 1; k < 3; k++) std::memcpy(bin.data() + io + (t * 3 + k) * w, bin.data() + io + t * 3 * w, w);
                       break;

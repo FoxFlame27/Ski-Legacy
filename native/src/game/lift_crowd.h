@@ -46,9 +46,13 @@ public:
   void go() { mine_.slot = -1; }                                // out of the queue, to the car
   bool called() const { return mine_.before >= 0; }             // the first of you are getting in
   int before() const { return called() ? mine_.before : ahead(); }   // how many get in before you
-  static constexpr double TURN = 0.48, LEAD = 1.50;             // (Dec 29 2026: at 0.70 the doors shut on the fifth) s between two at a cabin's doors; the first one's start before it is level with them
-  /// where one walks along beside the cabin's doors, `wait` s before one's own turn to step in
-  static dvec3 beside(const LiftLine& l, size_t car, double wait);
+  static dvec2 slot(bool gondola, int k);                       // where the k-th in the queue stands, in the station's own frame
+  static constexpr double TURN = 0.48, LEAD = 2.20;             // (Dec 29 2026: at 0.70 the doors shut on the fifth) s between two at a cabin's doors; the first one's start before it is level with them (first to the tubes with the skis)
+  static constexpr double EARLY = 1.40;                         // (called that long before the first one's start: time to get to one's place)
+  /// where one stands `wait` s before one's own turn: where the tube for one's skis will come by
+  static dvec3 beside(const LiftLine& l, size_t car, double wait, int seat);
+  /// (that long before one's turn the skis come off the back: s, and how long that takes)
+  static constexpr double TAKE = 1.15, TAKES = 0.95;
   void hold(int line, int car) { holdLine_ = line; holdCar_ = car; }   // (the cabin you step out of: its floor stays walkable)
   static World::CabinFloor floorOf(const LiftLine& l, size_t car);
 
@@ -61,6 +65,7 @@ private:
     bool onSkis = true;
     bool arcOn = false; double arcS = 0, turnV = 0; LoadArc arc;   // (a chair: on the curve onto the mat)
     CabinStep step;        // (into the cabin, out of it)
+    double rack = 0; int rackCar = -1, rackHand = 1;   // (the skis off the back into the tube on the door and back: RigState::rack)
   };
   struct Line {
     std::vector<Agent> agents;

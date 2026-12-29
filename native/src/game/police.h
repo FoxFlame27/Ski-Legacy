@@ -107,6 +107,8 @@ public:
   double footGap() const;
   bool fineAsked() const { return fineOpen_; }
   std::string status() const;
+  /// you sit in your car at the roadside and their car stands behind you: until the ticket is paid
+  bool stopScene() const { return wanted_ && pulled_ && !fleeing_ && c_.driving && lead_ >= 0 && size_t(lead_) < units_.size() && !units_[size_t(lead_)].front && yourSpeed() < 0.7; }
   bool heliUp() const { return heli_.on; }
   /// (Phase 7, audio) the nearest patrol car sounding its siren (on its way to you, in a chase; off at a stop) and the
   /// helicopter

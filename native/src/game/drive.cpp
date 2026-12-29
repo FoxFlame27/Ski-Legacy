@@ -957,12 +957,14 @@ void Drive::placeCamera(double dt, const DriveFrameInput& in) {
     if (!camReady_) { camYaw_ = d.yaw + PI; camPitch_ = 0.17; lastMouse_ = -1e9; }
     if (in.lookX != 0 || in.lookY != 0) { lastMouse_ = in.now; camYaw_ -= in.lookX * sens; camPitch_ = clamp(camPitch_ + in.lookY * sens, -0.08, 1.0); }
     if (lookBackPrev_ || in.now - lastMouse_ > 1.5) {
-      double target = (lookBackPrev_ ? travel : travel + PI) - d.yawRate * 0.12;
-      camYaw_ += wrapPi(target - camYaw_) * (1 - std::exp(-dt * (lookBackPrev_ ? 10 : 3)));
+      const bool front = in.police && !lookBackPrev_;
+      double target = (lookBackPrev_ ? travel : front ? d.yaw + 0.62 : travel + PI) - d.yawRate * 0.12;
+      camYaw_ += wrapPi(target - camYaw_) * (1 - std::exp(-dt * (lookBackPrev_ ? 10 : front ? 1.9 : 3)));
       camPitch_ += (0.17 - camPitch_) * (1 - std::exp(-dt * 2));
     }
-    double dist = 5.6 + sp * 0.05, cp = std::cos(camPitch_);
-    dvec3 focus(d.x, d.y + 1.25, d.z);
+    stopK_ += ((in.police && std::fabs(wrapPi(camYaw_ - d.yaw)) < 1.7 ? 1.0 : 0.0) - stopK_) * (1 - std::exp(-dt * 2.2));   // (at a police stop: your window and the officer in the middle, their car behind)
+    double dist = 5.6 + sp * 0.05 + 0.5 * stopK_, cp = std::cos(camPitch_);
+    dvec3 focus(d.x + (fz * 0.75 - fx * 0.5) * stopK_, d.y + 1.25, d.z - (fx * 0.75 + fz * 0.5) * stopK_);
     dvec3 want(focus.x + std::sin(camYaw_) * cp * dist, focus.y + 0.25 + std::sin(camPitch_) * dist, focus.z + std::cos(camYaw_) * cp * dist);
     // (out of the ground; in a road tunnel the ground is the road: the camera stays in the tube)
     double gy = world_.groundHeight(want.x, want.z, d.y + 2) + 0.8;

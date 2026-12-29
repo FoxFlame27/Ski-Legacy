@@ -19,6 +19,7 @@ struct DriveFrameInput {
   float lookX = 0, lookY = 0;
   double now = 0;
   float fovSetting = 65;   // SETTINGS: field of view (drive.js: the cockpit and chase cameras follow it)
+  bool police = false;       // (you stand, an officer comes from the car behind you: seen from in front, over your bonnet)
 };
 
 /// another body the car can hit (traffic, a bus, a parked car): drive.js bash()
@@ -216,6 +217,7 @@ private:
   enum class View : uint8_t { Chase, Cockpit } view_ = View::Chase;
   dvec3 camPos_{0}, camLook_{0};
   double camFov_ = 62, camYaw_ = 0, camPitch_ = 0.17, lastMouse_ = -1e9, lookYaw_ = 0, lookPitch_ = -0.05, shake_ = 0;
+  double stopK_ = 0;         // (0..1: the view of a police stop)
   bool camReady_ = false, lookBackPrev_ = false, eyeRigOk_ = false;
   dvec3 eyeRig_{0};
   double wheelSpin_ = 0;

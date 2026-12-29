@@ -62,6 +62,10 @@ private:
   std::unordered_map<int64_t, std::vector<int>> grid_;
 };
 struct Span { double s0, s1; bool end = false; };
+struct RailStop { double s0 = 0, s1 = 0, side = 1; };
+/// The Wolkenspitzbahn's first tunnel was exported from 350 m on; the hillside over the line begins 36 m earlier. Its
+/// mouth stands there now: the portal moved (Resort::loadPack), the tube between built (RailSweep), the ground cut to it.
+constexpr double RAIL_MOUTH_OLD = 350, RAIL_MOUTH = 314;
 
 struct CarSpec {
   std::string name, label, kind, drive = "awd";
@@ -132,6 +136,10 @@ public:
 
   // ---- the railways' track decks (walkable: the ballast, sleepers, viaduct decks, platforms)
   double railDeckHeight(double x, double z) const;
+  /// the platforms' top over the rail (world/platforms.cpp), and how far in from the edge a point lies on one (< 0: none)
+  static constexpr double PLATFORM_TOP = 0.15;
+  /// (Resort::loadPack) the packed net's Wolkenspitzbahn alone: its line and stations
+  static void readRailLine(const nlohmann::json& net, const std::vector<uint8_t>& bin, Line& line, std::vector<RailStop>& stops);
   double expressDeckHeight(double x, double z) const;
   bool inRailTunnel(double s) const;
   bool inExpressTunnel(double s) const;
@@ -187,6 +195,8 @@ public:
     Line line;
     std::vector<Station> stations;
     std::vector<Span> tunnels, bridges;
+    struct Cut { double s0, s1; dvec2 lo, hi; };
+    std::vector<Cut> cuts;   // (where the ground is cut back to the line: railCut)
     struct { double s0 = 2410, s1 = 2650, off = 4.6, ease = 46; } loop;
     std::vector<float> V, T;
     int i0 = 0, i1 = 0;
@@ -228,6 +238,8 @@ public:
   static constexpr double ROAD_HALF = 3.4;
   /// the level of the nearest exported road's middle at (x, z), d its distance; false: none within its grid's reach
   bool roadLevel(double x, double z, double& d, double& y) const;
+  /// the ground at (x, z), h as it is without the railway: cut back where it lay over the line (World::railCut)
+  double railCut(double x, double z, double h) const;
 
   // ---- the roads as one surface: where one runs into another (or into a car park) their edges meet in a rounded kerb,
   // and the one that joins takes on the other's level and slope before it gets there

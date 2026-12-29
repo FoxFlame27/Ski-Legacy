@@ -175,7 +175,7 @@ void People::submit(Renderer& r, const dvec3& cam, int maxDraw, double view) {
     SkierRig& rig = S.R.rig;
     rig.setCarry(p.pack);
     st.step = p.step;
-    st.rack = p.pack ? p.rack : 0; st.rackAt = V3(p.rackAt); st.rackUp = V3(p.rackUp); st.rackOut = V3(p.rackOut);
+    st.rack = p.pack ? p.rack : 0; st.rackAt = V3(p.rackAt); st.rackUp = V3(p.rackUp); st.rackOut = V3(p.rackOut); st.rackHand = p.rackHand;
     rig.setSkisVisible(p.skis || p.pack);
     switch (p.anim) {
       case PAnim::Idle: case PAnim::Wave: st.mode = RigMode::Idle; st.wave = p.anim == PAnim::Wave; break;
@@ -211,7 +211,7 @@ void People::submit(Renderer& r, const dvec3& cam, int maxDraw, double view) {
         rig.rootPos = V3(0);
         rig.snapPose();
         rig.update(0, st);
-        rig.poseSeated(SkierRig::SeatedKind(std::clamp(p.car.look, 0, 3)), p.car.x, p.car.vary);
+        rig.poseSeated(SkierRig::SeatedKind(std::clamp(p.car.look, 0, 3)), p.car.x, p.car.vary, p.car.wall);
       } else {
         rig.rootPos = V3(p.pos);
         rig.update(std::min(S.R.animAcc, 0.25), st);

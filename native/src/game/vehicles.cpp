@@ -262,6 +262,7 @@ void VehicleModels::load(gfx::Device& dev, AssetManager& assets, Transport& t, R
           const Material& q = cm->materials[i];
           if (q.alpha != Material::Alpha::Blend && !q.emissiveTex && q.emissive.x + q.emissive.y + q.emissive.z > 0.01f) cabinMats_.push_back({cm, i, q.emissive});
         }
+      loadCoach();
       setCabinLight(0.3f);
       if (rm.contains("frame")) rail.frame = resort.transportModel(rm["frame"]);
       if (rm.contains("bogie")) rail.bogie = resort.transportModel(rm["bogie"]);
@@ -487,7 +488,7 @@ const VehicleModel* VehicleModels::car(const std::string& name) const {
 
 void VehicleDraw::add(const Model* m, const glm::dmat4& M, int lod, const vec4& tint) {
   if (!m) return;
-  batches_[m].inst[std::clamp(lod, 0, 1)].push_back({M, tint});
+  batches_[m].inst[std::clamp(lod, 0, 2)].push_back({M, tint});
 }
 
 // carconfig.js RIMS: the tint multiplied over the wheels' metal (linear; a = 0: the factory alloys, 0.5: gloss black,
@@ -866,7 +867,7 @@ void VehicleDraw::submit(Renderer& r, gfx::Device& dev, const dvec3& cam) {
   // another player's car, a LOD) and a new one can be allocated at a freed one's address; a batch kept under that key
   // still held the old model's buffers (the crash in submitInstances)
   for (auto it = batches_.begin(); it != batches_.end();) {
-    if (it->second.inst[0].empty() && it->second.inst[1].empty()) it = batches_.erase(it); else ++it;
+    if (it->second.inst[0].empty() && it->second.inst[1].empty() && it->second.inst[2].empty()) it = batches_.erase(it); else ++it;
   }
   // (a preset with a triangle budget: the cars further off with their lighter body)
   for (const auto& [m, light] : mid_) {
@@ -878,7 +879,7 @@ void VehicleDraw::submit(Renderer& r, gfx::Device& dev, const dvec3& cam) {
   }
   std::vector<MatrixInstanceBatch::Inst> pk;
   for (auto& [m, b] : batches_) {
-    for (int l = 0; l < 2; l++) {
+    for (int l = 0; l < 3; l++) {
       auto& list = b.inst[l];
       if (list.empty()) continue;
       if (list.size() > b.cap[l]) {
@@ -893,7 +894,7 @@ void VehicleDraw::submit(Renderer& r, gfx::Device& dev, const dvec3& cam) {
       bool cast = false;
       for (const auto& [M, tint] : list) {
         const dvec3 c(M[3]);
-        const bool cs = l == 0 && r.castsShadow(c - e, c + e);
+        const bool cs = (l == 0 || m->castsFar) && r.castsShadow(c - e, c + e);
         if (!cs && !r.visible(c - e, c + e)) continue;
         cast = cast || cs;
         pk.push_back(MatrixInstanceBatch::pack(M, cam, tint));

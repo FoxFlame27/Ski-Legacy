@@ -301,6 +301,12 @@ bool Transport::load(const nlohmann::json& net, const std::vector<uint8_t>& bin)
       if (s["name"].is_string()) st.name = s["name"];
     }
     R.tunnels = spans(r["tunnels"]); R.bridges = spans(r["bridges"]);
+    for (Span& t : R.tunnels) if (std::fabs(t.s0 - RAIL_MOUTH_OLD) < 1) t.s0 = RAIL_MOUTH;
+    for (const auto& [a, b] : {std::pair<double, double>{262, 352}, {3016, 3056}}) {
+      RailData::Cut c{a, b, dvec2(1e30), dvec2(-1e30)};
+      for (double s = a; s <= b; s += 2) { const Line::P p = R.line.at(s); c.lo = glm::min(c.lo, dvec2(p.x, p.z) - 30.0); c.hi = glm::max(c.hi, dvec2(p.x, p.z) + 30.0); }
+      R.cuts.push_back(c);
+    }
     if (r["loop"].is_object()) { R.loop.s0 = r["loop"]["s0"]; R.loop.s1 = r["loop"]["s1"]; R.loop.off = r["loop"]["off"]; R.loop.ease = r["loop"]["ease"]; }
     R.V = arr<float>(r["V"], bin); R.T = arr<float>(r["T"], bin);
     R.i0 = r["i0"]; R.i1 = r["i1"]; R.trip = r["trip"]; R.dwellMid = r["dwellMid"]; R.dwellEnd = r["dwellEnd"]; R.dwellBot = r["dwellBot"];
@@ -825,6 +831,44 @@ double Transport::loopOffset(double s) const {
   if (s <= P.s0 || s >= P.s1) return 0;
   return P.off * smoothstep(P.s0, P.s0 + P.ease, s) * (1 - smoothstep(P.s1 - P.ease, P.s1, s));
 }
+void Transport::readRailLine(const nlohmann::json& net, const std::vector<uint8_t>& bin, Line& line, std::vector<RailStop>& stops) {
+  if (!net.contains("rail") || !net["rail"].is_object()) return;
+  const auto& r = net["rail"];
+  line.step = r["step"]; line.n = r["n"]; line.length = r["length"];
+  auto X = arr<float>(r["X"], bin), Y = arr<float>(r["Y"], bin), Z = arr<float>(r["Z"], bin);
+  line.X.assign(X.begin(), X.end()); line.Y.assign(Y.begin(), Y.end()); line.Z.assign(Z.begin(), Z.end());
+  line.index();
+  for (auto& s : r["stations"]) { const Station st = readStation(s); stops.push_back({st.s0, st.s1, st.side}); }
+}
+// (railroute.js shapeRoadbed, once more over the ground as it is now) a cutting down to the line's bed, steeper towards the
+// tunnel's mouth, and behind the portal a slope back up to the hillside
+double Transport::railCut(double x, double z, double h) const {
+  for (const RailData::Cut& c : rail.cuts) {
+    if (x < c.lo.x || x > c.hi.x || z < c.lo.y || z > c.hi.y) continue;
+    const Line& L = rail.line;
+    double bd = 1e18, s = 0, lat = 0;
+    const int i0 = std::max(0, int(c.s0 / L.step)), i1 = std::min(L.n - 2, int(c.s1 / L.step));
+    for (int i = i0; i <= i1; i++) {
+      const double ax = L.X[size_t(i)], az = L.Z[size_t(i)], ex = L.X[size_t(i + 1)] - ax, ez = L.Z[size_t(i + 1)] - az;
+      const double t = clamp(((x - ax) * ex + (z - az) * ez) / std::max(1e-9, ex * ex + ez * ez), 0, 1), dx = x - ax - ex * t, dz = z - az - ez * t;
+      if (const double d = dx * dx + dz * dz; d < bd) { bd = d; s = (i + t) * L.step; lat = -dx * ez + dz * ex; }
+    }
+    const double d = std::sqrt(bd);
+    if (d > 30 || s <= c.s0 + 0.01 || s >= c.s1 - 0.01) continue;
+    const double y = L.at(s).y;
+    if (c.s0 < RAIL_MOUTH && c.s1 > RAIL_MOUTH) {
+      const double in = s - RAIL_MOUTH;
+      if (in < 3.2) {
+        const double k = clamp(1 + in / 30, 0, 1);
+        return std::min(h, y - 0.72 + std::max(0.0, d - 4.2 - 2.6 * k) * (0.9 + 1.1 * k * k));
+      }
+      return std::min(h, y + 9.2 + (in - 3.2) * 1.3 + std::max(0.0, d - 11.8) * 2.0);
+    }
+    const double wide = lat > 0 ? 3.4 * (1 - smoothstep(3040, 3050, s)) : 0;   // (beside the platform's end)
+    return std::min(h, y - 0.72 + std::max(0.0, d - 4.2 - wide) * 0.9);
+  }
+  return h;
+}
 // railroute.js railDeckHeight: the ballast bed, sleepers, the tunnels' slab, the viaducts' decks, the platforms
 double Transport::railDeckHeight(double x, double z) const {
   if (!rail.ok) return std::nan("");
@@ -847,9 +891,13 @@ double Transport::railDeckHeight(double x, double z) const {
   for (const Span& b : rail.bridges) if (s > b.s0 && s < b.s1) bridge = true;
   if (!slab && bridge && std::fabs(lat) <= 2.7 && (std::isnan(top) || top < -0.4)) top = -0.4;
   for (const Station& st : rail.stations) {
-    if (st.underground || s < st.s0 + 4 || s > st.s1 - 4) continue;
+    if (st.underground || s < st.s0 + 1.6 || s > st.s1 - 1.6) continue;
+    if (const double e = std::max(st.s0 + 4 - s, s - (st.s1 - 4)); e > 0) {   // (the ramps at its ends)
+      if (const double l = lat * st.side; l >= 1.80 && l <= 5.95) top = PLATFORM_TOP - (PLATFORM_TOP + 0.30) * e / 2.4;
+      continue;
+    }
     double l = lat * st.side;
-    if (l >= 1.75 && l <= 5.95) top = 0.06;
+    if (l >= 1.70 && l <= 5.95) top = PLATFORM_TOP;
   }
   return std::isnan(top) ? top : p.y + top;
 }

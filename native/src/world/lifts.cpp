@@ -318,6 +318,12 @@ bool Lifts::load(gfx::Device& dev, const nlohmann::json& J, const FontSet* fonts
   chair_.far = buildChair(dev);
   if (!chair_.model || !bar_) { chair_.model = chair_.far; bar_ = buildChairBar(dev); }
   for (int k = 0; k < 2; k++) if (!door_[k]) door_[k] = buildCabinDoor(dev, k ? 1 : -1);
+  {   // (the lamp under the ceiling, lit in the evening: without it a cabin at night was a black box with people in it)
+    Material rim, lit;
+    rim.baseColor = vec4(0.42f, 0.43f, 0.45f, 1); rim.roughness = 0.45f; rim.metallic = 0.6f;
+    lit.baseColor = vec4(0.86f, 0.86f, 0.84f, 1); lit.roughness = 0.6f; lit.metallic = 0; lit.emissive = hexColor("#ffe6bd") * 1.5f; lit.emissiveNight = vec2(0.0f, 1.0f);
+    strip_ = buildModel(dev, {{boxGeo(0.10f, 0.016f, 1.50f), rim}, {boxGeo(0.064f, 0.026f, 1.44f), lit}}, "cabin_lamp");
+  }
   for (auto [k, n] : {std::pair<CarKind*, size_t>{&cabin_, nCab}, {&chair_, nChair}}) {
     if (!k->model) continue;
     for (int i = 0; i < 3; i++) k->lod[i].init(dev, i == 2 && k->far ? *k->far : *k->model, uint32_t(std::max<size_t>(1, n)));
@@ -413,6 +419,22 @@ void Lifts::submit(Renderer& r, const dvec3& viewer) {
     const dvec3 ext(t.radius);
     const bool vis = r.visible(t.pos - ext, t.pos + ext), cast = d < 400 && r.castsShadow(t.pos - ext, t.pos + ext);
     if (vis || cast) r.submitModel(*t.model, t.pos, t.local, nullptr, cast, d < 70 + t.radius ? 0 : d < 320 ? 1 : 2, vis);
+  }
+  if (strip_) for (auto& l : lines_) if (l.gondola && l.near) {   // (the cabins' lamps: the light of the nearest three)
+    const float night = r.lighting().night;
+    std::vector<std::pair<double, size_t>> by;
+    for (size_t i = 0; i < l.pos.size(); i++) if (const double d = glm::length(l.pos[i] - dvec3(0, 1.8, 0) - viewer); d < 160) by.push_back({d, i});
+    std::sort(by.begin(), by.end());
+    for (size_t n = 0; n < by.size(); n++) {
+      const size_t i = by[n].second;
+      const mat4 M = glm::rotate(glm::rotate(mat4(1), float(std::atan2(l.fwd[i].x, l.fwd[i].y)), vec3(0, 1, 0)), l.swayOf(i), vec3(0, 0, 1));
+      const vec3 up(M[1]);
+      r.submitModel(*strip_, l.pos[i] - dvec3(up) * 1.172, M, nullptr, false);
+      if (n > 2 || night < 0.03f || by[n].first > 60) continue;
+      PointLight w;
+      w.pos = l.pos[i] - dvec3(up) * 1.34; w.color = vec3(1.0f, 0.86f, 0.66f) * (0.62f * night); w.range = 2.6f;
+      r.addLight(w);
+    }
   }
   if (const float night = r.lighting().night; night > 0.03f) for (auto& l : lines_) if (l.gondola) for (int top = 0; top < 2; top++) {   // (the halls lit in the evening)
     const dvec3 o = top ? l.top : l.bottom;
@@ -619,7 +641,7 @@ Lifts::RideState Lifts::updateRide() {
   rs.riding = true;
   rs.seat = ride_.seat >= 0 ? line.seatInto(ride_.idx, ride_.seat) : line.seatFor(ride_.idx);
   const double off = line.loopAt(line.gondola ? gondgeo::ALIGHT_Z : 3.2);   // (a chair: at the unloading line; a cabin: its doors open beside the platform)
-  bool arrived = ride_.up ? q >= L - off : (q >= 2 * L - off || q < 1);
+  bool arrived = ride_.up ? q >= L - off + ride_.late * line.speedAt(q) : (q >= 2 * L - off || q < 1);
   if (!arrived) {
     if (line.hasMid) {
       if (!line.inStation(q)) ride_.clearOfStop = true;

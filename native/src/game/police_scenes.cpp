@@ -426,8 +426,8 @@ void Police::guard(double dt) {
   const double d = flat(p, me), t = std::fmod(guardT_, 21.0);
   OfficerDo D;
   D.pos = p; D.heading = yaw;
-  if (d < 6 && (d < 3 || t > 8)) { D.hasLook = true; D.look = me + dvec3(0, 1.55, 0); }
-  D.hands = d < 2.4 ? OfficerHands::Belt : t < 8 ? OfficerHands::Write : t < 14 ? OfficerHands::Belt : t < 17 ? OfficerHands::Radio : OfficerHands::Free;
+  if (d < 7 && (d < 4.5 || t > 8)) { D.hasLook = true; D.look = me + dvec3(0, 1.55, 0); }
+  D.hands = d < 3.2 ? OfficerHands::Belt : t < 8 ? OfficerHands::Write : t < 14 ? OfficerHands::Belt : t < 17 ? OfficerHands::Radio : OfficerHands::Free;
   D.speak = D.hands == OfficerHands::Radio && std::fmod(t, 1.7) < 1.1 ? 1 : 0;
   guard_->update(std::min(dt, 0.1), D);
 }

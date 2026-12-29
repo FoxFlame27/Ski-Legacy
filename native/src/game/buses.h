@@ -185,7 +185,7 @@ private:
   std::vector<std::pair<int, double>> shoved_;   // (ramContact: what was knocked when, 600 ms apart)
   struct Dbg { int bus = -1; dvec3 p{0}, cam{0}; double s = 0, h = 0, logT = 0; bool done = false; } dbg_;
   std::vector<Bus> fleet_;
-  double fleetClock_ = 0;
+  double fleetClock_ = 0, lastNow_ = 0;   // (lastNow_: the server clock at the last frame, online)
   bool mpOn_ = false;
   Mp mp_;
   std::map<std::string, Hold> holds_;

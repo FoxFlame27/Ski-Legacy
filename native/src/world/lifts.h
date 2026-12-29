@@ -126,6 +126,7 @@ public:
   struct RideState { bool riding = false; Seat seat; bool atStop = false; std::string stopName; bool arrived = false; LiftExit exit; };
   RideState updateRide();
   bool leaveAtStop(LiftExit& out);
+  void setLate(double s) { ride_.late = s; }                   // (multiplayer: out of the cabin one after the other)
   bool riding() const { return ride_.line != nullptr; }
   void abort() { ride_ = Ride{}; }   // (main.js mpRaceStart: lifts.ride = null)
   LiftLine* rideLine() const { return ride_.line; }
@@ -148,7 +149,7 @@ private:
   struct CarKind { std::shared_ptr<Model> model, far; mat4 fit{1}; InstanceBatch lod[3]; };   // far: a plain one of a few hundred triangles, down the line
   CarKind cabin_, chair_;
   bool clearPanes_ = false;   // (you sit in a cabin: its panes clear)
-  std::shared_ptr<Model> bar_, door_[2], wheel_, wheelG_;
+  std::shared_ptr<Model> bar_, door_[2], wheel_, wheelG_, strip_;   // (strip_: the lamp under a cabin's ceiling)
   AssetManager* assets_ = nullptr;
   /// a modelled part (public/models/lift/<name>.glb), or null: then the part built in chair_station.cpp is used
   std::shared_ptr<Model> part(const std::string& name, std::vector<float> lods, int tex = 2048);
@@ -157,7 +158,7 @@ private:
   std::vector<TowerSet> towerSets_;
   double wheelA_ = 0;
   bool hasCars_ = false;
-  struct Ride { LiftLine* line = nullptr; size_t idx = 0; bool up = true, clearOfStop = true; int seat = -1; } ride_;
+  struct Ride { LiftLine* line = nullptr; size_t idx = 0; bool up = true, clearOfStop = true; int seat = -1; double late = 0; } ride_;
   std::function<double(size_t)> mpTime_;
 };
 

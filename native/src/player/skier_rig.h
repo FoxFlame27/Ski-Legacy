@@ -54,6 +54,7 @@ struct RigState {
   bool hasFlipHeading = false; double flipHeading = 0;
   double grab = 0; GrabType grabType = GrabType::None;
   double spinVel = 0, charge = 0;
+  bool ownSeat = false;                           // (on a bus or train seat, seen through your own eyes) sitting still and upright: no leaning, nodding or looking about by itself
   bool fpBody = false;                            // (first person) your own whole body is what you see: its arms and poles too, only the head left out
   double tow = 0;                                 // (0 .. 1) on a button lift: the seat plate behind the thighs (SkierRig::towLayer)
   bool hasFall = false;
@@ -66,7 +67,7 @@ struct RigState {
   bool hasSeat = false; three::V3 seat{0};
   /// a bench / a chair / a car or train seat (seating.js): along the facing from the seat point (m); NaN = none
   bool hasBench = false;
-  struct Bench { double back = std::nan(""), front = std::nan(""), floorY = std::nan(""), recline = 0; bool legsOut = false; } bench;
+  struct Bench { double back = std::nan(""), front = std::nan(""), floorY = std::nan(""), recline = 0; bool legsOut = false; int wall = 0; } bench;   // (wall: a carriage's side right beside you, -1 left, 1 right: that arm and leg close in)
   /// astride a snowmobile (snowmobile.js): seat-relative grip / foot (x left, y up, z forward), steering column
   bool hasSled = false;
   struct Sled { three::V3 grip{0}, foot{0}; double pivot = 0, turn = 0, steer = 0; } sled;
@@ -85,7 +86,8 @@ struct RigState {
   /// a ski lying in the snow (its binding opened): where, whatever the rest of the gear does
   bool skiLies[2] = {false, false}; three::V3 skiLiesP[2]{}; three::V3 skiLiesF[2]{}, skiLiesU[2]{};
   /// skis and poles stood in a tube on a cabin's door (0 .. 1: from the back into it): its bottom, its axis, the way out from the cabin
-  double rack = 0; three::V3 rackAt{0}, rackUp{0, 1, 0}, rackOut{1, 0, 0};
+  /// (0 on the back, 0.4 upright in the hand, 1 in the tube: SkierRig::rackLayer), which hand has them (1: the right one)
+  double rack = 0; three::V3 rackAt{0}, rackUp{0, 1, 0}, rackOut{1, 0, 0}; int rackHand = 1;
   bool wave = false;   // (native) standing and waving (body_polish.cpp)
   /// taking the skis off or stepping into them (0 .. 1, below 0: neither): SkierRig::changeLayer
   double change = -1; bool changeOff = true;
@@ -246,7 +248,7 @@ public:
   void seatLegs(const glm::dmat4* g, const CarTemplate* t, int seat, const SeatLegsOpt& o);
   enum class SeatedKind : uint8_t { Thighs, Lap, Crossed, Phone };
   /// seatpose.js poseSeated (the rig at the origin facing +z, its seat at the origin)
-  void poseSeated(SeatedKind kind, double look, double rnd);
+  void poseSeated(SeatedKind kind, double look, double rnd, int wall = 0);   // (wall: as RigState::Bench)
   /// carpeople.js bakeOne + fill: one of the traffic's seated figures, posed at the origin (heading 0) after a 'sit'
   /// update there; carFig: where its seat point goes in the car (originAt, under the roof), its head top
   void poseCarFigure(const CarSeatRef& c);
@@ -310,7 +312,7 @@ private:
   struct WorldSnap { std::vector<Q> q; V3 hips{0}; } wsnap_;
   struct Ease { std::vector<Q> q; V3 hips{0}, foot[2]{}, from{0}; double t = 1; bool down = true, was = false, fresh = false; } ease_;   // (down onto a lift's seat, up off it)
   void stepLayer(const RigState& st, const V3& fwd, const V3& right);
-  double rackHand_ = 0; int rackSide_ = 1;                  // (the hand that puts the skis into the tube on the door)
+  void rackLayer(double dt, const RigState& st, const three::V3& fwd, const three::V3& right);   // (the skis off the back by hand, into the tube on a cabin's door)
   void easeSeat(double dt, const RigState& st, const V3& fwd, const V3& right);
   // (body_polish.cpp) what the body does between the animator's clips
   static constexpr V3 X_AXIS_{1, 0, 0};
@@ -470,7 +472,9 @@ public:
   double chairGrip[2]{-0.31, 0.39};
   double chairBar = 0;      // (native) how far down the chair's safety bar is (0 .. 1)
   bool onChair = false;     // (native) on a chairlift: the legs hang (RigState::dangle)
-  double rack = 0; dvec3 rackAt{0}, rackUp{0, 1, 0}, rackOut{1, 0, 0};   // (in a gondola: your skis in a tube on the cabin's door, RigState::rack)
+  double trainSeat = 0;   // (on a seat in a train or a bus: how high it is over the floor; 0 anywhere else)
+  int trainWall = 0;   // (its side wall right beside you: RigState::Bench::wall)
+  double rack = 0; dvec3 rackAt{0}, rackUp{0, 1, 0}, rackOut{1, 0, 0}; int rackHand = 1;   // (in a gondola: your skis in a tube on the cabin's door, RigState::rack)
   bool skisInRide = true;   // riding: skis on the feet (a chairlift) or in the cabin's outside rack (a gondola: hidden)
   /// (outfits.js) the shop's garments: jacket base / accent, trousers base / accent, helmet, lens (sRGB 0..1, a = 0:
   /// the original piece). Baked once into the albedo (UV space, like the JS bake), the texture's shading kept.

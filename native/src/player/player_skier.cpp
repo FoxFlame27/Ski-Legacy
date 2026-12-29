@@ -228,13 +228,15 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
   st.lookPitch = fp ? p.lookPitch() * 0.4 : 0;
   st.hasSeat = p.mode == PlayerMode::Sit;
   st.ease = st.hasSeat && p.liftSeat;
+  st.ownSeat = st.hasSeat && seatHeadHidden;
   st.step = step;
   st.seat = V3(p.renderPos);
   if (p.mode == PlayerMode::Sit && sled) { st.hasSled = true; st.sled = sledShape; }
+  else if (p.mode == PlayerMode::Sit && trainSeat > 0) { st.hasBench = true; st.bench.back = -0.20; st.bench.front = 0.25; st.bench.floorY = p.renderPos.y - trainSeat; st.bench.recline = 0; st.bench.wall = trainWall; }
   st.dangle = p.mode == PlayerMode::Sit && onChair && !sled && !car.on;
   st.bar = st.dangle ? chairBar : 0; st.barGrip[0] = chairGrip[0]; st.barGrip[1] = chairGrip[1];
-  st.carry = p.hasSkis && !p.skisOn && !atDoor;
-  st.rack = p.hasSkis && !p.skisOn && !atDoor ? rack : 0; st.rackAt = V3(rackAt); st.rackUp = V3(rackUp); st.rackOut = V3(rackOut);
+  st.carry = p.hasSkis && !p.skisOn && !atDoor && !st.hasBench;
+  st.rack = p.hasSkis && !p.skisOn && !atDoor ? rack : 0; st.rackAt = V3(rackAt); st.rackUp = V3(rackUp); st.rackOut = V3(rackOut); st.rackHand = rackHand;
   st.airY = p.mode == PlayerMode::Walk ? p.footJumpY : 0;
   st.footJump = p.mode == PlayerMode::Walk; st.footWind = p.footWindK();   // (the jump on foot: foot_jump.cpp)
   st.fallT = p.fall.t / 0.6; st.fallSide = p.fallSide;

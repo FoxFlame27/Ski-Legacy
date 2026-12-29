@@ -30,6 +30,7 @@
 #include "game/cartest.h"
 #include "game/wrecktest.h"
 #include "game/traffic.h"
+#include "game/train_walk.h"
 #include "game/trains.h"
 #include "game/economy.h"
 #include "game/hud.h"
@@ -583,6 +584,7 @@ int runGame(const GameOptions& opt) {
   memAt("transport data");
   if (transport.loaded()) world.roadSurface = [&](double x, double z, double mesh, double yHint) { return transport.roadSurface(world, x, z, mesh, yHint); };
   if (transport.loaded()) world.roadLevel = [&transport](double x, double z, double& d, double& y) { return transport.roadLevel(x, z, d, y); };
+  if (transport.loaded() && transport.rail.ok) world.railCut = [&transport](double x, double z, double h) { return transport.railCut(x, z, h); };
   if (transport.loaded()) world.overTunnel = [&transport](double x, double z) { return transport.overTunnel(x, z); };
   if (transport.loaded()) { world.roadGap = [&transport](double x, double z) { double d = transport.laneDistance(x, z);
     if (d > 5 && transport.onTarmac(x, z)) return 5.0;
@@ -738,6 +740,8 @@ int runGame(const GameOptions& opt) {
   RailSweep sweep;
   sweep.build(*dev, transport);
   sweep.buildGuardrails(*dev, transport, world);
+  sweep.buildPlatforms(*dev, transport);
+  sweep.buildTunnelLamps(*dev, transport);
   memAt("rail sweep");
   VehicleModels vmodels;
   vmodels.load(*dev, assets, transport, resort);
@@ -1187,8 +1191,10 @@ int runGame(const GameOptions& opt) {
   // cabin: a seat in the next one is claimed at the server, you get in when it has come round to the boarding point
   struct MpLift { bool pending = false, wait = false, ready = false, queued = false; Lifts::Station st; bool up = true; int idx = -1, seat = -1; double target = 0; dvec2 near{0}; std::string full; } mpLift;
   std::string mpSeatWant;
+  int mpSeatAsk = -1; double mpSeatAt = 0;   // (the seat you asked for, and when)
   int mpSeatNo = -1;   // (the seat the server gave you on the shared vehicle you ride)
   struct MpBusWait { bool on = false; int from = -1, to = -1; } mpBusWait;
+  struct MpTrainWait { bool on = false, rail = true, up = true; int from = -1, to = -1; bool go = false; double checkT = 0, next = -1, left = 0; } mpTrain;   // (at the platform for the shared train)
   double mpBusWaitT = -1;   // (transit.js busWait: at the stop for a shared bus going your way)
   auto busHoldOf = [](const nlohmann::json& x) {   // (a busHold record / broadcast -> bus.js setHold)
     BusLine::Hold h;
@@ -1210,6 +1216,35 @@ int runGame(const GameOptions& opt) {
   bool driftsLaid = false;
   int boardCar = -1;                              // (the car it picked for boardLift; -1: at once)
   bool queueTest = false;   // (autotest: the gondola ride with its queue and boarding scene, as you do it)
+  // (multiplayer) the others' seats on a shared vehicle; the seat to ask for: beside them; who goes through a cabin's doors before you
+  auto mpSeatsOf = [&](const std::string& key) {
+    std::vector<int> o;
+    auto it = mp.seats.find(key);
+    if (it != mp.seats.end() && it->second.is_array()) for (const auto& q : it->second) if (q.is_array() && q.size() > 1 && q[0].is_number() && q[1].is_number() && q[1].get<int>() != mp.pid) o.push_back(q[0].get<int>());
+    return o;
+  };
+  railway.takenOn = [&](int t) { return mp.active() ? mpSeatsOf("train|rail-" + std::to_string(t)) : std::vector<int>(); };
+  express.takenOn = [&](int t) { return mp.active() ? mpSeatsOf("express|" + express.vehicleOf(t)) : std::vector<int>(); };
+  static constexpr int CABIN_ORDER[6] = {1, 4, 0, 3, 2, 5};
+  auto mpFreeSeat = [&](const LiftLine& line, const std::string& key) {
+    const std::vector<int> o = mpSeatsOf(key);
+    auto held = [&](int k) { return std::find(o.begin(), o.end(), k) != o.end(); };
+    if (line.gondola) { for (int k : CABIN_ORDER) if (!held(k)) return k; return 1; }
+    int best = line.preferredSeat(); double bd = 1e9;
+    for (int k = 0; k < line.seatCount(); k++) {
+      if (held(k)) continue;
+      double d = 0.1 * std::abs(k - line.preferredSeat());
+      if (!o.empty()) { int n = 99; for (int q : o) n = std::min(n, std::abs(q - k)); d += n; }
+      if (d < bd) { bd = d; best = k; }
+    }
+    return best;
+  };
+  auto mpRank = [&](const std::string& key, int seat) {
+    const std::vector<int> o = mpSeatsOf(key);
+    int n = 0;
+    for (int k : CABIN_ORDER) { if (k == seat) break; if (std::find(o.begin(), o.end(), k) != o.end()) n++; }
+    return n;
+  };
   auto boardLift = [&](const Lifts::Station& st, bool up) {
     LiftLine& line = *st.line;
     // (Phase 4, main.js boardLift) skis first; gondolas are free, a chairlift costs its price (or a day pass); riding a chairlift down is free, a gondola only goes up
@@ -1219,7 +1254,28 @@ int runGame(const GameOptions& opt) {
     if (mp.active() && lifts.mp() && !mpPick) {
       if (mpLift.pending || (mpLift.wait && mpLift.st.line == &line && mpLift.up == up && mpLift.st.mid == st.mid)) return;
       const double target = Lifts::boardTarget(line, up, st.mid);
-      const LiftLine::Next nc = line.nextCar(target);
+      LiftLine::Next nc = line.nextCar(target);
+      const std::string keyBase = std::string(line.gondola ? "gondola" : "chair") + "|L" + std::to_string(&line - lifts.lines().data()) + "-";
+      if (!st.mid) {
+        // (Dec 29 2026, the user: "so other ppl can sit with you in the ski lift") the car others wait for already, while you
+        // can still get there; else the next one there is time for, one later with a friend on their way to the lift
+        const double L2 = 2 * line.L, need = boarding.needs(line, up);
+        const dvec3 end = up ? line.bottom : line.top;
+        bool company = false;
+        for (auto& [id, r] : mp.players) company = company || (r.ok && r.veh.empty() && r.interior.empty() && std::hypot(r.sm.x - end.x, r.sm.z - end.z) < 34);
+        double with = 1e18, alone = 1e18;
+        LiftLine::Next a, b;
+        for (size_t i = 0; i < line.s.size(); i++) {
+          const double d = std::fmod(std::fmod(target - line.s[i], L2) + L2, L2);
+          if (d > line.L) continue;
+          const double t = line.travelTime(line.s[i], d);
+          const int n = int(mpSeatsOf(keyBase + std::to_string(i)).size());
+          if (n >= line.seatCount()) continue;
+          if (n > 0 && t > need - 1.5 && t < with) { with = t; a = LiftLine::Next{int(i), t}; }
+          if (t > need + (company ? 6 : 0) && t < alone) { alone = t; b = LiftLine::Next{int(i), t}; }
+        }
+        if (a.idx >= 0) nc = a; else if (b.idx >= 0) nc = b;
+      }
       if (nc.idx < 0) return;
       const std::string kind = line.gondola ? "gondola" : "chair", v = "L" + std::to_string(&line - lifts.lines().data()) + "-" + std::to_string(nc.idx);
       const char* what = line.gondola ? "Cabin" : "Chair";
@@ -1229,14 +1285,18 @@ int runGame(const GameOptions& opt) {
       mp.claimSeat(kind, v, line.seatCount(), [&, st, up, target, near, kind, v, what, idx = nc.idx](bool ok, const nlohmann::json& d) {
         mpLift.pending = false;
         if (!mp.active()) return;
-        if (ok) { mpSeatNo = d.value("seat", -1); mpLift.wait = true; mpLift.st = st; mpLift.up = up; mpLift.idx = idx; mpLift.seat = d.value("seat", 0); mpLift.target = target; mpLift.near = near; mpLift.full.clear(); if (!st.mid && !st.line->gondola) { if (!player.skisOn) player.setSkisOn(true); boarding.startShared(*st.line, up, idx); } mpSeatWant = kind + "|" + v; }
+        if (ok) { mpSeatNo = d.value("seat", -1); mpLift.wait = true; mpLift.st = st; mpLift.up = up; mpLift.idx = idx; mpLift.seat = d.value("seat", 0); mpLift.target = target; mpLift.near = near; mpLift.full.clear(); mpSeatWant = kind + "|" + v;
+          if (!st.mid) {   // (there on your own feet, as alone: the skis on or off, to your place, onto the seat or through the doors)
+            if (!st.line->gondola && !player.skisOn) player.setSkisOn(true);
+            boarding.startShared(*st.line, up, idx, mpLift.seat, mpRank(mpSeatWant, mpLift.seat), [&](int) { mpLift.ready = true; boardLiftFn(mpLift.st, mpLift.up); mpLift.ready = false; mpLift.wait = false; if (!lifts.riding()) { mp.releaseSeat(); mpSeatWant.clear(); } });
+          } }
         else if (d.value("err", std::string()) == "full") {
           // full: queued for the one after it (asked again once the full one has gone by the boarding point)
           mpLift.queued = true; mpLift.full = v; mpLift.st = st; mpLift.up = up; mpLift.near = near;
           const int cap = d.value("n", 0) > 0 ? d.value("n", 0) : st.line->seatCount();
           flash(std::string(what) + " full (" + std::to_string(cap) + "/" + std::to_string(cap) + ") \xC2\xB7 you're queued for the next one", Hud::Flash::Bad);
         } else flash(net::errText(d.value("err", std::string())), Hud::Flash::Bad);
-      }, line.preferredSeat());
+      }, mpFreeSeat(line, kind + "|" + v));
       return;
     }
     const bool free = line.gondola || save.hasPass() || !up;
@@ -1272,6 +1332,26 @@ int runGame(const GameOptions& opt) {
     if (c[0] == "bus" && c.size() > 2 && !buses.riding()) {
       const int f = std::atoi(c[1].c_str()), t = std::atoi(c[2].c_str());
       if (f >= 0 && size_t(f) < transport.stops.size()) { const StopInfo& q = transport.stops[size_t(f)]; player.setSkisOn(false); player.teleport(q.x - 1.5 * std::sin(q.heading) - 3 * std::cos(q.heading), q.z - 1.5 * std::cos(q.heading) + 3 * std::sin(q.heading), q.heading); mpBusWait = {true, f, t}; mpBusWaitT = -1; }
+    }
+    // trains: "rail <station> <up>", "express <from> <to>": at that platform, waiting for the shared train; "trainlog"; "off": out at the next stop
+    if (c[0] == "rail" && c.size() > 2 && !railway.riding() && !express.riding()) {
+      const size_t f = size_t(std::atoi(c[1].c_str()));
+      if (f < transport.rail.stations.size()) { const auto& q = transport.rail.stations[f]; player.setSkisOn(false); player.teleport(q.board.x + (c.size() > 3 ? std::atof(c[3].c_str()) : 0), q.board.y, 0); mpTrain = MpTrainWait{true, true, c[2] != "0", int(f), -1}; }
+    }
+    if (c[0] == "express" && c.size() > 2 && !railway.riding() && !express.riding()) {
+      const size_t f = size_t(std::atoi(c[1].c_str()));
+      if (f < transport.express.stations.size()) { const auto& q = transport.express.stations[f]; player.setSkisOn(false); player.teleport(q.board.x + (c.size() > 3 ? std::atof(c[3].c_str()) : 0), q.board.y, 0); mpTrain = MpTrainWait{true, false, true, int(f), std::atoi(c[2].c_str())}; }
+    }
+    if (c[0] == "trainlog") {
+      std::string o; char q[96];
+      for (int k : railway.taken) { std::snprintf(q, sizeof q, " %d", k); o += q; }
+      const TrainRide r = railway.riding() ? railway.ride() : express.riding() ? express.ride() : TrainRide{};
+      SL_INFO("[mplive] my body: mode %s, hips %.2f, head %.2f over the seat, blend %.2f, bench %d", player.modeName(), rig.rig.bonePos(RigModel::hips).y - rig.rig.rootPos.y, rig.rig.bonePos(RigModel::head).y - rig.rig.rootPos.y, rig.rig.blendT(), int(rig.trainSeat > 0));
+      SL_INFO("[mplive] train: waiting %d next %.1f left %.1f; ride %d on '%s' seat %d at (%.2f, %.2f, %.2f), express seat %d; others' seats:%s", int(mpTrain.on), mpTrain.next, mpTrain.left, railway.riding() ? 1 : express.riding() ? 2 : 0, mp.mySeat.c_str(), mpSeatNo, r.seat.x, r.seat.y, r.seat.z, express.rideSeat(), o.c_str());
+    }
+    if (c[0] == "buslog" || c[0] == "trainlog") {   // (who sits where, as drawn here)
+      const dvec3 f = dvec3(cam.forward());
+      SL_INFO("[mplive] me at (%.2f, %.2f, %.2f) yaw %.2f, eye (%.2f, %.2f, %.2f) looking %.2f, first %d;%s", player.pos.x, player.pos.y, player.pos.z, player.heading, cam.pos.x, cam.pos.y, cam.pos.z, std::atan2(f.x, f.z), int(player.view == Player::View::First), mpv.seatsLog().c_str());
     }
     if (c[0] == "buslog") SL_INFO("[mplive] buses %.0f ride %d bus %d seat %d '%s':%s", mp.net.serverNow(), int(buses.riding()), buses.rideBus(), mpSeatNo, mp.rideInfo.c_str(), buses.debugFleet().c_str());
     if (c[0] == "helirent") { heli.debugRent(c.size() > 1 ? std::atoi(c[1].c_str()) : 0); SL_INFO("[mplive] heli rent asked"); }
@@ -1338,11 +1418,16 @@ int runGame(const GameOptions& opt) {
   };
   bool liftScene = false;   // (a scene at a lift is on: your body is seen from outside)
   LiftLine* rodeLine = nullptr; size_t rodeCar = 0; bool rodeUp = true;   // (the lift you ride: its last car once you are off it)
+  int rodeSeat = 1;
   auto leaveLift = [&](const LiftExit& e, const std::string& stop) {
     // (off a chair: down the ramp on your skis; out of a cabin: at the door outside)
     if (rig.onChair && stop.empty() && (!opt.autotest || off("boardtest")) && std::hypot(e.x - player.pos.x, e.z - player.pos.z) < 32) boarding.unload(e, e.heading, rodeLine, rodeUp, int(rodeCar));
-    else if (rodeLine && rodeLine->gondola && stop.empty() && (!opt.autotest || off("boardtest"))) { if (player.skisOn) player.setSkisOn(false); boarding.stepOut(*rodeLine, rodeUp, int(rodeCar)); }
-    else { player.standUp(e.x, e.z, e.heading); if (!player.skisOn && player.hasSkis && rodeLine) player.setSkisOn(true); }
+    else if (rodeLine && rodeLine->gondola && stop.empty() && (!opt.autotest || off("boardtest"))) { if (player.skisOn) player.setSkisOn(false); boarding.stepOut(*rodeLine, rodeUp, int(rodeCar), rodeSeat); }
+    else {
+      const double lat = mp.active() ? (rodeSeat % 3 - 1) * 1.0 : 0, back = mp.active() ? (rodeSeat / 3) * 1.3 : 0;   // (online: not two of a cabin on one spot)
+      player.standUp(e.x + std::cos(e.heading) * lat - std::sin(e.heading) * back, e.z - std::sin(e.heading) * lat - std::cos(e.heading) * back, e.heading);
+      if (!player.skisOn && player.hasSkis && rodeLine) player.setSkisOn(true);
+    }
     rodeLine = nullptr;
     rig.skisInRide = true;
     if (restoreView) { player.view = viewBeforeRide; restoreView = false; }
@@ -1384,15 +1469,32 @@ int runGame(const GameOptions& opt) {
   double roadTunnelDark = 0;   // (tunnelview.js dark: the camera deep in a road tunnel)
   bool seatView = true;   // riding the bus / a train: the seat view (bus.js / railway.js / express.js default), R: outside
   double trainFov = -1;   // (railway.js this.fov) the trains' seat camera, eased
+  TrainWalk trainStep;    // (getting on and off a train: the way from the platform to your seat, with your own eyes)
+  struct { bool on = false; dvec3 exit{0}; std::string what, guide; } trainOff;   // (on your way out: where that ends)
+  // (online: the others on foot beside you on the platform who get in before you, by their numbers: the same order for
+  // everybody, so each has a seat of their own at once and nobody walks through anyone in the door)
+  std::vector<int> trainPals;
+  auto trainWith = [&] {
+    trainPals.clear();
+    if (!mp.active()) return;
+    for (const auto& [id, r] : mp.players)
+      if (id < mp.pid && r.ok && r.veh.empty() && r.interior.empty() && r.st == int(net::St::Walk) && std::hypot(r.sm.x - player.pos.x, r.sm.z - player.pos.z) < 9 && std::fabs(r.sm.y - player.pos.y) < 2.5) trainPals.push_back(id);
+  };
+  double trainAcc = 0, trainV = 0, trainS = 0;   // (the pull and the rolling you feel in your seat)
   int trainView = 0;      // (express.js this.view) 0 the seat, 1 outside, 2 trackside
   bool walkToggle = false;
   int trainWalk = -1;     // (debug traintest) a standing camera in the car: which
-  float CABIN_LAMP = 14.f;   // the cabin lamps' strength at uCabin 1 (SKI_LEGACY_CABIN_LAMP to try another)
+  float CABIN_LAMP = 34.f;   // the cabin lamps' strength at uCabin 1 (SKI_LEGACY_CABIN_LAMP to try another)
   if (const char* e = std::getenv("SKI_LEGACY_CABIN_LAMP")) CABIN_LAMP = float(std::atof(e));
   dvec3 rideCamPos{0};
   bool rideCamReady = false;
   auto standOff = [&](const dvec3& e, const std::string& what) {   // (x, z, heading)
-    player.standUp(e.x, e.y, e.z);
+    dvec2 at(e.x, e.y);
+    if (mp.active() && mpSeatNo >= 0 && (rideKind == Ride::Bus || rideKind == Ride::Rail || rideKind == Ride::Express)) {   // (online: who got off together stand side by side, not inside each other)
+      const double a = (mpSeatNo % 5 - 2) * 1.0, b = (mpSeatNo / 5 % 3) * 0.9;
+      at += dvec2(std::cos(e.z), -std::sin(e.z)) * a - dvec2(std::sin(e.z), std::cos(e.z)) * b;
+    }
+    player.standUp(at.x, at.y, e.z);
     rig.skisInRide = true;
     if (restoreView) { player.view = viewBeforeRide; restoreView = false; }
     rideKind = Ride::None;
@@ -2395,6 +2497,16 @@ int runGame(const GameOptions& opt) {
     }
     // (the user's rule: a wanted passenger, in the car or out of it, carries the stars in the row too)
     const uint32_t wbits = police.wanted() ? uint32_t(std::clamp(police.stars(), 1, 5)) << net::F::W_SHIFT : 0u;
+    // (on your way to your seat or out of the train while it stands: they see you walk, up the steps and along the aisle)
+    if ((rideKind == Ride::Rail || rideKind == Ride::Express) && trainStep.on) {
+      const TrainRide tr = rideKind == Ride::Rail ? railway.ride() : express.ride();
+      dvec3 foot, vel;
+      double yaw = 0;
+      if (tr.speed < 0.05 && trainStep.body(tr, foot, yaw, vel)) {
+        o.x = foot.x; o.y = foot.y; o.z = foot.z; o.yaw = yaw; o.vx = vel.x; o.vy = 0; o.vz = vel.z;
+        o.st = int(net::St::Walk); o.flags = wbits | (player.hasSkis ? net::F::hasSkis : 0u); return;
+      }
+    }
     if (rideKind == Ride::Passenger || rideKind == Ride::Bus || rideKind == Ride::Rail || rideKind == Ride::Express) { o.st = int(net::St::Ride); o.vx = o.vy = o.vz = 0; o.flags = wbits; return; }
     o.st = player.mode == PlayerMode::Sit ? int(net::St::Sit) : player.mode == PlayerMode::Ski ? int(net::St::Ski) : player.mode == PlayerMode::Fall ? int(net::St::Fall) : int(net::St::Walk);
     o.crouch = player.crouch; o.lean = player.lean;
@@ -2450,6 +2562,15 @@ int runGame(const GameOptions& opt) {
     if (ci < 0 || size_t(ci) >= l.s.size() || !l.near) return false;
     const Seat s = l.seatInto(size_t(ci), n);
     p = s.pos; yaw = std::atan2(s.fwd.x, s.fwd.z);
+    return true;
+  };
+  mpv.trainWall = [&](int n) { const auto& S = transport.rail.seats; if (n < 0 || S.empty()) return 0; const vec4& q = S[size_t(n) % S.size()]; return seatWall(q.x, q.w); };
+  mpv.cabinRack = [&](const std::string& v, int n, dvec3& at, dvec3& up, dvec3& out) {
+    int li = -1, ci = -1;
+    if (std::sscanf(v.c_str(), "L%d-%d", &li, &ci) != 2 || li < 0 || size_t(li) >= lifts.lines().size()) return false;
+    const LiftLine& l = lifts.lines()[size_t(li)];
+    if (!l.gondola || ci < 0 || size_t(ci) >= l.s.size()) return false;
+    l.rackOf(size_t(ci), n, at, up, out);
     return true;
   };
   // (remote.js poseOne: the other players as the game's own skier rig; vehicles.js updateRescue: their rescues)
@@ -3040,7 +3161,7 @@ int runGame(const GameOptions& opt) {
               }
               else if (op == "cam") { mpShowCam = c.size() > 6; if (mpShowCam) { mpShowEye = dvec3(num(1), world.groundHeight(num(1), num(3)) + num(2), num(3)); mpShowAt = dvec3(num(4), world.groundHeight(num(4), num(6)) + num(5), num(6)); } }
               else if (op == "camabs") { mpShowCam = true; mpShowEye = dvec3(num(1), num(2), num(3)); mpShowAt = dvec3(num(4), num(5), num(6)); }
-              else if (op == "key") { static const std::pair<const char*, Action> KEYS[] = {{"forward", Action::Forward}, {"back", Action::Back}, {"left", Action::Left}, {"right", Action::Right}, {"jump", Action::Jump}, {"interact", Action::Interact}, {"sprint", Action::Sprint}};
+              else if (op == "key") { static const std::pair<const char*, Action> KEYS[] = {{"forward", Action::Forward}, {"back", Action::Back}, {"left", Action::Left}, {"right", Action::Right}, {"jump", Action::Jump}, {"interact", Action::Interact}, {"sprint", Action::Sprint}, {"view", Action::View}, {"skis", Action::Skis}, {"horn", Action::Horn}, {"duty", Action::Duty}};
                 for (auto& [n, a] : KEYS) if (word(1) == n) input.inject(a, num(2) != 0); }
               else if (op == "png" && !opt.png.empty()) pendingPng = pngVariant(opt.png, word(1).c_str());
               else if (op == "render") mpLive.renderFrames = int(num(1, 60));
@@ -3051,6 +3172,16 @@ int runGame(const GameOptions& opt) {
                 if (mpLiveLog) mpLiveLog();
               }
               else if (op == "ride") askRide(word(1));   // ("ride <owner>": ask for a ride in their car)
+              else if (op == "allow") { SL_INFO("[mplive] %zu ask for a ride", mp.asks.size()); if (!mp.asks.empty()) mp.answerPerm(mp.asks.front().rid, true); }   // (yes to the first who asks)
+              else if (op == "car" && c.size() > 4 && rideKind == Ride::None) {   // ("car <model> <x> <z> <yaw>": at the wheel of a car standing there)
+                const int k = drive.debugCar(word(1));
+                if (k >= 0) {
+                  Drive::Parked& e = drive.parked[size_t(k)];
+                  e.x = num(2); e.z = num(3); e.y = world.meshHeight(e.x, e.z) + 0.05; e.yaw = num(4);
+                  if (drive.enter(k)) { rideKind = Ride::Car; player.setSkisOn(false); dvec3 sp, sf; drive.seat(sp, sf); player.sitOn(sp, sf); }
+                }
+                SL_INFO("[mplive] car %s: %d, driving %d", word(1).c_str(), k, int(drive.active()));
+              }
               else if (op == "getout" && rideKind == Ride::Passenger) { mp.releaseSeat(); rideKind = Ride::None; player.standUp(player.pos.x + 2, player.pos.z, player.heading); }
               else if (op == "quit") { mpShowCam = false; mt.step = 10; next(); }
               else if (mpLiveCmd) mpLiveCmd(c);
@@ -4441,6 +4572,17 @@ int runGame(const GameOptions& opt) {
       pf++;
       cockpitHold = runF < 0 ? 0 : -9;   // (parked: the driving phase's throttle is not for this car)
       auto log = [&](const char* what) { SL_INFO("[poltest] t=%5.1fs %s: %s, fine card %s, dialog %s, ride %s, prompt '%s', gap %.1f", pf * frameDt, what, police.status().c_str(), police.fineAsked() ? "asked" : "-", menus.dialogOpen() ? "open" : "-", rideKind == Ride::Car ? "car" : "foot", prompt.c_str(), police.footGap()); };
+      // (photos of every step: the car coming, him at the window, the card, on foot, the arrest)
+      static int shots = 0; static bool wasCaught = false;
+      auto snap = [&](const char* what) { char nm[48]; std::snprintf(nm, sizeof nm, "pol_%02d_%s", shots++, what); if (!opt.png.empty() && pendingPng.empty()) pendingPng = pngVariant(opt.png, nm); };
+      const bool caughtNow = police.arrestedNow() || police.jailed();
+      if (shots < 60) {
+        if (pf > 100 && payF < 0 && pf % 90 == 30) snap("stop");
+        if (payF > 0 && (pf == payF + 8 || pf == payF + 120 || pf == payF + 190 || pf == payF + 330)) snap("fine");
+        if (runF > 0 && pf > runF + 45 && !caughtNow && (pf - runF) % 60 == 0) snap("run");
+        if (runF > 0 && caughtNow && (!wasCaught || pf % 45 == 0)) snap("caught");
+      }
+      wasCaught = caughtNow;
       if (pf == 5) {
         ci = drive.debugCar("car_vw_golf_gti");
         if (ci >= 0) { Drive::Parked& e = drive.parked[size_t(ci)]; e.x = -110; e.z = 51.6; e.yaw = -PI / 2; e.y = world.groundHeight(e.x, e.z, 5) + 0.03; }
@@ -4686,6 +4828,12 @@ int runGame(const GameOptions& opt) {
         static const char* WN[6] = {"w_fwd", "w_back", "w_bay", "w_rear", "w_ceil", "w_floor"};
         trainWalk = f > 322 && f <= 322 + 6 * 30 ? (f - 323) / 30 : -1;
         if (trainWalk >= 0 && (f - 323) % 30 == 28 && !opt.png.empty() && pendingPng.empty()) pendingPng = pngVariant(opt.png, (std::string(tag) + WN[trainWalk]).c_str());
+        // (and four from outside: the front, the side, the doors, in through a window)
+        static const char* ON[4] = {"o_front", "o_side", "o_doors", "o_window"};
+        if (f > 722 && f <= 722 + 4 * 30) {
+          trainWalk = 6 + (f - 723) / 30;
+          if ((f - 723) % 30 == 28 && !opt.png.empty() && pendingPng.empty()) { pendingPng = pngVariant(opt.png, (std::string(tag) + ON[trainWalk - 6]).c_str()); SL_INFO("[traintest] %s%s: %s", tag, ON[trainWalk - 6], (ph == 0 ? railway.doorsLog() : express.doorsLog()).c_str()); }
+        }
         if (f > 320) { seatYaw = 1.2; seatPitch = -0.1; }
         if (ph == 1) {   // (the Express: stood up, then walking down the aisle: from behind, through your eyes, from in front)
           if (f == 506) express.standUp(false);
@@ -4720,6 +4868,48 @@ int runGame(const GameOptions& opt) {
         }
       }
     }
+    if (opt.autotest && at == AT::Ski && off("railwalk")) {
+      // (debug: a whole ride the way you play it: on the platform, on board through the door, at the next stop out again)
+      static int g = 0, w = 0, o = 0;
+      auto shot = [&](const std::string& n) { if (!opt.png.empty() && pendingPng.empty()) pendingPng = pngVariant(opt.png, n.c_str()); };
+      if (rideKind == Ride::None && !g) {
+        const auto& st = transport.rail.stations[0];
+        if (w == 0) {
+          player.setSkisOn(false); player.teleport(st.board.x, st.board.y, 0); player.vel = dvec3(0);
+          // (where a line lies under the ground outside its tunnels, or its tunnels out in the open)
+          auto survey = [&](const char* nm, const Line& L, auto&& tunnel) {
+            int kind = 0; double from = 0, worst = 0;
+            for (double s = 0; s <= L.length; s += 2) {
+              const Line::P p = L.at(s);
+              const double over = world.height(p.x, p.z) - p.y;
+              const int k = !tunnel(s) && over > 1.0 ? 1 : tunnel(s) && over < 5.5 ? 2 : 0;
+              if (k != kind) { if (kind && s - from > 5) SL_INFO("[railwalk] %s %.0f..%.0f m: %s, worst %.1f m, at (%.0f, %.0f)", nm, from, s, kind == 1 ? "buried" : "tunnel in the open", worst, p.x, p.z); kind = k; from = s; worst = kind == 1 ? -1e9 : 1e9; }
+              if (kind == 1) worst = std::max(worst, over); else if (kind == 2) worst = std::min(worst, over);
+            }
+          };
+          survey("Wolkenspitzbahn", transport.rail.line, [&](double s) { return transport.inRailTunnel(s); });
+          survey("Express", transport.express.line, [&](double s) { return transport.inExpressTunnel(s); });
+          for (const Span& t : transport.rail.tunnels) SL_INFO("[railwalk] rail tunnel %.0f..%.0f", t.s0, t.s1);
+        }
+        if (++w == 40) shot("w_platform");
+        if (w > 50 && w % 10 == 0) travelPick = {2, 0, 0, true};
+      } else if (rideKind == Ride::Rail && !o) {
+        g++;
+        for (int i = 0; i < 9; i++) if (g == 6 + i * 26) shot("w_in" + std::to_string(i));
+        if (g == 300) { SL_INFO("[railwalk] aboard: walk over %d, %s", int(!trainStep.on), railway.doorsLog().c_str()); shot("w_seat"); }
+        const TrainRide tr = railway.ride();
+        static bool went = false; went = went || tr.speed > 2;
+        if (g == 300) { const dvec3 hd = dvec3(rig.rig.eyeStable - rig.rig.rootPos); SL_INFO("[railwalk] your eyes: %.2f m ahead of the seat's point, %.2f over it", hd.x * tr.fwd.x + hd.z * tr.fwd.z, hd.y); }
+        if (g > 310) input.inject(Action::Jump, !went || (!tr.atStop && !tr.arrived));
+        { static int under = 0; under = world.height(tr.seat.x, tr.seat.z) > tr.seat.y + 8 ? under + 1 : 0; seatYaw = under > 3 ? 0.9 : 0; seatPitch = -0.08; if (under == 14 || under == 60) { SL_INFO("[railwalk] under the mountain at %.0f km/h", tr.speed * 3.6); shot(under == 14 ? "w_tunnel1" : "w_tunnel2"); } }
+        if (went && tr.atStop) { input.inject(Action::Interact, true); if (trainStep.on) { o = 1; input.inject(Action::Interact, false); } }
+      } else if (o) {
+        if (o == 1) SL_INFO("[railwalk] getting off: %s", railway.doorsLog().c_str());
+        for (int i = 0; i < 8; i++) if (o == 6 + i * 26) shot("w_out" + std::to_string(i));
+        if (o == 260) { SL_INFO("[railwalk] off: ride %d at (%.1f, %.1f, %.1f), ground %.2f", int(rideKind), player.pos.x, player.pos.y, player.pos.z, world.groundHeight(player.pos.x, player.pos.z, player.pos.y + 1)); shot("w_off"); }
+        o++;
+      }
+    }
     if (off("bustest")) {   // (debug: you stand in a bus's lane: it stops, waits, pulls out round you)
       dvec3 bp; double bh;
       if (buses.debugStand(bp, bh)) { player.setSkisOn(false); player.teleport(bp.x, bp.z, bh); player.vel = dvec3(0); }
@@ -4736,6 +4926,7 @@ int runGame(const GameOptions& opt) {
     buses.update(vdt, worldPos, &drive, &traffic, rideKind == Ride::Bus && fastHeld);
     railway.update(vdt, rideKind == Ride::Rail && fastHeld, worldPos);
     express.update(vdt, rideKind == Ride::Express && fastHeld, worldPos);
+    if (rideKind == Ride::Rail) railway.drawInfo(*dev, resort.fonts());
     if (rideKind == Ride::Express) express.drawInfo(*dev, resort.fonts());   // (express.js drawInfo: the cabin's live trip display)
     perf.add("vehicles (traffic, buses, trains)", perfMs() - pt0);
     const double ptRides = perfMs();
@@ -4746,7 +4937,7 @@ int runGame(const GameOptions& opt) {
       dfi.unstuck = input.takePressed(Action::Unstuck);
       dfi.flip = input.takePressed(Action::Furnish);
       dfi.lookX = paused ? 0 : input.lookX(); dfi.lookY = paused ? 0 : input.lookY();
-      dfi.now = simTime; dfi.fovSetting = fovSetting;
+      dfi.now = simTime; dfi.fovSetting = fovSetting; dfi.police = police.stopScene();
       drive.frame(vdt, dfi);
       dvec3 sp, sf;
       drive.seat(sp, sf);
@@ -4782,8 +4973,41 @@ int runGame(const GameOptions& opt) {
     } else if (rideKind == Ride::Rail || rideKind == Ride::Express) {
       TrainRide tr = rideKind == Ride::Rail ? railway.ride() : express.ride();
       player.setSeat(tr.seat, tr.fwd);
-      rideLine = tr.hint + "   hold " + prompts::K(input, Action::Jump);
-      if (rideKind == Ride::Express && !tr.arrived && !menus.isOpen()) {
+      rideLine = tr.arrived || trainOff.on ? tr.hint : tr.hint + "   hold " + prompts::K(input, Action::Jump);
+      // (on your way to your seat or out of the train: nothing else meanwhile; out at the platform the ride is over)
+      const bool going = trainStep.on;
+      if (going) { interact = false; trainStep.again(tr, 0.95); if (!paused) trainStep.step(frameDt); if (tr.speed > 0.3) trainStep.rolling(); }
+      auto offAt = [&](const dvec3& e, const std::string& what, const std::string& guide) {
+        if (rideKind == Ride::Rail) railway.abort(); else express.abort();
+        trainStep.on = false; trainOff.on = false;
+        standOff(e, what);
+        if (!guide.empty()) races.guideFrom(player.pos, guide);
+      };
+      auto goOut = [&](const dvec3& to, const std::string& what, const std::string& guide) {   // (seen with your own eyes: up, along the aisle and out of the door)
+        // (Dec 29 2026) off the Express you stand on the platform outside your own door, looking along it: the stations'
+        // own points lie right behind their houses, and the camera stood inside
+        dvec3 e = to;
+        if (rideKind == Ride::Express) {
+          const dvec3 p = dvec3(tr.car * glm::dvec4((tr.doorSide < 0 ? -1 : 1) * 5.4, 0, TrainWalk::door(tr.seatLocal.z), 1)), ax = dvec3(tr.car[2]);
+          e = dvec3(p.x, p.z, std::atan2(ax.x, ax.z) + (ax.x * (to.x - p.x) + ax.z * (to.y - p.z) < 0 ? PI : 0));
+        }
+        if (!seatView || (rideKind == Ride::Express && express.walking())) { offAt(e, what, guide); return; }
+        trainOff.on = true; trainOff.exit = e; trainOff.what = what; trainOff.guide = guide;
+        // (online, two side by side: the one on the aisle first, or they stand up into each other)
+        double wait = 0;
+        if (mp.active() && mpSeatNo >= 0) {
+          const auto& L = transport.rail.seats;
+          const int per = int(L.size());
+          for (int o : mpSeatsOf(mp.mySeat)) if (per > 0 && o >= 0 && o != mpSeatNo && o / per == mpSeatNo / per) {
+            const auto& a = L[size_t(o % per)]; const auto& b = L[size_t(mpSeatNo % per)];
+            if (std::fabs(a.z - b.z) < 0.3 && a.x * b.x > 0 && std::fabs(a.x) < std::fabs(b.x)) wait = 1.3;
+          }
+        }
+        trainStep.leave(tr, tr.doorSide, 0.95, wait);
+      };
+      if (trainOff.on) { if (!trainStep.on || tr.speed > 0.3) offAt(trainOff.exit, trainOff.what, trainOff.guide); }
+      else if (going && !tr.arrived) {}
+      else if (rideKind == Ride::Express && !tr.arrived && !menus.isOpen()) {
         // (express.js updateWalk: E stands you up from your seat and sits you down on the nearest free one; at a stop on
         // the way, where E is for getting off, it is F; W A S D walk, relative to the camera, Shift faster)
         const bool stop = express.atStop();
@@ -4796,11 +5020,12 @@ int runGame(const GameOptions& opt) {
         if (!stop) prompt = !express.walking() ? "Stand up" : express.nearestFreeSeat() >= 0 ? "Sit down" : "";
         else rideLine += "   " + prompts::K(input, Action::Furnish) + (express.walking() ? ": sit down" : ": stand up");
       }
-      if (tr.arrived) { if (rideKind == Ride::Rail) railway.abort(); else express.abort(); standOff(tr.exit, tr.hint); races.guideFrom(player.pos, tr.stop); }
-      else if (tr.atStop) {
+      if (rideKind == Ride::None || trainOff.on) {}
+      else if (tr.arrived) goOut(tr.exit, tr.hint, tr.stop);
+      else if (tr.atStop && !going) {
         prompt = "Get off at " + tr.stop;
         dvec3 ex;
-        if (interact && railway.leaveAtStop(ex)) { railway.abort(); standOff(ex, "Off at " + tr.stop); }
+        if (interact && railway.leaveAtStop(ex)) { interact = false; goOut(ex, "Off at " + tr.stop, ""); }
       }
     } else if (rideKind == Ride::Sled) {
       // (Phase 5) the snowmobile (snowmobile.js)
@@ -4857,7 +5082,7 @@ int runGame(const GameOptions& opt) {
       rig.skisInRide = false;
       if (heli.active()) { std::string hp; heli.interact(hp, interact); interact = false; }
     } else if (player.mode == PlayerMode::Sit) {
-      if (lifts.rideLine()) { rodeLine = lifts.rideLine(); rodeCar = lifts.rideIdx(); rodeUp = lifts.rideUp(); }
+      if (lifts.rideLine()) { rodeLine = lifts.rideLine(); rodeCar = lifts.rideIdx(); rodeUp = lifts.rideUp(); rodeSeat = lifts.rideSeat() >= 0 ? lifts.rideSeat() : 1; if (mp.active() && rodeLine->gondola) lifts.setLate(LiftCrowd::TURN * mpRank(mp.mySeat, rodeSeat)); }
       Lifts::RideState rs = lifts.updateRide();
       if (rs.arrived) leaveLift(rs.exit, "");
       else if (rs.riding) {
@@ -4909,6 +5134,27 @@ int runGame(const GameOptions& opt) {
           std::snprintf(w, sizeof w, "%d:%02d", sec / 60, sec % 60);
           if (mpBusWaitT < 0) { flash("Ski bus to " + to + " \xC2\xB7 next bus " + (sec > 0 ? std::string("in ") + w : std::string("boarding")) + " \xC2\xB7 wait at the stop", Hud::Flash::Good); mpBusWaitT = 0; }
           toast = "Ski bus to " + to + " \xC2\xB7 " + (sec > 0 ? std::string("next bus in ") + w : std::string("boarding")); toastUntil = simTime + 0.4;
+        }
+      }
+    }
+    // (Dec 29 2026, the user: "not everyone on the same train even if they take the train at the same time") online you
+    // pick where to and wait at the platform; the shared train takes everybody who stands there
+    mpTrain.go = false;
+    if (mpTrain.on) {
+      const int here = mpTrain.rail ? railway.stationNear(player.pos) : express.stationNear(player.pos);
+      const auto bd = mpTrain.rail ? transport.rail.stations[size_t(mpTrain.from)].board : transport.express.stations[size_t(mpTrain.from)].board;
+      const bool far = here != mpTrain.from && std::hypot(player.pos.x - bd.x, player.pos.z - bd.y) > (mpTrain.rail ? 32 : 130);   // (you may stroll about the platform while you wait)
+      if (!mp.active() || rideKind != Ride::None || player.mode == PlayerMode::Sit || rooms.inside() || far) mpTrain = MpTrainWait{};
+      else {
+        mpTrain.next = mpTrain.rail ? railway.nextTrain(mpTrain.from, mpTrain.up, mpTrain.left) : express.nextTrain(mpTrain.from, mpTrain.to, mpTrain.left);
+        const bool there = mpTrain.rail ? railway.trainReady(mpTrain.from, mpTrain.up) : express.trainReady(mpTrain.from, mpTrain.to);
+        if (there && here == mpTrain.from) { mpTrain.on = false; mpTrain.go = true; }
+        else if (mpTrain.next < 0) mpTrain = MpTrainWait{};
+        else {
+          const int sec = int(std::ceil(mpTrain.next));
+          char w[48];
+          std::snprintf(w, sizeof w, sec > 0 ? "Next train in %d:%02d" : "Boarding", sec / 60, sec % 60);
+          toast = w; toastUntil = simTime + 0.4;
         }
       }
     }
@@ -4967,7 +5213,10 @@ int runGame(const GameOptions& opt) {
         bool railPicked = travelPick.kind == 2 && travelPick.from == rst;
         bool down = railPicked && !travelPick.up;
         if (railPicked) { travelPick = {}; interact = true; }
+        if (railPicked && mp.active()) { interact = false; mpTrain = MpTrainWait{true, true, !down, rst, -1}; }   // (online: the shared train; everybody at the platform gets on the same one)
+        if (mpTrain.go && mpTrain.rail && mpTrain.from == rst) { mpTrain.go = false; interact = true; down = !mpTrain.up; }
         if (interact && !railway.trainReady(rst, !down)) { interact = false; flash("No train at the platform \xC2\xB7 wait for the next one (multiplayer: on the shared timetable)", Hud::Flash::Bad); }
+        if (interact) trainWith();
         bool railPaid = interact && (down || save.hasPass() || spend(transport.rail.price));
         if (railPaid && !railway.board(rst, !down) && !down && !save.hasPass()) save.money += transport.rail.price;   // (no train: refunded)
         else if (railPaid) {
@@ -4978,6 +5227,7 @@ int runGame(const GameOptions& opt) {
           player.sitOn(tr.seat, tr.fwd);
           viewBeforeRide = player.view; restoreView = true; player.view = Player::View::Third;
           rideCamReady = false; seatView = true; seatYaw = 0; seatPitch = -0.04; trainFov = -1;   // (railway.js board: the seat view; R: outside)
+          trainStep.in(tr, cam.pos, dvec3(cam.forward()), 0.95, 1.15 * double(trainPals.size())); trainOff.on = false; trainV = tr.speed;
           toast = transport.rail.name + (down ? std::string() : save.hasPass() ? std::string(" \xC2\xB7 Day pass") : " \xC2\xB7 -$" + std::to_string(transport.rail.price)); toastUntil = simTime + 2;
         }
       } else if (xst >= 0 && express.stationCount() > 1) {
@@ -4999,7 +5249,10 @@ int runGame(const GameOptions& opt) {
         }
         bool xPicked = travelPick.kind == 3 && travelPick.from == xst && travelPick.to >= 0;
         if (xPicked) { dest = travelPick.to; expressDestSel = dest > xst ? dest - 1 : dest; travelPick = {}; interact = true; }
+        if (xPicked && mp.active()) { interact = false; mpTrain = MpTrainWait{true, false, true, xst, dest}; }
+        if (mpTrain.go && !mpTrain.rail && mpTrain.from == xst) { mpTrain.go = false; interact = true; dest = mpTrain.to; }
         if (interact && !express.trainReady(xst, dest)) { interact = false; flash("No train at the platform \xC2\xB7 wait for the next one (multiplayer: on the shared timetable)", Hud::Flash::Bad); }
+        if (interact) trainWith();
         bool xPaid = interact && (save.hasPass() || spend(transport.express.price));
         if (xPaid && !express.board(xst, dest)) { if (!save.hasPass()) save.money += transport.express.price; }
         else if (xPaid) {
@@ -5010,6 +5263,7 @@ int runGame(const GameOptions& opt) {
           player.sitOn(tr.seat, tr.fwd);
           viewBeforeRide = player.view; restoreView = true; player.view = Player::View::Third;
           rideCamReady = false; seatView = true; trainView = 0; seatYaw = 0; seatPitch = -0.04; trainFov = -1;   // (express.js board: the seat view; R: outside, then trackside)
+          trainStep.in(tr, cam.pos, dvec3(cam.forward()), 0.95, 1.15 * double(trainPals.size())); trainOff.on = false; trainV = tr.speed;
           toast = transport.express.name + " to " + express.station(dest).name + (save.hasPass() ? std::string(" \xC2\xB7 Day pass") : " \xC2\xB7 -$" + std::to_string(transport.express.price)); toastUntil = simTime + 2;
         }
       }
@@ -5028,7 +5282,7 @@ int runGame(const GameOptions& opt) {
     // (transit.js update: liftQueue / liftWait / liftTry) the cabin you wait for: still at the station? is it there?
     if (mp.active() && (mpLift.wait || mpLift.queued) && mpLift.st.line) {
       LiftLine& l = *mpLift.st.line;
-      const bool gone = std::hypot(player.pos.x - mpLift.near.x, player.pos.z - mpLift.near.y) > 26 || player.mode == PlayerMode::Sit || rideKind != Ride::None;
+      const bool gone = std::hypot(player.pos.x - mpLift.near.x, player.pos.z - mpLift.near.y) > 36 || player.mode == PlayerMode::Sit || rideKind != Ride::None;
       if (mpLift.queued) {
         if (gone) mpLift.queued = false;
         else if (!mpLift.pending) { const LiftLine::Next nc = l.nextCar(Lifts::boardTarget(l, mpLift.up, mpLift.st.mid)); if (nc.idx >= 0 && "L" + std::to_string(&l - lifts.lines().data()) + "-" + std::to_string(nc.idx) != mpLift.full) { mpLift.queued = false; boardLiftFn(mpLift.st, mpLift.up); } }
@@ -5039,8 +5293,10 @@ int runGame(const GameOptions& opt) {
         const double L2 = 2 * l.L, s = l.s[size_t(mpLift.idx)], v = l.speedAt(s);
         auto pm = [&](double a) { return std::fmod(std::fmod(a, L2) + L2, L2); };
         const double ahead = pm(s - mpLift.target), behind = pm(mpLift.target - s);
-        if (ahead < std::max(1.2 * v, l.hasDwell ? l.dwell.half : 0.0)) { mpLift.ready = true; boardLiftFn(mpLift.st, mpLift.up); mpLift.ready = false; mpLift.wait = false; if (!lifts.riding()) { mp.releaseSeat(); mpSeatWant.clear(); } }
-        else if (ahead < behind) { mpLift.wait = false; mp.releaseSeat(); mpSeatWant.clear(); flash("Missed it \xC2\xB7 " + prompts::K(input, Action::Interact) + " for the next one", Hud::Flash::Bad); }
+        const bool onFoot = boarding.boarding() && boarding.shared();   // (you walk to it: seated when you are there)
+        if (!onFoot && ahead < std::max(1.2 * v, l.hasDwell ? l.dwell.half : 0.0)) { mpLift.ready = true; boardLiftFn(mpLift.st, mpLift.up); mpLift.ready = false; mpLift.wait = false; if (!lifts.riding()) { mp.releaseSeat(); mpSeatWant.clear(); } }
+        else if (onFoot ? ahead < l.L && ahead > 7 : ahead < behind) { mpLift.wait = false; boarding.stop(); boardLiftFn(mpLift.st, mpLift.up); }   // (it went by: the next one)
+        else if (onFoot && ahead < l.L) {}
         else { const int sec = int(std::ceil(std::max(0.0, l.travelTime(s, behind)))); toast = sec > 1 ? std::string("Your ") + (l.gondola ? "cabin" : "chair") + " comes in " + std::to_string(sec) + " s" : std::string("Boarding"); toastUntil = simTime + 0.4; }
       }
     }
@@ -5055,26 +5311,58 @@ int runGame(const GameOptions& opt) {
       std::string want = k.empty() || v.empty() ? std::string() : k + "|" + v;
       if (want != mpSeatWant && rideKind != Ride::Passenger) {
         mpSeatWant = want;
+        mpSeatNo = -1;
+        railway.taken = express.taken = mpSeatsOf(want);
+        int before = 0;   // (those who get in with you and have no seat yet)
+        if (k == "train" || k == "express") {
+          auto so = mp.seats.find(want);
+          for (int id : trainPals) { bool has = false; if (so != mp.seats.end() && so->second.is_array()) for (const auto& e : so->second) has = has || (e.is_array() && e.size() > 1 && e[1].is_number() && e[1].get<int>() == id); before += !has; }
+        }
+        const int ask = k == "train" ? railway.pickSeat(before) : k == "express" ? express.pickSeat(before) : -1;   // (beside the others aboard)
+        mpSeatAsk = ask; mpSeatAt = simTime;
         if (want.empty()) mp.releaseSeat();
         else mp.claimSeat(k, v, n, [&](bool ok, const nlohmann::json& d) {
           mpSeatNo = ok ? d.value("seat", -1) : -1;
+          if (ok && k == "train") railway.setRideSeat(mpSeatNo);   // (your own view from the seat the others see you in)
+          if (ok && k == "express") express.setRideSeat(mpSeatNo);
           if (!ok && d.value("err", std::string()) == "full") flash("Full (" + std::to_string(d.value("taken", 0)) + "/" + std::to_string(d.value("n", 0)) + ") \xC2\xB7 you ride standing", Hud::Flash::Bad);
-        });
+        }, ask);
       }
       if (!want.empty() && !line.empty()) mp.holdSkip(k, v, fastHeld, rate, line);
+      if (k == "train" || k == "express") railway.taken = express.taken = mpSeatsOf(want);
+      // (two of you got in at the same moment and asked for the same seat: one has it, the other was given the first free
+      // one of the whole train: that one moves over, beside the friend)
+      if ((k == "train" || k == "express") && mpSeatAsk >= 0 && mp.mySeat == want && mpSeatNo >= 0 && simTime > mpSeatAt + 0.7) {
+        const int had = mpSeatAsk, seat = k == "train" ? railway.pickSeat() : express.pickSeat();
+        mpSeatAsk = -1;
+        if (mpSeatNo != had && seat >= 0 && seat != mpSeatNo) {
+          mpSeatNo = -1;
+          mp.releaseSeat();
+          mp.claimSeat(k, v, n, [&](bool ok, const nlohmann::json& d) {
+            if (!ok) return;
+            mpSeatNo = d.value("seat", -1);
+            railway.setRideSeat(mpSeatNo); express.setRideSeat(mpSeatNo);
+          }, seat);
+        }
+      }
+      // (walked through the carriage and sat down elsewhere: that seat is yours for the others too)
+      if (k == "express" && mp.mySeat == want && mpSeatNo >= 0 && !express.walking() && express.rideSeat() >= 0 && express.rideSeat() != mpSeatNo) {
+        const int seat = express.rideSeat();
+        mpSeatNo = -1;
+        mp.releaseSeat();
+        mp.claimSeat(k, v, n, [&](bool ok, const nlohmann::json& d) { if (ok) { mpSeatNo = d.value("seat", -1); express.setRideSeat(mpSeatNo); } }, seat);
+      }
       if (k == "bus" && mp.mySeat == want && mpSeatNo >= 0) buses.setRideSeat(mpSeatNo);   // (you sit in the seat the server gave you)
       // (transit.js rideLineFor / seatText / session.js skipLine) your seat, who is aboard, the shared speed-up
       mp.rideInfo.clear();
       if (!want.empty() && mp.mySeat == want && mpSeatNo >= 0 && n > 0) {
         const int cars = k == "train" || k == "express" ? 4 : 1, per = std::max(1, n / cars);
-        std::string t = cars > 1 ? "Carriage " + std::to_string(mpSeatNo / per + 1) + " of " + std::to_string(cars) + " \xC2\xB7 seat " + std::to_string(mpSeatNo + 1) + " of " + std::to_string(n) + " seats"
-                                 : "Seat " + std::to_string(mpSeatNo + 1) + " of " + std::to_string(n) + " seats";
+        std::string t = (cars > 1 ? "Carriage " + std::to_string(mpSeatNo / per + 1) + " \xC2\xB7 seat " : std::string("Seat ")) + std::to_string(mpSeatNo % per + 1);
         auto so = mp.seats.find(want);
         const size_t aboard = so != mp.seats.end() && so->second.is_array() ? so->second.size() : 0;
         if (aboard > 1) t += " \xC2\xB7 " + std::to_string(aboard) + " aboard";
         if (auto sk = mp.skips.find(want); sk != mp.skips.end() && sk->second.value("aboard", 0) > 1)
-          t += sk->second.value("active", false) ? " \xC2\xB7 Speeding up \xC2\xB7 everyone is holding " + prompts::K(input, Action::Jump)
-                                                 : " \xC2\xB7 Hold " + prompts::K(input, Action::Jump) + " to speed up (" + std::to_string(sk->second.value("holding", 0)) + "/" + std::to_string(sk->second.value("aboard", 0)) + " holding)";
+          t += sk->second.value("active", false) ? std::string("\nSpeeding up") : "\n" + std::to_string(sk->second.value("holding", 0)) + " of " + std::to_string(sk->second.value("aboard", 0)) + " hold " + prompts::K(input, Action::Jump) + " to go faster";   // (a line of its own)
         mp.rideInfo = t;
       }
     } else if (!mp.active()) { mpSeatWant.clear(); mp.rideInfo.clear(); }
@@ -5187,7 +5475,9 @@ int runGame(const GameOptions& opt) {
       }
       else for (const Hut& h : huts) if (near(h.x, h.z, 13)) { prompt = h.name + " \xC2\xB7 hot chocolate $" + std::to_string(Prices::hotChocolate); if (interact) { interact = false; openHut(h.name); } break; }
     }
-    if (boarding.boarding() && !mp.active()) {
+    if (boarding.boarding() && mp.active()) {
+      if (boarding.waiting() && boarding.eta() > 3) { prompt = "Leave the queue"; if (interact || input.takePressed(Action::Back)) { interact = false; boarding.stop(); mpLift.wait = false; mp.releaseSeat(); mpSeatWant.clear(); } }
+    } else if (boarding.boarding()) {
       // (on the way to the car: once more takes you straight in; walking away with the stick or keys leaves the queue)
       LiftLine& bl = *boarding.line();
       if (boarding.queueing()) prompt = "Leave the queue";
@@ -5283,17 +5573,39 @@ int runGame(const GameOptions& opt) {
       const TrainRide tr = rideKind == Ride::Rail ? railway.ride() : express.ride();
       float lx = paused ? 0 : input.lookX(), ly = paused ? 0 : input.lookY();
       seatYaw = clamp(seatYaw - lx * 0.0022, -1.75, 1.75); seatPitch = clamp(seatPitch - ly * 0.0022, -0.9, 1.0);
+      rig.trainWall = seatWall(tr.seatLocal.x, tr.seatYaw);
       const double turn = std::fabs(std::sin(seatYaw)), fz = std::cos(tr.seatYaw), sx = tr.seatLocal.x > 0 ? 1 : tr.seatLocal.x < 0 ? -1 : 0;
-      const dvec3 eye = dvec3(tr.car * glm::dvec4(tr.seatLocal + dvec3(-sx * turn * 0.1, 0.76, (0.06 + turn * 0.12) * fz), 1));
-      const double yaw = tr.seatYaw + seatYaw;
-      const dvec3 dir = glm::normalize(dvec3(tr.car * glm::dvec4(std::sin(yaw) * std::cos(seatPitch), std::sin(seatPitch), std::cos(yaw) * std::cos(seatPitch), 0)));
+      // (your own head's height as you sit there, clear of your collar, further out as you look down: at 0.76 m the eye was
+      // inside your own jacket)
+      const double down = smoothstep(0.25, 0.8, -seatPitch), up = clamp(rig.rig.eyeStable.y - rig.rig.rootPos.y, 0.86, 1.10);
+      // (and where your head really is, in front of the seat's point: your collar stays behind the eye when you look round)
+      const dvec3 hd = dvec3(rig.rig.eyeStable - rig.rig.rootPos);
+      const double ahead = clamp(hd.x * tr.fwd.x + hd.z * tr.fwd.z, 0.05, 0.36);
+      // (what you feel of the ride: pressed back as it pulls away, forward as it brakes, the rolling of the wheels)
+      if (!paused && frameDt > 1e-4) {
+        const double a = clamp((tr.speed - trainV) / frameDt, -2.5, 2.5);
+        trainV = tr.speed; trainAcc += (a - trainAcc) * (1 - std::exp(-frameDt * 2.2)); trainS += std::min(tr.speed, 40.0) * frameDt;
+      }
+      const double roll = std::min(1.0, tr.speed / 14);
+      const double bob = roll * (0.0030 * std::sin(trainS * 0.52) + 0.0016 * std::sin(trainS * 1.31 + 1)), sway = roll * 0.0042 * std::sin(trainS * 0.21 + 0.6);
+      dvec3 eye = dvec3(tr.car * glm::dvec4(tr.seatLocal + dvec3(-sx * turn * 0.06 + sway, up - 0.01 + turn * 0.02 + bob, (ahead + 0.05 + turn * 0.13 + down * 0.03 - trainAcc * 0.016) * fz), 1));
+      const double yaw = tr.seatYaw + seatYaw, pit = seatPitch + trainAcc * 0.0045;
+      dvec3 dir = glm::normalize(dvec3(tr.car * glm::dvec4(std::sin(yaw) * std::cos(pit), std::sin(pit), std::cos(yaw) * std::cos(pit), 0)));
+      if (trainStep.on) {   // (on the way to your seat, or out)
+        dvec3 we, wd;
+        trainStep.view(tr, we, wd);
+        const double k = trainStep.settled();
+        eye = we + (eye - we) * k; dir = glm::normalize(wd + (dir - wd) * k);
+        if (k < 1) { seatYaw = 0; seatPitch = -0.04; }
+      }
       camUnderground = world.height(eye.x, eye.z) > eye.y + 6;
       cam.lookAt(eye, eye + dir, vec3(glm::normalize(dvec3(tr.car * glm::dvec4(0, 1, 0, 0)))));
       trainFov = trainFov < 0 ? 72 : trainFov + (72 - trainFov) * (1 - std::exp(-frameDt * 6));
       cam.fovY = float(trainFov); cam.nearZ = 0.05f;
       if (trainWalk >= 0) {   // (debug traintest: a camera standing in the car, in its frame)
-        static const double W[6][6] = {{0, 2.65, -5, 0, 2.3, 6}, {0, 2.65, 5, 0, 2.2, -6}, {0.9, 2.4, 0, -1.2, 1.9, 1.5}, {0, 2.65, -7.6, 0, 2.4, 0}, {0, 2.2, 1, 0.6, 3.6, 4}, {0, 2.7, -1, 0.5, 1.0, 2}};
-        const double* w = W[trainWalk % 6];
+        static const double W[10][6] = {{0, 2.65, -5, 0, 2.3, 6}, {0, 2.65, 5, 0, 2.2, -6}, {0.9, 2.4, 0, -1.2, 1.9, 1.5}, {0, 2.65, -7.6, 0, 2.4, 0}, {0, 2.2, 1, 0.6, 3.6, 4}, {0, 2.7, -1, 0.5, 1.0, 2},
+                                        {6.5, 2.4, 13, 0, 2.0, 2}, {9.5, 2.6, 0, 0, 2.1, 0}, {4.6, 2.3, 6.4, 1.2, 2.0, 3.6}, {3.4, 2.5, 1.2, 0, 2.2, -1.4}};   // (the last four: from outside)
+        const double* w = W[trainWalk % 10];
         cam.lookAt(dvec3(tr.car * glm::dvec4(w[0], w[1], w[2], 1)), dvec3(tr.car * glm::dvec4(w[3], w[4], w[5], 1)));
         cam.fovY = 72;
       }
@@ -5306,7 +5618,12 @@ int runGame(const GameOptions& opt) {
       if (off("seatback")) { seatYaw = 3.05; seatPitch = -0.2; rideLookT = simTime; }   // (debug: the seat view turned to look back down the cabin)
       double fy = player.heading + seatYaw;
       camUnderground = rideKind != Ride::Bus && world.height(player.pos.x, player.pos.z) > player.pos.y + 6;
-      dvec3 eye = player.renderPos + dvec3(0, off("seatback") ? 1.25 : 0.78, 0);   // (debug seatback: standing up at the seat)
+// (your own eyes, clear of your collar, where your head really is in front of the seat's point: 20 cm behind them
+      // you looked at your own neck and goggles from the inside as soon as you looked down)
+      const dvec3 bh = dvec3(rig.rig.eyeStable - rig.rig.rootPos);
+      const double busAhead = clamp(bh.x * std::sin(player.heading) + bh.z * std::cos(player.heading), 0.05, 0.36);
+      const double busUp = clamp(bh.y, 0.86, 1.10) - 0.02, busOut = busAhead + 0.05 + 0.08 * smoothstep(0.25, 0.8, -seatPitch);
+      dvec3 eye = player.renderPos + (off("seatback") ? dvec3(0, 1.25, 0) : dvec3(std::sin(player.heading) * busOut, busUp, std::cos(player.heading) * busOut));   // (debug seatback: standing up at the seat)
       cam.lookAt(eye, eye + dvec3(std::sin(fy) * std::cos(seatPitch), std::sin(seatPitch), std::cos(fy) * std::cos(seatPitch)));
       cam.fovY = 68; cam.nearZ = 0.05f;
     } else if (rideKind == Ride::Rail || rideKind == Ride::Express) {
@@ -5822,13 +6139,15 @@ int runGame(const GameOptions& opt) {
       {   // (your skis in the tube on the cabin's door)
         const LiftLine* rl = lifts.rideLine(); int rc = int(lifts.rideIdx());
         const bool in = player.mode == PlayerMode::Sit && rideKind == Ride::None && rl && rl->gondola;
-        rig.rack = in ? 1 : boarding.racking(rl, rc);
-        if (rig.rack > 0) rl->rackOf(size_t(rc), lifts.rideSeat() >= 0 && in ? lifts.rideSeat() : 1, rig.rackAt, rig.rackUp, rig.rackOut);
+        int rs = std::max(0, lifts.rideSeat());
+        rig.rack = in ? 1 : boarding.racking(rl, rc, rs, rig.rackHand);
+        if (rig.rack > 0) rl->rackOf(size_t(rc), rs, rig.rackAt, rig.rackUp, rig.rackOut);
       }
       player.liftSeat = player.mode == PlayerMode::Sit && rideKind == Ride::None && lifts.rideLine();   // (chair or cabin: your own body in view)
       if (player.liftSeat) player.liftPitch = rig.onChair ? -0.20 * lifts.rideBar() : -0.03;
       player.towed = drags.pulled() || drags.drawn() > 0.66;
       rig.step = boarding.stepping();
+      rig.trainSeat = rideKind == Ride::Rail || (rideKind == Ride::Express && !express.walking()) ? TRAIN_SEAT : rideKind == Ride::Bus ? 0.46 : 0;
       rig.glance = boarding.glance(); rig.squat = boarding.squat();
       rig.reach = drags.holding(); rig.reachP = drags.stickHand(rig.reachDn); rig.drawn = drags.drawn(); rig.polesOne = drags.waiting();
       SnowCoat::falling = light.snow; rig.sheltered = rooms.inside();
@@ -6451,6 +6770,7 @@ int runGame(const GameOptions& opt) {
         if (o5.empty()) o5 = oddJobs.objective();
         if (o5.empty()) o5 = chalets.objective();
         if (!o5.empty()) hf.objective = o5;
+        else if (police.wanted()) hf.objective.clear();   // (no "ride the gondola" while they are after you)
         if (ward.inBed()) { hf.speedo = false; hf.objective.clear(); if (ward.recovering()) hf.prompt.clear(); }   // (the recovery card says it all)
         if (rooms.room() == Interiors::Room::Prison) hf.location = rooms.prisonExported() ? "Legacy Village Prison" : "Polizei \xC2\xB7 Legacy Village";
         else if (rooms.room() == Interiors::Room::Hospital) hf.location = "Medical centre";
@@ -6546,6 +6866,10 @@ int runGame(const GameOptions& opt) {
       frameLight.zenith = frameLight.mid = frameLight.horizon = frameLight.glow = frameLight.fog = vec3(0.004f, 0.005f, 0.007f);
       frameLight.sunIntensity *= 0.03f; frameLight.sky *= 0.25f; frameLight.ground *= 0.25f;
       frameLight.ambientScale = 0.25f;
+      if (seatView && (rideKind == Ride::Rail || rideKind == Ride::Express)) {   // (in the carriage: what its lamps throw back from ceiling, walls and seats)
+        const vec3 warm = vec3(1.0f, 0.84f, 0.66f) * 0.11f;
+        frameLight.zenith = warm * 1.3f; frameLight.mid = warm; frameLight.horizon = warm; frameLight.glow = warm * 0.5f; frameLight.ambientScale = 1;
+      }
     }
     pt0 = perfMs();
     perf.add("skier rig, audio, HUD + menus built", pt0 - ptRig);
@@ -6845,7 +7169,7 @@ int runGame(const GameOptions& opt) {
     if (!indoor) { drags.submit(renderer, cam.pos); nightRuns.submit(renderer, cam.pos, light.night); }
     if (!indoor) {
       if (aiOn) { folk.submit(renderer, cam.pos); traffic.addPeople(people, cam.pos, people.skierKinds.empty() ? people.fanKinds : people.skierKinds); }
-      if (!mp.active()) { railway.addPeople(people); express.addPeople(people); }
+      railway.addPeople(people, cam.pos); express.addPeople(people, cam.pos);   // (the skiers riding along, in every carriage near you)
       {   // (express.js poseWalker: you walking in the car, on its floor, in third person)
         dvec3 wf; double wh = 0, ws = 0; bool shown = false;
         if (rideKind == Ride::Express && express.walker(wf, wh, ws, shown) && shown) {
@@ -6854,7 +7178,7 @@ int runGame(const GameOptions& opt) {
           if (q.kind < 0 && !people.skierKinds.empty()) q.kind = people.skierKinds[0];
           if (q.kind >= 0) { q.pos = wf; q.yaw = wh; q.anim = ws > 0.1 ? PAnim::Walk : PAnim::Idle; q.speed = ws; people.add(q); }
         }
-      }   // (the skiers riding along in your car: single player only, as railway.js)
+      }
       races.addPeople(people, cam.pos);
       oddJobs.addPeople(people, cam.pos);
     }
@@ -6888,12 +7212,12 @@ int runGame(const GameOptions& opt) {
     // (a bus / train seat view: your seated body below the eye, legs, lap and hands, the head folded away)
     rig.seatBodyHidden = ward.seated();
     rig.seatHeadHidden = (rideKind == Ride::Bus || rideKind == Ride::Rail || rideKind == Ride::Express) && seatView;
-    bool hideRig = heli.hideRig() || showroom.inside();   // (the showroom is its own scene in the web game: you are not in it)
+    bool hideRig = heli.hideRig() || showroom.inside() || (trainStep.on && trainStep.settled() < 0.6 && (rideKind == Ride::Rail || rideKind == Ride::Express));   // (the showroom is its own scene in the web game: you are not in it)
     if (rooms.chaletExported() || rooms.prisonExported()) hideRig = true;   // (the web game's rooms are walked as a camera: no body of your own)
     if (shopRoom.hideSelf()) hideRig = true;
     if (summit) hideRig = false;
-    railway.insideView = rideKind == Ride::Rail && seatView;
-    express.insideView = rideKind == Ride::Express && (seatView || express.walking());
+    railway.insideView = rideKind == Ride::Rail && seatView && trainWalk < 6 && !trainStep.outside();
+    express.insideView = rideKind == Ride::Express && (seatView || express.walking()) && trainWalk < 6 && !trainStep.outside();
     if (express.walking()) hideRig = true;   // (your seat is empty: you walk)
     // first person on skis: the gloves-and-poles view model rides on the camera (player.js, after the camera)
     rig.updateFpView(paused ? 0 : frameDt, cam, player, *dev, assets);

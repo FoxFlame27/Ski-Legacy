@@ -800,6 +800,7 @@ double World::height(double x, double z, double spacing) const {
     const double w = d >= out ? 0 : (1 - smoothstep(5.2, out, d)) * (off > 0 ? (off > 0.9 && overTunnel && overTunnel(x, z) ? 1 - smoothstep(0.9, 1.5, off) : 1) : 1 - smoothstep(0.9, 1.5, -off));
     if (w > 0) h += (y - 0.12 - h) * w;
   }
+  if (ownLayers && railCut) h = railCut(x, z, h);
   if (!stationFloors_.empty()) h = stationGround(x, z, h);
   return village_.roadCut(x, z, h);
 }

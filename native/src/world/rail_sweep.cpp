@@ -106,7 +106,28 @@ void RailSweep::build(gfx::Device& dev, const Transport& t) {
             double la = which > 0 ? std::max(a, t.rail.loop.s0) : a, lb = which > 0 ? std::min(b, t.rail.loop.s1) : b;
             auto fr = [&](double s, dvec3& p, dvec3& r) { centre(s, p, r); p += r * (which > 0 ? t.loopOffset(s) : 0.0); };
             if (tn) sweep(bed, {{-1.9, -0.42}, {1.9, -0.42}}, la, lb, fr, o, cSlab);
-            else if (!br) sweep(bed, {{-2.25, -0.74}, {-1.55, -0.36}, {1.55, -0.36}, {2.25, -0.74}}, la, lb, fr, o, cBallast);
+            if (tn && which == 0 && a < RAIL_MOUTH_OLD + 1.6 && b > RAIL_MOUTH) {   // (the stretch from the tunnel's new mouth to its old one: railtrack.js tubeProfile)
+              auto tube = [&](double k) {
+                const double fx = 1 + k * 0.3 / 2.55, fy = 1 + k * 0.3 / 6.2;
+                std::vector<dvec2> q{{-2.25, -0.8}, {-2.25, -0.22}, {-2.55 * fx, -0.22}, {-2.55 * fx, 0.8 * fy}, {-2.55 * fx, 3.4 * fy}};
+                for (int i = 1; i < 14; i++) { const double th = PI * i / 14; q.push_back({-2.55 * fx * std::cos(th), (3.4 + 2.8 * std::sin(th)) * fy}); }
+                for (dvec2 e : {dvec2(2.55 * fx, 3.4 * fy), dvec2(2.55 * fx, 0.8 * fy), dvec2(2.55 * fx, -0.22), dvec2(2.25, -0.22), dvec2(2.25, -0.8)}) q.push_back(e);
+                return q;
+              };
+              // (wider through the portal's depth, as the old one is where it joins it)
+              const double F = RAIL_MOUTH + 4.6, G = RAIL_MOUTH_OLD + 0.4, e = std::min(b, RAIL_MOUTH_OLD + 1.6);
+              const std::vector<dvec2> wide = tube(1), slim = tube(0);
+              auto part = [&](const std::vector<dvec2>& q, double x0, double x1) { if (std::max(a, x0) < std::min(e, x1)) sweep(lin, q, std::max(a, x0), std::min(e, x1), fr, o, cLining, true); };
+              part(wide, RAIL_MOUTH + 0.2, F); part(slim, F, G); part(wide, G, RAIL_MOUTH_OLD + 1.6);
+              for (double s : {F, G}) if (s >= a && s < e) {
+                dvec3 p, r; fr(s, p, r);
+                const uint32_t k0 = uint32_t(lin.pos.size());
+                const vec3 nn = vec3(glm::normalize(glm::cross(r, dvec3(0, 1, 0)))) * (s < 330 ? -1.f : 1.f);
+                for (size_t k = 0; k < wide.size(); k++) for (const dvec2& v : {wide[k], slim[k]}) { lin.pos.push_back(vec3(p + r * v.x + dvec3(0, v.y, 0) - o)); lin.nor.push_back(nn); lin.col.push_back(cLining * 0.8f); lin.uv.push_back(vec2(0)); }
+                for (uint32_t k = 0; k + 1 < uint32_t(wide.size()); k++) for (uint32_t i : {0u, 1u, 2u, 1u, 3u, 2u}) lin.idx.push_back(k0 + k * 2 + i);
+              }
+            }
+            if (!tn && !br) sweep(bed, {{-2.25, -0.74}, {-1.55, -0.36}, {1.55, -0.36}, {2.25, -0.74}}, la, lb, fr, o, cBallast);
             for (double g : {-0.5, 0.5}) sweep(det, railSec(g), la, lb, fr, o, cSteel);
           }
           (void)track;
@@ -327,6 +348,8 @@ void RailSweep::rebuildSleepers(const dvec3& cam) {
 }
 
 void RailSweep::submit(Renderer& r, const dvec3& cam) {
+  submitPlatforms(r, cam);
+  submitTunnelLamps(r, cam);
   for (const Chunk& c : chunks_) {
     dvec3 q = glm::clamp(cam, c.bmin, c.bmax);
     double d = glm::length(q - cam);

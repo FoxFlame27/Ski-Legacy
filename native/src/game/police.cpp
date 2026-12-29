@@ -733,8 +733,7 @@ std::string Police::objective() const {
   if (rooms_.room() == Interiors::Room::Prison) return "Visiting the prison \xC2\xB7 the way out: the front door past the counter";
   if (!wanted_ || fleeing_) return "";
   if (fineOpen_) return "Pay the ticket and you can go";
-  if (pulled_) return "Stay where you are \xC2\xB7 the officer comes to you";
-  return spotted_ ? "Stop and wait for the police" : "The police are on their way";
+  return "";   // (their own panel says what to do: the same line twice was one too many)
 }
 
 std::string Police::status() const {
@@ -827,7 +826,7 @@ void Police::hud(Ui& ui, float) {
       } else { H.msg = "The police are on their way"; H.tip = "Wait for them, or be gone before they come."; }
     } else {
       H.near = nearest > 1e8 ? "NO POLICE NEAR" : std::string(searching_ ? "LOST YOU" : unseenT_ <= 0 ? "SEEN" : "OUT OF SIGHT") + " \xC2\xB7 " + std::to_string(int(std::lround(nearest / 5)) * 5) + " M";
-      if (runs && !searching_) { H.msg = "An officer is running after you"; H.tip = "Outrun him, or he arrests you."; H.state = "ON FOOT"; H.hot = true; }
+      if (runs && !searching_) { H.near = "SEEN \xC2\xB7 " + std::to_string(int(std::lround(footGap()))) + " M"; H.msg = "An officer is running after you"; H.tip = "Outrun him, or he arrests you."; H.state = "ON FOOT"; H.hot = true; }
       else if (searching_) { H.msg = "They lost you \xC2\xB7 stay out of sight"; H.tip = "Hidden until the bar is full, and you are away."; H.state = "SEARCHING"; H.stateCls = "lost"; }
       else {
         const bool seen = unseenT_ <= 0;

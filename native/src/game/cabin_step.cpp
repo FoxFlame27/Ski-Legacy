@@ -18,9 +18,17 @@ void CabinStep::in(const LiftLine& l, size_t car, const dvec3& pos, double h, in
   for (int i = 0; i < 2; i++) { f_[i] = Foot(); f_[i].p = pos + r * (i ? 0.10 : -0.10); f_[i].yaw = h; f_[i].level = pos.y; }
   const double x0 = std::min(l.inCabin(car, pos).x, -1.75), EDGE = -1.62;
   auto X = [&](double f) { return x0 + (EDGE - x0) * f; };
-  keys_ = {{1, 0.00, 0.42, X(0.40), 0.70, 0, false}, {0, 0.36, 0.80, std::min(X(0.80), EDGE - 0.20), 0.26, 0, false}, {1, 0.74, 1.12, EDGE, 0.44, 0, false},
-           {0, 1.16, 1.72, -0.80, 0.08, 0.05, true}, {1, 1.66, 2.20, -0.38, 0.12, 0.45, true}, {0, 2.14, 2.52, -0.03, -0.36, 1, true}, {1, 2.46, 2.80, -0.25, -0.37, 1, true}};
-  if (mirror_) for (Key& k : keys_) { k.foot ^= 1; if (k.cabin) k.z = -k.z; }
+  // (to the tube, there while the skis go in, on to the doors; mirrored for the rear leaf's)
+  const double zs = std::fabs(spotZ(seat));
+  keys_ = {{1, 0.00, 0.40, X(0.45), zs + 0.12, 0, false}, {0, 0.34, 0.76, std::min(X(0.80), -1.80), zs - 0.10, 0, false}, {1, 0.70, 1.02, -1.78, zs + 0.10, 0, false},
+           {0, 1.22, 1.60, -1.74, 0.20, 0, false}, {1, 1.54, 1.88, EDGE, 0.42, 0, false},
+           {0, 1.92, 2.48, -0.80, 0.08, 0.05, true}, {1, 2.42, 2.96, -0.38, 0.12, 0.45, true}, {0, 2.90, 3.28, -0.03, -0.36, 1, true}, {1, 3.22, 3.56, -0.25, -0.37, 1, true}};
+  // (from the rear leaf the cabin runs ahead of you, a foot on the ground falls back from the doors by 0.7 m each second: one
+  // step more, along with it, and the last one planted ahead of where you go in; it ended in the splits)
+  if (mirror_) keys_ = {{0, 0.00, 0.40, X(0.45), zs + 0.12, 0, false}, {1, 0.34, 0.76, std::min(X(0.80), -1.80), zs - 0.10, 0, false}, {0, 0.70, 1.02, -1.78, zs + 0.10, 0, false},
+           {1, 1.20, 1.50, -1.78, 0.62, 0, false}, {0, 1.47, 1.79, -1.72, 0.24, 0, false}, {1, 1.76, 2.08, EDGE + 0.04, -0.10, 0, false},
+           {0, 2.08, 2.54, -0.90, 0.02, 0.05, true}, {1, 2.48, 2.98, -0.42, 0.12, 0.45, true}, {0, 2.94, 3.34, -0.03, -0.36, 1, true}, {1, 3.28, 3.62, -0.25, -0.37, 1, true}};
+  if (mirror_) for (Key& k : keys_) { k.foot ^= 1; k.z = -k.z; }
 }
 
 void CabinStep::out(const LiftLine& l, size_t car, int seat, double rate) {
@@ -29,9 +37,11 @@ void CabinStep::out(const LiftLine& l, size_t car, int seat, double rate) {
     Foot& f = f_[i ^ int(mirror_)]; f = Foot(); f.cabin = true;
     f.p = dvec3(i ? -0.11 : 0.11, 0, mirror_ ? 0.42 : -0.42); f.yaw = mirror_ ? PI : 0;
   }
-  keys_ = {{1, 0.55, 0.95, -0.40, -0.26, 0.55, true}, {0, 0.90, 1.36, -0.85, 0.10, 1, true}, {1, 1.32, 1.90, -1.76, -0.14, 1, false},
-           {0, 1.84, 2.36, -2.30, -0.30, 1, false}, {1, 2.30, 2.72, -2.60, -0.80, 1, false}};
-  if (mirror_) for (Key& k : keys_) { k.foot ^= 1; if (k.cabin) k.z = -k.z; }
+  // (out of the doors, round to the leaf with your tube and along beside it)
+  const double zo = std::fabs(tubeZ(seat)) - 0.42;
+  keys_ = {{1, 0.55, 0.95, -0.40, -0.26, 0.55, true}, {0, 0.90, 1.36, -0.85, 0.10, 1, true}, {1, 1.32, 1.90, -1.80, -0.08, 0.8, false},
+           {0, 1.84, 2.22, -1.78, 0.5 * zo + (mirror_ ? 0.12 : 0.0), 0.25, false}, {1, 2.16, 2.54, -2.00, zo - 0.04, 0, false}, {0, 2.48, 2.84, -1.80, zo + 0.02, 0, false}};
+  if (mirror_) for (Key& k : keys_) { k.foot ^= 1; k.z = -k.z; }
   root = l.cabinAt(car, 0, mirror_ ? 0.42 : -0.42); heading = carYaw(l, car) + (mirror_ ? PI : 0); speed = 0;
 }
 
@@ -88,11 +98,12 @@ bool CabinStep::tick(const LiftLine& l, double dt, const Ground& ground) {
   pose.w = out_ ? 1 : ease(0, 0.2, t);
   const double pz = mirror_ ? -0.60 : 0.60;
   if (out_) {
-    pose.lean = 0.10 * hump(1.1, 1.6, 1.9, 2.3, t) + 0.10 * hump(0.0, 0.3, 0.5, 0.9, t); pose.look = 0.42 * hump(0.9, 1.3, 1.9, 2.4, t);
+    pose.lean = 0.10 * hump(1.1, 1.6, 1.9, 2.3, t) + 0.10 * hump(0.0, 0.3, 0.5, 0.9, t); pose.look = 0.42 * hump(0.9, 1.3, 1.8, 2.2, t);
     pose.hand = hump(0.78, 1.12, 1.45, 1.75, t); pose.side = mirror_ ? 1 : 0;
   } else {
-    pose.lean = 0.20 * hump(1.10, 1.55, 1.85, 2.25, t); pose.look = 0.40 * hump(0.55, 1.05, 1.45, 1.9, t);
-    pose.hand = hump(0.98, 1.34, 1.90, 2.20, t); pose.side = mirror_ ? 0 : 1;
+    const double t = this->t - (mirror_ ? 0.14 : 0);
+    pose.lean = 0.20 * hump(1.86, 2.31, 2.61, 3.01, t); pose.look = 0.40 * hump(1.45, 1.85, 2.21, 2.66, t);
+    pose.hand = hump(1.76, 2.10, 2.66, 2.96, t); pose.side = mirror_ ? 0 : 1;
   }
   pose.handAt = l.cabinAt(car_, -1.06, pz) + dvec3(0, 1.12, 0);
   // (debug: SKI_LEGACY_STEPLOG: the way in the cabin's own frame, for the test page's recordings)

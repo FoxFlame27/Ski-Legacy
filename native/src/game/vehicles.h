@@ -113,8 +113,21 @@ public:
   /// while a batch still holds one)
   void endFrame();
   size_t dentedCount() const { return dented_.size(); }
+  /// (rail_car.cpp) one carriage at M (the train's own frame, its front towards +z): from outside with what is behind its
+  /// windows, or as you sit in it; the doors on the platform's side (side: +1 / -1 along x, 0: none) open so far (0..1)
+  void drawCoach(class VehicleDraw& draw, const glm::dmat4& M, const dvec3& cam, bool express, bool inside, double doors, int side) const;
   VehicleModel bus;
-  struct Rail { VehicleModel body, express; std::shared_ptr<Model> cabin, cabinExpress, frame, bogie, lo, loExpress; } rail;   // cabinExpress: the Legacy Express's furnished cabin (expressinterior.js)
+  struct Rail { VehicleModel body, express; std::shared_ptr<Model> cabin, cabinExpress, frame, bogie, lo, loExpress;
+    // (Dec 29 2026, the user: "better train model", "the whole train mechanic better inside") the carriage by Astra
+    // (public/models/train/car_*.glb), its nose at -z as exported: the shell with real glass, the inside, a pair of seats and
+    // its mirror image, the two leaves of a door, a bogie; X: the Legacy Express's blue
+    struct Coach {
+      std::shared_ptr<Model> out, outX, shell, fittings, seat, seatM, leaf[2], leafX[2], bogie, info, infoX, stepLow, stepUp;   // (the folding steps under a door)
+      struct Place { bool mirror; glm::dmat4 at; };
+      std::vector<Place> seats;
+      bool ok() const { return out && shell && fittings && seat && seatM && leaf[0] && leaf[1] && bogie; }
+    } coach;
+  } rail;   // cabinExpress: the Legacy Express's furnished cabin (expressinterior.js)
   //   // express: (Phase 7) the blue livery
 private:
   std::unordered_map<std::string, VehicleModel> cars_;
@@ -140,12 +153,13 @@ private:
   AssetManager* assets_ = nullptr;
   const Transport* t_ = nullptr;
   size_t nPlate_ = 0;
+  void loadCoach();
 };
 
 class VehicleDraw {
 public:
   void begin() { mid_.clear(); for (auto& [m, b] : batches_) for (auto& l : b.inst) l.clear(); }
-  /// One instance this frame (world matrix incl. the model's fit). lod 0: near, 1: far
+  /// One instance this frame (world matrix incl. the model's fit). lod 0: near, 1: far, 2: further (a model with three)
   void add(const Model* m, const glm::dmat4& M, int lod = 0, const vec4& tint = vec4(1, 1, 1, 0));
   /// (Phase 7) a car: M its pose (without the model's fit); near (lod 0) with its wheels turning (spin: the roll angle,
   /// steer: the front wheels' angle; wheelTurn: the steering wheel's angle about its column), else the whole model;
@@ -154,7 +168,7 @@ public:
               const vec4& rim = vec4(1, 1, 1, 0));
   void submit(Renderer& r, gfx::Device& dev, const dvec3& cam);
 private:
-  struct Batch { std::vector<std::pair<glm::dmat4, vec4>> inst[2]; MatrixInstanceBatch gpu[2]; uint32_t cap[2] = {0, 0}; };
+  struct Batch { std::vector<std::pair<glm::dmat4, vec4>> inst[3]; MatrixInstanceBatch gpu[3]; uint32_t cap[3] = {0, 0, 0}; };
   std::unordered_map<const Model*, Batch> batches_;
   std::unordered_map<const Model*, const Model*> mid_;   // (this frame's bodies and their lighter ones)
 };

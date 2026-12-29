@@ -6,6 +6,9 @@
 // you ride to it, Space x FAST). The cars: the Meshy body (rail_car2, stretched as train.js does) on the procedural
 // underframe and bogies; the far LOD the exported `lo` mesh.
 #pragma once
+#include <array>
+#include <cmath>
+#include <functional>
 #include "game/vehicles.h"
 
 namespace sl {
@@ -13,13 +16,19 @@ struct FontSet;
 namespace gfx { class Device; }
 class People;
 
-struct TrainRide { bool on = false; dvec3 seat{0}, fwd{0, 0, 1}; std::string hint, stop; bool atStop = false, arrived = false; dvec3 exit{0}; double speed = 0;
+struct TrainRide { bool on = false; dvec3 seat{0}, fwd{0, 0, 1}; std::string hint, stop; bool atStop = false, arrived = false; dvec3 exit{0}; double speed = 0, left = 0;   // (left: s until it leaves the platform you got on at)
                    dvec3 trainPos{0}; double trainYaw = 0;
                    // (railway.js / express.js seat view) the car you sit in (its frame leans with the track) and your
                    // seat in it (the seat's surface, the way it faces)
-                   glm::dmat4 car{1}; dvec3 seatLocal{0}; double seatYaw = 0; };
+                   glm::dmat4 car{1}; dvec3 seatLocal{0}; double seatYaw = 0;
+                   int doorSide = 1; };   // (the side of the car, +1: its +x, whose doors open at a platform)
 
 /// the chase camera's state (railway.js / express.js this.chase): the orbit, its smoothed offset from the train
+/// how high you sit over a carriage's floor (its cushions)
+inline constexpr double TRAIN_SEAT = 0.47;
+
+/// a seat's own side wall (x: its place across the carriage, yaw: the way it faces): -1 on the left of whoever sits there, 1 on the right, 0 none
+inline int seatWall(double x, double yaw) { return std::fabs(x) < 0.8 ? 0 : (std::cos(yaw) > 0) == (x > 0) ? -1 : 1; }
 struct TrainChase { double yaw = 0, pitch = 0.18, dist = 34, hold = 0, fov = -1; bool has = false, underground = false; dvec3 off{0}; };
 
 class Railway {
@@ -58,6 +67,14 @@ public:
   int trainCount() const { return int(trains_.size()); }
   dvec3 debugCarPos(int train, int car) const { glm::dmat4 M(1); carMatrix(train, car, M); return dvec3(M[3]); }
   int seatCount() const { return ncars_ * 48; }
+  /// (multiplayer) the seat the server gave you (its number on the whole train): you sit where the others see you
+  void setRideSeat(int n);
+  /// the seat to ask for: a free one in your carriage, next to the players already aboard (`taken`, also below)
+  int pickSeat(int after = 0) const;   // (after: how many who get in with you choose before you)
+  std::function<std::vector<int>(int train)> takenOn;   // (multiplayer) the players' seats on any other train
+  std::vector<int> taken;   // the other players' seats on your train: no passenger is drawn there
+  /// seconds until a train stands at station `st` going your way (0: one is there, for `left` s more)
+  double nextTrain(int st, bool up, double& left) const;
   /// (railway.js windowAt) the stretch of the cycle (u0, dur) a train stands at station `id` with its doors open,
   /// about to leave up / down (scanned off the timetable in 0.25 s steps); false: none
   bool windowAt(const std::string& id, bool up, double& u0, double& dur) const;
@@ -66,8 +83,12 @@ public:
   /// (debug trainfar: the trains from outside at a distance) a train's car, its speed
   void carPose(int train, int car, glm::dmat4& M) const { carMatrix(train, car, M); }
   double trainSpeed(int train) const { return trains_[size_t(train)].st.speed; }
+  /// (debug) the train you ride: the station it stands at, how far its doors are open
+  std::string doorsLog() const { if (!ride_.on) return "not riding"; const Train& t = trains_[size_t(ride_.train)]; return "at " + std::to_string(t.st.at) + ", doors " + std::to_string(t.doors).substr(0, 4) + ", " + std::to_string(int(t.st.speed * 3.6)) + " km/h"; }
+  /// the screens in the carriage you sit in: where the train goes, the next stop, its speed (trains.cpp tripScreen)
+  void drawInfo(gfx::Device& dev, const FontSet& fonts);
   /// (railway.js seatPassengers / showPassengers) the skiers riding along in the car you sit in (the seat view)
-  void addPeople(People& people) const;
+  void addPeople(People& people, const dvec3& cam) const;
 
 private:
   struct State { double s = 0; int dir = 0; double speed = 0; int at = -1; std::string leg; };
@@ -81,11 +102,14 @@ private:
   [[maybe_unused]] World& world_;
   Transport& t_;
   VehicleModels& models_;
-  double t_now_ = 0;
-  struct Train { double phase; State st; };
+  double t_now_ = 0, seen_ = -1;   // seen_: (online) the shared clock at the last frame
+  struct Train { double phase; State st; double doors = 0; int stop = -1; };   // doors: how far open (0..1), stop: the station they opened at
   std::vector<Train> trains_;
   int ncars_ = 4;
-  struct Ride { bool on = false; int train = 0, car = 0, from = -1, dest = -1; bool up = true, departed = false, exitSent = false; } ride_;
+  struct Ride { bool on = false; int train = 0, car = 0, from = -1, dest = -1; bool up = true, departed = false, exitSent = false; int seat = -1; } ride_;
+  std::string infoKey_;
+  gfx::Texture infoTex_{};
+  mutable std::vector<std::array<double, 4>> windows_;   // (nextTrain) station, up, start and length of the stop
   TrainChase chase_;
 };
 
@@ -133,6 +157,7 @@ public:
   std::function<double(int dir)> mpTime;
   /// the train you ride as the server's vehicle id ('express-e0'...), "" when not riding
   std::string rideVehicle() const;
+  std::string vehicleOf(int train) const;   // (its name on the shared timeline)
   /// (debug: mplive) where car `car` of train `train` is drawn now; how far along its line it is
   double debugS(int train) const { return trains_[size_t(train)].st.s; }
   double debugU(int train) const { return u(train); }
@@ -149,9 +174,18 @@ public:
   dvec3 debugCarPos(int train, int car) const { glm::dmat4 M(1); carMatrix(train, car, M); return dvec3(M[3]); }
   /// (express.js seatWorldAt) where seat n (48 a car) of the train with the server's id `id` ('express-e0'...) is now
   bool seatWorld(const std::string& id, int n, dvec3& pos, double& yaw) const;
+  /// (multiplayer) as Railway's: the server's seat, the one to ask for, the others' seats, the next train for `to`
+  void setRideSeat(int n);
+  int rideSeat() const { return ride_.on ? seat_ : -1; }   // (you may have sat down elsewhere after a walk)
+  int pickSeat(int after = 0) const;   // (after: how many who get in with you choose before you)
+  std::function<std::vector<int>(int train)> takenOn;   // (multiplayer) the players' seats on any other train
+  std::vector<int> taken;
+  double nextTrain(int from, int to, double& left) const;
   int rideDir() const { return ride_.on ? trains_[size_t(ride_.train)].dir : 0; }
   void carPose(int train, int car, glm::dmat4& M) const { carMatrix(train, car, M); }
   double trainSpeed(int train) const { return trains_[size_t(train)].st.speed; }
+  /// (debug) the train you ride: the station it stands at, how far its doors are open
+  std::string doorsLog() const { if (!ride_.on) return "not riding"; const Train& t = trains_[size_t(ride_.train)]; return "at " + std::to_string(t.st.at) + ", doors " + std::to_string(t.doors).substr(0, 4) + ", " + std::to_string(int(t.st.speed * 3.6)) + " km/h"; }
   /// (multiplayer) a train for `to` stands at `from` for 4 s more: check before paying
   bool trainReady(int from, int to) const;
   /// express.js drawInfo(): the cabin's info screens (over the cab door and on the rear wall) show the trip you ride:
@@ -160,7 +194,7 @@ public:
   void drawInfo(gfx::Device& dev, const FontSet& fonts);
   const std::string& infoKey() const { return infoKey_; }
   /// (express.js copyPassengers) the Wolkenspitzbahn's seated skiers, in the cabin you ride in
-  void addPeople(People& people) const;
+  void addPeople(People& people, const dvec3& cam) const;
 
 private:
   struct Seg { bool dwell; int st, a, b, ia, ib; double t0, dur; };
@@ -177,11 +211,10 @@ private:
   std::vector<int> idx_;
   Way up_, down_;
   double t_now_ = 0, off_[2] = {0, 0};
-  struct Train { int dir; double phase; State st; };
+  struct Train { int dir; double phase; State st; double doors = 0; int stop = -1; double seen = -1; };
   std::vector<Train> trains_;
   struct Ride { bool on = false; int train = 0, from = -1, to = -1; bool departed = false, exitSent = false; } ride_;
   std::string infoKey_;
-  int infoMat_ = -1;   // the cabin's info screen material (-2: none)
   gfx::Texture infoTex_{};
   TrainChase chase_{0, 0.16, 46};
   struct Spot { bool on = false; double x = 0, y = 0, z = 0, s = 0, blocked = 0; bool fresh = false; } spot_;

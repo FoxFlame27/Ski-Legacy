@@ -8,6 +8,7 @@
 #include "engine/ui.h"
 #include "game/mp_session.h"
 #include "game/people.h"
+#include "game/trains.h"
 #include "game/ui_widgets.h"
 #include "game/vehicles.h"
 #include <algorithm>
@@ -150,7 +151,9 @@ void MpView::addPeople(const Multiplayer& mp, People& people, const dvec3& cam, 
     }
     if (rs == 3) { trace += std::to_string(id) + ":ambulance "; continue; }
     // (vehicles.js seatFor: TRANSIT) riding a shared cabin / chair / train / bus: the seat of that vehicle as drawn here
-    if (!held && inVeh && vk != "car" && transitSeat && interior.empty() && transitSeat(vk, owner, seat, rseat, ryaw)) held = true;
+    // (still on their way to that seat, or out of the train again: walking, where their own rows put them)
+    const bool toSeat = inVeh && (vk == "train" || vk == "express") && net::St(r.st) == net::St::Walk;
+    if (!held && inVeh && !toSeat && vk != "car" && transitSeat && interior.empty() && transitSeat(vk, owner, seat, rseat, ryaw)) held = true;
     const bool paused = (r.flags & net::F::paused) != 0;
     if (p.car.how == CarSeatRef::Seated || !carOwner.empty() || sledding || !ground || !people.kindOf(kind).rig) {
       // (in a car: no name over their head, the car's own tag says whose it is)
@@ -161,7 +164,11 @@ void MpView::addPeople(const Multiplayer& mp, People& people, const dvec3& cam, 
     }
     trace += std::to_string(id) + ":rig ";
     poseRig(r, people, kind, cam, dt, held ? &rseat : nullptr, ryaw);
-    if (auto av = avs_.find(id); av != avs_.end()) tags_.push_back({id, dvec3(av->second.R.rig.rootPos), av->second.dist, paused});
+    if (auto av = avs_.find(id); av != avs_.end()) {
+      Tag t{id, dvec3(av->second.R.rig.rootPos), av->second.dist, paused};
+      if (held && inVeh && !toSeat && rs == 0 && (vk == "train" || vk == "express" || vk == "bus" || vk == "gondola" || vk == "chair")) { t.k = vk; t.v = owner; t.n = seat; }
+      tags_.push_back(t);
+    }
   }
   updateChasers(mp, cam, interior.empty(), dt);
   // (a rescue whose player is out of sight / inside still runs its clock; gone with the player)
@@ -317,6 +324,19 @@ void MpView::dress(Av& a, const RemotePlayer& r, People& people, int kind) {
 }
 
 // remote.js poseOne: the avatar is the game's own skier rig, posed from their presence (ski / walk / sit / a wipeout)
+std::string MpView::seatsLog() const {
+  std::string o;
+  char q[200];
+  for (const Tag& t : tags_) {
+    dvec3 p(0); double y = 0;
+    const bool ok = t.n >= 0 && transitSeat && transitSeat(t.k, t.v, t.n, p, y);
+    const auto av = avs_.find(t.pid);
+    const dvec3 b = av == avs_.end() ? t.at : dvec3(av->second.R.rig.rootPos), h = av == avs_.end() ? t.at : dvec3(av->second.R.rig.bonePos(RigModel::head));
+    std::snprintf(q, sizeof q, " %d '%s|%s|%d' body (%.2f, %.2f, %.2f) head (%.2f, %.2f, %.2f) seat %d (%.2f, %.2f, %.2f) yaw %.2f", t.pid, t.k.c_str(), t.v.c_str(), t.n, b.x, b.y, b.z, h.x, h.y, h.z, int(ok), p.x, p.y, p.z, y);
+    o += q;
+  }
+  return o;
+}
 void MpView::poseRig(const RemotePlayer& r, People& people, int kind, const dvec3& cam, double dt, const dvec3* seatAt, double seatYaw) {
   Av& a = avs_[r.pid];
   const PeopleKind& K = people.kindOf(kind);
@@ -376,6 +396,23 @@ void MpView::poseRig(const RemotePlayer& r, People& people, int kind, const dvec
     st.fallSide = N.side; st.fallAir = N.air; st.hasFallHeading = true; st.fallHeading = r.smYaw + N.axis; st.fallT = 1;
   } else st.mode = speed > 0.1 ? RigMode::Walk : RigMode::Idle;
   st.heading = seatAt ? seatYaw : r.smYaw;
+  // (Dec 29 2026, the user: "so other ppl can sit with you in the ski lift") beside you on a chair with the skis on their
+  // feet, in a cabin with them in the tubes on its door, and down onto the seat as anyone sits down
+  std::string rideK, rideV;
+  int rideN = 0;
+  const bool aboard = seatAt && parseVeh(r.veh, rideK, rideV, rideN), lift = aboard && (rideK == "chair" || rideK == "gondola");
+  if (aboard && (rideK == "train" || rideK == "express")) st.ease = true;
+  if (aboard && (rideK == "train" || rideK == "express" || rideK == "bus")) {   // (a proper seat: the back against its backrest, the feet on the floor)
+    st.hasBench = true; st.bench.back = -0.20; st.bench.front = 0.25; st.bench.floorY = pos.y - (rideK == "bus" ? 0.46 : TRAIN_SEAT); st.bench.recline = 0;
+    if (rideK != "bus" && trainWall) st.bench.wall = trainWall(rideN);
+  }
+  const bool onChair = lift && rideK == "chair" && (r.flags & net::F::hasSkis);
+  bool racked = false;
+  if (lift) { st.ease = true; st.dangle = onChair; }
+  if (lift && rideK == "gondola" && (r.flags & net::F::hasSkis) && cabinRack) {
+    dvec3 at, up, out;
+    if (cabinRack(rideV, rideN, at, up, out)) { racked = true; st.rack = 1; st.rackAt = three::V3(at); st.rackUp = three::V3(up); st.rackOut = three::V3(out); }
+  }
   st.speed = seated ? 0 : speed;
   st.crouch = seated || fall ? 0 : r.crouch; st.lean = seated || fall ? 0 : r.lean;
   st.hasEdge = true; st.edge = st.lean * 0.6;
@@ -385,7 +422,14 @@ void MpView::poseRig(const RemotePlayer& r, People& people, int kind, const dvec
     // (native) a jump on foot as your own (foot_jump.cpp): their feet's height over the ground they walk on (remote.js
     // airY 0: the body stays on the snow and walks). Inside a room the floor is their own height: no jump shown
     st.footJump = true;
-    if (!inside && ground) { const double ay = pos.y - ground(pos.x, pos.z, pos.y - 0.55); st.airY = ay > 0.06 && ay < 2.5 ? ay : 0; }
+    // (nor in a train: its floor is what they stand on, a metre over the platform; taken for a jump they rose through the roof)
+    if (!inside && r.veh.empty() && ground) { const double ay = pos.y - ground(pos.x, pos.z, pos.y - 0.55); st.airY = ay > 0.06 && ay < 2.5 ? ay : 0; }
+    // (a jump rises and falls; who stays at one height stands on something, a wooden deck or steps the ground here does not
+    // have: that is their floor. They hung over the platform in the jump's pose, the legs drawn up)
+    if (std::fabs(pos.y - a.restY) > 0.015) { a.restY = pos.y; a.restT = 0; } else a.restT += dt;
+    a.stands = st.airY > 0 && a.restT > 0.18;
+    if (a.stands) st.airY = 0;
+    a.airY = st.airY;
   }
   if (patient) {
     // (hospitalroom.js _pst: flat on the back, the pose set here, not decoded from the row's lossy pitch / flags)
@@ -431,10 +475,10 @@ void MpView::poseRig(const RemotePlayer& r, People& people, int kind, const dvec
   a.st = st;
   st.hasNormal = true; st.normal = three::V3(0, 1, 0);
   rig.polesHidden = patient;   // (in bed: no skis, no poles, no snow)
-  const bool skisVisible = !st.hasBench && !patient && (S == net::St::Ski || st.carry || (fall && (r.flags & net::F::skisOn)));
+  const bool skisVisible = !st.hasBench && !patient && (S == net::St::Ski || st.carry || onChair || racked || (fall && (r.flags & net::F::skisOn)));
   if (a.skis != int(skisVisible)) { a.skis = int(skisVisible); rig.setSkisVisible(skisVisible); }
   // walking with skis: on the back (the rig's carry pose), never on the feet
-  const bool carry = st.carry && S != net::St::Ski;
+  const bool carry = (st.carry || racked) && S != net::St::Ski;
   if (a.carry != int(carry)) { a.carry = int(carry); rig.setCarry(carry); }
   a.animAcc += dt;
   if (patient) {
@@ -455,6 +499,7 @@ void MpView::poseRig(const RemotePlayer& r, People& people, int kind, const dvec
     // inside (a chalet's stairs, the Autohaus mezzanine, the ski shop, the prison): the floor is the row's own height
     // (their feet), not the world's terrain under the interior's coordinates (remote.js onFloor)
     if (inside) { const double fy = seated ? pos.y - 0.45 : pos.y; rig.setGround([fy](double, double, double) { return fy; }); }
+    else if (!seated && (!r.veh.empty() || (a.stands && !fall && S != net::St::Ski))) { const double fy = pos.y; rig.setGround([fy](double, double, double) { return fy; }); }   // (in the train's aisle: its floor)
     else rig.setGround(ground);
     if (a.snap) { a.snap = false; rig.snapPose(); }
     rig.rootPos = three::V3(pos);
@@ -493,8 +538,9 @@ std::string MpView::describe(int pid) const {
   const Av& a = it->second;
   static const char* MODE[] = {"idle", "walk", "ski", "fall", "sit"};
   const int m = int(a.st.mode);
-  char b[320];
-  std::snprintf(b, sizeof b, "%s speed %.1f crouch %.2f lean %.2f%s%s%s%s%s; skis '%s' (%s), outfit %s", m >= 0 && m < 5 ? MODE[m] : "?", a.st.speed, a.st.crouch, a.st.lean,
+  char b[400];
+  std::snprintf(b, sizeof b, "%s%s over the ground %.2f%s, hips %.2f head %.2f blend %.2f speed %.1f crouch %.2f lean %.2f%s%s%s%s%s; skis '%s' (%s), outfit %s", m >= 0 && m < 5 ? MODE[m] : "?", a.st.hasBench ? " (bench)" : "", a.airY, a.stands ? " (stands on something)" : "",
+                a.R.rig.bonePos(RigModel::hips).y - a.R.rig.rootPos.y, a.R.rig.bonePos(RigModel::head).y - a.R.rig.rootPos.y, a.R.rig.blendT(), a.st.speed, a.st.crouch, a.st.lean,
                 a.st.tuck ? " tuck" : "", a.st.air ? " air" : "", a.skis == 1 ? " skis" : " no-skis", a.carry == 1 ? " carried" : "", a.st.hasFall ? " tumbling" : "",
                 a.skiId.c_str(), a.gear && a.gear->ski ? a.gear->ski->name.c_str() : "-", a.dressed ? a.outfitKey.c_str() : "original");
   return b;
@@ -593,7 +639,9 @@ void MpView::hud(Ui& ui, const Multiplayer& mp, const Camera& cam, int W, int H,
       tx += ui.textLH(tx, y, h, fs, UiFont::CondBold, a(paused ? live::onInk : white, al), t);
       for (int i = 0; i < stars; i++) star(ui, tx + (9.5f + 11 * float(i)) * s * k, y + h / 2, 5 * s * k, a(live::yellow, al));
     };
-    for (const Tag& t : tags_) {
+    // (the cards are drawn before this frame's people: on a lift or a train the name goes with the seat as it is now)
+    for (Tag t : tags_) {
+      if (dvec3 p; t.n >= 0 && transitSeat) { double y; if (transitSeat(t.k, t.v, t.n, p, y)) t.at = p; }
       auto it = mp.players.find(t.pid);
       if (it == mp.players.end() || t.d >= TAG_FAR) continue;
       tag(t.at + dvec3(0, 2.2, 0), t.d, it->second.name, t.paused, int((it->second.flags & net::F::wanted) >> net::F::W_SHIFT));   // (a wanted passenger, in the car or out)
@@ -613,11 +661,12 @@ void MpView::hud(Ui& ui, const Multiplayer& mp, const Camera& cam, int W, int H,
     const float fs = 17 * s, lh = 21 * s;
     if (inRace) inkLH(ui, 28 * s, float(H) - 44 * s, lh, fs, UiFont::CondBold, bad ? hex(0xff6a5c) : live::white, st);
     else {
-      float y = float(H) - 146 * s;
+      float y = float(H) - 170 * s;   // (clear of the name of what you ride or ski on, over the speed)
       const float right = float(W) - 30 * s, maxW = float(W) * 0.4f;
       auto up = [&](const std::string& t, const vec4& c, UiFont f) { inkLH(ui, right, y, lh, fs, f, c, ellipsis(ui, t, fs, f, maxW), UiAlign::Right); y -= lh; };
       up(st, bad ? hex(0xff6a5c) : live::white, UiFont::CondBold);
-      if (!mp.rideInfo.empty()) up(mp.rideInfo, white, UiFont::CondBold);   // (ui.js setSkip: your seat, who is aboard, the speed-up)
+      if (const size_t nl = mp.rideInfo.find('\n'); nl != std::string::npos) { up(mp.rideInfo.substr(nl + 1), white, UiFont::CondBold); up(mp.rideInfo.substr(0, nl), white, UiFont::CondBold); }
+      else if (!mp.rideInfo.empty()) up(mp.rideInfo, white, UiFont::CondBold);   // (ui.js setSkip: your seat, who is aboard, the speed-up)
       else if (!mp.guests.empty()) {
         std::string g = "Guests: ";
         for (size_t i = 0; i < mp.guests.size(); i++) g += (i ? ", " : "") + mp.guests[i];

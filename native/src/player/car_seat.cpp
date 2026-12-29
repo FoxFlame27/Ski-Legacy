@@ -254,7 +254,7 @@ void SkierRig::seatLegs(const glm::dmat4* g, const CarTemplate* t, int seat, con
 }
 
 // ------------------------------------------------------------------- seatpose.js poseSeated
-void SkierRig::poseSeated(SeatedKind kind, double look, double rnd) {
+void SkierRig::poseSeated(SeatedKind kind, double look, double rnd, int wall) {
   const RigModel& R = *M_;
   const int* b = R.b;
   if (b[RigModel::hips] < 0) return;
@@ -271,8 +271,8 @@ void SkierRig::poseSeated(SeatedKind kind, double look, double rnd) {
   for (int i = 0; i < 2; i++) {
     const int up = b[i == 0 ? RigModel::lUp : RigModel::rUp], leg = b[i == 0 ? RigModel::lLeg : RigModel::rLeg], foot = b[i == 0 ? RigModel::lFoot : RigModel::rFoot];
     double side = i == 0 ? -1 : 1;
-    V3 ankle = V3(0, seatY - 0.41, 0) + FWD * (0.39 + (rnd - 0.5) * 0.08 + (i ? 0.03 : -0.02)) + RIGHT * (side * (0.11 + rnd * 0.05));
-    carTwoBone(up, leg, foot, ankle, FWD + RIGHT * (side * 0.25) + UP * 0.3);
+    V3 ankle = V3(0, seatY - 0.41, 0) + FWD * (0.39 + (rnd - 0.5) * 0.08 + (i ? 0.03 : -0.02)) + RIGHT * (side * (side == wall ? 0.085 : 0.11 + rnd * 0.05));
+    carTwoBone(up, leg, foot, ankle, FWD + RIGHT * (side * (side == wall ? -0.02 : 0.25)) + UP * 0.3);
     if (foot >= 0) setWorldQuat(foot, mul(axisAngle(RIGHT, -0.04), R.footRest[i]));
   }
   // arms
@@ -290,6 +290,7 @@ void SkierRig::poseSeated(SeatedKind kind, double look, double rnd) {
   };
   auto pole = [&](int i) {
     double side = i == 0 ? -1 : 1;
+    if (side == wall) return normalize(RIGHT * (side * 0.12) + UP * (-1.0) + FWD * (kind == SeatedKind::Crossed ? 0.25 : -0.45));
     if (kind == SeatedKind::Crossed) return normalize(RIGHT * side + UP * (-0.4) + FWD * 0.1);
     if (kind == SeatedKind::Phone) return normalize(RIGHT * (side * 0.6) + UP * (-1.0) + FWD * (-0.15));
     return normalize(RIGHT * (side * 0.7) + UP * (-1.0) + FWD * (-0.5));

@@ -453,7 +453,7 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
         V3 p(0);
         st.hasNormal = true;
         q.f(t, st, p);
-        if (ownEyes) { st.fp = 1; x.rig.setHeadHidden(true); }
+        if (ownEyes) { st.fp = 1; st.ownSeat = st.hasBench; x.rig.setHeadHidden(true); }
         x.rig.rootPos = p;
         x.rig.update(dt, st);
         if (t < q.t0 + shotN * q.every) continue;

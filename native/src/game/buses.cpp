@@ -628,6 +628,12 @@ void BusLine::updateFleet(double dt, const dvec3& p) {
   fleetClock_ += dt;
   const double now = mpOn_ && mp_.now ? mp_.now() : 0;
   const int me = mpOn_ && mp_.pid ? mp_.pid() : 0;
+  // (Dec 29 2026) online the timetable runs on the server clock: a game that draws slowly (or was loading) drives its
+  // buses through all of the time that went by, or they would fall behind there and be reported late to everybody
+  const double gone = mpOn_ && lastNow_ > 0 ? clamp((now - lastNow_) / 1000, dt, 3) : dt;
+  const int steps = std::max(1, int(std::ceil(gone / 0.1 - 1e-6)));
+  const bool froze = mpOn_ && lastNow_ > 0 && now - lastNow_ > 2000;   // (it stood still for longer: back where the timetable has them)
+  lastNow_ = now;
   for (size_t k = 1; k < fleet_.size(); k++) {
     Bus& b = fleet_[k];
     if (b.fi < 0 || b.taken) continue;
@@ -643,15 +649,15 @@ void BusLine::updateFleet(double dt, const dvec3& p) {
     if (b.own && (!b.st || d > FLEET_SIM || (hasH && H.own != me && H.fresh && holds_[b.id].at > b.ownAt && yields(b, H, now)))) { b.own = false; b.gaveUp = now; }
     if (hasH && !b.own) {
       // placed from the record: where its timetable was H.d s ago, out in the other lane by H.sh
-      followStep(b, fleetTarget(b, H.d), H, dt, d);
+      followStep(b, fleetTarget(b, H.d), H, std::min(gone, 1.0), d);
       // ...unless it would run into something you see there: then you drive it (and report it, with the longer delay)
       if (d < FLEET_SIM && !H.ram && now - b.gaveUp > 1000 && mustTake(b, dt)) {
         b.own = true; b.ownAt = now; b.repAt = 0;
         b.passing = H.sh >= 0.5; b.passV = b.passing ? PASS_V : INF; b.ram = false; b.blockT = H.bt; b.heldT = 0; b.slowT = 0; b.horn = 0;
         b.lagS = std::max(0.0, (T.dir == b.dir ? T.s : b.s) - b.s);
       }
-    } else if (!b.st || d > FLEET_SIM || (b.lag > 180 && d > 600)) fleetReset(b, T);   // far from you (or new): exactly where the timetable has it
-    else fleetDrive(b, T, dt);   // near you: the timetable plus its own delay
+    } else if (!b.st || d > FLEET_SIM || (b.lag > 180 && d > 600) || (froze && !b.own)) fleetReset(b, T);   // far from you (or new): exactly where the timetable has it
+    else for (int i = 0; i < steps; i++) fleetDrive(b, T, gone / steps);   // near you: the timetable plus its own delay
     if (mpOn_ && b.st && (b.own || (!hasH && d < FLEET_SIM))) holdReport(b, now);   // (held up near you -> reported; on time -> cleared)
     b.dist = d;
   }
@@ -703,7 +709,7 @@ void BusLine::setMp(const Mp* hook) {
   const bool on = hook != nullptr;
   if (on == mpOn_) { if (on) mp_ = *hook; return; }
   if (ride_.on) abort();
-  mpOn_ = on;
+  mpOn_ = on; lastNow_ = 0;
   mp_ = on ? *hook : Mp{};
   holds_.clear();
   for (Bus& b : fleet_) { b.st = false; b.own = false; b.repAt = 0; b.taken = false; }   // (re-placed from the timetable next frame)

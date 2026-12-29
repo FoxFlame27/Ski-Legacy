@@ -26,7 +26,7 @@ int waitersOf(double busy, int lane) { return std::clamp(int(busy * 7.5 - 0.6 - 
 int ridersOf(int line, int car) { const double h = hash1(line, car); return h < 0.24 ? 0 : h < 0.42 ? 1 : h < 0.68 ? 2 : h < 0.84 ? 3 : 4; }
 const int SEATS[5][4] = {{0, 0, 0, 0}, {1, 0, 0, 0}, {1, 2, 0, 0}, {0, 1, 3, 0}, {1, 2, 0, 3}};
 int inCabin(int line, int car) { const double h = hash1(line * 5 + 1, car); return h < 0.34 ? 0 : h < 0.52 ? 1 : h < 0.72 ? 2 : h < 0.86 ? 3 : h < 0.95 ? 4 : 5; }
-const int CABIN_SEATS[5] = {4, 0, 2, 3, 5};   // (beside and opposite seat 1)
+const int CABIN_SEATS[5] = {4, 0, 3, 2, 5};   // (beside and opposite seat 1; the front and the rear door leaf's tubes in turn, nobody in the other's way)
 // a cabin's queue: from the platform's edge back through the ticket gate and down the ramp
 constexpr int CAB_SLOTS = 8;
 dvec2 cabSlot(int k) {
@@ -68,6 +68,7 @@ void LiftCrowd::join(int li, bool gondola, int lane, const dvec2& me) {
     }
   }
 }
+dvec2 LiftCrowd::slot(bool gondola, int k) { return placeOf(gondola, 0, std::max(0, k)); }
 dvec2 LiftCrowd::place() const { return placeOf(mine_.gondola, mine_.lane, std::max(0, mine_.slot)); }
 bool LiftCrowd::taken(int li, int car) const {
   auto it = lines_.find(li);
@@ -75,7 +76,15 @@ bool LiftCrowd::taken(int li, int car) const {
   for (const Agent& g : it->second.agents) if (g.state == Agent::Load && g.car == car) return true;
   return it->second.called == car;
 }
-dvec3 LiftCrowd::beside(const LiftLine& l, size_t car, double wait) { return l.cabinAt(car, -2.05 - 0.35 * std::min(1.0, wait * 5), 0.85 - 0.75 * wait / TURN); }
+dvec3 LiftCrowd::beside(const LiftLine& l, size_t car, double wait, int seat) {
+  const Frame f = frameOf(l, false);
+  const double target = Lifts::boardTarget(l, true, false), L2 = 2 * l.L, v = l.speedAt(target);
+  double past = pm(l.s[car] - target, L2);
+  if (past > l.L) past -= L2;
+  const double z = gondgeo::BOARD_Z + past + v * wait + CabinStep::spotZ(seat) + 0.40;
+  const dvec2 w = f.out(dvec2(-l.cfg.side - 2.05 - 0.35 * std::min(1.0, wait * 5), z));
+  return dvec3(w.x, 0, w.y);
+}
 bool LiftCrowd::slotFree(int li, const Line& Q, int lane, int slot) const {
   for (const Agent& o : Q.agents) if (o.state == Agent::Queue && o.lane == lane && o.slot == slot) return false;
   return !(mine_.line == li && mine_.slot == slot && mine_.lane == lane);
@@ -197,7 +206,7 @@ void LiftCrowd::cabins(double dt, int li, LiftLine& l, Line& Q, const dvec3& cam
   for (int c = 0; atBottom && c < int(l.s.size()); c++) {
     double past = pm(l.s[size_t(c)] - target, L2);
     if (past > l.L) past -= L2;
-    if (past > 1.2 || past < -LEAD * l.speedAt(l.s[size_t(c)]) || Q.called == c) continue;
+    if (past > 1.2 || past < -(LEAD + EARLY) * l.speedAt(l.s[size_t(c)]) || Q.called == c) continue;
     Q.called = c;
     const bool mine = (li == playerLine_ && c == playerCar_) || (mine_.line == li && mine_.car == c);
     std::vector<Agent*> go;
@@ -209,7 +218,7 @@ void LiftCrowd::cabins(double dt, int li, LiftLine& l, Line& Q, const dvec3& cam
       if (n >= l.seatCount() - int(mine) || (!mine && behind)) break;   // (nobody behind you pushes past you)
       if (mine && !behind && mine_.slot > 0) before++;
       g->state = Agent::Load; g->leg = 0; g->car = c; g->seat = mine ? CABIN_SEATS[n] : n ? CABIN_SEATS[n - 1] : 1;
-      g->t = -TURN * (n + int(mine && (behind || mine_.slot <= 0)));
+      g->t = -EARLY - TURN * (n + int(mine && (behind || mine_.slot <= 0)));
       n++;
     }
     if (mine) mine_.before = before;
@@ -246,6 +255,13 @@ void LiftCrowd::cabins(double dt, int li, LiftLine& l, Line& Q, const dvec3& cam
   }
   for (size_t i = 0; i < Q.agents.size();) {
     Agent& g = Q.agents[i];
+    {   // (the skis: off the back in time for one's turn, into the tube; at the top out of it and onto the back)
+      double want = 0;
+      if (g.state == Agent::Load) { want = g.step.on ? g.step.rack() : g.t > -TAKE ? 0.4 : 0; g.rackCar = g.car; g.rackHand = CabinStep::hand(g.seat, false); }
+      else if (g.state == Agent::Off && g.leg == 0 && g.car >= 0) { want = g.step.on ? g.step.rack() : 1; g.rack = std::max(g.rack, g.step.on ? 0.0 : 1.0); g.rackCar = g.car; g.rackHand = CabinStep::hand(g.seat, true); }
+      const double most = dt * (want > 0.4 || g.rack > 0.4 ? 1.6 : 0.4 / TAKES);
+      g.rack += std::clamp(want - g.rack, -most, most);
+    }
     if (g.state == Agent::Load) {   // into the cabin as it creeps by
       g.t += dt;
       if (g.leg == 1) {   // (stood inside: down onto the seat)
@@ -253,10 +269,11 @@ void LiftCrowd::cabins(double dt, int li, LiftLine& l, Line& Q, const dvec3& cam
         continue;
       }
       if (!g.step.on) {   // your turn is coming: along beside the doors, behind the one who steps in before you
-        const dvec3 b = beside(l, size_t(g.car), std::max(0.0, -g.t));
-        const dvec2 at = bot.in(b.x, b.z);
+        const dvec3 b = beside(l, size_t(g.car), std::max(0.0, -g.t), g.seat);
+        dvec2 at = bot.in(b.x, b.z);
         const double far = glm::length(at - g.p), e = l.endDist(l.s[size_t(g.car)]);
         if (e > 8.9 && g.t > 0) { g.state = Agent::Queue; g.slot = std::min(CAB_SLOTS - 1, lastSlot(li, 0) + 1); g.car = -1; i++; continue; }   // (the doors are closing: the next one, then)
+        if (std::fabs(at.y - g.p.y) > 0.9) at.x = std::min(at.x, -6.75);   // (behind those who stand at the doors already)
         if (g.t < 0 || far > 0.45) { stride(g.p, g.h, g.v, at, std::clamp(far / std::max(0.4, -g.t) + 0.4, 0.8, 1.9), -g.t > 0.5 && far > 0.12 ? 0.7 : PI / 2, true, dt); i++; continue; }
       }
       const dvec2 wf = bot.out(g.p);
@@ -276,10 +293,21 @@ void LiftCrowd::cabins(double dt, int li, LiftLine& l, Line& Q, const dvec3& cam
       }
       g.step.fade(dt);
       if (g.leg == 5 && g.t > 0 && g.v < 0.05 && !g.onSkis) { g.onSkis = true; }
-      const dvec2 to = W[std::min(g.leg, 5)] + dvec2((hash1(g.look, g.seat) - 0.5) * 0.7, 0);
+      // (everybody in a lane of their own, and nobody walks into the one in front: who is behind waits a moment, who stands too
+      // close steps aside)
+      const dvec2 to = W[std::min(g.leg, 5)] + dvec2((g.seat % 3 - 1) * 0.52 + (g.seat >= 3 ? 0.24 : 0) + (hash1(g.look, g.seat) - 0.5) * 0.12, 0);
+      double room = 1; dvec2 aside(0);
+      for (const Agent& o : Q.agents) if (&o != &g && o.state == Agent::Off && !g.onSkis) {
+        const dvec2 d = o.p - g.p; const double far = std::max(0.02, glm::length(d));
+        if (far > 1.1) continue;
+        if (far < 0.72) aside -= d / far * (0.72 - far);
+        const dvec2 go = to - g.p; const double gl = glm::length(go);
+        if (gl > 0.1 && glm::dot(d, go) / (far * gl) > 0.55) room = std::min(room, std::clamp((far - 0.62) / 0.4, 0.0, 1.0));
+      }
+      g.p += aside * std::min(1.0, dt * 2.6);
       if (glm::length(to - g.p) < 0.45 && g.leg < 5) { g.leg++; if (g.leg == 5) { g.t = 0; g.v = 0; g.from = g.p; } }
       if (g.leg == 5 && g.t < 3.5) { g.v = 0; g.onSkis = g.t > 1.8; i++; continue; }   // (into the skis)
-      stride(g.p, g.h, g.v, to, g.leg == 5 ? 6.5 : 1.35, g.h, true, dt);
+      stride(g.p, g.h, g.v, to, g.leg == 5 ? 6.5 : 1.35 * room, g.h, true, dt);
       if (g.p.y < -62 || g.t > 60) { Q.agents.erase(Q.agents.begin() + long(i)); continue; }
     } else {
       dvec2 to = cabSlot(g.slot);
@@ -442,8 +470,7 @@ void LiftCrowd::add(People& people, Lifts& lifts, World& world, const dvec3& cam
       if (g.step.on) { p.step = g.step.pose; if (g.car >= 0) p.pos.y = g.step.root.y; }
       if (l.gondola && !g.onSkis) {   // (on foot, the skis on the back; into the tube on the door as they step in, out of it at the top)
         p.pack = true; p.anim = g.v < 0.2 ? PAnim::Idle : PAnim::Walk;
-        const double k = g.state == Agent::Load ? glm::smoothstep(0.08, 0.78, g.step.t) : g.state == Agent::Off && g.leg == 0 && g.car >= 0 ? 1 - glm::smoothstep(1.55, 2.30, g.step.t) : 0;
-        if (k > 0 && g.car >= 0 && g.car < int(l.pos.size())) { p.rack = float(k); l.rackOf(size_t(g.car), g.seat, p.rackAt, p.rackUp, p.rackOut); }
+        if (g.rack > 0 && g.rackCar >= 0 && g.rackCar < int(l.pos.size())) { p.rack = float(g.rack); p.rackHand = g.rackHand; l.rackOf(size_t(g.rackCar), g.seat, p.rackAt, p.rackUp, p.rackOut); }
       }
       else { p.skis = p.poles = true; p.anim = g.state == Agent::Queue && g.v < 0.25 ? PAnim::Idle : PAnim::Ski; }   // (waiting: upright, looking about, stamping the cold out)
       people.add(p);

@@ -88,6 +88,7 @@ struct PointLight {
   float range = 15;
   vec3 dir{0, -1, 0};
   float cosOuter = -2, cosInner = -2;
+  float first = 1;   // (> 1: before the others where only a few lamps are lit: those of the bus or train you sit in)
 };
 /// (SETTINGS: screen effects) the post pass's extras
 struct ScreenFx { float vignette = 0, streaks = 0, flash = 0, hit = 0; };

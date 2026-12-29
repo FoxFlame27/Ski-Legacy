@@ -50,7 +50,7 @@ std::string cleanCarPlate(const std::string& s) {
 
 namespace {
 using uiw::ease;
-std::string money(long long v) { return "$" + uiw::thousands(v); }
+std::string money(long long v) { return (v < 0 ? "\xE2\x88\x92$" : "$") + uiw::thousands(v < 0 ? -v : v); }
 std::string plus(int v) { return v ? "+" + money(v) : std::string("Included"); }
 const char* STEP_LABEL[4] = {"Paint", "Wheels", "Plate", "Your car"};
 /// "NOT ENOUGH MONEY" -> "Not enough money"
@@ -302,7 +302,7 @@ bool frameCarConfig(Ui& ui, const UiNav& nav, const Input& in, CarCfgView& v, do
 
   // ---- draw
   {
-    const float bw = banner(ui, 40 * k, 34 * k, 62 * k, 50 * k, "Autohaus", blue), mw = 40 * k + ui.textWidth("$" + uiw::thousands(v.money), 40 * k, UiFont::CondHeavy) + 80 * k;
+    const float bw = banner(ui, 40 * k, 34 * k, 62 * k, 50 * k, "Autohaus", blue), mw = 40 * k + ui.textWidth(money(v.money), 40 * k, UiFont::CondHeavy) + 80 * k;
     std::string car = v.carLabel;
     const float cf = fitSize(ui, car, 34 * k, 24 * k, UiFont::CondItalic, W - 40 * k - bw - mw - 60 * k);
     banner(ui, 40 * k + bw - 62 * k * uiw::LEAN + 8 * k, 34 * k, 62 * k, cf, car, white, 26 * k, ink);

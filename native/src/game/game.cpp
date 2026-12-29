@@ -6149,6 +6149,9 @@ int runGame(const GameOptions& opt) {
       if (upAt == -2 && drags.pulled()) { upAt = t; SL_INFO("[dragtest] on the plate after %.1f s", t); }
       if (upAt >= 0 && !drags.active() && offAt < 0) { offAt = t; next = t; SL_INFO("[dragtest] off after %.1f s", t); }
       if (upAt >= 0 && offAt < 0) { static const double from[4] = {0.0, 0.9, 1.6, -0.6}; player.debugCamYaw(player.heading + PI + from[n % 4]); }   // (from behind, from the side)
+      if (std::getenv("SKI_LEGACY_DRAGFP") && upAt >= 0 && offAt < 0 && t > upAt + 4) {   // (through your own eyes: ahead, then down at the disc and the skis)
+        player.view = Player::View::First; player.debugLookPitch(n % 2 ? -0.95 : -0.20);
+      }
       if (t >= next && pendingPng.empty() && !opt.png.empty()) {
         next = t + (upAt >= 0 && offAt < 0 && t > upAt + 8 ? 8 : 1.5);
         static const double fine = std::getenv("SKI_LEGACY_FINE") ? std::atof(std::getenv("SKI_LEGACY_FINE")) : 0;
@@ -6558,6 +6561,13 @@ int runGame(const GameOptions& opt) {
     if (mptest && pendingPng.empty() && mpLive.renderFrames <= 0) rendered = false;
     // (debug: SKI_LEGACY_SPARSE=n, the self-tests without a graphics card: every n-th frame drawn, and each picture's)
     static const int sparse = std::getenv("SKI_LEGACY_SPARSE") ? std::max(1, std::atoi(std::getenv("SKI_LEGACY_SPARSE"))) : 1;
+    // (debug: SKI_LEGACY_ONLY=a+b: of a test's pictures only those whose name has one of these in it)
+    if (static const char* const only = std::getenv("SKI_LEGACY_ONLY"); opt.autotest && only && !pendingPng.empty()) {
+      const std::string name = pendingPng.substr(pendingPng.find_last_of('/') + 1);
+      bool want = false; std::string t; std::istringstream is{std::string(only)};
+      while (std::getline(is, t, '+')) want = want || (!t.empty() && name.find(t) != std::string::npos);
+      if (!want) pendingPng.clear();
+    }
     if (opt.autotest && sparse > 1 && pendingPng.empty() && frame % sparse) rendered = false;
     fxOwed++;
     if (mpLive.renderFrames > 0) mpLive.renderFrames--;   // (debug mplive "render N": N frames drawn, so a shot is settled)   // (llvmpipe: the network test draws only its screenshots, so it runs at a real frame rate)
@@ -6649,7 +6659,7 @@ int runGame(const GameOptions& opt) {
       static int tf = 0, leg = 0; static const Tree* T = nullptr; static dvec2 dir(0); static double v0 = 0, minV = 0; static std::vector<Tree> keep;
       static int warm = 0;   // (the woods there grown first)
       if (warm == 0) { if (save.skis.empty()) save.skis = "rental"; player.hasSkis = true; player.view = Player::View::Third; player.setSkisOn(true); player.teleport(-1059, -297, 0); }
-      if (warm < 14) { warm++; player.release(0); }
+      if (warm < 90) { warm++; player.release(0); }
       else if (tf == 0 && leg == 0) {
         double bd = 1e30;
         for (double x = -1130; x < -960; x += 1.5) for (double z = -370; z < -230; z += 1.5)
@@ -7083,7 +7093,7 @@ int runGame(const GameOptions& opt) {
       const TrainRide tr = rideKind == Ride::Rail ? railway.ride() : express.ride();
       for (double z : {-6.2, -2.1, 2.1, 6.2}) {
         PointLight l;
-        l.pos = dvec3(tr.car * glm::dvec4(0, 3.05, z, 1)); l.color = vec3(1.0f, 0.86f, 0.68f) * (CABIN_LAMP * std::max(0.04f, vmodels.cabinLight() - 0.27f)); l.range = 6.5f;
+        l.pos = dvec3(tr.car * glm::dvec4(0, 3.05, z, 1)); l.color = vec3(1.0f, 0.86f, 0.68f) * (CABIN_LAMP * std::max(0.04f, vmodels.cabinLight() - 0.27f)); l.range = 6.5f; l.first = 1e5f;
         renderer.addLight(l);
       }
     }
@@ -7091,7 +7101,7 @@ int runGame(const GameOptions& opt) {
       const TrainRide tr = buses.walkRide();
       for (double z : {-3.0, 0.2, 2.9}) {
         PointLight l;
-        l.pos = dvec3(tr.car * glm::dvec4(0, 2.62, z, 1)); l.color = vec3(1.0f, 0.90f, 0.76f) * (CABIN_LAMP * 0.8f * std::max(0.05f, vmodels.cabinLight() - 0.27f)); l.range = 5.0f;
+        l.pos = dvec3(tr.car * glm::dvec4(0, 2.62, z, 1)); l.color = vec3(1.0f, 0.90f, 0.76f) * (CABIN_LAMP * 0.8f * std::max(0.05f, vmodels.cabinLight() - 0.27f)); l.range = 5.0f; l.first = 1e5f;
         renderer.addLight(l);
       }
     }

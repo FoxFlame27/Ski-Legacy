@@ -676,7 +676,7 @@ void Renderer::uploadLights() {
     dvec3 e(l.range);
     if (!visible(l.pos - e, l.pos + e)) continue;
     float lum = l.color.x * 0.3f + l.color.y * 0.6f + l.color.z * 0.1f;
-    c.push_back({lum * l.range / (d + l.range * 0.5f + 1), &l});
+    c.push_back({l.first * lum * l.range / (d + l.range * 0.5f + 1), &l});
   }
   std::sort(c.begin(), c.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
   int n = std::min<int>(int(c.size()), set_.maxLights);

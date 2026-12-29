@@ -220,7 +220,7 @@ void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double no
   const bool changed = save.lastDelta != 0 && since >= 0;
   const float money = std::max(rest, changed ? float(std::clamp(std::min(since / 0.2, (4.0 - since) / 0.2), 0.0, 1.0)) : 0.f);
   if (showMoney && money > 0.004f) {
-    const std::string v = "$" + fmtMoney(save.money);
+    const std::string v = (save.money < 0 ? "\xE2\x88\x92$" : "$") + fmtMoney(save.money < 0 ? -save.money : save.money);
     const float h = 40 * s, y = foot - h, fs = 32 * s, x0 = 24 * s, vw = ui.textWidth(v, fs, UiFont::CondItalic), w = x0 + vw + 16 * s;
     const float k = changed ? ease(since / 0.2) * (1 - ease((since - 2.8) / 0.2)) : 0.f;
     const std::string dl = (save.lastDelta > 0 ? "+$" : "\xE2\x88\x92$") + fmtMoney(save.lastDelta > 0 ? save.lastDelta : -save.lastDelta);

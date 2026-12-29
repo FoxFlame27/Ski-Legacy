@@ -233,14 +233,10 @@ void Heli::checkJump() {
   J.ok = true; J.label = "Jump out and ski";
 }
 
-// The view on the way out. From your own seat it begins outside the open door already, never through the body.
+// The view on the way out. From your own seat it is close behind you at once and draws back, never past your head.
 void Heli::leaveCamera() {
   handPos_ = camPos_; handLook_ = camLook_; handFov_ = camFovNow_; handoff_ = 1.4;
-  if (!inside()) return;
-  const HeliFlight& f = flight;
-  const dvec3 out(-std::cos(f.yaw), 0, std::sin(f.yaw)), ahead(std::sin(f.yaw), 0, std::cos(f.yaw)), door = f.world(anchorDoor);
-  handPos_ = dvec3(door.x, std::max(camPos_.y, snow(door.x, door.z) + 1.7), door.z) + out * 0.7;
-  handLook_ = handPos_ + glm::normalize(out + ahead * 0.55 + dvec3(0, -0.12, 0)) * 12.0;
+  handIn_ = inside();
 }
 
 void Heli::jumpOut() {
@@ -723,7 +719,8 @@ bool Heli::camera(Camera& out) const {
   if (handoff_ > 0) {   // the blend back to the skier's camera after getting out
     double k = smooth(0, 1, 1 - handoff_ / 1.4);
     dvec3 look = out.pos + dvec3(out.forward()) * 12.0;
-    out.lookAt(glm::mix(handPos_, out.pos, k), glm::mix(handLook_, look, k));
+    if (handIn_) { const dvec3 head = c_.player->pos + dvec3(0, 1.5, 0); out.lookAt(head + (out.pos - head) * glm::mix(0.45, 1.0, k), look); }
+    else out.lookAt(glm::mix(handPos_, out.pos, k), glm::mix(handLook_, look, k));
     out.fovY = float(out.fovY + (handFov_ - out.fovY) * (1 - k));
     return true;
   }

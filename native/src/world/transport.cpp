@@ -256,7 +256,8 @@ bool Transport::load(const nlohmann::json& net, const std::vector<uint8_t>& bin)
     bus.ok = true; bus.model = b.value("model", std::string("ski_bus_micruss")); bus.fit = mat16(b["fit"]);
     auto& B = b["BUS"];
     bus.len = B.value("len", 9.3); bus.width = B.value("width", 2.55); bus.floor = B.value("floor", 0.95); bus.lane = B.value("lane", 1.55);
-    bus.cruise = B.value("cruise", 26.0); bus.acc = B.value("acc", 1.7); bus.brake = B.value("brake", 2.0); bus.lat = B.value("lat", 2.6);
+    bus.cruise = std::min(B.value("cruise", 26.0), 80 / 3.6);   // (80 km/h: a coach on a mountain road)
+    bus.acc = B.value("acc", 1.7); bus.brake = B.value("brake", 2.0); bus.lat = B.value("lat", 2.6);
     bus.wheelBase = b.value("wheelBase", 6.8); bus.fleet = b.value("fleet", 8);
     for (auto& g : b["glass"]) if (g.is_number()) busGlass.push_back(g.get<int>());
     for (auto& g : b["paint"]) if (g.is_number()) busPaint.push_back(g.get<int>());

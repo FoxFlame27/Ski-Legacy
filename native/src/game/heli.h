@@ -265,6 +265,7 @@ private:
   double camFovNow_ = 62;
   bool camSet_ = false;
   double handoff_ = 0;
+  bool handIn_ = false;   // (from your own seat: a cut to close behind you, then back to where the camera follows)
   dvec3 handPos_{0}, handLook_{0};
   double handFov_ = 62;
   bool parkSkier_ = false;

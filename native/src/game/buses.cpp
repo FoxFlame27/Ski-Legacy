@@ -1042,7 +1042,7 @@ BusLine::RideState BusLine::rideState() const {
   double left = 0;
   if (!b.legs.empty()) { left = std::max(0.0, b.legs[size_t(b.li)].s1 - b.s); for (size_t k = size_t(b.li) + 1; k < b.legs.size(); k++) left += b.legs[k].s1 - b.legs[k].s0; }
   char buf[200];
-  if (b.at == ride_.from && ride_.wait > 0) std::snprintf(buf, sizeof buf, ride_.wait > 2.5 ? "Ski bus to %s - people getting on" : "Ski bus to %s - doors closing", to.c_str());
+  if (b.at == ride_.from && ride_.wait > 0) std::snprintf(buf, sizeof buf, !settled || b.door > 0.9 ? "Ski bus to %s - people getting on" : "Ski bus to %s - doors closing", to.c_str());
   else std::snprintf(buf, sizeof buf, "Ski bus to %s - %.1f km - %.0f km/h", to.c_str(), left / 1000, b.v * 3.6);
   rs.hint = buf;
   return rs;

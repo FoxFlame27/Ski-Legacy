@@ -2644,6 +2644,7 @@ int runGame(const GameOptions& opt) {
     double now = plat->timeSeconds();
     const double ptFrame = perfMs();
     static const double testStep = [] { const char* e = std::getenv("SKI_LEGACY_FINE"); return e ? std::clamp(std::atof(e), 0.001, 0.1) : 1.0 / 60.0; }();   // (the tests' frame, s)
+    static int fxOwed = 0, fxFrames = 1;   // (frames gone by since the last drawn one)
     double frameDt = opt.autotest && !(hitchTest && at != AT::Menu) ? (at == AT::Ski ? testStep : at == AT::Race ? 0.05 : at == AT::Heli ? 1.0 / 30.0 : 0.1) : std::min(0.25, now - last);
     last = now;
     UiNav nav = navBuilder.build(ev, *plat, input, now);
@@ -5189,9 +5190,8 @@ int runGame(const GameOptions& opt) {
     if (boarding.boarding() && !mp.active()) {
       // (on the way to the car: once more takes you straight in; walking away with the stick or keys leaves the queue)
       LiftLine& bl = *boarding.line();
-      (void)bl;
       if (boarding.queueing()) prompt = "Leave the queue";
-      if (boarding.queueing() && boarding.ahead() > 0) { toast = std::to_string(boarding.ahead()) + (boarding.ahead() == 1 ? " place" : " places") + " to the front"; toastUntil = simTime + 0.3; }
+      if (boarding.queueing() && boarding.ahead() >= (bl.gondola ? bl.seatCount() : 2)) { toast = std::to_string(boarding.ahead()) + (boarding.ahead() == 1 ? " place" : " places") + " to the front"; toastUntil = simTime + 0.3; }
       if (boarding.waiting() && boarding.eta() > 1) { toast = std::string("Next ") + (bl.gondola ? "cabin" : "chair") + " in " + std::to_string(int(std::ceil(boarding.eta()))) + " s"; toastUntil = simTime + 0.3; }
       if (boarding.queueing() && (interact || input.takePressed(Action::Back))) { interact = false; boarding.stop(); }
     } else if (drags.active()) {
@@ -5200,7 +5200,7 @@ int runGame(const GameOptions& opt) {
       if (!drags.pulled() && drags.myWait() > 1.5) { toast = "Next plate in " + std::to_string(int(std::ceil(drags.myWait()))) + " s"; toastUntil = simTime + 0.3; }
       if (interact) { interact = false; if (drags.pulled()) drags.letGo(player); else drags.stop(); }
       else if (!drags.pulled() && input.takePressed(Action::Back)) drags.stop();
-    } else if (int dl = -1; rideKind == Ride::None && prompt.empty() && !boarding.active() && (player.mode == PlayerMode::Ski || player.mode == PlayerMode::Walk) && !player.air && (dl = drags.nearest(player.pos, 14)) >= 0) {
+    } else if (int dl = -1; rideKind == Ride::None && prompt.empty() && !boarding.active() && (player.mode == PlayerMode::Ski || player.mode == PlayerMode::Walk) && !player.air && (dl = drags.nearest(player.pos, 11)) >= 0) {
       const std::string& nm = drags.lines()[size_t(dl)].name;
       if (!drags.atQueue(size_t(dl), player.pos)) { if (simTime > toastUntil) { toast = nm + " \xC2\xB7 line up behind the lift"; toastUntil = simTime + 0.4; } }
       else if (player.skisOn) { prompt = nm + " \xC2\xB7 Free"; if (interact) { interact = false; drags.start(size_t(dl), player); } }
@@ -5209,10 +5209,10 @@ int runGame(const GameOptions& opt) {
       Lifts::Station st = lifts.nearestStation(player.pos);
       // (only at the end of its queue you can join it; near it, a word where that is)
       if (st.line && st.dist < 34 && !st.mid && !boarding.atQueue(*st.line, st.up, player.pos)) {
-        if (st.dist < (st.line->gondola ? 24 : 16) && simTime > toastUntil && !opt.autotest) {
+        if (st.dist < (st.line->gondola ? 13 : 11) && simTime > toastUntil && !opt.autotest) {
           toast = st.line->name + (st.line->gondola ? " \xC2\xB7 the queue is on the ramp, under IN" : " \xC2\xB7 line up at the end of the queue"); toastUntil = simTime + 0.4;
         }
-      } else if (st.line && (st.mid ? st.dist < 9 && player.pos.y > st.line->mid.y + 3 : st.dist < 34)) {
+      } else if (st.line && (st.mid ? st.dist < 6 && player.pos.y > st.line->mid.y + 3 : st.dist < 34)) {
         prompt = stationLabel(st);
         if (st.up) prompt += st.line->gondola ? " \xC2\xB7 Free" : save.hasPass() ? " \xC2\xB7 Day pass" : " \xC2\xB7 $" + std::to_string(st.line->price > 0 ? st.line->price : Prices::chair);
         if (interact) boardLift(st, st.up);   // (a gondola's mid-station: on up to the summit)
@@ -5693,6 +5693,10 @@ int runGame(const GameOptions& opt) {
           if (n < 6) continue;
           if (n < 7) sh.hour = -1;
           if (n >= 8) sh.weather = wx;
+          if (sh.name.rfind("auto_", 0) == 0) {   // ("auto_...": x and z in the Autohaus's lot, z toward the road)
+            const double fx = transport.autohausDir.x, fz = transport.autohausDir.y;
+            for (int k : {0, 3}) { const double lx = sh.v[k], lz = sh.v[k + 2]; sh.v[k] = transport.autohaus.x + fz * lx + fx * lz; sh.v[k + 2] = transport.autohaus.z - fx * lx + fz * lz; }
+          }
           list.push_back(sh);
         }
       }
@@ -6054,6 +6058,7 @@ int runGame(const GameOptions& opt) {
     // (debug: SKI_LEGACY_SPARSE=n, the self-tests without a graphics card: every n-th frame drawn, and each picture's)
     static const int sparse = std::getenv("SKI_LEGACY_SPARSE") ? std::max(1, std::atoi(std::getenv("SKI_LEGACY_SPARSE"))) : 1;
     if (opt.autotest && sparse > 1 && pendingPng.empty() && frame % sparse) rendered = false;
+    fxOwed++;
     if (mpLive.renderFrames > 0) mpLive.renderFrames--;   // (debug mplive "render N": N frames drawn, so a shot is settled)   // (llvmpipe: the network test draws only its screenshots, so it runs at a real frame rate)
     if (const char* shot = std::getenv("SKI_LEGACY_SHOT"); shot && at == AT::Ski) {   // (debug: a fixed camera "x,y,z,tx,ty,tz")
       double v[6] = {0};
@@ -6168,14 +6173,26 @@ int runGame(const GameOptions& opt) {
         if (along < -T->crown - 0.3) { player.heading = std::atan2(dir.x, dir.y); player.release(14); v0 = 14; }   // (held on its line until it touches the tree)
         if (along > T->crown + 0.6 && minV > 90) { minV = v; SL_INFO("[treetest] %s: %.1f km/h before, %.1f km/h after (%.0f %% lost), %s", leg ? "trunk" : "boughs", v0 * 3.6, v * 3.6, (1 - v / std::max(0.1, v0)) * 100, player.mode == PlayerMode::Ski ? "on skis" : "down"); }
         static int shot = 0;
-        const double at0[6] = {-6, -1.5, 0.4, 2.5, 5.5, 10};
+        const double at0[8] = {-3, -1.2, 0, 1.2, 2.6, 4.2, 6.5, 10};
         if (tf == 0) shot = 0;
-        if (shot < 6 && (along > at0[shot] || (leg == 1 && shot > 1 && tf > 60 + shot * 14)) && !opt.png.empty() && pendingPng.empty())
+        if (shot == 8 && leg == 0 && along > 11) { player.release(0); player.debugCamYaw(std::atan2(dir.x, dir.y)); }   // (then back at the tree)
+        if (shot == 8 && leg == 0 && tf > 84 && !opt.png.empty() && pendingPng.empty()) { pendingPng = pngVariant(opt.png, "tree_boughs_after"); shot++; }
+        if (shot < 8 && (along > at0[shot] || (leg == 1 && shot > 1 && tf > 60 + shot * 14)) && !opt.png.empty() && pendingPng.empty())
+        {
           pendingPng = pngVariant(opt.png, (std::string("tree_") + (leg ? "trunk_" : "boughs_") + char('0' + shot++)).c_str());
-        if (tf % 6 == 0) SL_INFO("[treetest] %3d along %.1f m, %.1f km/h, %s, %d pieces", tf, along, v * 3.6, player.mode == PlayerMode::Ski ? "ski" : "down", treeFx.pieces());
+          std::vector<Tree> near; scenery.boughsAt(player.pos.x, player.pos.z, 4.0, near);
+          for (const Tree& q : near) {   // (what stands round you there, and what of it is broken)
+            const dvec2 e(q.x - player.pos.x, q.z - player.pos.z); const TreeHurt* h = nullptr;
+            for (const TreeHurt& k : scenery.hurts()) if (std::fabs(k.tree.x - q.x) < 0.02f && std::fabs(k.tree.z - q.z) < 0.02f) h = &k;
+            SL_INFO("[treetest]   photo %d: type %d, %.1f m tall, stem %.1f m ahead, %.1f m aside, boughs reach %.1f m%s", shot - 1, int(q.type), double(q.s), glm::dot(e, dir), e.x * dir.y - e.y * dir.x, Scenery::boughReach(q), h ? "" : ", whole");
+            if (h) SL_INFO("[treetest]     cut %.2f %.2f %.1f %.1f front %.1f | %.2f %.2f %.1f %.1f front %.1f, strip %.2f, broken at %.2f", h->cut[0].x, h->cut[0].y, h->cut[0].z, h->cut[0].w, h->front[0], h->cut[1].x, h->cut[1].y, h->cut[1].z, h->cut[1].w, h->front[1], h->strip, h->breakH);
+          }
+        }
+        if (std::getenv("SKI_LEGACY_TREESIDE") && player.mode == PlayerMode::Ski) { const dvec3 sd(-dir.y, 0, dir.x), c(T->x, world.height(T->x, T->z), T->z); cam.lookAt(c + sd * (T->crown + 4.6) + dvec3(dir.x, 0, dir.y) * 3.4 + dvec3(0, 2.0, 0), dvec3(player.pos) + dvec3(0, 1.1, 0)); cam.fovY = 52; }
+        if (tf % 6 == 0) SL_INFO("[treetest] %3d along %.1f m, %.1f km/h, %s, %d pieces", tf, along, v * 3.6, player.mode == PlayerMode::Ski ? "ski" : "down", treeFx.pieces()); if (tf % 3 == 0) SL_INFO("[treetest] %d flying", treeFx.flying());
         if (++tf > 90) {
           if (minV > 90) SL_INFO("[treetest] %s: %.1f km/h before, not past it: %s", leg ? "trunk" : "boughs", v0 * 3.6, player.mode == PlayerMode::Ski ? "on skis" : "down");
-          tf = 0; if (++leg > 1) running = false;
+          tf = 0; if (++leg > 1 || std::getenv("SKI_LEGACY_TREEONE")) running = false;
         }
       }
     }
@@ -6763,6 +6780,11 @@ int runGame(const GameOptions& opt) {
     vmodels.setBusGlassInside(rideKind == Ride::Bus && seatView);   // (bus.js busGlass: you see out from inside)
     breakFx.update(paused ? 0 : frameDt, simTime, cam);
     for (const Player::TreeHit& h : player.treeHits) treeFx.hit(h.tree, h.at, h.v, h.trunk, simTime, trails, &audio);
+    if (!player.treeHits.empty() && player.rattle() > 0.2) {   // (you feel it: the view jolts, the controller buzzes)
+      static double buzzed = -9;
+      shakeAmt = std::max(shakeAmt, 0.25 + 0.65 * player.rattle());
+      if (simTime - buzzed > 0.12 || simTime < buzzed) { buzzed = simTime; input.rumble(*plat, float(0.75 * player.rattle()), float(0.9 * player.rattle()), 160); }
+    }
     player.treeHits.clear();
     for (const TreeBump& h : drive.treeHits) treeFx.hit(h.tree, h.at, h.v, h.trunk, simTime, trails, &audio, true);
     for (const TreeBump& h : sleds.treeHits) treeFx.hit(h.tree, h.at, h.v, h.trunk, simTime, trails, &audio, true);
@@ -6774,7 +6796,9 @@ int runGame(const GameOptions& opt) {
       trails.burst(h.at, player.vel * 0.3, int(3 + 9 * k), 0.035f + 0.045f * k, 1.2f + 2.2f * k, 0.5f + 1.2f * k, 0.9f - 0.35f * k);
     }
     player.dollHits.clear();
-    treeFx.update(paused ? 0 : frameDt);
+    // (the self-tests draw every n-th frame only: what broke meanwhile is caught up with, or the break lagged behind you)
+    fxFrames = std::max(1, fxOwed); fxOwed = 0;
+    for (int k = 0; k < fxFrames; k++) treeFx.update(paused ? 0 : frameDt);
     breakFx.net = mp.active();   // (multiplayer: your knocks to the world, breakables.js send)
     for (const BreakFx::NetKnock& k : breakFx.outbox) mp.sendBrk(k.k, k.id, k.v);
     breakFx.outbox.clear();
@@ -6889,7 +6913,7 @@ int runGame(const GameOptions& opt) {
         const int fl = rm.b[RigModel::lFoot], fr = rm.b[RigModel::rFoot];
         if (fl >= 0 && fr >= 0) trails.feet(dvec3(rig.rig.worldMatrix(fl)[3]), dvec3(rig.rig.worldMatrix(fr)[3]), rig.state.heading, rm.ankleH, rig.state.carry);
       }
-      trails.update(paused ? 0 : frameDt, renderer, player.renderPos, &world);
+      trails.update(paused ? 0 : frameDt * fxFrames, renderer, player.renderPos, &world);
     }
 
     }

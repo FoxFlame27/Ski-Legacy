@@ -35,6 +35,8 @@ public:
   /// stamps and spray into the renderer (focus: where the trail map is centred, usually you)
   void update(double dt, Renderer& r, const dvec3& focus, const World* world);
   /// a cloud of snow thrown up somewhere (a tree hit, a machine's plough)
+  // (off a shaken tree: a veil of fine dust and grains with no body of its own, `wide` metres across)
+  void sift(const dvec3& at, const dvec3& vel, int n, float wide);
   void burst(const dvec3& at, const dvec3& vel, int n, float size, float speed, float up, float low = 0) { emitSpray(at, vel, n, size, speed, up, low); }
 
 private:

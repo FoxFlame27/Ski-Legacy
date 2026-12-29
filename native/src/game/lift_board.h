@@ -6,6 +6,7 @@
 // is the same the other way round. Short scenes show the moments of getting on and off; while you ride, cameras beside
 // the line watch you until you look round yourself.
 #pragma once
+#include "game/lift_crowd.h"
 #include "core/math.h"
 #include "engine/renderer.h"
 #include "game/cabin_step.h"
@@ -16,7 +17,6 @@
 namespace sl {
 class Player;
 class World;
-class LiftCrowd;
 
 class LiftBoarding {
 public:
@@ -78,6 +78,9 @@ private:
   std::vector<dvec3> way_;                                     // (z: the speed to it)
   size_t at_ = 0;
   int car_ = -1;
+  LiftCrowd::LoadArc arc_;                                    // (a chair: your curve onto the mat)
+  bool arcOn_ = false; double arcS_ = 0, turnV_ = 0;          // how far along it; how fast you are turning, rad/s
+  double turned(double want, double most, double dt);         // your heading a tick on: eased into the turn and out of it
   double ox_ = 0, oy_ = 0, oz_ = 0, yaw_ = 0, floor_ = -1e30, speed_ = 0, eta_ = 0, t_ = 0, rideT_ = 0, lookT_ = 99, offYaw_ = 0, glance_ = 0, squat_ = 0, sceneT_ = 99, after_ = 99;
   dvec3 load_{0}, wait_{0}, camP_{0}, camL_{0};
   CabinStep stepper_;

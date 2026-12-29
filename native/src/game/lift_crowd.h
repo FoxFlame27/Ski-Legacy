@@ -1,11 +1,12 @@
-// The people at the lifts: a queue that moves up as the chairs and cabins take them, two or three to a chair (or nobody),
-// up to five in a cabin, the riders all the way up the line, everyone skiing off the ramp (or walking out of the hall)
-// at the top, and the operator by the mat. You stand in the same queue: at its end first, a place further each time the
-// one in front goes, and now and then somebody takes the seat beside you.
+// The people at the lifts: a queue that moves up as the chairs and cabins take them. Everybody who waits gets in, as many
+// as there are seats (four to a chair, six to a cabin), the riders all the way up the line, everyone skiing off the ramp
+// (or walking out of the hall) at the top, and the operator by the mat. You stand in the same queue: at its end first, a
+// place further each time the ones in front go; when there is a seat for you in the next car you ride with all of them.
 #pragma once
 #include "game/cabin_step.h"
 #include "core/math.h"
 #include "world/world.h"
+#include <algorithm>
 #include <map>
 #include <vector>
 
@@ -16,6 +17,16 @@ struct LiftLine;
 
 class LiftCrowd {
 public:
+  /// (Dec 29 2026, the user: "the turning by the chairlift is bad, you dont turn smooth": one glided up to the mat, stopped
+  /// and spun round on the spot.) The way from the queue onto the mat, in the terminal's frame: straight on, then one round
+  /// bend that ends in your place facing up the line, always turning the same way; the skis run along it.
+  struct LoadArc {
+    dvec2 c1{0}, c2{0};
+    double R = 1, th = 0, ph = 0, l1 = 0, l2 = 0, l3 = 0;
+    static LoadArc make(const dvec2& p, double h, const dvec2& load);
+    double length() const { return l1 + l2 + l3; }
+    void at(double s, dvec2& p, double& h) const;   // s metres along it
+  };
   /// dt s on; quiet: the night (fewer). playerCar: the car the player has or waits for on `playerLine` (-1: none)
   void update(double dt, Lifts& lifts, World& world, const dvec3& cam, double quiet, int playerLine, int playerCar, int playerSeat);
   void add(People& people, Lifts& lifts, World& world, const dvec3& cam) const;
@@ -24,13 +35,20 @@ public:
 
   // ---- you in the queue (places in the bottom station's own frame: x across, z up the line)
   dvec2 tail(int line, bool gondola, int lane = -1) const;                    // the place the next one to come would take
-  void join(int line, bool gondola, int lane = -1);                           // at the end of the queue
+  void join(int line, bool gondola, int lane, const dvec2& me);              // at the end of the queue; by the cabins already: beside where you stand (me: in the station's frame)
   void leave() { mine_ = Mine{}; }
   void at(const dvec2& p) { mine_.p = p; }                      // where you are now
   dvec2 place() const;                                         // the place you have
-  int ahead() const { return mine_.slot; }                      // how many stand before you in your lane
+  int ahead() const { return std::max(0, mine_.slot); }         // how many stand before you in your lane
   bool taken(int line, int car) const;                         // (others are on their way to that car, or fill it)
-  void take(int car) { mine_.car = car; mine_.slot = -1; }      // your turn: out of the queue, to this car
+  void take(int car) { mine_.car = car; mine_.before = -1; }    // this car is yours, and theirs who wait with you
+  void drop() { mine_.car = -1; mine_.before = -1; }            // (it went by)
+  void go() { mine_.slot = -1; }                                // out of the queue, to the car
+  bool called() const { return mine_.before >= 0; }             // the first of you are getting in
+  int before() const { return called() ? mine_.before : ahead(); }   // how many get in before you
+  static constexpr double TURN = 0.48, LEAD = 1.50;             // (Dec 29 2026: at 0.70 the doors shut on the fifth) s between two at a cabin's doors; the first one's start before it is level with them
+  /// where one walks along beside the cabin's doors, `wait` s before one's own turn to step in
+  static dvec3 beside(const LiftLine& l, size_t car, double wait);
   void hold(int line, int car) { holdLine_ = line; holdCar_ = car; }   // (the cabin you step out of: its floor stays walkable)
   static World::CabinFloor floorOf(const LiftLine& l, size_t car);
 
@@ -41,6 +59,7 @@ private:
     dvec2 p{0}, from{0};   // in the terminal's frame (the bottom's; Off: the top's)
     double h = 0, v = 0, t = 0;
     bool onSkis = true;
+    bool arcOn = false; double arcS = 0, turnV = 0; LoadArc arc;   // (a chair: on the curve onto the mat)
     CabinStep step;        // (into the cabin, out of it)
   };
   struct Line {
@@ -51,7 +70,7 @@ private:
     int called = -1;                                           // (gondola: the cabin that was filled last)
   };
   World* world_ = nullptr;   // (its ground, for the steps into a cabin)
-  struct Mine { int line = -1, lane = 0, slot = -1, car = -1; bool gondola = false; dvec2 p{0}; } mine_;
+  struct Mine { int line = -1, lane = 0, slot = -1, car = -1, before = -1; bool gondola = false; dvec2 p{0}; } mine_;
   void chairs(double dt, int li, LiftLine& l, Line& Q, const dvec3& cam, double busy, bool atBottom);
   void cabins(double dt, int li, LiftLine& l, Line& Q, const dvec3& cam, double busy, bool atBottom);
   void moveUp(int li, Line& Q, bool gondola);

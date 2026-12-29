@@ -43,10 +43,13 @@ struct Tree { float x, y, z, s, rot, trunk, crown; uint8_t type; };
 struct TreeHurt {
   Tree tree{};
   vec4 cut[2] = {vec4(0), vec4(0)};   // boughs broken out: which way out of the stem, how far out it begins, half its width (at 1 m out; 50: all of that side), its top (0: none)
+  // a way through the crown opens as you come: along it (left to right of the cut's way out, or right to left) up to front
+  float front[2] = {99, 99}, frontV[2] = {0, 0}, frontS[2] = {1, 1};
   float bendDir = 0, bend = 0, bendT = 99, freq = 1.5f;   // shaken: a swing in metres at the tip, dying away
   float lean = 0;                     // ... and what stays of it
   float breakH = 0, fallDir = 0, fall = 0, fallV = 0, fallTo = 0;   // the stem broken there, its top tipping over
   float shaken = 0, seed = 0;         // the snow gone up to here
+  float strip = 0;                    // how much of what is left of the crown is torn off too (a snapped young tree)
   std::vector<vec4> stubs;            // (the broken ends: heading, height, length, thickness)
 };
 /// A vehicle into a tree this frame (game/treefx breaks it): where, how fast, against its stem or through its boughs
@@ -94,6 +97,10 @@ public:
   /// ... its stem snapped: nothing stands there any more to run into
   bool felled(const Tree& t) const;
   const Tree* treeAt(double x, double z, double r, bool crown) const;
+  /// how far out a tree's boughs are drawn at a skier's height, metres from its stem (`Tree::crown`, where they hold you
+  /// off, is not half of it), and every tree whose boughs reach into the circle
+  static double boughReach(const Tree& t);
+  void boughsAt(double x, double z, double r, std::vector<Tree>& out) const;
   /// ...the first rock (collision size >= minSize: smaller ones are skied over) overlapping it
   const Rock* rockAt(double x, double z, double r, double minSize) const;
   /// vegetation.js onExpressBed / onRailBed: no rock on the railways' formations (set by the game once the transport

@@ -306,6 +306,7 @@ void main() {
   float pz = dot(vRel, uCamFwd.xyz);
   a *= saturate((sz - pz) / max(vMisc.x, 0.02));
   a *= saturate((pz - 0.25) / max(0.5, vMisc.w * 0.8));
+  if (vMisc.y < 0.5) a *= saturate((pz - 0.9) / 2.6);   // (dust right before the lens would be a grey veil over everything)
   if (a < 0.003) discard;
   // the puff as a small volume: a normal bulging toward the eye
   vec3 right = vec3(uView[0][0], uView[1][0], uView[2][0]), up = vec3(uView[0][1], uView[1][1], uView[2][1]);
@@ -318,7 +319,10 @@ void main() {
   float back = pow(saturate(dot(-v, uSunDir.xyz)), 5.0);
   float sh = 0.45 + 0.55 * shadowAt(vCenter, vec3(0.0, 1.0, 0.0));
   vec3 sun = uSunColor.rgb * sh * (0.1 + 0.2 * wrap + 0.75 * back * (0.45 + 0.55 * r));
-  vec3 amb = (envIrradiance(N) * 1.1 + hemiIrradiance(N)) * RECIPROCAL_PI * (0.8 + 0.2 * hgt);
+  // (dust lets the sky's light in from above on every side: lit by what stood behind the eye it was grey smoke before a
+  // dark wood, darker than the snow it came from)
+  vec3 aN = vMisc.y < 0.5 ? normalize(N * 0.35 + vec3(0.0, 1.0, 0.0)) : N;
+  vec3 amb = (envIrradiance(aN) * 1.1 + hemiIrradiance(aN)) * RECIPROCAL_PI * (0.8 + 0.2 * hgt);
   // the lamps and floodlights round it: snow dust scatters their light through and through (no dark side: with a
   // surface's cosine the spray stood as black smoke before a floodlit run), and the lit snow under it shines up into it
   vec3 col = vCol.rgb * (sun + amb) * (1.0 + grain);

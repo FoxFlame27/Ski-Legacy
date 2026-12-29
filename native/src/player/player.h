@@ -105,6 +105,8 @@ public:
   double inBoxes(double x, double z, double feetY) const;   // how deep a body there is in a collider box (<= 0: clear of all)
   /// (Phase 5) the camera shake / FOV punch of a hit
   void shake(double amount) { shake_ = std::max(shake_, amount); }
+  /// 0 .. 1: boughs beating at you this moment: the body is shaken, the view rattles (Dec 29 2026, the user: "you should kinda vibrate")
+  double rattle() const { return rattle_; }
 
   // state
   PlayerMode mode = PlayerMode::Walk;
@@ -145,6 +147,7 @@ public:
   enum class View : uint8_t { Third, First } view = View::Third;
   struct TreeHit { Tree tree; dvec3 at, v; bool trunk; };
   std::vector<TreeHit> treeHits;     // trees skied into (game/treefx breaks their branches), drained each frame too
+  std::vector<Tree> boughs_;        // (whose boughs you are in, this step)
   std::vector<PlayerEvent> events;   // drained by the game each frame (audio, rumble, HUD)
   // freestyle tricks (player/tricks: spins, flips, grabs after a deliberate jump; judged and scored on landing)
   Tricks tricks;
@@ -246,7 +249,8 @@ private:
   dvec3 camPos_{0, 3, 6}, camLook_{0}, camFocus_{0};
   double camFocusY_ = 0;
   bool camFocusInit_ = false, camShake_ = true;
-  double camDip_ = 0, camDipV_ = 0, fovKick_ = 0, airBlend_ = 0, travelYaw_ = PI, shake_ = 0, camFov_ = 65;
+  dvec3 treeDodge_{0}, treeCam_{0}; double treeDodgeT_ = 0;   // (through a tree's boughs: the camera swings out to the open side)
+  double camDip_ = 0, camDipV_ = 0, fovKick_ = 0, airBlend_ = 0, travelYaw_ = PI, shake_ = 0, rattle_ = 0, thick_ = 0, camFov_ = 65;
   // first person (player.js fpCam / fpBase / fpSlope / fpCrash)
   struct FpCam {
     dvec3 off{0}, offV{0}; bool init = false;

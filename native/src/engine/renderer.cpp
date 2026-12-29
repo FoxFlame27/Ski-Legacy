@@ -1270,6 +1270,7 @@ void Renderer::setMaterial(const Material& m, bool pine, float height) {
     if (m.emissiveTex || !m.detailTex) e.z = 0;
     dev_->setVec4("uCabE", glm::value_ptr(e));
   }
+  else if (m.shading == 15) kind = 15;   // (icicles)
   else if (m.shading == 12) kind = 12;   // (a house's window panes: lit from inside at night, some of them)
   else if (m.shading == 13) kind = 13;   // (the village's streets, their setts and the snow on them: world/village_paving)
   else if (m.shading == 11) kind = 11;   // (the streets' setts: the snow on them by the place in the world)

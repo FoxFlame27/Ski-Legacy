@@ -205,6 +205,7 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
   st.hasNormal = true;
   st.normal = p.air ? UP : normalize(V3(p.normal));
   st.air = p.air;
+  st.rattle = p.mode == PlayerMode::Ski || p.mode == PlayerMode::Fall ? p.rattle() : 0;
   st.flip = p.mode == PlayerMode::Ski ? p.flip : 0;
   st.hasFlipHeading = true; st.flipHeading = p.airTravel();
   // (player.js: the grab and the spin arms follow the trick in the air and ease out after a touchdown)

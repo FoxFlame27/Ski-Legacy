@@ -146,6 +146,11 @@ bool Snowmobiles::update(double dt, const In& in) {
     };
     for (double k : {0.95, -0.85}) {
       const double cx = np.x + fx * k, cz = np.z + fz * k, PR = 0.72;
+      if (std::hypot(vx, vz) > 1.5) {   // (every bough it brushes breaks, not only the thick of the crown)
+        static thread_local std::vector<Tree> near;
+        c_.scenery->boughsAt(cx, cz, PR, near);
+        for (const Tree& t : near) if (treeHits.size() < 8 && !c_.scenery->felled(t) && std::hypot(cx - t.x, cz - t.z) > PR + double(t.crown)) treeHits.push_back({t, dvec3(cx, np.y, cz), dvec3(vx, 0, vz), false});
+      }
       if (const Tree* t = c_.scenery->treeAt(cx, cz, PR, true)) {   // (the whole tree: its branches too)
         double dx = cx - t->x, dz = cz - t->z, l = std::hypot(dx, dz);
         if (l < 1e-6) { dx = 1; dz = 0; l = 1; }

@@ -554,15 +554,24 @@ bool slHurtGone() {
   vec3 q = vHq.xyz;
   if (length(q.xz) < max(0.06, vHq.w * 0.022) + 0.10 * exp(-q.y * 2.2)) return false;   // (the stem)
   float az = atan(q.z, q.x);
+  if (H[3].z > 0.0 && slTuft(q.xz * 3.3 + vec2(q.y * 2.1, H[3].y * 9.0)) * 0.6 + slTuft(q.zx * 29.0 + q.y * 17.0) * 0.4 < H[3].z) return true;   // (torn to pieces as it snapped)
   float n1 = slTuft(vec2(az * 3.4 + H[3].y * 13.0, q.y * 3.3)), n2 = slTuft(vec2(az * 15.0, q.y * 14.0) + 5.0), n3 = slTuft(q.xz * 34.0 + q.y * 21.0);
   for (int k = 0; k < 2; k++) {
     vec4 s = H[k];
     if (s.w <= 0.0) continue;
     vec2 d = vec2(sin(s.x), cos(s.x));
     float dn = dot(q.xz, d), dl = abs(q.x * d.y - q.z * d.x);
+    if (abs(s.z) > 100.0) {   // (through the crown: the boughs go one after the other as you come to them)
+      if ((q.x * d.y - q.z * d.x) * sign(s.z) > abs(s.z) - 200.0 + (n1 - 0.5) * 0.9) continue;
+      s.z = 50.0;
+    }
     // (each bough broken where it was weakest; its needles fray out over the last hand's breadth)
     float cut = s.y + (n1 - 0.42) * 0.55 + (n2 - 0.5) * 0.16 + (n3 - 0.5) * 0.12;
-    if (dn > cut && dl < dn * (s.z + (n1 - 0.5) * 0.30) && q.y < s.w + (n1 - 0.5) * 1.0 + (n2 - 0.5) * 0.3) return true;
+    float n4 = slTuft(q.xz * 4.1 + q.y * 2.7), over = q.y - s.w - (n1 - 0.5) * 1.0 - (n2 - 0.5) * 0.3;
+    // (its sides torn too: one noise by the angle alone left them dead straight)
+    if (dn > cut && dl < dn * (s.z + (n1 - 0.5) * 0.30) + (n4 - 0.5) * 0.9 + (n3 - 0.5) * 0.25 && over < 0.0) return true;
+    // (the boughs left beside the gap: stripped, light between their twigs; under their snow they were solid boards)
+    if (dn > cut - 1.3 && over < 0.7 && dl < dn * s.z + 0.8 && n3 * 0.55 + slTuft(q.zx * 57.0 - q.y * 39.0) * 0.45 < 0.40 - 0.16 * smoothstep(0.4, 1.3, cut - dn)) return true;
   }
   return false;
 }
@@ -706,6 +715,20 @@ float rkN(vec3 p) { return rkNoise(mat3(0.80, 0.36, -0.48, -0.60, 0.48, -0.64, 0
 // ---- vegetation.js pine shading
 // (native) spruce / fir green-black needles (vegetation.js's logo navy read as blue trees once lit) and near-white snow
 const vec3 PINE_SNOW = vec3(0.82, 0.845, 0.875);
+vec3 pineNeedle(vec3 tex);
+float pineTexSnow(vec3 tex);
+// (what is under the snow of a bough that lost it: needles, taken from beside it on the same branch where none lies; it
+// was one flat dark colour, a shaken crown looked like cut cardboard)
+vec3 pineBare(vec2 uv, float nh) {
+  vec3 nd = vec3(0.062, 0.098, 0.047) * (0.55 + 0.9 * slTuft(vec2(uv.x + uv.y, uv.x - uv.y) * vec2(420.0, 90.0))); float got = 0.0;
+  vec2 o[4] = vec2[4](vec2(0.071, 0.043), vec2(-0.093, 0.061), vec2(0.037, -0.117), vec2(-0.141, -0.083));
+  for (int i = 0; i < 4; i++) {
+    vec4 t = texture(uBase, uv + o[i]);
+    float w = (1.0 - got) * step(0.55, t.a) * step(pineTexSnow(t.rgb), 0.25) * step(t.r, t.g * 1.04);
+    nd = mix(nd, pineNeedle(t.rgb) * 1.7, w); got = max(got, w);
+  }
+  return nd * (0.72 + 0.56 * nh);
+}
 vec3 pineNeedle(vec3 tex) {
   if (tex.r > tex.g * 1.08) return tex * 0.6;   // (the bark)
   // (Dec 25 2026: the needles' own colours, from the modelled branches' photographs; the old two greens only as a tint)
@@ -725,6 +748,11 @@ float pineSnowMask(vec3 tex, vec3 wn, vec3 op, float veil) {
 float rdH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float rdN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(rdH(i), rdH(i + vec2(1.0, 0.0)), f.x), mix(rdH(i + vec2(0.0, 1.0)), rdH(i + vec2(1.0, 1.0)), f.x), f.y); }
+// what a piece of ice mirrors and lets through: the sky's gradient above, the snowfields below
+vec3 iceWorld(vec3 r) {
+  vec3 up = envRadiance(vec3(r.x, abs(r.y), r.z), 0.03) * 1.25 + uFogColor.rgb * (exp(-abs(r.y) * 5.0) * 0.5 * uHemiSky.w);
+  return mix(up, uEnvGround.rgb * uHemiSky.w * 0.8, smoothstep(0.05, -0.14, r.y));
+}
 float rdF(vec2 p) { return rdN(p) * 0.5 + rdN(p * 2.03 + 7.1) * 0.25 + rdN(p * 4.01 + 3.3) * 0.125 + rdN(p * 8.1 + 1.7) * 0.0625; }
 // a cleared road (roads, junctions, car parks, the asphalt of the village's forecourts): grey tarmac, darker where it is wet;
 // the snow lies ragged along its edge (e metres inside it), in worn patches as the place has them and thin between the
@@ -1087,7 +1115,7 @@ void main() {
   if (kind == 1) {
     // pine: dark green needles, snow on needles facing the sky
     vec3 pineTex = base.rgb;
-    base.rgb = pineNeedle(pineTex);
+    base.rgb = pineNeedle(pineTex) * mix(1.4, 1.0, smoothstep(18.0, 80.0, dist));   // (close by a crown in the shade was black: snow all round it throws light back in, you see its green)
     // (the fine frosting only from afar, or while it snows: close by it lay over the needles as a flat grey film)
     snowA = clamp(pineSnowMask(pineTex, n, vObj, max(smoothstep(35.0, 120.0, dist), uMisc.y)) * (1.0 + uMisc.y) * (1.0 - 0.25 * smoothstep(60.0, 450.0, dist)), 0.0, 1.0);
 #ifdef SL_HURT
@@ -1095,13 +1123,25 @@ void main() {
       mat4 H = uHurt[vHi];
       float nh = slTuft(vHq.xz * 2.3 + vHq.y * 1.7 + H[3].y) * 0.6 + slTuft(vHq.xz * 7.1 - vHq.y * 5.3) * 0.4;
       float left = mix(1.0, smoothstep(0.62, 0.74, nh + H[3].z * 0.5), 1.0 - smoothstep(H[3].w - 0.8, H[3].w + 0.6, vHq.y + (nh - 0.5) * 1.6));
-      base.rgb = mix(vec3(0.024, 0.040, 0.022) * (0.55 + 0.9 * nh), base.rgb, max(left, 1.0 - snowA));
+      // (only where you went through: brushing its tips does not empty the whole crown)
+      float open = 0.0;
+      for (int k = 0; k < 2; k++) {
+        vec4 s = H[k];
+        if (s.w <= 0.0) continue;
+        if (abs(s.z) <= 100.0) { open = 1.0; continue; }
+        vec2 d = vec2(sin(s.x), cos(s.x));
+        float ahead = (vHq.x * d.y - vHq.z * d.x) * sign(s.z) - (abs(s.z) - 200.0);
+        open = max(open, smoothstep(s.y - 1.7, s.y - 0.6, dot(vHq.xz, d) + (nh - 0.5) * 1.4) * (1.0 - smoothstep(0.2, 1.0, ahead)));
+      }
+      left = max(left, 1.0 - open);
+      // (needles wherever the photograph shows snow or its bluish rim: the rim stayed as a thin white line)
+      base.rgb = mix(pineBare(vUV, nh), base.rgb, max(left, 1.0 - smoothstep(0.02, 0.22, pineTexSnow(pineTex))));
       snowA *= left;
     }
 #else
     if (vTint.a < 0.0) {   // (a bough broken off, game/treefx: it lost its snow as it snapped)
       float nh = slTuft(vUV * 31.0 + vTint.rg * 9.0) * 0.6 + slTuft(vUV * 83.0) * 0.4, left = smoothstep(0.70, 0.80, nh);
-      base.rgb = mix(vec3(0.026, 0.044, 0.023) * (0.6 + 0.9 * nh), base.rgb, max(left, 1.0 - snowA));
+      base.rgb = mix(pineBare(vUV, nh), base.rgb, max(left, 1.0 - smoothstep(0.02, 0.22, pineTexSnow(pineTex))));
       snowA *= left;
     }
 #endif
@@ -1341,6 +1381,33 @@ void main() {
       oColor = vec4(base.rgb * hz + hz * 0.4, ag);
       return;
     }
+  }
+#endif
+#ifndef SL_PINE
+  if (kind == 15) {
+    // icicles (tools/buildings/icicles.py). vUV: x a number for each of them, y metres below the root (the ledge they hang
+    // on: just above it). A clear rod turns what lies behind it round: the sky low down, the snow on top, in thin bright and
+    // dark streaks; ripples a centimetre apart run round it, air makes its middle milky, most of all up at the root
+    float down = vUV.y, id = vUV.x, fw = fwidth(down);
+    vec4 nz = texture(uNoise, vec2(id * 3.7 + down * 0.11, down * 1.35 + id * 5.0)), nb = texture(uNoise, vec2(id * 9.1, down * 3.1 + id * 2.0));
+    float rip = sin(down * 560.0 + id * 40.0 + 2.6 * sin(down * 83.0 + id * 17.0)) * (1.0 - smoothstep(0.0022, 0.0065, fw)) * (0.4 + 0.9 * nz.r);
+    vec3 ni = normalize(n + vec3((nz.a - 0.5) * 0.5, rip * 0.30 + (nb.r - 0.5) * 0.45, (nb.a - 0.5) * 0.5));
+    float nv = saturate(dot(ni, v)), F = 0.02 + 0.98 * pow(1.0 - nv, 5.0);
+    vec3 t1 = refract(-v, ni, 1.0 / 1.31);
+    vec2 hn = normalize(ni.xz + vec2(1e-5)), q2 = hn - t1.xz * (2.0 * dot(hn, t1.xz) / max(dot(t1.xz, t1.xz), 1e-4));
+    vec3 n2 = normalize(vec3(q2.x, 0.0, q2.y)), t2 = refract(t1, -n2, 1.31);
+    if (dot(t2, t2) < 0.5) t2 = reflect(t1, -n2);
+    float root = down < 0.0 ? 1.0 : exp(-down * 16.0), air = smoothstep(0.42, 0.72, nb.r);
+    float milk = saturate((0.10 + 0.42 * root + 0.30 * air) * (0.35 + 0.65 * smoothstep(0.25, 0.9, nv)));
+    vec3 l = uSunDir.xyz, sunE = uSunColor.rgb * sh;
+    vec3 white = (sunE * (0.25 + 0.75 * saturate(dot(n, l) * 0.6 + 0.4)) + hemiIrradiance(n) + envIrradiance(n)) * RECIPROCAL_PI * vec3(0.70, 0.79, 0.86);
+    vec3 ice = mix(iceWorld(t2) * vec3(0.84, 0.93, 0.97), white, milk);
+    ice = mix(ice, iceWorld(reflect(-v, ni)), F);
+    float a = clamp(0.30 + 0.62 * pow(1.0 - nv, 1.6) + milk * 0.62, 0.0, 0.96);
+    ice += (sunE * saturate(dot(ni, l)) * BRDF_GGX(l, v, ni, vec3(0.03), 0.14) + sunE * pow(saturate(dot(-v, l)), 8.0) * 0.12) / a;
+    ice += localLights(vec3(0.55, 0.62, 0.68), n, vRel, v, 0.2, vec3(0.04)) * 0.7;
+    oColor = vec4(max(applyFog(ice, vRel), vec3(0.0)), a);
+    return;
   }
 #endif
   Lit L = lightSurface(base.rgb, metallic, rough, n, v, sh, gn);

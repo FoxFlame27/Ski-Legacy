@@ -867,19 +867,35 @@ void Player::collide(double speed, double feetY, double above) {
         p.x = t->x + dx / d * (t->trunk + R + 0.01); p.z = t->z + dz / d * (t->trunk + R + 0.01);
         bounce(dx / d, dz / d, speed, false);
       }
-    } else if (const Tree* t2 = scenery_->treeAt(p.x, p.z, R, true); t2 && !scenery_->felled(*t2)) {
-      double dx = p.x - t2->x, dz = p.z - t2->z, d = std::hypot(dx, dz);
-      if (d == 0) d = 1;
-      // (fast, or falling: the branches break and let you through, each step costs some speed; slow they hold you off)
-      // (the user, Dec 25: "the leaves should break when you crash into them and you only slow down a bit")
-      if (mode != PlayerMode::Walk && speed > 2) {
-        treeHits.push_back({*t2, p, vel, false});
-        vel.x *= 0.9962; vel.z *= 0.9935;
-        shake_ = std::max(shake_, std::min(0.35, speed / 40));
-      } else {
+    } else if (mode == PlayerMode::Walk || speed <= 2) {   // (slow, the thick of the crown holds you off)
+      if (const Tree* t2 = scenery_->treeAt(p.x, p.z, R, true); t2 && !scenery_->felled(*t2)) {
+        double dx = p.x - t2->x, dz = p.z - t2->z, d = std::hypot(dx, dz);
+        if (d == 0) d = 1;
         p.x = t2->x + dx / d * (t2->crown + R + 0.01); p.z = t2->z + dz / d * (t2->crown + R + 0.01);
         bounce(dx / d, dz / d, speed, true);
       }
+    }
+    // fast, or falling: the branches break and let you through, each step costs some speed
+    // (the user, Dec 25: "the leaves should break when you crash into them and you only slow down a bit"; Dec 29: "look
+    // here the leaves still dont break": only the inner third of a crown counted, you went through the rest of the boughs
+    // you saw and they stayed whole. Now every bough that is drawn, of every tree you touch)
+    if (mode != PlayerMode::Walk && speed > 2) {
+      scenery_->boughsAt(p.x, p.z, R * 0.8, boughs_);
+      double thick = 0;
+      for (const Tree& t : boughs_) {
+        if (scenery_->felled(t)) continue;
+        const double d = std::hypot(p.x - t.x, p.z - t.z), reach = Scenery::boughReach(t);
+        treeHits.push_back({t, p, vel, false});
+        thick = std::max(thick, std::clamp((reach + R * 0.8 - d) / std::max(0.3, reach - t.crown), 0.0, 1.0));
+      }
+      if (thick > 0) {
+        const double k = 1 - 0.0030 * thick * thick;   // (the tips hardly slow you, the thick of the crown a bit)
+        vel.x *= k; vel.z *= k;
+        shake_ = std::max(shake_, std::min(0.30, speed / 45) * thick);
+      }
+      // (the first touch the hardest knock, then the boughs drum on you as long as you are among them)
+      if (thick > 0) { const double k = std::clamp(speed / 14, 0.25, 1.0) * (0.35 + 0.65 * thick); rattle_ = std::max(rattle_, thick_ <= 0 ? std::min(1.0, 0.45 + k) : 0.55 * k); }
+      thick_ = thick;
     }
   }
 }
@@ -1010,6 +1026,7 @@ void Player::updateCamera(double dt, const PlayerFrameControls& f) {
   camDipV_ += (-90 * camDip_ - 15 * camDipV_) * dt;
   camDip_ = clamp(camDip_ + camDipV_ * dt, -0.9, 0.5);
   shake_ = std::max(0.0, shake_ - dt * 2.5);
+  rattle_ *= std::exp(-dt * 4.2); if (rattle_ < 0.01) rattle_ = 0;
   fovKick_ = std::max(0.0, fovKick_ - dt * 2.5);
   double longAir = air && airTime > 0.25 ? 1 : 0;
   airBlend_ = lerp(airBlend_, longAir, 1 - std::exp(-dt * (longAir ? 2.5 : 4)));
@@ -1044,6 +1061,20 @@ void Player::updateCamera(double dt, const PlayerFrameControls& f) {
   double dist = (sit ? std::max(camDist_, 8.0) : camDist_) - (skiing ? smoothstep(8, 30, sp) * 0.7 : 0) + airBlend_ * 0.9 + (mode == PlayerMode::Fall ? 0.6 : 0);
   dvec3 desired(camFocus_.x + std::sin(camYaw_) * std::cos(camPitch_) * dist, camFocus_.y - std::sin(camPitch_) * dist + 0.3,
                 camFocus_.z + std::cos(camYaw_) * std::cos(camPitch_) * dist);
+  treeDodgeT_ = std::max(0.0, treeDodgeT_ - dt);
+  // (about to go through a tree's boughs: its crown would stand between you and the camera, so that goes round by the
+  // open side, and starts before you get there: you see yourself break through)
+  if (scenery_ && skiing && !air && sp > 4)
+    for (double a : {0.0, 0.16, 0.32, 0.48}) {
+      const double qx = renderPos.x + vel.x * a, qz = renderPos.z + vel.z * a, vv = std::hypot(vel.x, vel.z);
+      const Tree* t = vv > 3 ? scenery_->treeAt(qx, qz, 0.3, true) : nullptr;
+      if (!t || scenery_->felled(*t)) continue;
+      const double ux = vel.x / vv, uz = vel.z / vv, lat = (qx - t->x) * uz - (qz - t->z) * ux, sg = lat < 0 ? -1 : 1;
+      treeDodge_ = dvec3(uz, 0, -ux) * (sg * clamp(double(t->crown) - std::fabs(lat) + 1.7, 0.0, 3.4)); treeDodgeT_ = 0.42;
+      break;
+    }
+  treeCam_ = glm::mix(treeCam_, treeDodgeT_ > 0 ? treeDodge_ : dvec3(0), 1 - std::exp(-dt * (treeDodgeT_ > 0 ? 9 : 1.8)));
+  desired += treeCam_;
   double gy = world_.groundHeight(desired.x, desired.z) + 0.5;
   if (desired.y < gy) desired.y = gy;
   double mx = (desired.x + camFocus_.x) / 2, mz = (desired.z + camFocus_.z) / 2, my = (desired.y + camFocus_.y) / 2;
@@ -1090,7 +1121,7 @@ void Player::updateCamera(double dt, const PlayerFrameControls& f) {
 void Player::cameraFor(Camera& cam) const {
   double t = time_;
   double fast = mode == PlayerMode::Ski && !air ? smoothstep(15, 36, speed()) : 0;
-  double vib = camShake_ ? fast * 0.009 + shake_ * 0.05 : 0;
+  double vib = camShake_ ? fast * 0.009 + shake_ * 0.05 + rattle_ * 0.075 : 0;
   dvec3 jit((std::sin(t * 57) * 0.6 + std::sin(t * 31.7 + 1) * 0.4) * vib, (std::sin(t * 49 + 2) * 0.6 + std::sin(t * 23.3) * 0.4) * vib,
             (std::sin(t * 43 + 4) * 0.6 + std::sin(t * 37.1 + 3) * 0.4) * vib);
   cam.fovY = float(camFov_);
@@ -1214,7 +1245,7 @@ void Player::updateFirstPerson(double dt, const PlayerFrameControls& f, double s
   // speed: a fine buzz through the skis (more when skidding), and the shake of hard landings
   const double fast = skiing && !air ? sstep(14, 34, sp) : 0;
   const double chatter = skiing && !air ? clamp(sideslip, 0, 1) * sstep(5, 14, sp) : 0;
-  const double amp = f.camShake ? fast * 0.0022 + chatter * 0.0035 + shake_ * 0.014 : 0;
+  const double amp = f.camShake ? fast * 0.0022 + chatter * 0.0035 + shake_ * 0.014 + rattle_ * 0.026 : 0;
   const double t = S.t;
   auto buzz = [&](double a, double b, double c) { return (std::sin(t * a + c) * 0.6 + std::sin(t * b + c * 1.7) * 0.4) * amp; };
   glm::dquat q = eulerYXZ(pitch + buzz(71, 43.7, 0.3), yaw0 + S.lead + lookYaw_ + PI + buzz(53, 31.3, 1.9) * 0.5, roll + buzz(59, 37.1, 4.1) * 0.7);

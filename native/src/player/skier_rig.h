@@ -47,6 +47,7 @@ struct RigState {
   bool hasEdge = false; double edge = 0;          // (st.edge undefined: lean * 0.6)
   bool tuck = false;
   double plow = 0, skid = 0;
+  double rattle = 0;   // 0 .. 1: boughs beating at you: the body shakes
   bool hasNormal = false; three::V3 normal{0, 1, 0};
   bool air = false;
   double flip = 0;
@@ -323,6 +324,8 @@ private:
   void straightLegs(double dt, double w, const V3& fwd);
   void runLive(double dt, double w, const RigState& st);
   void poseSitLive(double dt, const RigState& st, const V3& fwd, const V3& right);
+  void raiseEyes(const V3& right, double nod);
+  void seatWay(double t, bool chair, double v[8], double& yaw, double& nod) const;   // (how somebody sits just now: body_polish.cpp)
   void benchArmsLive(const RigState& st, const V3& fwd, const V3& right, double lean);
   void footJumpLayer(double dt, const RigState& st, const V3& fwd, const V3& right);   // (foot_jump.cpp)
   /// (ski_clips_rig.cpp) the animator's clips over poseSki's pose: the carve by its lean, the idle, the jump's phases,
@@ -348,6 +351,10 @@ private:
   void changeGear(const RigState& st, const V3& fwd, const V3& right);
   void reachLayer(const RigState& st, const V3& fwd, const V3& right);
   struct Change { bool on = false; double pole[2]{0, 0}, press[2]{0, 0}, back = 0; V3 ankle[2]; } chg_;   // (the skis coming off: a pole on a binding, the skis on their way to the back)
+  void clearPoles(double dt, const RigState& st, const V3& right);   // (each pole turned about the fist until it passes beside the body)
+  V3 poleOff_[2] = {V3(0), V3(0)};
+  double headWas_ = 0, turnR_ = 0, turnW_ = 0, turnPh_ = 0;   // (turning on the spot on skis: the heading a tick ago, rad/s, how much, the steps' clock)
+  bool headOk_ = false;
   void shutHands(double dt, const RigState& st);   // (the fingers round what the hand holds: a pole, a lift's stick, its safety bar)
   double shut_[2]{0, 0};
   bool polesLap_ = false;   // (on a chairlift with its bar down: the poles lie on the seat)

@@ -307,12 +307,6 @@ std::shared_ptr<Model> buildChairTerminal(gfx::Device& dev, World& world, const 
       for (float y = 0.8f; y < b - 0.2f; y += 0.32f) K.bar(METAL, vec3(-0.2f, y, z + hw + 0.14f), vec3(0.2f, y, z + hw + 0.14f), 0.035f, c.steel);
     }
   }
-  // icicles along the pod's lower edge
-  for (int i = 0; i < 26; i++) {
-    const float t = std::sin(float(i) * 12.9898f + float(p.x)) * 43758.5453f, r = t - std::floor(t), z = 0.2f + (Z1 - W) * float(i) / 26, sx = i % 2 ? 1.f : -1.f, h = 0.12f + 0.34f * r;
-    Geo ic = cylinderGeo(0.022f, 0.002f, h, 5); ic.translate(sx * (W - 0.10f), b + 0.10f - h / 2, z);
-    K.add(PAINT, std::move(ic), hexColor("#cfe0ec"));
-  }
 
   }
 

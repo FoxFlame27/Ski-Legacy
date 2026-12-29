@@ -15,9 +15,10 @@
 namespace sl {
 
 // the mountain's trees, grown by tools/trees/make_trees.py: the crown's radius / height, how far out its boughs stop you
-struct TreeKind { const char* model; double r, crown; };
+// (reach: how far out the drawn boughs hang from the foot to 0.3 of the height, measured on the models)
+struct TreeKind { const char* model; double r, crown, reach; };
 static const TreeKind TREES[Scenery::TREE_KINDS] = {
-  {"trees/spruce_a", 0.185, 0.115}, {"trees/spruce_b", 0.140, 0.09}, {"trees/fir", 0.225, 0.135}, {"trees/laden", 0.165, 0.10}, {"trees/young", 0.33, 0.18}};
+  {"trees/spruce_a", 0.185, 0.115, 0.275}, {"trees/spruce_b", 0.140, 0.09, 0.182}, {"trees/fir", 0.225, 0.135, 0.335}, {"trees/laden", 0.165, 0.10, 0.228}, {"trees/young", 0.33, 0.18, 0.325}};
 
 // ---- the rocks (boulders.js ROCKS, vegetation.js rockSpot / placeRock)
 // the models' proportions (unit width = the longest horizontal side, base at y = 0): h height / width, d depth / width,
@@ -580,6 +581,7 @@ bool Scenery::felled(const Tree& t) const {
 void Scenery::updateHurt(double dt) {
   for (TreeHurt& h : hurts_) {
     h.bendT = std::min(99.f, h.bendT + float(dt));
+    for (int k = 0; k < 2; k++) if (h.front[k] < 90) { h.front[k] += h.frontV[k] * float(dt); if (h.front[k] > float(boughReach(h.tree)) + 1.5f) h.front[k] = 99; }
     if (h.breakH > 0 && (h.fall < h.fallTo || std::fabs(h.fallV) > 0.02f)) {
       // (the top tips over like a felled stem, held a little by its fibres, and settles into the snow)
       h.fallV += float(dt) * (1.2f + 9.f * std::sin(std::min(1.5f, h.fall + 0.12f)) - 0.9f * h.fallV);
@@ -604,8 +606,10 @@ void Scenery::submitForest(Renderer& r) {
       const float swing = h.bend * std::exp(-1.5f * h.bendT) * std::sin(6.2832f * h.freq * h.bendT + 0.35f) + h.lean * std::min(1.f, h.bendT * 4.f);
       mat4 m(0);
       m[0] = h.cut[0]; m[1] = h.cut[1];
+      // (all of a side: 200 + how far along it is open, the sign the way it is opening)
+      for (int k = 0; k < 2; k++) if (m[k].z > 10) m[k].z = h.frontS[k] * (200.f + std::clamp(h.front[k], -60.f, 60.f));
       m[2] = vec4(h.bendDir, swing, h.breakH, h.fall);
-      m[3] = vec4(h.fallDir, h.seed, 0.f, h.shaken);
+      m[3] = vec4(h.fallDir, h.seed, h.strip, h.shaken);
       H.push_back(m);
     }
     if (!H.empty()) r.setHurt(H);
@@ -714,6 +718,25 @@ void Scenery::submit(Renderer& r, bool trees, bool buildings, bool view) {
     if (!vis && !cast) continue;
     r.submitModel(*p.model, p.pos, p.local, nullptr, cast, d > 400 ? 1 : 0, vis);
   }
+}
+
+double Scenery::boughReach(const Tree& t) { return std::max(double(t.crown), double(t.s) * TREES[std::clamp(int(t.type), 0, TREE_KINDS - 1)].reach); }
+
+void Scenery::boughsAt(double x, double z, double r, std::vector<Tree>& out) const {
+  out.clear();
+  if (noTrees) return;
+  const double REACH = 9;
+  const int64_t cx0 = int64_t(std::floor((x - r - REACH) / CELL)), cx1 = int64_t(std::floor((x + r + REACH + SPACING) / CELL));
+  const int64_t cz0 = int64_t(std::floor((z - r - REACH) / CELL)), cz1 = int64_t(std::floor((z + r + REACH + SPACING) / CELL));
+  for (int64_t cx = cx0; cx <= cx1; cx++)
+    for (int64_t cz = cz0; cz <= cz1; cz++) {
+      const auto it = cells_.find(key(cx, cz));
+      if (it == cells_.end()) continue;
+      for (const Tree& t : it->second.trees) {
+        const double dx = x - t.x, dz = z - t.z, tr = r + boughReach(t);
+        if (dx * dx + dz * dz < tr * tr) out.push_back(t);
+      }
+    }
 }
 
 const Tree* Scenery::treeAt(double x, double z, double r, bool crown) const {

@@ -537,6 +537,11 @@ void Drive::collide(double now) {
   static thread_local int stampN = 0;
   for (double k : {d.half - R, 0.0, -(d.half - R)}) {
     double cx = d.x + fx * k, cz = d.z + fz * k;
+    if (sp > 1.5) {   // (every bough it brushes breaks, not only the thick of the crown)
+      static thread_local std::vector<Tree> near;
+      scenery_.boughsAt(cx, cz, R * 0.8, near);
+      for (const Tree& t : near) if (treeHits.size() < 8 && !scenery_.felled(t) && std::hypot(cx - t.x, cz - t.z) > R + t.crown) treeHits.push_back({t, dvec3(cx, d.y, cz), dvec3(d.vx, 0, d.vz), false});
+    }
     if (const Tree* t = scenery_.treeAt(cx, cz, R, true)) {
       double dx = cx - t->x, dz = cz - t->z, l = std::hypot(dx, dz);
       if (l < 1e-6) l = 1;

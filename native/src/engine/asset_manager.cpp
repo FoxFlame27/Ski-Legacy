@@ -303,6 +303,7 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
     o.name = m.name ? m.name : "";
     // (Phase 7) car paint: the instance's colour replaces it (cars.js: the materials named like paint)
     { std::string n = o.name; for (auto& ch : n) ch = char(std::tolower(uint8_t(ch))); if (n.find("paint") != std::string::npos) o.paint = 1; }
+    if (o.name == "ice") { o.shading = 15; o.alpha = Material::Alpha::Blend; o.doubleSided = false; }   // (the icicles: tools/buildings/icicles.py)
     model->materials.push_back(o);
   }
   if (model->materials.empty()) model->materials.push_back(Material{});

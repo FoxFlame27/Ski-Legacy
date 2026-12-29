@@ -261,41 +261,98 @@ void SkierRig::poseSitLive(double dt, const RigState& st, const V3& fwd, const V
     const double side = i == 0 ? -1 : 1;
     const V3 J = wpos(b[i == 0 ? RigModel::lUp : RigModel::rUp]), K = wpos(b[i == 0 ? RigModel::lLeg : RigModel::rLeg]);
     // (the safety bar down: a hand on it either side, the arms reaching out; up: the hands on the thighs)
-    const V3 lap = vlerp(J, K, i == 0 ? 0.74 : 0.66) + UP * 0.115 + right * (side * 0.03), fing = normalize(fwd * 0.90 - UP * 0.43), palm = normalize(fwd * -0.43 - UP * 0.90),
+    const double held = hasPoles_ && !carry_ ? 1 : 0;   // (a pole in it: beside the thigh, so that it runs past the knee's outside)
+    const V3 lap = vlerp(J, K, i == 0 ? 0.70 : 0.62) + UP * (0.115 - 0.035 * held) + right * (side * (0.03 + 0.10 * held)), fing = normalize(fwd * 0.90 - UP * 0.43), palm = normalize(fwd * -0.43 - UP * 0.90),
              bar = seat + fwd * liftgeo::BAR_AHEAD + UP * liftgeo::BAR_UP + right * st.barGrip[i] - fing * 0.07 - palm * 0.035;
     solveTwoBone(arm, fore, hand, vlerp(lap, bar, k), normalize(right * side + UP * (-0.8) + fwd * (-0.5)));
     aimHand(i, vlerp(fwd + UP * (-0.3) + right * (-side * 0.15), fing, k), vlerp(UP * (-0.35) + right * (-side), palm, k));
   }
-  const double lk = std::sin(t * 0.23) * 0.5 + std::sin(t * 0.57 + 1) * 0.2;
-  rotateWorld(b[RigModel::neck], right, -0.06 - 0.2 * down);
-  rotateWorld(b[RigModel::head], UP, lk + st.lookYaw * 0.7);
+  double way[8], yaw = 0, nod = 0;   // (they look about: at the slope, at whoever sits beside them, down at their skis)
+  if (st.fp < 1) seatWay(t, true, way, yaw, nod);
+  rotateWorld(b[RigModel::spine1], UP, yaw * 0.12);
+  rotateWorld(b[RigModel::neck], right, -0.06 - 0.12 * down - nod * 0.4);
+  rotateWorld(b[RigModel::neck], UP, yaw * 0.32);
+  rotateWorld(b[RigModel::head], right, -nod * 0.5);
+  rotateWorld(b[RigModel::head], UP, yaw * 0.52 + st.lookYaw * 0.7);
+  if (st.fp < 1) raiseEyes(right, nod + 0.25 * down);
 }
 
-// On a bench or a train seat, after poseBench has put the seat, the back and the legs where they go: the hands on top
-// of the thighs near the knees (they were inside the jacket), the elbows out; or, without a backrest to lie in, leaning
-// forward with the forearms on the knees; each person their own way and changing it every so often.
+// How somebody sits just now (the user, Dec 29 2026: "how people sit in the gondola looks so weird, like so stale"):
+// everyone in a way of their own, breathing, looking about, now and then shifting to another one.
+//   v: back (< 0) / forward, lean aside, turned, knees apart, left foot forward, right foot forward, where along the
+//   thighs the hands are, the hands together (1) or one on each; yaw, nod: where they look
+void SkierRig::seatWay(double t, bool chair, double v[8], double& yaw, double& nod) const {
+  static constexpr double WAYS[6][8] = {{-0.10, 0.03, 0.06, 0.10, 0.20, 0.06, 0.55, 0}, {0.30, 0, 0, 0.17, -0.14, -0.05, 0.86, 1}, {-0.05, -0.04, 0.10, 0.03, 0.05, 0.26, 0.34, 1},
+                                        {0.12, 0.05, 0.24, 0.12, -0.18, 0.12, 0.62, 0}, {-0.13, 0, -0.05, 0.13, 0.30, 0.28, 0.30, 1}, {0.20, -0.03, -0.10, 0.14, 0.02, -0.16, 0.74, 0}};
+  const double seed = seatPh_;
+  auto R = [seed](double n) { const double x = std::sin(seed * 12.9898 + n * 78.233) * 43758.5453; return x - std::floor(x); };
+  // (held for `len` seconds, then over to the next one within a second)
+  auto step = [&](double len, double n, double& i, double& w) { const double u = t / len + R(n) * 9; i = std::floor(u); w = ss(0, 1, (u - i) * len / 1.1); };
+  double i, w;
+  for (int k = 0; k < 8; k++) v[k] = 0;
+  if (!chair) {
+    step(13 + 6 * R(1), 2, i, w);
+    const int a = int(R(i - 1 + 200) * 6) % 6, b = int(R(i + 200) * 6) % 6;
+    for (int k = 0; k < 8; k++) v[k] = lerp(WAYS[a][k], WAYS[b][k], w);
+  }
+  const double side = R(3) < 0.5 ? -1 : 1;
+  auto look = [&](double n, double& y, double& d) {
+    const double u = R(n + 500), q = R(n + 500.5);
+    if (u < 0.30) { y = 0; d = 0.10 + 0.1 * q; } else if (u < 0.62) { y = side * (0.55 + 0.35 * q); d = -0.05; }
+    else if (u < 0.85) { y = -side * (0.4 + 0.4 * q); d = 0.02; } else { y = 0.15 * (q - 0.5); d = 0.42; }
+  };
+  step(3.1 + 2.4 * R(4), 5, i, w);
+  double y0, d0, y1, d1;
+  look(i - 1, y0, d0); look(i, y1, d1);
+  yaw = lerp(y0, y1, w); nod = lerp(d0, d1, w);
+  v[1] *= side; v[2] *= side;
+  if (side < 0) std::swap(v[4], v[5]);
+}
+
+// On a bench, a train seat or in a cabin, after poseBench has put the seat, the back and the legs where they go: each
+// person their own way (seatWay), the hands on top of the thighs, or together between the knees; the elbows down and
+// close (out to the sides they went through whoever sits beside you).
 void SkierRig::benchArmsLive(const RigState& st, const V3& fwd, const V3& right, double lean) {
   const RigModel& R = *M_;
   const int* b = R.b;
   if (seatPh_ < 0) seatPh_ = rnd() * 50;
   const double t = gait_.t + seatPh_;
-  const bool canLean = st.bench.recline < 0.3 && !st.bench.legsOut && st.fp < 1;
-  const double fw = canLean ? ss(0.3, 0.55, std::sin(t * 0.09)) : 0;
-  rotateWorld(b[RigModel::spine0], right, -0.34 * fw);
-  rotateWorld(b[RigModel::spine1], right, -0.24 * fw + std::sin(t * 1.5) * 0.008);
-  rotateWorld(b[RigModel::neck], right, 0.3 * fw + 0.02);
+  double P[8], yaw, nod;
+  seatWay(t, st.bench.recline >= 0.3 || st.bench.legsOut, P, yaw, nod);
+  const bool own = st.fp >= 1;
+  if (own) { P[0] = std::min(P[0], 0.0); P[1] = P[2] = 0; yaw = nod = 0; }
+  const double br = std::sin(t * 1.55) * 0.012, sway = own ? 0 : std::sin(t * 0.83) * 0.014;
+  rotateWorld(b[RigModel::spine0], right, -(P[0] * 0.55 + br));
+  rotateWorld(b[RigModel::spine0], UP, (P[2] + yaw * 0.10) * 0.6);
+  rotateWorld(b[RigModel::spine0], fwd, P[1] + sway);
+  rotateWorld(b[RigModel::spine1], right, -(P[0] * 0.45 + br));
+  rotateWorld(b[RigModel::spine1], UP, (P[2] + yaw * 0.16) * 0.6);
+  rotateWorld(b[RigModel::neck], right, P[0] * 0.45 - nod * 0.4 + 0.02);
+  rotateWorld(b[RigModel::neck], UP, yaw * 0.30);
   relaxShoulders();
+  const V3 lK = wpos(b[RigModel::lLeg]), rK = wpos(b[RigModel::rLeg]), lJ = wpos(b[RigModel::lUp]), rJ = wpos(b[RigModel::rUp]);
   for (int i = 0; i < 2; i++) {
     const int arm = b[i == 0 ? RigModel::lArm : RigModel::rArm], fore = b[i == 0 ? RigModel::lFore : RigModel::rFore], hand = b[i == 0 ? RigModel::lHand : RigModel::rHand];
     const double side = i == 0 ? -1 : 1;
-    const V3 J = wpos(b[i == 0 ? RigModel::lUp : RigModel::rUp]), K = wpos(b[i == 0 ? RigModel::lLeg : RigModel::rLeg]);
-    const V3 along = normalize(K - J);
-    const V3 rest = vlerp(J, K, lean > 0.4 ? 0.5 : i == 0 ? 0.7 : 0.62) + UP * 0.115 + right * (side * 0.02);
-    const V3 fold = (J + K) * 0.5 + along * (R.thighLen * 0.62) + UP * 0.1 + right * (-side * 0.09);   // (the hands together ahead of the knees)
-    solveTwoBone(arm, fore, hand, vlerp(rest, fold, fw), normalize(right * side + UP * (-0.7) + fwd * (-0.5)));
-    aimHand(i, vlerp(along + right * (-side * 0.2) + UP * (-0.12), fwd * 0.6 + right * (-side) + UP * (-0.3), fw), vlerp(-UP, right * (-side) + UP * (-0.4), fw));
+    const V3 J = i == 0 ? lJ : rJ, K = i == 0 ? lK : rK, along = normalize(K - J);
+    const double u = lean > 0.4 ? 0.5 : std::max(0.36, P[6]) + 0.05 * (std::sin(seatPh_ * 7 + i * 2.4) * 0.5), j = lean > 0.4 ? 0 : clamp(P[7], 0, 1);
+    const V3 rest = vlerp(J, K, u) + UP * (0.115 + br * 0.4) + right * (side * 0.012);
+    const V3 mid = vlerp((lJ + rJ) * 0.5, (lK + rK) * 0.5, std::min(0.98, u + 0.10)) + UP * (u > 0.7 ? 0.075 : 0.145) + right * (side * 0.085);
+    solveTwoBone(arm, fore, hand, vlerp(rest, mid, j), normalize(right * (side * 0.72) + UP * (-1.0) + fwd * (-0.38)));
+    aimHand(i, normalize(vlerp(normalize(along + right * (-side * 0.26) + UP * (-0.10)), normalize(fwd * 0.6 + right * (-side * 0.78) + UP * (-0.12)), j)), normalize(vlerp(-UP, normalize(right * (-side * 0.55) + UP * (-0.55) - fwd * 0.6), j)));
   }
-  rotateWorld(b[RigModel::head], UP, std::sin(t * 0.2) * 0.4 + std::sin(t * 0.53) * 0.15 + st.lookYaw * 0.7);
+  rotateWorld(b[RigModel::head], right, P[0] * 0.40 - nod * 0.6);
+  rotateWorld(b[RigModel::head], UP, yaw * 0.50 + st.lookYaw * 0.7);
+  if (lean < 0.4) raiseEyes(right, nod);
+}
+// However the trunk leans: the eyes level, or as far down as they mean to look (each character's rounded back let the
+// head hang, everybody on a seat looked asleep).
+void SkierRig::raiseEyes(const V3& right, double nod) {
+  const int* b = M_->b;
+  const V3 f = applyQ(V3(0, 0, 1), mul(wquat(b[RigModel::head]), M_->headRestInv));
+  const double up = clamp(-(nod * 0.8 + 0.03) - std::asin(clamp(f.y, -1, 1)) - M_->madeLook, -0.3, 0.8);
+  if (b[RigModel::neck] >= 0) rotateWorld(b[RigModel::neck], right, up * 0.5);
+  rotateWorld(b[RigModel::head], right, up * (b[RigModel::neck] >= 0 ? 0.5 : 1.0));
 }
 
 } // namespace sl

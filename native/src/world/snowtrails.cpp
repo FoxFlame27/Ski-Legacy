@@ -108,6 +108,25 @@ void SnowTrails::emitSpray(const dvec3& at, const dvec3& vel, int n, float size,
   }
 }
 
+// (the user, Dec 29 2026: "make all the leaves on all the trees break super realistic": what came down with the boughs
+// stood in the air as cotton balls.) Dust that a bough lets go is spread out from the start, thin, and thins out more as
+// it sinks and drifts; in it the grains, which fall.
+void SnowTrails::sift(const dvec3& at, const dvec3& vel, int n, float wide) {
+  auto off = [&](float w) { const float a = rnd() + rnd() - 1, b = rnd() + rnd() - 1, c = rnd() + rnd() - 1; return dvec3(a, b * 0.8f, c) * double(w); };
+  const int np = int(float(n) * spray_ * 1.7f + rnd());
+  for (int i = 0; i < np && sparks_.size() < 5000; i++) {
+    Spark s{at + off(wide), vel * double(0.35f + 0.8f * rnd()) + off(0.8f), 0.7f + 1.1f * rnd(), 0, 0.12f + 0.18f * rnd(), rnd() * 6.28f, 0.05f + 0.09f * rnd()};
+    s.seed = rnd(); s.grow = 3.2f + 2.4f * rnd();
+    sparks_.push_back(s);
+  }
+  const int nc = int(float(n) * spray_ * 4.2f + rnd());
+  for (int i = 0; i < nc && sparks_.size() < 5000; i++) {
+    Spark s{at + off(wide * 0.9f), vel * double(0.7f + 0.7f * rnd()) + off(1.3f), 0.45f + 0.7f * rnd(), 0, 0.005f + 0.011f * rnd() * rnd() + (rnd() < 0.06f ? 0.014f : 0.f), rnd() * 6.28f, 0.7f + 0.3f * rnd()};
+    s.kind = 1; s.seed = rnd(); s.grow = 0;
+    sparks_.push_back(s);
+  }
+}
+
 void SnowTrails::curtain(const dvec3& from, const dvec3& to, const dvec3& vel, const dvec2& f, const dvec3& out, float k, bool far) {
   const double sp = glm::length(vel);
   const float dens = spray_ * (far ? 0.4f : 1.f);

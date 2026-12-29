@@ -166,7 +166,7 @@ Seat LiftLine::seatInto(size_t idx, int n) const {
   st.pos.y -= cfg.seatDrop;
   double lat, along, face = 1;
   if (!gondola) { const int m = seatCount(); lat = (std::min(n, m - 1) - (m - 1) / 2.0) * 0.62; along = 0.1; }
-  else { const int b = n >= 3 ? 1 : 0; lat = ((n % 3) - 1) * 0.55; along = b ? 0.95 : -0.95; face = b ? -1 : 1; }
+  else { const int b = n >= 3 ? 1 : 0; lat = ((n % 3) - 1) * 0.62; along = b ? 0.95 : -0.95; face = b ? -1 : 1; }
   if (!gondola) along = -0.02;
   st.pos.x += fx * along + lv.x * lat; st.pos.z += fz * along + lv.y * lat;
   st.fwd = dvec3(fx * face, 0, fz * face);

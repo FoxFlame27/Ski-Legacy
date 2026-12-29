@@ -35,6 +35,10 @@ public:
   bool inside() const { return room_ != Room::None; }
   Room room() const { return room_; }
   double deck(double x, double z) const;          // the floor under (x, z) while inside, else NaN
+  // (a house with a stair has every floor at once: deck() is the one you are on yourself, and with you upstairs the salesman
+  // fell through his floor to the snow far below) the ground floor; the stair or the floor upstairs
+  double lowerDeck(double x, double z) const;
+  double upperDeck(double x, double z) const;
   void fillColliders(std::vector<Collider>& out) const;
   void draw(Renderer& r);
   Lighting lighting(const Lighting& outside) const;

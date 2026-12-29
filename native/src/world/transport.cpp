@@ -841,6 +841,45 @@ void Transport::readRailLine(const nlohmann::json& net, const std::vector<uint8_
   line.index();
   for (auto& s : r["stations"]) { const Station st = readStation(s); stops.push_back({st.s0, st.s1, st.side}); }
 }
+// where the ground, as it is with everything on it, lies over the open line: short pieces to cut free (railCut)
+void Transport::clearExpress(const std::function<double(double, double)>& ground) {
+  if (!express.ok) return;
+  const Line& L = express.line;
+  express.cuts.clear();
+  express.cutGrid.clear();
+  auto open = [&](double s) {
+    if (inExpressTunnel(s) || inExpressTunnel(s - 5) || inExpressTunnel(s + 5)) return false;
+    for (const Station& st : express.stations) for (double w : {L.wrap(s), L.wrap(s) - L.length}) if (std::fabs(w - st.s) < 124) return false;   // (their ground is laid out with the platforms, 240 m long)
+    for (const Span& b : express.bridges) for (double w : {L.wrap(s), L.wrap(s) - L.length}) if (w > b.s0 && w < b.s1) return false;
+    return true;
+  };
+  std::vector<std::pair<double, double>> found;
+  for (double s = 0; s < L.length; s += 4) {
+    if (!open(s)) continue;
+    const Line::P p = L.at(s);
+    bool over = false;
+    for (double o : {-5.0, -2.3, 0.0, 2.3, 5.0}) if (ground(p.x - p.dz * o, p.z + p.dx * o) > p.y - 0.45) { over = true; break; }
+    if (!over) continue;
+    if (!found.empty() && s - found.back().second < 30) found.back().second = s; else found.push_back({s, s});
+  }
+  for (auto [a, b] : found) {
+    // (room for the ends to run out, but never into a tunnel's hill)
+    double s0 = a, s1 = b;
+    for (int k = 0; k < 7 && open(s0 - 2) && s0 > 2; k++) s0 -= 2;
+    for (int k = 0; k < 7 && open(s1 + 2) && s1 < L.length - 2; k++) s1 += 2;
+    RailData::Cut c; c.s0 = s0; c.s1 = s1; c.lo = dvec2(1e18); c.hi = dvec2(-1e18);
+    for (double s = s0; s <= s1 + 0.01; s += 2) { const Line::P p = L.at(std::min(s, s1)); c.lo = glm::min(c.lo, dvec2(p.x, p.z) - 26.0); c.hi = glm::max(c.hi, dvec2(p.x, p.z) + 26.0); }
+    express.cuts.push_back(c);
+  }
+  for (size_t k = 0; k < express.cuts.size(); k++) {
+    const RailData::Cut& c = express.cuts[k];
+    for (int64_t gx = int64_t(std::floor(c.lo.x / 128)); gx <= int64_t(std::floor(c.hi.x / 128)); gx++)
+      for (int64_t gz = int64_t(std::floor(c.lo.y / 128)); gz <= int64_t(std::floor(c.hi.y / 128)); gz++) express.cutGrid[gkey(gx, gz)].push_back(int(k));
+  }
+  std::string where;
+  for (const auto& c : express.cuts) where += (where.empty() ? "" : ", ") + std::to_string(int(c.s0)) + "-" + std::to_string(int(c.s1));
+  SL_INFO("transport: the Express's line cut free of the ground in %zu places%s%s", express.cuts.size(), where.empty() ? "" : ": ", where.c_str());
+}
 // (railroute.js shapeRoadbed, once more over the ground as it is now) a cutting down to the line's bed, steeper towards the
 // tunnel's mouth, and behind the portal a slope back up to the hillside
 double Transport::railCut(double x, double z, double h) const {
@@ -867,6 +906,20 @@ double Transport::railCut(double x, double z, double h) const {
     }
     const double wide = lat > 0 ? 3.4 * (1 - smoothstep(3040, 3050, s)) : 0;   // (beside the platform's end)
     return std::min(h, y - 0.72 + std::max(0.0, d - 4.2 - wide) * 0.9);
+  }
+  if (express.cutGrid.empty()) return h;
+  const auto cell = express.cutGrid.find(gkey(int64_t(std::floor(x / 128)), int64_t(std::floor(z / 128))));
+  if (cell == express.cutGrid.end()) return h;
+  for (int k : cell->second) {
+    const RailData::Cut& c = express.cuts[size_t(k)];
+    if (x < c.lo.x || x > c.hi.x || z < c.lo.y || z > c.hi.y) continue;
+    const Line::Near n = express.line.nearest(x, z, 26);
+    const double s = express.line.wrap(n.s);
+    if (n.d > 26 || s <= c.s0 || s >= c.s1) continue;
+    // (down to under the ballast of both tracks, then up to the hillside; the ends run out into the ground as it is)
+    const double cut = express.line.at(s).y - 0.72 + std::max(0.0, n.d - express.trackOff - 3.2) * 0.9;
+    const double e = smoothstep(0, 9, std::min(s - c.s0, c.s1 - s));
+    if (h > cut) h += (cut - h) * e;
   }
   return h;
 }

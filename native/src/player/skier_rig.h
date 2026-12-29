@@ -261,6 +261,8 @@ public:
   /// back, under the roof (the chase view), hands on the wheel at ten to two turning with it (steer: rad of the front
   /// wheels), the legs to the pedals. Returns your eyes in the car's frame (the cockpit camera: d.eyeRig).
   three::V3 placeDriver(const glm::dmat4& g, const CarTemplate& t, double steer, bool inside);
+  /// at the helicopter's controls: the hips on its seat, a hand on the lever and one on the stick, the feet on the pedals
+  void placePilot(const glm::dmat4& g, const glm::dvec3& hip, const glm::dvec3 (&at)[2], const glm::dvec3 (&along)[2], const glm::dvec3 (&ahead)[2], const glm::dvec3 (&ball)[2]);
   /// (hospitalroom.js bedArms) a patient lying in bed, after the fall pose: the trunk level on the mattress (`floor`: the
   /// fall pose's floor), the arms by the side, the legs straight along the bed; bedEye: the eyes over the pillow
   void bedPose(double floor);
@@ -456,7 +458,8 @@ public:
   /// (drive.js placeRig) you at the wheel of your car: set by the game every frame while you drive (on = false when
   /// out); the rig is posed in the seat after its update, its eyes (in the car's frame) come back in eyeRig
   /// at the helicopter's controls, seen through your own eyes (game/heli_cockpit): your arms, lap and legs
-  struct PilotSeat { bool on = false; glm::dmat4 g{1}; std::shared_ptr<CabinShape> cabin; glm::dvec3 hip{0}, at[2] = {{0, 0, 0}, {0, 0, 0}}, along[2] = {{0, 1, 0}, {0, 1, 0}}, ahead[2] = {{0, 0, 1}, {0, 0, 1}}, ball[2] = {{0, 0, 0}, {0, 0, 0}}; } pilot;
+  /// (shown: seen from outside through its panes instead, your whole figure in that seat)
+  struct PilotSeat { bool on = false, shown = false; glm::dmat4 g{1}; std::shared_ptr<CabinShape> cabin; glm::dvec3 hip{0}, at[2] = {{0, 0, 0}, {0, 0, 0}}, along[2] = {{0, 1, 0}, {0, 1, 0}}, ahead[2] = {{0, 0, 1}, {0, 0, 1}}, ball[2] = {{0, 0, 0}, {0, 0, 0}}; } pilot;
   struct CarSeat { bool on = false, inside = false, passenger = false; glm::dmat4 g{1}; CarTemplate t; double steer = 0; int seat = 1; } car;
   bool eyeRigOk = false;
   three::V3 eyeRig{0};

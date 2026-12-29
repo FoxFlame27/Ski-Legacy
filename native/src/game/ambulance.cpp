@@ -6,6 +6,7 @@
 // picks the free line within the road nearest where it is, slows for what it can't get round in time and waits behind
 // what blocks the whole road.
 #include "game/heli.h"
+#include "game/people.h"
 #include "core/log.h"
 #include "engine/asset_manager.h"
 #include "engine/renderer.h"
@@ -234,6 +235,12 @@ void Ambulance::place() {
   double l = W.groundHeight(x + fz * 0.9, z - fx * 0.9), r = W.groundHeight(x - fz * 0.9, z + fx * 0.9);
   y = std::max(std::max(f, b), std::max(l, r)) - 0.03;
   pitch_ = std::atan2(b - f, 4.0); roll_ = std::atan2(l - r, 1.8);
+  // (the steering wheel: from how the van has turned over the last bit of road)
+  if (const double ds = std::hypot(x - atWheel_.x, z - atWheel_.y); ds > 0.05) {
+    if (ds < 8) wheel_ += (std::clamp(std::atan(3.55 * std::remainder(yaw - atWheel_.z, 2 * PI) / ds) * 4, -0.6, 0.6) - wheel_) * std::min(1.0, ds / 2.5);
+    else wheel_ = 0;
+    atWheel_ = dvec3(x, z, yaw);
+  }
 }
 
 void Ambulance::draw(Renderer& r, const dvec3& cam) const {
@@ -243,6 +250,23 @@ void Ambulance::draw(Renderer& r, const dvec3& cam) const {
   // THREE.Euler(pitch, yaw, roll, 'YXZ')
   mat4 R = glm::rotate(mat4(1), float(yaw), vec3(0, 1, 0)) * glm::rotate(mat4(1), float(pitch_), vec3(1, 0, 0)) * glm::rotate(mat4(1), float(roll_), vec3(0, 0, 1));
   drawBody(r, p, R, spin_, lightK_);
+}
+
+void Ambulance::addCrew(People& people, const dvec3& cam) const {
+  if (!ok() || !visible || glm::length(dvec3(x, y, z) - cam) > 45) return;
+  const glm::dmat4 M = glm::translate(glm::dmat4(1), dvec3(x, y, z)) * glm::rotate(glm::dmat4(1), yaw, dvec3(0, 1, 0)) * glm::rotate(glm::dmat4(1), pitch_, dvec3(1, 0, 0)) * glm::rotate(glm::dmat4(1), roll_, dvec3(0, 0, 1));
+  static const int DRIVER = people.kind("nurse"), MATE = people.kind("doctor");
+  for (int i = 0; i < 2; i++) {
+    const int kind = i ? MATE : DRIVER;
+    if (kind < 0) continue;
+    const dvec3 at(i ? -0.459 : 0.459, 0.945, 1.125);   // (the cushion's top, a hand before the backrest)
+    Person p;
+    p.kind = kind; p.pos = dvec3(M * glm::dvec4(at, 1)); p.yaw = yaw; p.anim = PAnim::Sit; p.speed = 0;
+    p.car.how = CarSeatRef::Bench; p.car.look = i ? 1 : 0; p.car.x = wheel_ * 0.3; p.car.vary = 0.3; p.car.wall = 0;
+    p.car.car = M * glm::translate(glm::dmat4(1), at);
+    if (!i) { p.car.driver = true; p.car.steer = wheel_; p.car.t.wheel(three::V3(0.439 - at.x, 1.383 - at.y, 1.637 - at.z), 0.45, 0.185); }
+    people.add(p);
+  }
 }
 
 /// The van with its wheels turned by spin, and what glows inside its blue domes.

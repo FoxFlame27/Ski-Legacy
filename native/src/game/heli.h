@@ -11,6 +11,7 @@
 //   Ambulance   heli/ambulance.js: waits beside the pad, drives the Rettungsweg with its lights flashing, steering
 //               round what is in its way
 #pragma once
+#include "game/heli_body.h"
 #include "game/heli_cockpit.h"
 #include "game/heli_flight.h"
 #include "game/play.h"
@@ -21,6 +22,7 @@
 #include <vector>
 
 namespace sl {
+class People;
 class Renderer;
 class Resort;
 class HospitalWard;
@@ -49,6 +51,8 @@ public:
   void flash(double dt, double night);
   dvec3 pos() const { return dvec3(x, y, z); }
   void draw(Renderer& r, const dvec3& cam) const;
+  /// the crew in its cab, seen through the glass: one at the wheel, one beside
+  void addCrew(People& people, const dvec3& cam) const;
   /// (net/vehicles.js) another player's ambulance drawn here: on the snow at (x, z), its light bar flashing
   void drawAt(Renderer& r, double x, double z, double yaw, bool lights, double time, double night) const;
   void fillColliders(std::vector<Collider>& out) const;
@@ -68,6 +72,8 @@ private:
   struct Light { vec3 p, size; bool red; };   // (red: the second pair of the alternating flash, as in the old bar)
   std::vector<Light> lights_;
   void drawBody(Renderer& r, const dvec3& p, const mat4& R, double spin, const double lights[2]) const;
+  double wheel_ = 0;                          // how far the steering wheel is turned
+  dvec3 atWheel_{1e9, 0, 0};                  // (x, z, yaw when it was last looked at)
   double spin_ = 0;                           // how far the wheels have turned (rad)
   double lightK_[2] = {0.15, 0.15};
   double parkX_ = 0, parkZ_ = 0, parkYaw_ = 0;
@@ -128,6 +134,7 @@ private:
   void release();
   void charge(const std::string& what);
   void groundShot(double dt);
+  glm::dvec2 shotSpot(const glm::dvec3& p, double ax, double az, double back) const;   // (a clear place for it: not in a tree)
   void ambShot(double dt);
   void ambChase(double dt);
   dvec3 door(double& heading) const;
@@ -143,7 +150,7 @@ private:
   bool ropeOn_ = false;
   dvec3 ropeTop_{0}, lieAt_{0};
   bool hasLieAt_ = false;
-  struct { dvec3 pos{0}, look{0}; double dx = 0, dz = 1; bool ready = false; } shot_;
+  struct { dvec3 pos{0}, look{0}; double dx = 0, dz = 1; bool ready = false, up = false; glm::dvec2 at{0}; } shot_;
   bool hasShotAt_ = false, hasChase_ = false, sirenOff_ = false, failing_ = false;
   dvec3 shotAt_{0}, chase_{0};
   struct { Phase phase = Phase::None; double best = 1e18, t = 0; } watch_;
@@ -163,6 +170,9 @@ public:
   /// ... seen through your own eyes, from its right seat (R)
   bool inside() const { return active() && cockpit_ && cockpit_->ok() && inside_; }
   const HeliCockpit* cockpit() const { return cockpit_.get(); }
+  /// its panes are glass you see through: you at the controls, the cockpit (game/heli_body)
+  bool glazed() const { return out_.ok() && cockpit_ != nullptr; }
+  void addPeople(People& people, const dvec3& cam) const;
   /// the instruments' screens and the map in them (game/vehicles, world, transport)
   void setModels(VehicleModels& m) { models_ = &m; }
   void debugLook(double yaw, double pitch) { if (cockpit_) cockpit_->aim(yaw, pitch); }
@@ -250,6 +260,7 @@ private:
   PlayCtx& c_;
   bool ok_ = false;
   HeliParts parts_;
+  HeliBody out_, others_;             // (the others' own copies: their rotors' opacity goes by their own speed)
   GroundFn groundFn_;
   // model.js numbers (the airframe's frame: reference units, K metres each, the centre of mass at airPos_)
   double K_ = 9.8 / 10.5, bladeX_ = 0.42, discY_ = 0.02, tailDiscX_ = 0.06;

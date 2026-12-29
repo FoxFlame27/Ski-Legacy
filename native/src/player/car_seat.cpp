@@ -456,4 +456,31 @@ V3 SkierRig::placeDriver(const glm::dmat4& g, const CarTemplate& t, double steer
   return eye;
 }
 
+void SkierRig::placePilot(const glm::dmat4& g, const glm::dvec3& hip, const glm::dvec3 (&at)[2], const glm::dvec3 (&along)[2], const glm::dvec3 (&ahead)[2], const glm::dvec3 (&ball)[2]) {
+  const RigModel& R = *M_;
+  const int* b = R.b;
+  if (b[RigModel::hips] < 0 || b[RigModel::lUp] < 0 || b[RigModel::rUp] < 0) return;
+  const Q gq = decomposeQ(g);
+  setRootQuat(gq);
+  for (int a : {b[RigModel::lArm], b[RigModel::rArm], b[RigModel::neck], b[RigModel::head]}) if (a >= 0 && s_[size_t(a)].x != 1) { s_[size_t(a)] = V3(1); touch(a); }
+  auto P = [&](const glm::dvec3& p) { return toWorld(&g, V3(p)); };
+  auto D = [&](const glm::dvec3& v) { return applyQ(normalize(V3(v)), gq); };
+  setWorldPos(b[RigModel::hips], wpos(b[RigModel::hips]) + P(hip) - (wpos(b[RigModel::lUp]) + wpos(b[RigModel::rUp])) * 0.5);
+  leanBack(applyQ(V3(-1, 0, 0), gq), 0.10, -0.05, -0.05);
+  for (int i = 0; i < 2; i++) {
+    const int up = b[i == 0 ? RigModel::lUp : RigModel::rUp], leg = b[i == 0 ? RigModel::lLeg : RigModel::rLeg], foot = b[i == 0 ? RigModel::lFoot : RigModel::rFoot];
+    if (leg < 0 || foot < 0) continue;
+    carTwoBone(up, leg, foot, P(ball[i] + glm::dvec3(0, -0.055, -0.135)), D({i ? -0.34 : 0.34, 1.0, 0.10}));   // (the knees apart: the stick stands between them)
+    setWorldQuat(foot, mul(mul(gq, eulerYXZ(-0.42, 0, 0)), R.footRest[i]));
+  }
+  for (int i = 0; i < 2; i++) {
+    const int arm = b[i == 0 ? RigModel::lArm : RigModel::rArm], fore = b[i == 0 ? RigModel::lFore : RigModel::rFore], hand = b[i == 0 ? RigModel::lHand : RigModel::rHand];
+    if (arm < 0 || fore < 0 || hand < 0) continue;
+    // (the left palm on top of the lever, the right one round the stick from its outer side)
+    const glm::dvec3 a = glm::normalize(along[i]), f = i == 0 ? a : glm::normalize(ahead[i]), down = i == 0 ? glm::dvec3(0, -1, 0) : glm::normalize(glm::cross(a, f));
+    carTwoBone(arm, fore, hand, P(at[i] - f * 0.075 - down * 0.030), D(i == 0 ? glm::dvec3(0.42, -0.9, -0.45) : glm::dvec3(-0.60, -1.0, -0.10)));
+    aimHand(i, D(f), D(down));
+  }
+}
+
 } // namespace sl

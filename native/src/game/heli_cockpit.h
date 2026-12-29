@@ -23,6 +23,9 @@ public:
   void camera(const HeliFlight& f, dvec3& eye, dvec3& dir, vec3& up) const;
   void pilot(const HeliFlight& f, PlayerSkier::PilotSeat& p) const;
   void draw(Renderer& r, const HeliFlight& f);
+  /// the pilot's place, from the model's origin (the hips), and the model's frame
+  static glm::dmat4 frameAt(const HeliFlight& f);
+  static dvec3 pilotHip();
 
 private:
   static constexpr double LOOK = -0.17;

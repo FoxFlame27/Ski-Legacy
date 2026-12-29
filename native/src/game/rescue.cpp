@@ -362,6 +362,38 @@ void HeliRescue::after(double dt, bool fastKey) {
   }
 }
 
+// Where the shot is taken from: away from the helicopter past you, or the nearest place to that where no tree's boughs and
+// no pole stand in front of the lens or between it and you (in the forest it showed nothing but the inside of a spruce)
+dvec2 HeliRescue::shotSpot(const dvec3& p, double ax, double az, double back) const {
+  std::vector<Tree> near;
+  if (c_.scenery) c_.scenery->boughsAt(p.x, p.z, back * 1.3 + 5, near);
+  const double sy = h_.snow(p.x, p.z);
+  dvec2 best(p.x - ax * back - az * 3.2, p.z - az * back + ax * 3.2);
+  double bestCost = 1e18;
+  for (int i = 0; i < 48; i++) {
+    const double turn = ((i % 24 + 1) / 2) * (i % 2 ? 1 : -1) * PI / 12, len = i < 24 ? 1 : 0.62;
+    const double ox = (-ax * back - az * 3.2) * len, oz = (-az * back + ax * 3.2) * len, c = std::cos(turn), s = std::sin(turn);
+    const dvec2 q(p.x + ox * c + oz * s, p.z - ox * s + oz * c), to = dvec2(p.x, p.z) - q;
+    const double L = std::max(1e-6, glm::length(to));
+    double cost = std::fabs(turn) * 0.4 + (i < 24 ? 0 : 0.2) + 0.12 * std::max(0.0, std::fabs(h_.snow(q.x, q.y) - sy) - 1.5);
+    for (const Tree& t : near) {
+      const dvec2 d = dvec2(t.x, t.z) - q;
+      const double R = Scenery::boughReach(t), k = clamp(glm::dot(d, to) / (L * L), 0, 1), gap = glm::length(d) - R, pass = glm::length(d - to * k) - R * 0.75;
+      if (gap < 1.0) cost += 2 + 3 * (1.0 - gap);
+      if (pass < 0.2 && k < 0.9) cost += 1 + (0.2 - pass);
+    }
+    if (c_.scenery)
+      if (const auto* ids = c_.scenery->collidersNear(q.x, q.y))
+        for (int id : *ids) {
+          const Collider& b = c_.scenery->colliders()[size_t(id)];
+          const dvec2 d = q - dvec2(b.x, b.z);
+          if (glm::length(d) - (b.r >= 0 ? b.r : std::hypot(b.hw, b.hd)) < 1.2) { cost += 3; break; }
+        }
+    if (cost < bestCost) { bestCost = cost; best = q; }
+  }
+  return best;
+}
+
 // From the snow beside you, low, looking past you at the helicopter coming in (and up at it overhead).
 void HeliRescue::groundShot(double dt) {
   const HeliFlight& f = h_.flight;
@@ -375,12 +407,9 @@ void HeliRescue::groundShot(double dt) {
   if (d < 1e-9) d = 1;
   dx /= d; dz /= d;
   if (!S.ready) { S.dx = dx; S.dz = dz; }
-  // the side of the shot is fixed once it starts (no swinging round as the helicopter passes overhead)
-  if (d > 40) { S.dx += (dx - S.dx) * (1 - std::exp(-dt * 0.8)); S.dz += (dz - S.dz) * (1 - std::exp(-dt * 0.8)); }
-  double l = std::hypot(S.dx, S.dz);
-  if (l < 1e-9) l = 1;
-  double ax = S.dx / l, az = S.dz / l;
-  dvec3 want(p.x - ax * back - az * 3.2, 0, p.z - az * back + ax * 3.2);
+  // the place of the shot is fixed once it starts (no swinging round as the helicopter passes overhead); on the winch a step back
+  if (!S.ready || S.up != attached) { S.up = attached; S.at = shotSpot(p, S.dx, S.dz, back); }
+  dvec3 want(S.at.x, 0, S.at.y);
   want.y = std::max(h_.snow(want.x, want.z) + 1.7, p.y + 1.1);
   // look between you and the helicopter (both in the frame)
   dvec3 toP = glm::normalize(dvec3(me.x, me.y + 0.6, me.z) - want);
@@ -582,6 +611,8 @@ dvec3 Heli::otherPoint(const dvec3& pos, double yaw, double pitch, double roll, 
 void Heli::drawOther(Renderer& r, const dvec3& pos, double yaw, double pitch, double roll, double orpm, double rope, double otime) {
   if (!ok_ || !parts_.body) return;
   const glm::dquat q = glm::angleAxis(yaw, dvec3(0, 1, 0)) * glm::angleAxis(pitch, dvec3(1, 0, 0)) * glm::angleAxis(roll, dvec3(0, 0, 1));
+  if (others_.ok()) others_.draw(r, pos, q, otime * 38 * orpm, otime * 150 * orpm, orpm, 60, false);
+  else {
   const mat4 R = mat4(glm::mat4_cast(glm::quat(q)));
   r.submitModel(*parts_.body, pos, R, nullptr, true);
   const mat4 A = R * glm::translate(mat4(1), airPos_) * glm::scale(mat4(1), vec3(float(K_)));
@@ -600,6 +631,7 @@ void Heli::drawOther(Renderer& r, const dvec3& pos, double yaw, double pitch, do
   if (parts_.tailHub) r.submitModel(*parts_.tailHub, pos, tspin, nullptr, true);
   if (parts_.tailBlades && orpm < 0.4) r.submitModel(*parts_.tailBlades, pos, tspin, nullptr, true);
   if (parts_.tailDisc && orpm > 0.12) r.submitModel(*parts_.tailDisc, pos, A * glm::translate(mat4(1), tailHub_ + vec3(float(tailDiscX_), 0, 0)) * glm::rotate(mat4(1), float(tang), vec3(1, 0, 0)), nullptr, false);
+  }
   // the winch rope from the door arm down to the hook (rescue.js winch)
   if (rope > 0.1 && c_.shapes) {
     const dvec3 top = pos + q * anchorDoor + dvec3(0, 1.0, 0);

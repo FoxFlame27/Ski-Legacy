@@ -78,7 +78,7 @@ void RailSweep::initNear(gfx::Device& dev, const Transport& t, AssetManager& ass
   }
   if (t.express.ok) {
     Way w; w.line = &t.express.line; w.tunnels = &t.express.tunnels; w.bridges = &t.express.bridges; w.t = &t; w.seed = 29; w.to = t.express.trackOff;
-    for (const Transport::Station& s : t.express.stations) w.stops.push_back({s.s0, s.s1});
+    for (const Transport::Station& s : t.express.stations) w.stops.push_back({s.s - 104, s.s + 104});   // (their platforms are 240 m long)
     ways_.push_back(w);
   }
   static const char* FILES[4] = {"rail/sleeper_wood_a", "rail/sleeper_wood_b", "rail/sleeper_concrete_a", "rail/sleeper_concrete_b"};
@@ -296,13 +296,15 @@ void RailSweep::submitNear(Renderer& r, const dvec3& cam) {
           const double d = glm::length(sp.p - cam);
           if (d > R) continue;
           // (the far ring is laid out again less often than the near ones: it reaches a little under them)
+          // (the far bed is one flat strip under the near one: its sleepers lie as much lower as the snow is deep, or they
+          // would stand out of it bare, a dark ladder ahead of a line that is white around you)
           int l = d < RING[1] ? 0 : d < RING[2] ? 1 : d < RING[3] ? 2 : 3;
           const double h = hash1(i, 7);
           const int kind = (sp.concrete ? 2 : 0) + (h < 0.5 * sp.snow + 0.05 ? 1 : 0);
           const glm::dmat4 M = glm::translate(glm::dmat4(1), sp.p) * glm::rotate(glm::dmat4(1), sp.yaw + (hash1(i, 3) < 0.5 ? PI : 0.0) + (hash1(i, 5) - 0.5) * 0.02, dvec3(0, 1, 0)) *
                                glm::rotate(glm::dmat4(1), hash1(i, 3) < 0.5 ? sp.pitch : -sp.pitch, dvec3(1, 0, 0));
           if (l < 3) inst[kind][l].push_back(MatrixInstanceBatch::pack(M, tieOrigin_[0]));
-          if (far && d > RING[3] - 27) inst[kind][3].push_back(MatrixInstanceBatch::pack(glm::translate(M, dvec3(0, -0.006, 0)), tieOrigin_[1]));
+          if (far && d > RING[3] - 27) inst[kind][3].push_back(MatrixInstanceBatch::pack(glm::translate(glm::dmat4(1), dvec3(0, -0.045 - 0.078 * sp.snow, 0)) * M, tieOrigin_[1]));
         }
       }
     for (int k = 0; k < 4; k++) if (ties_[k].model) for (int l = 0; l < 4; l++) {

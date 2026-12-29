@@ -71,6 +71,8 @@ void HeliCockpit::update(double dt, const HeliFlight& f, const HeliCtl& c, doubl
   gauges_.update(dt, s);
 }
 
+glm::dmat4 HeliCockpit::frameAt(const HeliFlight& f) { return T(f.pos) * glm::mat4_cast(f.quat) * T(ORIGIN); }
+dvec3 HeliCockpit::pilotHip() { return HIP; }
 glm::dmat4 HeliCockpit::frame(const HeliFlight& f) const { return T(f.pos) * glm::mat4_cast(f.quat) * T(ORIGIN); }
 glm::dmat4 HeliCockpit::stick() const { return T(STICK) * R(0.15 * fwd_, {1, 0, 0}) * R(0.14 * side_, {0, 0, 1}); }
 glm::dmat4 HeliCockpit::lever() const { return T(LEVER) * R(-(0.05 + 0.10 * lift_), {1, 0, 0}); }

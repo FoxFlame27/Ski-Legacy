@@ -60,7 +60,7 @@ void RailSweep::build(gfx::Device& dev, const Transport& t) {
   Material slab, lining;
   slab.baseColor = vec4(1); slab.roughness = 0.85f; slab.metallic = 0; slab.vertexColor = true;
   lining = slab; lining.roughness = 0.9f; lining.doubleSided = true;
-  const vec3 cSlab = hexColor("#9a9893"), cRust = hexColor("#503528"), cLining = hexColor("#8f8c86");
+  const vec3 cSlab = hexColor("#9a9893"), cRust = hexColor("#5f4335"), cLining = hexColor("#8f8c86");
 
   auto doLine = [&](const Line& L, const std::vector<Span>& tunnels, const std::vector<Span>& bridges, bool express) {
     if (L.n < 2) return;

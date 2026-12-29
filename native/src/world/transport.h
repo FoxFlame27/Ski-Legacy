@@ -14,6 +14,7 @@
 #include <nlohmann/json_fwd.hpp>
 #include <string>
 #include <unordered_map>
+#include <functional>
 #include <vector>
 
 namespace sl {
@@ -231,6 +232,8 @@ public:
     /// to well under a microsecond, or a train drifts seconds off after ~10^6 loops of the server clock)
     std::vector<double> V64;
     std::vector<Station> stations;
+    std::vector<RailData::Cut> cuts;   // (short places where the hillside lay over the rails)
+    std::unordered_map<int64_t, std::vector<int>> cutGrid;   // (and which of them reach into a 128 m square)
   } express;
   /// the procedural railcar parts (local meshes in transport.bin): name -> json list (built by Vehicles)
   const nlohmann::json* railModels = nullptr;
@@ -240,6 +243,8 @@ public:
   bool roadLevel(double x, double z, double& d, double& y) const;
   /// the ground at (x, z), h as it is without the railway: cut back where it lay over the line (World::railCut)
   double railCut(double x, double z, double h) const;
+  /// finds the places where `ground` (everything on it) lies over the Express's open line, for railCut
+  void clearExpress(const std::function<double(double, double)>& ground);
 
   // ---- the roads as one surface: where one runs into another (or into a car park) their edges meet in a rounded kerb,
   // and the one that joins takes on the other's level and slope before it gets there

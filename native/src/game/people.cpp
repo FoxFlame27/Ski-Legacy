@@ -103,8 +103,8 @@ bool People::load(AssetManager& assets, World& world) {
     SL_INFO("people: %zu crowd characters baked (fans.js: keyframes, LODs, arm weights) in %.0f ms", fanKits.size(), t1 - t0);
   }
   officer = addKind("police_officer", "police_officer_rigged", "police_officer_anims", true);
-  // (the medical centre's staff)
-  for (const char* n : {"nurse", "doctor"}) if (std::ifstream(assets.modelPath(std::string("fan_") + n)).good()) addKind(n, std::string("fan_") + n, "", false);
+  // (the medical centre's staff, the car dealer in indoor clothes)
+  for (const char* n : {"nurse", "doctor", "seller"}) if (std::ifstream(assets.modelPath(std::string("fan_") + n)).good()) addKind(n, std::string("fan_") + n, "", false);
   if (fanKinds.empty()) fanKinds = skierKinds;
   SL_INFO("people: %zu characters (%zu skiers, %zu townsfolk%s), one skier rig each", kinds_.size(), skierKinds.size(), fanKinds.size(), officer >= 0 ? ", the police officer" : "");
   return !kinds_.empty();

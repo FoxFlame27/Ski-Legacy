@@ -1,4 +1,5 @@
 #include "game/heli.h"
+#include "game/people.h"
 #include "game/ui_widgets.h"
 #include "core/log.h"
 #include "engine/asset_manager.h"
@@ -87,6 +88,13 @@ void Heli::load(AssetManager& assets, const HeliParts& parts) {
   // (the blur discs are MeshBasicMaterial 0x1d2025: the same dark grey whatever the light, their painted alpha)
   for (auto* m : {&parts_.disc, &parts_.tailDisc}) if (*m) for (Material& mt : (*m)->materials) { mt.emissive = vec3(mt.baseColor) * 0.9f; mt.baseColor = vec4(0, 0, 0, mt.baseColor.w); mt.roughness = 1; mt.doubleSided = true; }
   SL_INFO("heli: blur disc texture %s, tail %s", parts_.disc && parts_.disc->materials[0].baseTex ? "ok" : "MISSING", parts_.tailDisc && parts_.tailDisc->materials[0].baseTex ? "ok" : "MISSING");
+  // the glazed body in place of the old one: its own places for the lamp, the skis, the seat and the tail
+  if (out_.load(assets, parts_.disc, parts_.tailDisc, K_)) {
+    auto copy = [](const std::shared_ptr<Model>& m) { return m ? std::make_shared<Model>(*m) : m; };
+    others_.load(assets, copy(parts_.disc), copy(parts_.tailDisc), K_);
+    anchorLamp = {0, -1.04, 2.62}; anchorBasket = {1.49, -0.86, -0.02}; anchorSeat = {-0.36, -0.38, 1.08}; anchorHub = {0, 2.12, 0};
+    fr.tail[0] = -6.26; fr.tail[1] = 0.90; fr.stab[0] = -4.15; fr.stab[1] = 1.98; fr.stab[2] = 1.30;
+  }
   ok_ = true;
   streamPos = dvec3(home.x, 0, home.z);
   place();
@@ -848,9 +856,11 @@ void Heli::draw(Renderer& r, const Camera& camera) {
   const mat4 R = mat4(glm::mat4_cast(glm::quat(f.quat)));
   const bool in = inside();
   if (in) cockpit_->draw(r, f);
-  r.submitModel(*parts_.body, f.pos, R, nullptr, true, 0, !in);   // (from inside: only its shadow)
   // the airframe's frame (model.js: reference units, K m each, its centre of mass at the root's origin)
   const mat4 A = R * glm::translate(mat4(1), airPos_) * glm::scale(mat4(1), vec3(float(K_)));
+  if (out_.ok()) out_.draw(r, f.pos, f.quat, angle_, tailAngle_, rpm, glm::length(f.pos - camP), in);
+  else {
+  r.submitModel(*parts_.body, f.pos, R, nullptr, true, 0, !in);   // (from inside: only its shadow)
   const double blur = smooth(0.28, 0.9, rpm);
   const float droop = float(-0.045 + 0.07 * smooth(0.2, 1, rpm));
   const mat4 spin = A * glm::translate(mat4(1), hub_) * glm::rotate(mat4(1), float(angle_), vec3(0, 1, 0));
@@ -876,6 +886,7 @@ void Heli::draw(Renderer& r, const Camera& camera) {
   if (parts_.tailDisc && rpm > 0.12) {
     for (Material& m : parts_.tailDisc->materials) { m.baseColor.w = float(0.7 * smooth(0.15, 0.55, rpm)); m.doubleSided = true; }
     r.submitModel(*parts_.tailDisc, f.pos, A * glm::translate(mat4(1), tailHub_ + vec3(float(tailDiscX_), 0, 0)) * glm::rotate(mat4(1), float(tailAngle_), vec3(1, 0, 0)), nullptr, false);
+  }
   }
   // ---- the landing light (model.js updateLamp): on at night whenever it flies; the beam under the nose (LAMP_TILT
   // below it), marched to the snow, and its pool there (a spot light on the snow)
@@ -910,15 +921,34 @@ void Heli::draw(Renderer& r, const Camera& camera) {
     const double night = std::round(double(c_.night) * 8) / 8, day = 0.4 + 0.6 * night;
     auto beat = [&](double period, double width, double phase) { double x = std::fmod(time + phase + period * 4, period) / period; return x < width ? 1.0 : 0.0; };
     for (const Lamp& L : LAMPS) {
+      const int li = int(&L - LAMPS);
       double k = 0;
       if (L.kind == 0) k = 3.2 * day;
       else if (L.kind == 1 || L.kind == 2) k = 5 * day * std::max(beat(1.1, 0.13, L.kind == 2 ? 0.55 : 0), 0.05);
       else k = 12 * day * std::max(beat(1.6, 0.04, 0), beat(1.6, 0.04, -0.12));
       if (k < 0.3) continue;
-      dvec3 wp = f.pos + dvec3(vec3(A * vec4(L.x, L.y, L.z, 1)));
+      const dvec3 wp = out_.ok() ? f.world(HeliBody::lamp(li)) : f.pos + dvec3(vec3(A * vec4(L.x, L.y, L.z, 1)));
       c_.shapes->sphere(r, wp, 0.03 + 0.014 * L.s, vec4(L.r, L.g, L.b, 1), float(std::min(k, 6.0)));
     }
   }
+}
+
+// its pilot, seen through the panes: on a rescue and when it flies home by itself (when you fly, that seat is yours)
+void Heli::addPeople(People& people, const dvec3& cam) const {
+  rescue.amb.addCrew(people, cam);
+  if (!ok_ || !out_.ok() || padHidden || state == State::Flying || state == State::Boarding) return;
+  if (state == State::Parked && (!away_ || flight.landed)) return;   // (waiting for you: the seat is free)
+  if (state == State::Rescue && rescue.gone) return;
+  if (glm::length(flight.pos - cam) > 90) return;
+  static const int PILOT = people.kind("fan_man");
+  if (PILOT < 0) return;
+  const glm::dmat4 G = HeliCockpit::frameAt(flight);
+  const dvec3 at = HeliCockpit::pilotHip() + dvec3(0, -0.04, 0);
+  Person p;
+  p.kind = PILOT; p.pos = dvec3(G * glm::dvec4(at, 1)); p.yaw = flight.yaw; p.anim = PAnim::Sit; p.speed = 0;
+  p.car.how = CarSeatRef::Bench; p.car.look = 3; p.car.x = 0; p.car.vary = 0.3; p.car.wall = 0;
+  p.car.car = G * glm::translate(glm::dmat4(1), at);
+  people.add(p);
 }
 
 // ------------------------------------------------------------------ the flight HUD (heli/hud.js): only the keys to press

@@ -469,6 +469,30 @@ void main() {
         float stuck = max(smoothstep(0.63 - fresh - wl, 0.63 - fresh + wl, ledge), smoothstep(0.73 - fresh - wf, 0.73 - fresh + wf, flecks) * 0.75) * smoothstep(0.3, 0.6, grain + 0.1);
         patches = max(patches, stuck * steepF * (1.0 - scanK));
       }
+      // a tall wall's own lines: a few long couloirs down it, filled with snow, and ledges running slantwise across it that
+      // hold some (evenly speckled from its foot to its rim it stood there like a dark block)
+      float wallK = smoothstep(0.40, 0.52, slope) * (1.0 - smoothstep(0.84, 0.95, slope)) * smoothstep(60.0, 260.0, tDist);
+      if (wallK > 0.0) {
+        // (nothing about them is even: they wind, bunch together, branch, widen towards the foot and leave wide faces bare)
+        const vec2 kC = vec2(0.030, 0.0050), kE = vec2(0.062, 0.012), kD = vec2(0.0075, 0.062);
+        vec2 hw = vec2(vWPos.x * 0.8 + vWPos.z * 0.6, vWPos.y), hx = vec2(tDx.x * 0.8 + tDx.z * 0.6, tDx.y), hy = vec2(tDy.x * 0.8 + tDy.z * 0.6, tDy.y);
+        const vec2 kQ1 = vec2(0.0125, 0.0070), kQ2 = vec2(0.0110, 0.0060), kQ3 = vec2(0.0085, 0.0150);
+        float some = nTexG(hw * kQ1 + vec2(4.7, 1.9), hx * kQ1, hy * kQ1).r, shelfs = nTexG(hw * kQ3 + vec2(7.3, 2.9), hx * kQ3, hy * kQ3).a;
+        float wob = (nTexG(vec2(vWPos.y * 0.017, 0.37), vec2(tDx.y * 0.017, 0.0), vec2(tDy.y * 0.017, 0.0)).r - 0.5) * 34.0
+                  + (nTexG(hw * kQ2 + vec2(2.2, 0.8), hx * kQ2, hy * kQ2).a - 0.5) * 110.0;
+        vec2 az = vWPos.zy + vec2(wob, 0.0), ax = vWPos.xy + vec2(wob, 0.0);
+        float cz = nTexG(az * kC + 0.31, tDx.zy * kC, tDy.zy * kC).r, cx = nTexG(ax * kC + 0.67, tDx.xy * kC, tDy.xy * kC).r;
+        vec2 ez = vec2(vWPos.z - wob * 0.5 + vWPos.y * 0.30, vWPos.y), ex = vec2(vWPos.x - wob * 0.5 - vWPos.y * 0.30, vWPos.y);
+        float fz = nTexG(ez * kE + vec2(5.1, 3.3), tDx.zy * kE, tDy.zy * kE).a, fx = nTexG(ex * kE + vec2(1.1, 6.3), tDx.xy * kE, tDy.xy * kE).a;
+        vec2 dz = vec2(vWPos.z, vWPos.y + vWPos.z * 0.24 + wob * 0.22), dx = vec2(vWPos.x, vWPos.y - vWPos.x * 0.20 + wob * 0.22);
+        float bz = nTexG(dz * kD + 0.13, tDx.zy * kD, tDy.zy * kD).r, bx = nTexG(dx * kD + 0.57, tDx.xy * kD, tDy.xy * kD).r;
+        float rough = (teeth - 0.5) * 0.10 + (grain - 0.5) * 0.10;
+        float couloir = smoothstep(0.0, 0.045, cz * sw.x + cx * sw.y + rough * 1.2 - 0.625 - (0.5 - some) * 0.42);
+        float branch = smoothstep(0.0, 0.045, fz * sw.x + fx * sw.y + rough * 1.2 - 0.668 - (0.5 - some) * 0.30);
+        float shelf = smoothstep(0.0, 0.040, bz * sw.x + bx * sw.y + rough * 0.9 - 0.668 - (0.5 - shelfs) * 0.45);
+        patches = max(patches, max(max(couloir, branch * 0.92), shelf * 0.88) * wallK);
+        rock *= 1.0 + 0.30 * wallK * (smoothstep(0.42, 0.60, bz * sw.x + bx * sw.y) - 0.35);   // (lighter and darker bands of rock)
+      }
       // powder clings to every roughness of the wall: a dusting close by, and with distance snow and rock run together
       // (laid on the wall's own two sides: laid from above it ran into long slanting streaks on walls that face south-east)
       const vec2 kS = vec2(0.33, 0.27);

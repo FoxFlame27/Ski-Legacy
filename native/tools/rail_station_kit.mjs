@@ -62,8 +62,11 @@ export function makeKit(THREE) {
       return {
         floorY: 0.12,
         floors: [{ x0: -9.2, x1: 9.2, z0: apron, z1: 7 }],
-        colliders: [R_(2.2, 9, 1.5, 7), R_(-9, 2.2, 6.75, 7), R_(-5.52, -5.28, 1.6, 7), ...[-8.6, -2.6, 2.6, 8.6].map((x) => R_(x - 0.16, x + 0.16, -0.46, -0.14)),
-          R_(-5.2, 0.9, 6.2, 6.75, 0.55), R_(-5.28, -4.7, 2.4, 6.2, 0.55), R_(1.0, 2.2, 5.6, 6.75), R_(-9, -5.6, 5.4, 6.75)],
+        // (the closed house up to its front wall and the wood stacked at its gable; the open waiting room's walls; the posts;
+        // its benches, stove, ski rack and table; beside it the skis' rail, two sledges, a barrel, the board and a stand)
+        colliders: [R_(2.05, 8.5, 0.32, 7), R_(8.4, 9.0, 1.0, 7), R_(-9, 2.2, 6.75, 7), R_(-5.75, -5.25, 1.3, 7), ...[-8.6, -2.6, 2.6, 8.6].map((x) => R_(x - 0.16, x + 0.16, -0.46, -0.14)),
+          R_(-5.2, 0.9, 5.85, 6.75, 0.55), R_(-5.28, -4.62, 1.05, 6.2, 0.55), R_(0.8, 2.2, 5.05, 6.75), R_(1.58, 2.05, 2.0, 5.05), R_(-1.9, -0.95, 4.3, 5.3, 0.86),
+          R_(-9, -5.75, 6.1, 6.75), R_(-6.76, -6.24, 3.7, 5.36, 0.56), R_(-7.64, -7.12, 3.88, 5.54, 0.56), R_(-6.6, -5.96, 1.0, 1.64, 1.2), R_(-8.87, -7.35, 1.8, 2.73), R_(-8.62, -8.0, 3.14, 3.55)],
       };
     },
     /** no lamp of its own where the platform's roof hangs its own */

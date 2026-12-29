@@ -593,6 +593,7 @@ int runGame(const GameOptions& opt) {
     if (d > 11 && transport.express.ok) d = std::min(d, transport.express.line.nearest(x, z, 12).d);
     return d; }; world.setVillageRelief(world.village().reliefOn); }   // (and the heights kept so far go)
   if (transport.loaded()) { world.village().roundPeaks(world); world.setVillageRelief(world.village().reliefOn); }
+  if (transport.loaded() && transport.express.ok) { transport.clearExpress([&world](double x, double z) { return world.height(x, z); }); world.setVillageRelief(world.village().reliefOn); }   // (the heights kept so far go)
   if (const char* e = std::getenv("SKI_LEGACY_ROADCHECK")) {   // ("before": as exported; "stay": and then the game as usual)
     if (std::strcmp(e, "before")) resort.layRoads(transport);
     resort.roadCheck(transport); std::fflush(stdout);
@@ -910,6 +911,8 @@ int runGame(const GameOptions& opt) {
   windows.misty = !q.liveWindows;              // (below High: a misty pane, no world drawn for it)
   Showroom showroom(pc, rooms, vmodels, windows);   // (the Autohaus: its cars, the configurator's live car, the salesman, the doors)
   world.addDeck([&](double x, double z) { return rooms.deck(x, z); });
+  world.addDeck([&](double x, double z) { return rooms.lowerDeck(x, z); });
+  world.addDeck([&](double x, double z) { return rooms.upperDeck(x, z); });
   Races races(pc);
   Jobs oddJobs(pc);
   Police police(pc, rooms, windows);
@@ -6307,7 +6310,8 @@ int runGame(const GameOptions& opt) {
     rig.sled = rideKind == Ride::Sled;
     // (drive.js placeRig) you at the wheel: posed in the seat in the car's frame; your eyes are the cockpit camera's
     rig.pilot.on = heli.inside();   // (your hands on the stick and the lever, your feet on the pedals)
-    if (rig.pilot.on) heli.cockpit()->pilot(heli.flight, rig.pilot);
+    rig.pilot.shown = heli.active() && !rig.pilot.on && heli.glazed();   // (seen from outside, through its panes)
+    if (rig.pilot.on || rig.pilot.shown) heli.cockpit()->pilot(heli.flight, rig.pilot);
     rig.car.on = rideKind == Ride::Car && drive.active();
     rig.car.passenger = false;
     if (rig.car.on) { rig.car.g = drive.carMatrix(); rig.car.t = drive.carTemplate(); rig.car.steer = drive.steerAngle(); rig.car.inside = drive.cockpit(); }
@@ -7373,6 +7377,7 @@ int runGame(const GameOptions& opt) {
     if (!indoor) {
       if (aiOn) { folk.submit(renderer, cam.pos); traffic.addPeople(people, cam.pos, people.skierKinds.empty() ? people.fanKinds : people.skierKinds); }
       buses.addPeople(people, cam.pos);
+      heli.addPeople(people, cam.pos);   // (its pilot, when it is not you)
       railway.addPeople(people, cam.pos); express.addPeople(people, cam.pos);   // (the skiers riding along, in every carriage near you)
       {   // (express.js poseWalker: you walking in the car, on its floor, in third person)
         dvec3 wf; double wh = 0, ws = 0; bool shown = false;

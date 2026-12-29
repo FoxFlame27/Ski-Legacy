@@ -12,6 +12,8 @@
 // the west (LENGTH = back at the hall); every lookup wraps.
 import { smoothstep, clamp, Simplex } from '../core/noise.js';
 import { EXPRESS_CTRL, EXPRESS_STOP_AT, EXPRESS_COURSE_STOPS } from './expressdata.js';
+import { EXPRESS_BENDS } from './expressbends.js';
+import { curveWay, curvePoints } from './expresscurves.js';
 
 export const EXPRESS_NAME = 'Legacy Express';
 export const STEP = 2;            // m between centre-line samples
@@ -27,7 +29,8 @@ export const VILLAGE_ENTRANCE = { x: -190, z: -140, heading: Math.PI };
 
 // ------------------------------------------------------------------ the plan
 const SMOOTH_D = 20, SMOOTH_IT = 3000;
-function buildPlan() {
+/** The plan with these curves into and out of the stops (tools/express-bends.mjs plans without any). */
+export function planExpress(bends) {
   const C = EXPRESS_CTRL.slice();
   C.push(C[0]); // close the ring back at the hall
   const stopIdx = new Map(Object.entries(EXPRESS_STOP_AT).map(([id, i]) => [i, id]));
@@ -97,6 +100,7 @@ function buildPlan() {
     while (t <= l) { const f = t / l; out.push([ax + (bx - ax) * f, az + (bz - az) * f, au + (bu - au) * f]); t += STEP; }
     carry = l - (t - STEP);
   }
+  if (bends.length) layBends(out, at, bends);
   const m = out.length;
   const L = {
     X: new Float64Array(m), Z: new Float64Array(m), Y: new Float64Array(m), S: new Float64Array(m), n: m,
@@ -119,7 +123,52 @@ function buildPlan() {
   return L;
 }
 
-export const EXPRESS = buildPlan();
+// the curves into and out of the stops: from the end of a stop's straight onto the planned line `join` m on, the ring
+// then sampled every STEP m again (each sample keeps its place u on the relaxed line: the stops are found by it)
+const HOLD = 128;   // m: the straight either side of a stop's middle
+function layBends(out, at, bends) {
+  const n0 = out.length, wr = (i) => ((i % n0) + n0) % n0;
+  const head = (i) => { const a = out[wr(i - 1)], b = out[wr(i + 1)]; return Math.atan2(b[0] - a[0], b[1] - a[1]); };
+  const mid = {};
+  for (const [id, u] of Object.entries(at)) { let bd = Infinity; for (let i = 0; i < n0; i++) { const d = Math.abs(out[i][2] - u); if (d < bd) { bd = d; mid[id] = i; } } }
+  const cuts = [];
+  for (const [id, dir, r, join, kind] of bends) {
+    const i0 = mid[id] + dir * (HOLD / STEP), i1 = i0 + dir * (join / STEP), a = out[wr(i0)], b = out[wr(i1)];
+    let P;
+    if (dir > 0) { const h0 = head(i0 - 4), way = curveWay(a[0], a[1], h0, b[0], b[1], head(i1), r, kind); P = curvePoints(a[0], a[1], h0, way, STEP); }
+    else { const h0 = head(i0 + 4) + Math.PI, way = curveWay(a[0], a[1], h0, b[0], b[1], head(i1) + Math.PI, r, kind); P = curvePoints(a[0], a[1], h0, way, STEP).reverse(); }
+    cuts.push(dir > 0 ? [i0, i1, P, a[2]] : [i1, i0, P, b[2]]);
+  }
+  // the ring from the first stop's middle once round, each curve in place of the samples between its ends
+  const flat = [];
+  const start = new Map(cuts.map((c) => [wr(c[0]), c]));
+  for (let i = 0; i < n0; i++) {
+    flat.push(out[i]);
+    const c = start.get(i);
+    if (!c) continue;
+    c[2].forEach((p) => flat.push([p[0], p[1], out[i][2] + 0.001]));
+    i += c[1] - c[0] - 1;
+  }
+  // easements: the radius comes and goes over some 40 m (a rail's curve never begins at once); the stops stay put
+  const m = flat.length, keep = new Uint8Array(m);
+  for (const id of Object.keys(mid)) { let k0 = flat.indexOf(out[mid[id]]); for (let k = -58; k <= 58; k++) keep[(k0 + k + m) % m] = 1; }
+  for (let it = 0; it < 90; it++) {
+    const q = flat.map((p) => [p[0], p[1]]);
+    for (let i = 0; i < m; i++) if (!keep[i]) { const a = q[(i - 1 + m) % m], b = q[(i + 1) % m]; flat[i] = [(a[0] + q[i][0] * 2 + b[0]) / 4, (a[1] + q[i][1] * 2 + b[1]) / 4, flat[i][2]]; }
+  }
+  // every STEP m again, from the first stop's middle
+  flat.push([flat[0][0], flat[0][1], flat[m - 1][2]]);
+  out.length = 0; out.push([flat[0][0], flat[0][1], flat[0][2]]);
+  let carry = 0;
+  for (let i = 1; i < flat.length; i++) {
+    const a = flat[i - 1], b = flat[i], l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    let t = STEP - carry;
+    while (t <= l) { const f = t / l; out.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]); t += STEP; }
+    carry = l - (t - STEP);
+  }
+}
+
+export const EXPRESS = planExpress(EXPRESS_BENDS);
 export const LENGTH = EXPRESS.length;
 /** Arc length wrapped onto the ring (0..LENGTH). */
 export const wrapS = (s) => ((s % LENGTH) + LENGTH) % LENGTH;
@@ -279,8 +328,8 @@ export function fitExpressProfile(groundAt, { under: keepUnder = null, protect =
     for (let i = 1; i <= m; i++) { const j = i % m, p = (i - 1) % m, d = dl[j]; if (!pin[j]) Y[j] = clamp(Y[j], Y[p] - d, Y[p] + d); }
     for (let i = m - 1; i >= 0; i--) { const j = i, q = (i + 1) % m, d = dl[j]; if (!pin[j]) Y[j] = clamp(Y[j], Y[q] - d, Y[q] + d); }
   }
-  // vertical curves
-  for (let it = 0; it < 40; it++) for (let i = 0; i < m; i++) if (!pin[i]) Y[i] = (Y[(i - 1 + m) % m] + Y[i] * 2 + Y[(i + 1) % m]) / 4;
+  // vertical curves (a train of 25 m cars runs over them: some 70 m from level to the full grade)
+  for (let it = 0; it < 140; it++) for (let i = 0; i < m; i++) if (!pin[i]) Y[i] = (Y[(i - 1 + m) % m] + Y[i] * 2 + Y[(i + 1) % m]) / 4;
   // the race courses and the lift lines come first: under them the line is ALWAYS deep (their cap holds; the grade
   // steepens round it where it must). Oct 27: a shallow tunnel under Legacy World Downhill lifted the course into a
   // hump by the start (the cover over a tube) and the race respawned you there for ever.
@@ -310,7 +359,8 @@ export function fitExpressProfile(groundAt, { under: keepUnder = null, protect =
     while (j < m && hard[j]) { sy += Y[j]; sg += g[j]; j++; }
     const mo = misfit(i, j, true), mu = misfit(i, j, false);
     const over = mo <= 0 && mu <= 0 ? (sy - sg) / (j - i) > -TUNNEL_COVER : mo < mu;
-    for (let k = i; k < j; k++) { if (over) { F[k] = g[k] + OVER_COURSE; overAt[k] = 1; } else U[k] = cap[k]; }
+    for (let k = i; k < j; k++) { if (over) { F[k] = g[k] + OVER_COURSE + 4; overAt[k] = 1; }   // (4 m more: the vertical curves below take some back)
+      else U[k] = cap[k]; }
   }
   for (let r = 0; r < 2; r++) {
     for (let i = 1; i <= m; i++) { const j = i % m, p = (i - 1) % m; U[j] = Math.min(U[j], U[p] + dl[j]); F[j] = Math.max(F[j], F[p] - dl[j]); }
@@ -324,6 +374,22 @@ export function fitExpressProfile(groundAt, { under: keepUnder = null, protect =
   for (let it = 0; it < 6; it++) {
     for (let i = 1; i <= m; i++) { const j = i % m, p = (i - 1) % m, d = dl[j] * 2.2; if (!pin[j] && nearPin[j]) Y[j] = clamp(Y[j], Y[p] - d, Y[p] + d); }
     for (let i = m - 1; i >= 0; i--) { const q = (i + 1) % m, d = dl[i] * 2.2; if (!pin[i] && nearPin[i]) Y[i] = clamp(Y[i], Y[q] - d, Y[q] + d); }
+  }
+  // the vertical curves, last: a dive under a course and up again, or the step off a platform, is a curve of 150 m and
+  // more, never a corner (the caps left 24 m of cover: some 6 m of it go here); only the platforms themselves stay level
+  // (first held level some way past the platforms, then only along them: so the bend begins behind the platform's end
+  // and comes on softly, not as a corner at its edge)
+  let W = Float64Array.from(Y);
+  for (const [past, rounds] of [[32, 110], [0, 45]]) {
+    const flat = new Uint8Array(m);
+    for (const st of L.stations) {
+      const i0 = Math.round((st.s0 - past) / (STEP * k4)) - 1, i1 = Math.round((st.s1 + past) / (STEP * k4)) + 1, at = Y[(Math.round(st.s / (STEP * k4)) + m) % m];
+      for (let i = i0; i <= i1; i++) { flat[(i + m) % m] = 1; Y[(i + m) % m] = at; }
+    }
+    for (let it = 0; it < rounds; it++) {
+      for (let i = 0; i < m; i++) W[i] = flat[i] ? Y[i] : (Y[(i - 1 + m) % m] + Y[i] * 2 + Y[(i + 1) % m]) / 4;
+      Y.set(W);
+    }
   }
   for (let i = 0; i < n; i++) {
     const f = i / k4, a = Math.floor(f) % m, b = (a + 1) % m, t = f - Math.floor(f);

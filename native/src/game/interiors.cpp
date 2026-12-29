@@ -51,6 +51,25 @@ double Interiors::deck(double x, double z) const {
   return floorY_;
 }
 
+double Interiors::lowerDeck(double x, double z) const {
+  if (room_ == Room::None || !(ch_ || (def_ && def_->hasStair))) return std::nan("");
+  return std::fabs(x - origin_.x) > halfX.x + 2 || std::fabs(z - origin_.z) > halfZ.x + 2 ? std::nan("") : floorY_;
+}
+
+double Interiors::upperDeck(double x, double z) const {
+  if (room_ == Room::None || !(ch_ || (def_ && def_->hasStair))) return std::nan("");
+  const double lx = x - origin_.x, lz = z - origin_.z;
+  if (std::fabs(lx) > halfX.x + 2 || std::fabs(lz) > halfZ.x + 2) return std::nan("");
+  if (ch_) {
+    const double* q = ch_->stair;
+    if (lx > q[0] && lx < q[1] && lz > q[2] && lz < q[3]) return floorY_ + ch_->rise * clamp(std::ceil((lz - q[2]) / ch_->run - 1e-6), 0.0, double(ch_->steps));
+    return floorY_ + ch_->FL - ch_->G;
+  }
+  const double* s = def_->stair;
+  if (lx > s[0] && lx < s[1] && lz > s[2] && lz < s[3]) return floorY_ + def_->FL * (s[3] - lz) / (s[3] - s[2]);
+  return floorY_ + def_->FL;
+}
+
 void Interiors::wallSeg(double ax, double az, double bx, double bz, double t, double y0, double y1, const vec4& col) {
   double L = std::hypot(bx - ax, bz - az);
   if (L < 0.01 || y1 - y0 < 0.01) return;
@@ -234,7 +253,7 @@ bool Interiors::aimSpot(const std::string& kind, const std::string& id, dvec3& s
 void Interiors::addPeople(People& people) const {
   if (!def_ || !def_->hasClerk) return;
   // (somebody with a face behind the counter, no helmet and goggles: the old hand of the ski shop, the car salesman)
-  int k = people.kind(c_.data && def_ == &c_.data->shop ? "fan_elder" : c_.data && def_ == &c_.data->autohaus ? "fan_man" : def_->clerkChar);
+  int k = people.kind(c_.data && def_ == &c_.data->shop ? "fan_elder" : c_.data && def_ == &c_.data->autohaus && people.kind("seller") >= 0 ? "seller" : def_->clerkChar);
   if (k < 0) k = people.kind(def_->clerkChar);
   if (k < 0 && !people.skierKinds.empty()) k = people.skierKinds[0];
   if (k < 0) return;

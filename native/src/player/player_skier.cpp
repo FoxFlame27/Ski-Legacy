@@ -288,7 +288,7 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
       eyeRigOk = true;
     }
     carFrames_++;
-  }
+  } else if (pilot.shown && p.mode == PlayerMode::Sit) rig.placePilot(pilot.g, pilot.hip, pilot.at, pilot.along, pilot.ahead, pilot.ball);
   // what the first-person camera takes from the pose (player.js reads rig.eyeStable, rig.plant, rig.fpFlipC)
   p.fpRig.ok = true;
   p.fpRig.eyeOff = dvec3(rig.eyeStable - rig.rootPos);
@@ -462,7 +462,7 @@ void PlayerSkier::submit(Renderer& r, bool hideBody) const {
   }
   if (driving && (pilot.on || carFrames_ > 3)) fpHands_->driver.submit(r, true);
   if (fpHands_ && !hideBody) fpHands_->submit(r, rig.fpView, gear_.get());
-  if (!rig.gearVisible || seated || pilot.on) return;
+  if (!rig.gearVisible || seated || pilot.on || pilot.shown) return;
   if (rig.hasSkis())
     for (int s = 0; s < 2; s++) {
       if (!rig.skis[s].visible) continue;

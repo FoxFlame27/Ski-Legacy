@@ -8,11 +8,24 @@
 #pragma once
 #include "game/play.h"
 #include "game/vehicles.h"
+#include <map>
 #include <memory>
 #include <vector>
 #include "world/scenery.h"
 
 namespace sl {
+
+/// where another player's snowmobile is: ridden, or parked where they left it
+struct SledSeen { int pid = 0; bool on = false, parked = false; dvec3 p{0}; double yaw = 0; int which = -1; };   // (which: the one of the fifteen)
+
+/// how a snowmobile lies on the snow: along the slope, not level through it
+struct SledPose {
+  dvec3 up{0, 1, 0};
+  double lift = 0;   // (m: over a dip it rests on its ends)
+  static SledPose on(World& w, const dvec3& p, double yaw);
+  glm::dmat4 frame(const dvec3& p, double yaw) const;
+  static dvec3 seat() { return dvec3(0, 0.74, -0.32); }
+};
 
 class Snowmobiles {
 public:
@@ -34,14 +47,25 @@ public:
   void addDraw(VehicleDraw& vd, const dvec3& cam) const;
   void fillColliders(std::vector<Collider>& out) const;
   size_t count() const { return sleds_.size(); }
+  /// (Dec 29 2026) online: whoever rides one takes it along, and it stays where they leave it (it stood at its old place as
+  /// well, so everyone else saw two); per frame, empty off line
+  void others(const std::vector<SledSeen>& seen);
+  /// their parked one is one of these: not drawn again
+  bool isTheirs(int pid, const dvec3& p) const { auto it = theirs_.find(pid); return it != theirs_.end() && glm::length(it->second - p) < 0.6; }
   dvec3 pos(size_t i) const { return sleds_[i].pos; }
   /// (Phase 6) the snowmobile model and its fit, for the other players' sleds
   const Model* model() const { return model_.get(); }
   const mat4& fit() const { return fit_; }
   /// the sled you ride: its pose (presence: x / y / z / yaw are the snowmobile's, flag F.sled)
   bool current(dvec3& p, double& yaw) const { if (cur_ < 0) return false; p = sleds_[size_t(cur_)].pos; yaw = sleds_[size_t(cur_)].yaw; return true; }
+  /// where you leave it goes out as its yaw plus a full turn for each number: older games just see the yaw
+  double yawOut(double yaw) const { return cur_ < 0 ? yaw : std::remainder(yaw, 2 * PI) + 2 * PI * (cur_ + 1); }
+  dvec3 up() const { return cur_ < 0 ? dvec3(0, 1, 0) : sleds_[size_t(cur_)].lie.up; }
+  bool mineTaken = false;   // (somebody else rode off on the one you had left: no longer yours to report)
 private:
-  struct Sled { dvec3 pos{0}; double yaw = 0, v = 0, vs = 0, vy = 0, bounce = 0; bool air = false; };
+  struct Sled { dvec3 pos{0}; double yaw = 0, v = 0, vs = 0, vy = 0, bounce = 0; bool air = false; int by = 0; bool ridden = false, mine = false; SledPose lie; };   // (by: the other player who took it; ridden: they are on it now)
+  std::map<int, dvec3> theirs_;
+  std::map<int, bool> wasOn_;
   PlayCtx& c_;
   std::shared_ptr<Model> model_;
   mat4 fit_{1};

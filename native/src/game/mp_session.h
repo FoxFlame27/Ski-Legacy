@@ -195,6 +195,7 @@ public:
   void policeFrame(double dt, const std::vector<std::array<double, 5>>& cars);
   /// (net/sled.js frame) your snowmobile: 'veh' { k: 'sled' } once as you get on; off it, { at } where you left it
   void sledFrame(double dt, bool driving, bool hasLast, const dvec3& at, double yaw);
+  void sledGone();   // (somebody rode off on the one you left)
   void jail(double seconds, const std::string& reason);
   void policeArrest(bool onFoot);
   void chaletFurniture(int id, std::function<void(bool, const Json&)> done);

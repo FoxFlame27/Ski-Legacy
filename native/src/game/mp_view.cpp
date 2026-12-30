@@ -155,7 +155,7 @@ void MpView::addPeople(const Multiplayer& mp, People& people, const dvec3& cam, 
     const bool toSeat = inVeh && (vk == "train" || vk == "express") && net::St(r.st) == net::St::Walk;
     if (!held && inVeh && !toSeat && vk != "car" && transitSeat && interior.empty() && transitSeat(vk, owner, seat, rseat, ryaw)) held = true;
     const bool paused = (r.flags & net::F::paused) != 0;
-    if (p.car.how == CarSeatRef::Seated || !carOwner.empty() || sledding || !ground || !people.kindOf(kind).rig) {
+    if (p.car.how == CarSeatRef::Seated || !carOwner.empty() || (sledding && !world) || !ground || !people.kindOf(kind).rig) {
       // (in a car: no name over their head, the car's own tag says whose it is)
       if (carOwner.empty() && p.car.how != CarSeatRef::Seated) tags_.push_back({id, p.pos, glm::length(p.pos - cam), paused});
       people.add(p);
@@ -384,6 +384,12 @@ void MpView::poseRig(const RemotePlayer& r, People& people, int kind, const dvec
       const double fy = ground(pos.x, pos.z, pos.y);
       if (pos.y - fy > 0.25 && pos.y - fy < 1.2) { st.hasBench = true; st.bench.back = -0.22; st.bench.front = 0.24; st.bench.floorY = fy; st.bench.recline = 0; }
     }
+    if (S == net::St::Drive && !seatAt && (r.flags & net::F::sled) && world) {   // (astride it, the hands on the bars, as you on yours)
+      const SledPose lie = SledPose::on(*world, pos, r.smYaw);
+      st.seat = three::V3(lie.frame(pos, r.smYaw) * glm::dvec4(SledPose::seat(), 1));
+      st.hasSled = true;
+      st.sled.grip = three::V3(0.4, 0.67, 0.49); st.sled.foot = three::V3(0.33, -0.21, 0.27); st.sled.pivot = 0.46; st.sled.turn = 0.2; st.sled.up = three::V3(lie.up);
+    }
   } else if (S == net::St::Ski) st.mode = RigMode::Ski;
   else if (fall) {
     // a wipeout as they send it (protocol.js fallFlags): the tumble's pitch and roll (crouch, lean), the tuck and the
@@ -546,6 +552,19 @@ std::string MpView::describe(int pid) const {
   return b;
 }
 
+std::vector<SledSeen> MpView::sleds(const Multiplayer& mp) const {
+  std::vector<SledSeen> out;
+  for (const auto& [id, r] : mp.players) {
+    SledSeen o;
+    o.pid = r.pid ? r.pid : int(id);
+    o.on = r.ok && (r.flags & net::F::sled) && r.interior.empty();
+    if (o.on) { o.p = r.sm; o.yaw = r.smYaw; }
+    else if ((o.parked = r.vehs.contains("sled") && atOf(r.vehs["sled"], o.p, o.yaw))) { o.which = int(std::lround(o.yaw / (2 * PI))) - 1; o.yaw = std::remainder(o.yaw, 2 * PI); }
+    out.push_back(o);
+  }
+  return out;
+}
+
 void MpView::addDraw(const Multiplayer& mp, VehicleDraw& vd, const VehicleModels& vm, const Model* sled, const glm::mat4& sledFit,
                      const dvec3& cam, const std::string& interior) const {
   if (!interior.empty()) return;   // (cars and sleds are outdoors)
@@ -594,9 +613,9 @@ void MpView::addDraw(const Multiplayer& mp, VehicleDraw& vd, const VehicleModels
       double yaw;
       bool on = r.ok && (r.flags & net::F::sled) && r.interior.empty();
       if (on) { p = r.sm; yaw = r.smYaw; }
-      if (on || (r.vehs.contains("sled") && atOf(r.vehs["sled"], p, yaw))) {
+      if (on || (r.vehs.contains("sled") && atOf(r.vehs["sled"], p, yaw) && !(sledKnown && sledKnown(r.pid ? r.pid : int(id), p)))) {
         double d = glm::length(p - cam);
-        if (d < 380) vd.add(sled, glm::translate(glm::dmat4(1), p) * glm::rotate(glm::dmat4(1), yaw, dvec3(0, 1, 0)) * glm::dmat4(sledFit), d > 60 ? 1 : 0);
+        if (d < 380) vd.add(sled, (world && d < 90 ? SledPose::on(*world, p, yaw) : SledPose()).frame(p, yaw) * glm::dmat4(sledFit), d > 60 ? 1 : 0);
       }
     }
   }

@@ -170,7 +170,8 @@ public:
   bool walkCamera(Camera& cam, double dt, float lookX, float lookY, float wheel, bool toggleView);
   /// (debug traintest) the walker put at a place in the car, the camera's orbit
   void debugWalk(double x, double z, double yaw, double camYaw, double camPitch) { walk_.x = x; walk_.z = z; walk_.yaw = yaw; walk_.camYaw = camYaw; walk_.camPitch = camPitch; walk_.camT = -1; }
-  bool atStop() const { return ride_.on && ride_.departed && trains_[size_t(ride_.train)].st.at >= 0 && !ride_.exitSent; }
+  bool atStop() const;
+  bool leaveAtStop(dvec3& exit);
   bool insideView = false;
   /// (Phase 6) multiplayer: each direction on its shared timeline (s; 'express|e' up, 'express|w' down)
   std::function<double(int dir)> mpTime;

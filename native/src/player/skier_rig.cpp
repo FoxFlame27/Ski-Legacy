@@ -1154,6 +1154,14 @@ void SkierRig::poseSled(double, const RigState& st, const V3& fwd, const V3& rig
     aimHand(i, dir, -UP + fwd * (-0.2));
   }
   rotateWorld(b[RigModel::head], UP, st.lookYaw * 0.7);
+  if (S.up.y < 0.9999) {   // (all of you tilted with it about the seat, the head half upright again)
+    const V3 ax = normalize(cross(UP, S.up));
+    const double a = std::acos(clamp(S.up.y, -1, 1));
+    const V3 at = wpos(b[RigModel::hips]) - seat;
+    rotateWorld(b[RigModel::hips], ax, a);
+    setWorldPos(b[RigModel::hips], seat + applyAxisAngle(at, ax, a));
+    rotateWorld(b[RigModel::head], ax, -a * 0.5);
+  }
 }
 
 void SkierRig::poseBench(double dt, const RigState& st, const V3& fwd, const V3& right) {

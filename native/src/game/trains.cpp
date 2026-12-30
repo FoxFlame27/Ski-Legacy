@@ -500,6 +500,7 @@ bool Railway::board(int st, bool up) {
   return true;
 }
 
+namespace { constexpr double OFF_AGAIN = 7; }   // (s: enough to walk to the door before it leaves)
 TrainRide Railway::ride() const {
   TrainRide r;
   if (!ride_.on) return r;
@@ -530,7 +531,10 @@ TrainRide Railway::ride() const {
   else for (int i = int(R.stations.size()) - 1; i >= 0; i--) if (R.stations[size_t(i)].s < st.s - 1) { next = R.stations[size_t(i)].name; break; }
   if (ride_.departed && st.at >= 0 && R.stations[size_t(st.at)].halt && !ride_.exitSent) { r.atStop = true; r.stop = R.stations[size_t(st.at)].name; }
   char b[200];
-  if (r.atStop) std::snprintf(b, sizeof b, "%s - get off here", r.stop.c_str());
+  const bool way = r.atStop;
+  // (Dec 29 2026) online it keeps to the timetable everyone shares, up to two minutes: until it leaves you can still get off again
+  if (!ride_.departed && mpTime && st.at >= 0 && !ride_.exitSent) { double left = 0; nextTrain(ride_.from, ride_.up, left); r.atStop = left > OFF_AGAIN; }
+  if (way) std::snprintf(b, sizeof b, "%s - get off here", r.stop.c_str());
   else if (!ride_.departed) {
     double left = 0;
     nextTrain(ride_.from, ride_.up, left);
@@ -545,9 +549,9 @@ TrainRide Railway::ride() const {
 bool Railway::leaveAtStop(dvec3& exit) {
   if (!ride_.on) return false;
   const State& st = trains_[size_t(ride_.train)].st;
-  if (st.at < 0 || !t_.rail.stations[size_t(st.at)].halt || ride_.exitSent) return false;
+  if (st.at < 0 || (ride_.departed && !t_.rail.stations[size_t(st.at)].halt) || ride_.exitSent) return false;
   const auto& s = t_.rail.stations[size_t(st.at)];
-  exit = s.hasExit ? s.exit : dvec3(s.board.x, s.board.y, 0);
+  exit = s.hasExit && ride_.departed ? s.exit : dvec3(s.board.x, s.board.y, 0);
   ride_.exitSent = true;
   return true;
 }
@@ -850,7 +854,20 @@ TrainRide Express::ride() const {
   else if (st.next < 0 || st.next == ride_.to) std::snprintf(b, sizeof b, "%s to %s", t_.express.name.c_str(), S[size_t(ride_.to)].name.c_str());
   else std::snprintf(b, sizeof b, "%s to %s - next stop %s", t_.express.name.c_str(), S[size_t(ride_.to)].name.c_str(), S[size_t(st.next)].name.c_str());
   r.hint = b;
+  if (atStop()) { r.atStop = true; if (ride_.departed) r.stop = S[size_t(st.at)].name; }   // (at a stop on the way, or online before it leaves: E gets you off)
   return r;
+}
+bool Express::atStop() const {
+  if (!ride_.on || ride_.exitSent) return false;
+  const State& st = trains_[size_t(ride_.train)].st;
+  return st.at >= 0 && (ride_.departed || (mpTime && st.left > OFF_AGAIN));
+}
+bool Express::leaveAtStop(dvec3& exit) {
+  if (!atStop()) return false;
+  const auto& s = t_.express.stations[size_t(trains_[size_t(ride_.train)].st.at)];
+  exit = s.hasExit ? s.exit : dvec3(s.board.x, s.board.y, s.heading);
+  ride_.exitSent = true;
+  return true;
 }
 
 void Express::addDraw(VehicleDraw& draw, const dvec3& cam) const {

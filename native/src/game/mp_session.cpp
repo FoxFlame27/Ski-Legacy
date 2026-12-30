@@ -813,6 +813,8 @@ void Multiplayer::sledFrame(double dt, bool driving, bool hasLast, const dvec3& 
   net.request("veh", Json{{"k", "sled"}, {"at", {r2(at.x), r2(at.y), r2(at.z), r2(yaw)}}}, [](const net::NetResult&) {});
 }
 
+void Multiplayer::sledGone() { sledSent_.clear(); if (active_ && net.isOpen()) net.request("veh", Json{{"k", "sled"}, {"off", true}}, [](const net::NetResult&) {}); }
+
 void Multiplayer::towDone() { net.request("towDone", Json::object(), [](const net::NetResult&) {}); }
 void Multiplayer::jail(double seconds, const std::string& reason) {
   net.request("jail", Json{{"seconds", std::clamp(seconds, 1.0, 300.0)}, {"reason", reason.substr(0, 80)}}, [this](const net::NetResult& r) {

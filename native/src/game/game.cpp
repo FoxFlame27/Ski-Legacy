@@ -2582,6 +2582,7 @@ int runGame(const GameOptions& opt) {
   mpv.patientSpot = [&](double x) { return ward.patientSpot(x); };
   mpv.world = &world; mpv.scenery = &scenery; mpv.solids = &solids;
   // (net/vehicles.js updatePolice / updateTow) the patrol cars chasing another player, their tow truck on a job
+  mpv.sledKnown = [&](int pid, const dvec3& p) { return sleds.isTheirs(pid, p); };
   mpv.drawPolice = [&](VehicleDraw& vd, const dvec3& p, double yaw, double d) { police.addDrawAt(vd, p, yaw, d); };
   std::shared_ptr<Model> mpTowTruck;
   bool mpTowTried = false;
@@ -2878,6 +2879,7 @@ int runGame(const GameOptions& opt) {
       } else if (stage == 6 || stage == 9) { SL_INFO("[slowtest] %s", ok ? "PASS" : "FAIL"); stage = 10; running = false; }
     }
     pc.online = mp.active(); pc.mpPid = mp.pid;
+    sleds.others(mp.active() ? mpv.sleds(mp) : std::vector<SledSeen>{});
     if (mp.active()) {   // (net/heli.js frame: yours returned on the pad, shown to everyone; the pad empty while it is out)
       const bool onPad = heli.state == Heli::State::Parked && !heli.away();
       heli.padHidden = !mp.heliFrame(onPad, heli.state == Heli::State::Flying || heli.state == Heli::State::Boarding, heli.state == Heli::State::Parked && heli.away(),
@@ -2887,7 +2889,8 @@ int runGame(const GameOptions& opt) {
         dvec3 sp; double sy = 0;
         static dvec3 sledLast(0); static double sledLastYaw = 0; static bool sledHad = false;
         const bool on = sleds.current(sp, sy);
-        if (on) { sledLast = sp; sledLastYaw = sy; sledHad = true; }
+        if (on) { sledLast = sp; sledLastYaw = sleds.yawOut(sy); sledHad = true; sleds.mineTaken = false; }
+        else if (sleds.mineTaken) { sleds.mineTaken = false; if (sledHad) mp.sledGone(); sledHad = false; }
         mp.sledFrame(std::min(0.25, frameDt), on, sledHad, sledLast, sledLastYaw);
       }   // (police.js netFrame: your patrol cars to the others)
     }
@@ -5177,9 +5180,9 @@ int runGame(const GameOptions& opt) {
       if (rideKind == Ride::None || trainOff.on) {}
       else if (tr.arrived) goOut(tr.exit, tr.hint, tr.stop);
       else if (tr.atStop && !going) {
-        prompt = "Get off at " + tr.stop;
+        prompt = tr.stop.empty() ? "Get off" : "Get off at " + tr.stop;
         dvec3 ex;
-        if (interact && railway.leaveAtStop(ex)) { interact = false; goOut(ex, "Off at " + tr.stop, ""); }
+        if (interact && (rideKind == Ride::Rail ? railway.leaveAtStop(ex) : express.leaveAtStop(ex))) { interact = false; goOut(ex, tr.stop.empty() ? "" : "Off at " + tr.stop, ""); }
       }
     } else if (rideKind == Ride::Sled) {
       // (Phase 5) the snowmobile (snowmobile.js)
@@ -5198,6 +5201,7 @@ int runGame(const GameOptions& opt) {
         dvec3 sp, sf;
         sleds.seat(sp, sf);
         player.setSeat(sp, sf);
+        rig.sledShape.up = three::V3(sleds.up());
         rideLine = "Snowmobile   " + std::to_string(int(std::round(sleds.speed() * 3.6))) + " km/h";
         if (sleds.speed() < 1.2) prompt = "Get off";
         if (interact && sleds.getOff()) { interact = false; rideKind = Ride::None; rig.skisInRide = true; }

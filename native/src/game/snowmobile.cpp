@@ -15,7 +15,27 @@ namespace {
 // snowmobile.js SLED
 constexpr double LEN = 2.9, VMAX = 35, VBOOST = 40, VBACK = 4.5, ACC = 14, BRAKE = 13, DRAG = 0.0028, ROLL = 0.35;
 constexpr double MU = 1.3, MU_ICE = 0.62, GRIP = 8, GRIP_ICE = 2.4, TURN = 1.7, CRASH = 12.5, G = 9.81;
-const dvec3 SEAT(0, 0.74, -0.32);
+const dvec3 SEAT = SledPose::seat();
+}
+
+SledPose SledPose::on(World& w, const dvec3& p, double yaw) {
+  const double fx = std::sin(yaw), fz = std::cos(yaw), F = 1.15, B = 1.0, W = 0.5;
+  auto g = [&](double f, double r) { return w.groundHeight(p.x + fx * f + fz * r, p.z + fz * f - fx * r, p.y + 1.5); };
+  const double c = g(0, 0), a = g(F, 0), b = g(-B, 0), l = g(0, -W), r = g(0, W);
+  SledPose o;
+  if (std::fabs(a - c) > 1.6 || std::fabs(b - c) > 1.6 || std::fabs(l - c) > 1 || std::fabs(r - c) > 1) return o;   // (beside a wall or an edge)
+  const dvec3 f(fx * (F + B), a - b, fz * (F + B)), s(fz * 2 * W, r - l, -fx * 2 * W);
+  dvec3 u = glm::normalize(glm::cross(f, s));
+  if (u.y < 0) u = -u;
+  if (u.y < 0.8) { const double h = std::hypot(u.x, u.z); u = dvec3(u.x / h * 0.6, 0.8, u.z / h * 0.6); }   // (37 degrees at most)
+  o.up = u;
+  o.lift = clamp((a * B + b * F) / (F + B) - c, 0.0, 0.3);
+  return o;
+}
+glm::dmat4 SledPose::frame(const dvec3& p, double yaw) const {
+  glm::dmat4 M = glm::translate(glm::dmat4(1), p + dvec3(0, lift, 0));
+  if (up.y < 0.99999) M = M * glm::rotate(glm::dmat4(1), std::acos(clamp(up.y, -1.0, 1.0)), glm::normalize(glm::cross(dvec3(0, 1, 0), up)));
+  return M * glm::rotate(glm::dmat4(1), yaw, dvec3(0, 1, 0));
 }
 
 void Snowmobiles::load(AssetManager& assets) {
@@ -51,10 +71,44 @@ void Snowmobiles::place() {
     Sled s;
     s.pos = dvec3(p.x, c_.world->groundHeight(p.x, p.y), p.y);
     s.yaw = std::atan2(-p.x, -p.y) + 0.4;
+    s.lie = SledPose::on(*c_.world, s.pos, s.yaw);
     sleds_.push_back(s);
     village += inVillage;
   }
   SL_INFO("snowmobiles: %zu parked (%d in the village)", sleds_.size(), village);
+}
+
+void Snowmobiles::others(const std::vector<SledSeen>& seen) {
+  if (seen.empty() && wasOn_.empty()) return;
+  auto linked = [&](int pid) { for (size_t i = 0; i < sleds_.size(); i++) if (sleds_[i].by == pid) return int(i); return -1; };
+  std::map<int, bool> now;
+  for (const SledSeen& o : seen) {
+    const bool was = wasOn_.count(o.pid) && wasOn_[o.pid];
+    now[o.pid] = o.on || (was && !o.parked);   // (out of sight for a moment: still on it)
+    int k = linked(o.pid);
+    if (o.on && !was) {
+      // they just got on: the free one right beside them, whoever left it there
+      if (k >= 0) { sleds_[size_t(k)].by = 0; sleds_[size_t(k)].ridden = false; k = -1; }
+      double best = 4;
+      for (size_t i = 0; i < sleds_.size(); i++) {
+        if (int(i) == cur_ || sleds_[i].ridden) continue;
+        const double d = glm::length(sleds_[i].pos - o.p);
+        if (d < best) { best = d; k = int(i); }
+      }
+      if (k >= 0) { sleds_[size_t(k)].by = o.pid; if (sleds_[size_t(k)].mine) { sleds_[size_t(k)].mine = false; mineTaken = true; } }
+    }
+    // (left somewhere before you came into this world: it says which one it was)
+    if (k < 0 && o.parked && o.which >= 0 && o.which < int(sleds_.size()) && o.which != cur_ && !sleds_[size_t(o.which)].ridden && !isTheirs(o.pid, o.p)) {
+      k = o.which;
+      sleds_[size_t(k)].by = o.pid; sleds_[size_t(k)].ridden = true;
+    }
+    if (k < 0 || k == cur_) continue;
+    Sled& s = sleds_[size_t(k)];
+    if (o.on) { s.ridden = true; s.pos = o.p; s.yaw = o.yaw; s.v = s.vs = s.vy = 0; }
+    else if (o.parked && s.ridden) { s.ridden = false; s.pos = o.p; s.yaw = o.yaw; s.lie = SledPose::on(*c_.world, s.pos, s.yaw); theirs_[o.pid] = o.p; SL_INFO("snowmobile %d: left at (%.1f, %.1f) by player %d", k, s.pos.x, s.pos.z, o.pid); }
+  }
+  for (Sled& s : sleds_) if (s.by && !now.count(s.by)) { s.by = 0; s.ridden = false; }   // (they left the game: it stays where it is)
+  wasOn_ = std::move(now);
 }
 
 bool Snowmobiles::interact(std::string& prompt, bool pressed) {
@@ -62,10 +116,12 @@ bool Snowmobiles::interact(std::string& prompt, bool pressed) {
   const dvec3& p = c_.player->pos;
   for (size_t i = 0; i < sleds_.size(); i++) {
     const Sled& s = sleds_[i];
+    if (s.ridden) continue;
     if (std::hypot(p.x - s.pos.x, p.z - s.pos.z) > 2.6 || std::fabs(p.y - s.pos.y) > 3) continue;
     prompt = "Ride the snowmobile";
     if (pressed) {
       cur_ = int(i);
+      sleds_[i].by = 0; sleds_[i].mine = false;
       c_.player->setSkisOn(false);
       dvec3 sp, sf;
       seat(sp, sf);
@@ -81,9 +137,8 @@ bool Snowmobiles::interact(std::string& prompt, bool pressed) {
 void Snowmobiles::seat(dvec3& pos, dvec3& fwd) const {
   if (cur_ < 0) return;
   const Sled& s = sleds_[size_t(cur_)];
-  double c = std::cos(s.yaw), sn = std::sin(s.yaw);
-  pos = s.pos + dvec3(SEAT.x * c + SEAT.z * sn, SEAT.y + s.bounce, -SEAT.x * sn + SEAT.z * c);
-  fwd = dvec3(sn, 0, c);
+  pos = dvec3(s.lie.frame(s.pos + dvec3(0, s.bounce, 0), s.yaw) * glm::dvec4(SEAT, 1));
+  fwd = dvec3(std::sin(s.yaw), 0, std::cos(s.yaw));
 }
 
 bool Snowmobiles::getOff() {
@@ -93,6 +148,8 @@ bool Snowmobiles::getOff() {
   double ox = s.pos.x + std::cos(s.yaw) * 1.4, oz = s.pos.z - std::sin(s.yaw) * 1.4;
   c_.player->standUp(ox, oz, s.yaw);
   s.v = s.vs = 0;
+  s.mine = true;
+  s.lie = SledPose::on(*c_.world, s.pos, s.yaw);
   cur_ = -1;
   return true;
 }
@@ -117,7 +174,10 @@ bool Snowmobiles::update(double dt, const In& in) {
     drive = clamp(drive, -mu, mu);
     double grav = -G * grade * cosA;
     double res = DRAG * s.v * std::fabs(s.v) + (in.throttle <= 0 ? ROLL * sign(s.v) : 0) + (in.handbrake ? 6 * sign(s.v) : 0);
-    if (!s.air) {
+    // (at a standstill its track holds it, on anything a snowmobile would be left on: it slid off as soon as you sat down)
+    const bool held = in.throttle <= 0 && in.brake <= 0 && std::fabs(s.v) < 0.6 && std::fabs(s.vs) < 0.8 && std::hypot(grade, side) < 0.5;
+    if (held && !s.air) { s.v *= std::exp(-h * 10); s.vs *= std::exp(-h * 10); if (std::fabs(s.v) < 0.02) s.v = 0; if (std::fabs(s.vs) < 0.02) s.vs = 0; }
+    else if (!s.air) {
       s.v += (drive + grav - res) * h;
       // sideways: the side slope pulls, the tracks' grip kills the slide (ice: less)
       s.vs += -G * side * cosA * h * 0.6;
@@ -234,6 +294,12 @@ bool Snowmobiles::update(double dt, const In& in) {
     }
     s.pos = np;
     s.bounce *= std::exp(-h * 6);
+    if (k == n - 1 && !s.air) {   // (the skis and the track follow the snow, a little softly)
+      const SledPose to = SledPose::on(W, s.pos, s.yaw);
+      const double q = 1 - std::exp(-dt * 9);
+      s.lie.up = glm::normalize(s.lie.up + (to.up - s.lie.up) * q);
+      s.lie.lift += (to.lift - s.lie.lift) * q;
+    }
     if (into > CRASH) {
       // thrown off over the bars (a wipeout like on skis)
       double sp = s.v;
@@ -263,16 +329,17 @@ void Snowmobiles::camera(Camera& cam, double dt) {
 void Snowmobiles::addDraw(VehicleDraw& vd, const dvec3& cam) const {
   if (!model_) return;
   for (const Sled& s : sleds_) {
+    if (s.ridden) continue;   // (drawn with its rider)
     double d = glm::length(s.pos - cam);
     if (d > 380) continue;
-    glm::dmat4 M = glm::translate(glm::dmat4(1), s.pos + dvec3(0, s.bounce, 0)) * glm::rotate(glm::dmat4(1), s.yaw, dvec3(0, 1, 0)) * glm::dmat4(fit_);
+    glm::dmat4 M = s.lie.frame(s.pos + dvec3(0, s.bounce, 0), s.yaw) * glm::dmat4(fit_);
     vd.add(model_.get(), M, d > 60 ? 1 : 0);
   }
 }
 
 void Snowmobiles::fillColliders(std::vector<Collider>& out) const {
   for (size_t i = 0; i < sleds_.size(); i++) {
-    if (int(i) == cur_) continue;
+    if (int(i) == cur_ || sleds_[i].ridden) continue;
     const Sled& s = sleds_[i];
     if (glm::length(s.pos - c_.player->pos) > 30) continue;
     Collider c;

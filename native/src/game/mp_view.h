@@ -10,6 +10,7 @@
 #include "core/math.h"
 #include "player/car_seat.h"
 #include "game/people.h"
+#include "game/snowmobile.h"
 #include "player/body_solids.h"
 #include <functional>
 #include <string>
@@ -54,6 +55,9 @@ public:
   gfx::Device* dev = nullptr;
   ~MpView();
   void addPeople(const Multiplayer& mp, People& people, const dvec3& cam, const std::string& interior, double dt);
+  /// the other players' snowmobiles, ridden or parked (game/snowmobile others)
+  std::vector<SledSeen> sleds(const Multiplayer& mp) const;
+  std::function<bool(int pid, const dvec3& p)> sledKnown;   // (their parked one is one of ours: not drawn twice)
   void addDraw(const Multiplayer& mp, VehicleDraw& vd, const VehicleModels& vm, const Model* sled, const glm::mat4& sledFit,
                const dvec3& cam, const std::string& interior) const;
   /// the names, the status, another player's question, the banner, chat (W x H pixels, u = the HUD scale)

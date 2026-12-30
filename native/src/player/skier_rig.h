@@ -70,7 +70,7 @@ struct RigState {
   struct Bench { double back = std::nan(""), front = std::nan(""), floorY = std::nan(""), recline = 0; bool legsOut = false; int wall = 0; } bench;   // (wall: a carriage's side right beside you, -1 left, 1 right: that arm and leg close in)
   /// astride a snowmobile (snowmobile.js): seat-relative grip / foot (x left, y up, z forward), steering column
   bool hasSled = false;
-  struct Sled { three::V3 grip{0}, foot{0}; double pivot = 0, turn = 0, steer = 0; } sled;
+  struct Sled { three::V3 grip{0}, foot{0}; double pivot = 0, turn = 0, steer = 0; three::V3 up{0, 1, 0}; } sled;   // (up: the machine lies along the slope and you with it)
   bool carry = false;
   double airY = 0;
   /// (native) a jump on foot with its own body language (player/foot_jump.cpp) layered over the walk / stand: the

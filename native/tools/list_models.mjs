@@ -3,7 +3,8 @@
 // the job boards, the snowmobiles, the furniture catalogue...) and every model the C++ names (string literals in
 // native/src that are, alone or joined to a literal prefix / suffix the code builds names with, a file under
 // public/models: "heli_body", "prison/bunk_bed", "furniture/" + a catalogue id, "skier_" + a colour + "_rigged"...).
-//   node native/tools/list_models.mjs <out.txt>     one model name per line (without .glb), sorted
+//   node native/tools/list_models.mjs <out.txt>     one model name per line (without .glb), sorted; beside it folders.txt:
+//                                                   the folders of pictures (public/ui, public/textures/ground ...)
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -69,10 +70,25 @@ for (const n of have) if (named(n)) found.add(n);
 // the LODs the loader picks up beside a model (<name>_lo)
 for (const n of [...found]) if (have.has(`${n}_lo`)) found.add(`${n}_lo`);
 
+// The pictures: every folder of public/ that a string in the C++ names ("/ui/", "/textures/ground/ballast.webp"), written
+// to folders.txt beside the list: CopyAssets.cmake copies all the files such a folder holds. (A list of single files kept
+// falling behind: the packaged game had no clothes on the shop's rail, no paving on the platforms, no ballast on the track.)
+const folders = new Set();
+for (const s of strings) {
+  const m = /^\/?((?:ui|textures|intro|sponsors|thumbs)\/.*)$/.exec(s);
+  if (!m) continue;
+  const d = m[1].endsWith('/') ? m[1].slice(0, -1) : path.posix.dirname(m[1]);
+  const at = path.join(root, 'public', d);
+  if (!m[1].endsWith('/') && !fs.existsSync(path.join(root, 'public', m[1]))) continue;
+  if (fs.existsSync(at) && fs.statSync(at).isDirectory()) folders.add(d);
+}
+
 const list = [...found].sort();
 fs.mkdirSync(path.dirname(out), { recursive: true });
 const text = list.join('\n') + '\n';
 if (!fs.existsSync(out) || fs.readFileSync(out, 'utf8') !== text) fs.writeFileSync(out, text);
+fs.writeFileSync(path.join(path.dirname(out), 'folders.txt'), [...folders].sort().join('\n') + '\n');
 let bytes = 0;
 for (const n of list) bytes += fs.statSync(path.join(models, `${n}.glb`)).size;
+console.log(`[models] folders of pictures: ${[...folders].sort().join(', ')}`);
 console.log(`[models] ${list.length} models (${(bytes / 1048576).toFixed(1)} MB) -> ${path.relative(root, out)}`);

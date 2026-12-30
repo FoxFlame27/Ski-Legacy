@@ -1,4 +1,5 @@
 #include "game/scenefx.h"
+#include "engine/beside.h"
 #include <cstdlib>
 #include <cstring>
 #include "core/log.h"
@@ -211,10 +212,26 @@ void SceneFx::plume(Gun& g, int id, SnowPlume& out) {
   }
 }
 
-const Model* SceneFx::plateModel(const std::string& text) {
+static std::shared_ptr<Model> makePlate(gfx::Device& dev, const FontSet* fonts, const std::string& text);
+
+const Model* SceneFx::plateModel(const std::string& text, bool now) {
   plateUsed_[text] = plateFrame_;
   auto it = plates_.find(text);
   if (it != plates_.end()) return it->second.get();
+  // (a plate takes 7 ms to letter: beside the game, it is there a few frames later. `now`: the one you are choosing)
+  if (beside && !now) {
+    if (!plateAsked_.insert(text).second) return nullptr;
+    auto got = std::make_shared<std::shared_ptr<Model>>();
+    beside->add("plate " + text, [got, text, fonts = fonts_](gfx::DeferDevice& d) { *got = makePlate(d, fonts, text); },
+                [this, got, text] { plateAsked_.erase(text); keepPlate(text, *got); }, false);
+    return nullptr;
+  }
+  return keepPlate(text, makePlate(*dev_, fonts_, text));
+}
+
+const Model* SceneFx::keepPlate(const std::string& text, std::shared_ptr<Model> made) {
+  if (auto it = plates_.find(text); it != plates_.end()) return it->second.get();   // (made twice: the first stays)
+  plateUsed_.try_emplace(text, plateFrame_);
   if (plates_.size() >= 48) {   // (a small cache: the oldest plate texture goes, never one drawn this frame: it is
     // already in this frame's vehicle batches, and freeing it crashed the draw; with more plates in view it grows)
     for (size_t i = 0; i < plateOrder_.size(); i++) {
@@ -231,10 +248,16 @@ const Model* SceneFx::plateModel(const std::string& text) {
       break;
     }
   }
+  plates_[text] = made;
+  plateOrder_.push_back(text);
+  return made.get();
+}
+
+static std::shared_ptr<Model> makePlate(gfx::Device& dev, const FontSet* fonts, const std::string& text) {
   // carconfig.js plateTexture: 1024 x 220: the white reflective plate with its thin black rim, the shields (the Swiss
   // cross left, the canton's red / white halves right), the text black and condensed, as wide as it fits
   const float W = 1024, H = 220;
-  Canvas2D g(int(W), int(H), fonts_);
+  Canvas2D g(int(W), int(H), fonts);
   g.fillStyle("#f7f7f4"); g.beginPath(); g.roundRect(4, 4, W - 8, H - 8, 22); g.fill();
   g.lineWidth(7); g.strokeStyle("#111"); g.beginPath(); g.roundRect(14, 14, W - 28, H - 28, 16); g.stroke();
   auto shield = [&](float x, const char* fillA, const char* fillB, bool cross) {
@@ -255,15 +278,12 @@ const Model* SceneFx::plateModel(const std::string& text) {
   if (tw > room) { size = int(std::floor(float(size) * room / tw)); g.font("700 " + std::to_string(size) + "px \"Barlow Condensed\""); }
   g.fillText(text, W / 2, H / 2 + 8);
   Material m;
-  m.baseTex = canvasTexture(*dev_, g);
+  m.baseTex = canvasTexture(dev, g);
   m.roughness = 0.5f; m.metallic = 0;
   // (reflective: at night it reads as lit, as in the web game)
   m.emissive = vec3(1); m.emissiveTex = m.baseTex; m.emissiveNight = vec2(0, 0.5f);
   // (PLATE_W x PLATE_H: an EU plate, 520 x 110 mm)
-  auto model = buildModel(*dev_, {{quadGeo(-0.26f, 0.26f, -0.055f, 0.055f, 0, 1), m}}, "plate");
-  plates_[text] = model;
-  plateOrder_.push_back(text);
-  return model.get();
+  return buildModel(dev, {{quadGeo(-0.26f, 0.26f, -0.055f, 0.055f, 0, 1), m}}, "plate");
 }
 
 // The lamps of a car model, once: an emission-only overlay model per exported lamp part (the car's own triangles,
@@ -335,9 +355,10 @@ const SceneFx::CarLamps& SceneFx::lampsFor(const VehicleModel& vm) {
   return carLamps_.emplace(&vm, std::move(L)).first->second;
 }
 
-void SceneFx::plates(VehicleDraw& vd, const CarPose& c) {
+void SceneFx::plates(VehicleDraw& vd, const CarPose& c, bool now) {
   if (!c.vm || c.plate.empty()) return;
-  const Model* pm = plateModel(c.plate);
+  const Model* pm = plateModel(c.plate, now);
+  if (!pm) return;
   if (c.vm->hasPlates) {   // (where carconfig.js puts them on this model: front and rear, none where it has none)
     // (plateSpots' own place, 2 mm proud of the holder / recess: the models' own plates are gone, vehicles.cpp
     // dropTriangles as cars.js dropPlates)
@@ -496,6 +517,7 @@ void SceneFx::submit(Renderer& r, VehicleDraw& vd, Shapes& shapes, const Camera&
           lampGlow(dvec3(c.M * glm::dvec4(sx * R.x, R.y, R.z - 0.12, 1)), -glm::normalize(dvec3(c.M[2])), vec3(1, 0.04f, 0.01f), 0.3f, (0.16f + (c.brake ? 0.5f : 0.f)) * dk);
     }
     if (!c.plate.empty() && d < 45) plates(vd, c);
+    else if (!c.plate.empty() && d < 60 && beside) plateModel(c.plate);   // (lettered before it is near enough to show)
   }
   // ---- snowmaking: each running gun's plume, a body of mist (Renderer::plumePass), and near you its crystals coming down
   for (size_t k = 0; k < running_.size(); k++) {

@@ -13,6 +13,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace sl {
@@ -44,7 +45,10 @@ public:
   void submit(Renderer& r, VehicleDraw& vd, Shapes& shapes, const Camera& cam, const std::vector<CarPose>& cars);
 
   /// a car's number plates only (the showroom's cars: no lamps, no distance cut)
-  void plates(VehicleDraw& vd, const CarPose& c);
+  /// now: a plate not lettered yet is made on the spot (else beside the game, engine/beside)
+  void plates(VehicleDraw& vd, const CarPose& c, bool now = false);
+  const Model* plateModel(const std::string& text, bool now = false);
+  class Beside* beside = nullptr;
   void addGun(const dvec3& pos, const dvec3& dir) { Gun g; g.pos = pos; g.dir = dir; guns_.push_back(std::move(g)); }   // (the floodlit runs')
   int sprays() const { return nSprays_; }
   int snowcats() const { return int(cats_.size()); }
@@ -60,7 +64,8 @@ public:
   }
 
 private:
-  const Model* plateModel(const std::string& text);
+  const Model* keepPlate(const std::string& text, std::shared_ptr<Model> made);
+  std::unordered_set<std::string> plateAsked_;
   gfx::Device* dev_ = nullptr;
   World* world_ = nullptr;
   const FontSet* fonts_ = nullptr;

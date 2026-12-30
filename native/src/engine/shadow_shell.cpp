@@ -1,4 +1,5 @@
 #include "engine/shadow_shell.h"
+#include <utility>
 #include "core/jobs.h"
 #include "core/log.h"
 #include <meshoptimizer.h>
@@ -29,6 +30,7 @@ struct Work {
 };
 
 std::vector<std::shared_ptr<Work>> waiting;     // (main thread) not begun: their models may still get their glass
+thread_local std::vector<std::shared_ptr<Work>>* held = nullptr;
 std::mutex doneM;
 std::vector<std::shared_ptr<Work>> done;
 std::atomic<int> open{0};
@@ -146,8 +148,7 @@ void upload(gfx::Device& dev, Work& w) {
 
 void want(const std::shared_ptr<Model>& m, std::vector<ShellPart> parts, float most) {
   static const bool off = std::getenv("SKI_LEGACY_NOSHELLS") != nullptr;   // (dev: every part casts by itself, as before)
-  for (const auto& w : waiting) begin(w);
-  waiting.clear();
+  if (!held) { for (const auto& w : waiting) begin(w); waiting.clear(); }
   if (off || !m || m->shell) return;
   auto w = std::make_shared<Work>();
   w->model = m;
@@ -155,7 +156,13 @@ void want(const std::shared_ptr<Model>& m, std::vector<ShellPart> parts, float m
   m->shellOf = m.get();
   w->parts = std::move(parts);
   w->most = most;
-  waiting.push_back(std::move(w));
+  (held ? *held : waiting).push_back(std::move(w));
+}
+
+void holdBegin() { if (!held) held = new std::vector<std::shared_ptr<Work>>; }
+std::function<void()> holdEnd() {
+  std::shared_ptr<std::vector<std::shared_ptr<Work>>> mine(std::exchange(held, nullptr));
+  return [mine] { if (mine) for (auto& w : *mine) waiting.push_back(std::move(w)); };
 }
 
 void frame(gfx::Device& dev, size_t bytes) {

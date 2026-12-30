@@ -65,6 +65,12 @@ public:
   gfx::Device& device() { return dev_; }   // (models built on the side: the crowd people, player/fans_rig)
   /// big pictures come and go with the distance (engine/tex_stream); nullptr: all of them whole, all the time
   class TexStream* stream = nullptr;
+  /// (beside the game) a streamed picture handed on instead of added here
+  std::function<gfx::Texture(const gfx::TextureDesc&, bool, const std::string&, const struct TexFile&)> streamAdd;
+  /// the same loader for a worker thread: its own cache, everything made with `dev` (gfx/defer_device), one picture after
+  /// another (the other cores are the game's)
+  std::unique_ptr<AssetManager> beside(gfx::Device& dev) const;
+  bool gentle = false;
   /// (Phase 7) a cap on every texture's size (the quality preset: 512 on Switch), whatever the load options ask
   int textureCap = 4096;
   int textureScale = 1;            // the models' own colour-map budgets x this (Balanced and up: 2, with block compression)
@@ -79,6 +85,7 @@ private:
   gfx::Device& dev_;
   const AssetPaths& paths_;
   std::unordered_map<std::string, std::shared_ptr<Model>> cache_;
+  std::unordered_map<uint64_t, gfx::Texture> needles_;   // (the forests' one picture and its relief: every tree model carries the same)
   size_t texBytes_ = 0;
 };
 

@@ -31,6 +31,8 @@ public:
   explicit Interiors(PlayCtx& c);
   /// builds the room and puts you in at its spawn (first person); `onLeave` runs when you walk out (E at the door)
   void enter(Room r, std::function<void()> onLeave = {});
+  /// the rooms' signs, screens and pictures made beside the game, soon after it has started (engine/beside)
+  void prepare(class Beside& b);
   void leave();                        // out (runs onLeave)
   bool inside() const { return room_ != Room::None; }
   Room room() const { return room_; }
@@ -108,6 +110,7 @@ public:
   vec3 lightTint{1.0f, 0.86f, 0.68f};
   float lightLevel = 1;
 private:
+  class Beside* beside_ = nullptr;
   std::shared_ptr<RoomDecor> decors_[3];   // (kept from one visit to the next: the shop, the Autohaus, a chalet)
   void drawDecor(Renderer& r, const dvec3& o);
   float lampK_ = 1;   // the part of the room's lamps this quality draws at once (Low: 4, Medium: 8)

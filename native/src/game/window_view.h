@@ -37,6 +37,8 @@ public:
 
   explicit WindowView(PlayCtx& c) : c_(c) {}
   ~WindowView() { clear(); }
+  /// the picture of the village behind misty windows, read beside the game soon after it has started
+  void prepare(class Beside& b);
   /// the room you are going into: its window planes, where it stands, the glass's tint (the web rooms' uTint)
   void begin(std::vector<Pane> panes, Where where, const vec3& tint = vec3(0.888f, 0.913f, 0.930f));
   void clear();
@@ -88,7 +90,8 @@ private:
   dvec3 focus_{0};
   Camera out_;
   std::shared_ptr<Model> mesh_, flip_, soft_;   // the live glass; its mirror image; the plain sky until there is a picture
-  gfx::Texture skyTex_;
+  gfx::Texture skyTex_, village_;   // (village_: kept from room to room)
+  class Beside* beside_ = nullptr;
   bool outdoors_ = false, has_ = false;
   int tick_ = 0, shown_ = 0;   // frames since the last picture; frames the glass has been in view
   double cost_ = 0;

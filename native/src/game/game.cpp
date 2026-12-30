@@ -62,6 +62,7 @@
 #include "world/clouds.h"
 #include "world/groundmap.h"
 #include "game/interiors.h"
+#include "engine/beside.h"
 #include "game/outfitshop.h"
 #include "game/shoproom.h"
 #include "game/werkstatt.h"
@@ -1036,6 +1037,7 @@ int runGame(const GameOptions& opt) {
   pc.dev = dev.get(); pc.fonts = &resort.fonts(); pc.data = &playData; pc.courses = &courses; pc.autotest = opt.autotest; pc.skier = &rig;
   for (auto& ps : pistes) pc.pistes.push_back({ps.name, ps.pts});
   Interiors rooms(pc);
+  Beside beside(*dev);   // (what is loaded while the game runs; after all it works for, so it goes first)
   WindowView windows(pc);                      // (the rooms' windows: the world outside, live on High and up)
   windows.misty = !q.liveWindows;              // (below High: a misty pane, no world drawn for it)
   Showroom showroom(pc, rooms, vmodels, windows);   // (the Autohaus: its cars, the configurator's live car, the salesman, the doors)
@@ -1137,6 +1139,9 @@ int runGame(const GameOptions& opt) {
   memTable(500);
   if (memLog && std::strstr(std::getenv("SKI_LEGACY_DEBUG"), "memquit")) { std::fflush(nullptr); std::_Exit(0); }   // (the load only)
   assets.logLateLoads = hitchTest;
+  drive.readyInstruments();   // (what all cars' instruments share: 50 ms, not at the first car's page)
+  vmodels.late = true; vmodels.beside = &beside;
+  rooms.prepare(beside); windows.prepare(beside); sfx.beside = &beside; showroom.prepare(beside, sfx);
   dev->gpuTiming(hitchTest || (std::getenv("SKI_LEGACY_DEBUG") && std::strstr(std::getenv("SKI_LEGACY_DEBUG"), "winlive")));   // (,winlive: the GPU's time by pass too)
   assets.onLoaded = nullptr;   // (models loaded later, in play, do not draw the loading screen)
   shells::finish(*dev);
@@ -2026,6 +2031,7 @@ int runGame(const GameOptions& opt) {
   auto openCarConfig = [&](const std::string& model, int step, const std::string& paint = "white") {
     const CarSpec* spec = transport.car(model);
     if (!spec) return;
+    drive.fetch(model);   // (its inside loads while you look at it)
     carCfg = CarCfgView();
     carCfg.carLabel = spec->label; carCfg.carPrice = int(spec->price); carCfg.step = step;
     carCfg.cfg.id = model; carCfg.cfg.plate = randomCarPlate(unsigned(plat->timeSeconds() * 1000) ^ unsigned(save.garage.size() * 7919));
@@ -6241,6 +6247,7 @@ int runGame(const GameOptions& opt) {
     // copies nobody draws any more freed)
     drive.effects(paused ? 0 : frameDt, cam.pos, weather.airX, weather.airZ);
     vmodels.endFrame();
+    beside.bring();
     // your cars: damage into the save (each change), the tow truck's returns, a car left on a road (towed after 60 s with
     // you far away: PARK_TOW_FEE)
     for (const auto& e : drive.parked)
@@ -6613,15 +6620,22 @@ int runGame(const GameOptions& opt) {
       resort.update(0, viewCam.pos); resort.finishStreaming(viewCam.pos);
       SL_INFO("menu: the place loaded behind the fade in %.0f ms (ground %.0f, trees %.0f, houses %.0f)", perfMs() - s0, s1 - s0, s2 - s1, perfMs() - s2);
     }
+    // (Dec 30 2026, "no stutters": in a room far off the map the ground and the houses outside its door stay: they were
+    // thrown away and built anew at every way out, 60 to 75 ms)
+    static dvec3 outdoors(0);
+    static bool hadOutdoors = false;
+    const bool farRoom = rooms.inside() && !windows.live() && hadOutdoors;
+    if (!farRoom) { outdoors = viewCam.pos; hadOutdoors = !rooms.inside(); }
+    const dvec3 land = farRoom ? outdoors : viewCam.pos;
     static const bool streamLog = std::getenv("SKI_LEGACY_STREAMLOG") != nullptr;   // (dev: what the streaming step's time goes into)
     const double st0 = streamLog ? perfMs() : 0;
-    { HitchScope hs(hitch, "terrain"); terrain.update(viewCam.pos); }
+    { HitchScope hs(hitch, "terrain"); terrain.update(land); }
     const double st1 = streamLog ? perfMs() : 0;
-    { HitchScope hs(hitch, "trees"); scenery.update(viewCam.pos); }
+    { HitchScope hs(hitch, "trees"); scenery.update(land); }
     const double st2 = streamLog ? perfMs() : 0;
-    { HitchScope hs(hitch, "resort"); resort.update(frameDt, viewCam.pos); }
+    { HitchScope hs(hitch, "resort"); resort.update(frameDt, land); }
     if (streamLog) SL_INFO("[stream] terrain %.2f, trees %.2f, resort %.2f ms at (%.0f, %.0f)", st1 - st0, st2 - st1, perfMs() - st2, viewCam.pos.x, viewCam.pos.z);
-    { HitchScope hs(hitch, "groundmap"); groundMap.update(world, renderer, viewCam.pos, opt.autotest && frame < 3); }   // (the valley mist's height map)
+    { HitchScope hs(hitch, "groundmap"); groundMap.update(world, renderer, land, opt.autotest && frame < 3); }   // (the valley mist's height map)
     {   // (atmosphere.js) the clouds round the camera
       HitchScope hs(hitch, "clouds");
       clouds.update(frameDt, world, viewCam.pos, {sky.snow, sky.cloud, sky.mist, sky.wind, sky.sea}, light.fogDensity, light.fogFalloff, q.clouds, frame < 3);
@@ -8195,6 +8209,7 @@ int runGame(const GameOptions& opt) {
     if (heliRun) ok = heliOk;   // (the helicopter / rescue / ward debug run: its own verdict)
     if (autoInBad >= 0) ok = autoInBad == 0;
     if (BodyLog::on()) BodyLog::report();
+    if (dev->badPrograms > 0) { SL_ERROR("[autotest] %d shader programs did not compile: FAILED", dev->badPrograms); ok = false; }
     SL_INFO("[autotest] %s", ok ? "PASS" : "FAIL");
     audio.stop(*plat);
     return ok ? 0 : 1;

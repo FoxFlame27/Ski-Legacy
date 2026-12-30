@@ -60,6 +60,8 @@ public:
   // ---- drawing
   /// inside: the cars, their plates, the doors, the marker, the windows' view, the mirrored hall under the floor
   void draw(Renderer& r, SceneFx& sfx, gfx::Device& dev, const Camera& cam);
+  /// its information stands and number plates lettered beside the game, soon after it has started (engine/beside)
+  void prepare(class Beside& b, SceneFx& sfx);
   /// outside: the tow trucks in their bays, the cars on show behind the glass (near the hall only)
   void drawOutside(Renderer& r, gfx::Device& dev, const dvec3& cam);
   // ---- going in: the windows get their view of the village (carrental.js: room.setWorld), then `enter` runs
@@ -96,6 +98,7 @@ private:
   std::unordered_map<std::string, std::shared_ptr<Model>> parts_;
   std::shared_ptr<Model> stands(gfx::Device& dev, const RoomDef& d);   // the information stands' screens: each car's name and price
   std::shared_ptr<Model> floor_, truck_, stands_;
+  class Beside* beside_ = nullptr;
   std::vector<std::shared_ptr<Model>> litHall_;   // (seen from outside)
   bool truckTried_ = false;
   VehicleDraw vd_, vdMirror_;   // (the cars; their mirror images, drawn before the floor)

@@ -76,6 +76,9 @@ public:
   virtual void updateBuffer(Buffer b, const void* data, size_t bytes, size_t offset = 0) = 0;
   /// the same for a stretch no picture still in the making reads (its last one is some frames old): without waiting for them
   virtual void writeFresh(Buffer b, const void* data, size_t bytes, size_t offset) { updateBuffer(b, data, bytes, offset); }
+  /// (gfx/defer_device) a number kept for something made later; nextId: what is made next gets that one
+  virtual uint32_t reserveId() { return 0; }
+  virtual void nextId(uint32_t id) { (void)id; }
   /// pictures finished so far (Renderer::endFrame)
   uint64_t frame = 0;
   /// The graphics driver makes the machine code for a program only when something is first drawn with it, once more for
@@ -111,6 +114,7 @@ public:
 
   /// GLSL 410 sources; returns 0 (and logs) on a compile / link error.
   virtual Program createProgram(const char* name, const std::string& vs, const std::string& fs) = 0;
+  int badPrograms = 0;   // how many didn't compile or link (the self-test fails with any: what they draw is simply missing)
   virtual void destroy(Program p) = 0;
 
   virtual VertexInput createVertexInput(const std::vector<VertexAttrib>& attribs, const std::vector<Buffer>& buffers,

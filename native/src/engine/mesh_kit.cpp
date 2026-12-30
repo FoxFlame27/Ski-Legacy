@@ -291,7 +291,7 @@ Geo MeshKit::merge(int kind, bool mirror) const {
 }
 
 // ---------------------------------------------------------------- upload
-bool keepSolid = false;
+thread_local bool keepSolid = false;
 std::shared_ptr<Model> buildModel(gfx::Device& dev, const std::vector<std::pair<Geo, Material>>& parts, const std::string& name, bool cast) {
   auto m = std::make_shared<Model>();
   m->name = name;

@@ -93,6 +93,11 @@ public:
   /// (drive.js FULL) the full-detail model of a car (its interior), loaded the first time you get into one; null if
   /// the car has none
   const VehicleModel* full(const std::string& baseName);
+  /// the same beside the game: a worker thread loads it, it goes to the graphics card bit by bit.
+  /// also: made on that thread with it (its instruments: game/cockpit), whether or not the car has such a model
+  void fetchFull(const std::string& baseName, std::function<void(gfx::Device&, const VehicleModel*)> also);
+  class Beside* beside = nullptr;   // (engine/beside; none: full() loads it on the spot)
+  bool late = false;   // (the game runs: nothing big in one frame any more)
   /// (carconfig.js dressCar) a car's model dressed as a config: its paint's finish on the body (`finish`: carconfig.js
   /// FINISH, 0 solid, 1 metallic, 2 pearl, 3 matte: roughness, metalness, clear coat; -1: the model's own paint as it
   /// is, a parked / traffic / display car) and its wheels' metal tinted (`rims`: a RIMS id; the tyres and brakes stay
@@ -138,6 +143,7 @@ public:
 private:
   std::unordered_map<std::string, VehicleModel> cars_;
   std::unordered_map<std::string, VehicleModel> full_;
+  VehicleModel loadFull(gfx::Device& dev, AssetManager& assets, const std::string& baseName) const;
   mutable std::unordered_map<std::string, std::unique_ptr<VehicleModel>> rimmed_;
   mutable std::unordered_map<const VehicleModel*, const VehicleModel*> rimBase_;
   struct CabinMat { Model* model; size_t i; vec3 lamp; };

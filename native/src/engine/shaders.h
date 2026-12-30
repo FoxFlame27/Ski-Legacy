@@ -127,10 +127,12 @@ bool slLodGone(vec2 fade, vec2 how, vec3 o, float a) {   // a: the pixel's own t
   }
   return (how.x > 0.5 ? b : a) >= fade.x || (how.y > 0.5 ? b : a) < fade.y;
 }
+// (Dec 30 2026, the user: trees "horrible from like 5m": every bough within 3.2 m of the eye was torn into scraps the
+// size of a hand. Only what is right at the lens goes now, needle by needle)
 bool slBoughGone(vec2 uv, float nd) {
-  if (nd >= 3.2 || (uv.x > 0.5 && uv.x < 0.75 && uv.y > 0.75)) return false;   // (never the stem: the bark's corner of the trees' texture)
-  float n = slTuft(uv * 120.0) * 0.62 + slTuft(uv * 410.0 + 17.0) * 0.38;
-  return smoothstep(0.22, 0.78, n) >= smoothstep(1.3, 3.2, nd);
+  if (nd >= 1.2 || (uv.x > 0.5 && uv.x < 0.75 && uv.y > 0.75)) return false;   // (never the stem: the bark's corner of the trees' texture)
+  float n = slTuft(uv * vec2(2100.0, 1800.0)) * 0.55 + slTuft(uv * 5100.0 + 17.0) * 0.45;
+  return smoothstep(0.2, 0.8, n) >= smoothstep(0.4, 1.2, nd);
 }
 )GLSL";
 
@@ -771,8 +773,10 @@ vec3 pineNeedle(vec3 tex) {
   float k = clamp(dot(tex, vec3(0.2126, 0.7152, 0.0722)) * uFlags3.w, 0.15, 2.2);
   vec3 c = mix(tex * 1.45, mix(vec3(0.011, 0.021, 0.014), vec3(0.040, 0.060, 0.032), smoothstep(0.4, 1.8, k)) * (0.6 + 0.4 * k), 0.3);
   // (Dec 30 2026: their olive came out khaki in the warm sun; spruce stays green in it)
-  c.r = min(c.r, c.g * 0.66);
-  return c;
+  // (not where hoar frost lies on them: grey, it came out turquoise)
+  float hoar = smoothstep(0.6, 0.85, min(min(tex.r, tex.g), tex.b) / max(max(max(tex.r, tex.g), tex.b), 1e-4));
+  c.r = mix(min(c.r, c.g * 0.66), c.r, hoar);
+  return mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 0.80);   // (a sunlit bough was grass green)
 }
 float pineTexSnow(vec3 tex) {
   float hi = max(max(tex.r, tex.g), tex.b);
@@ -1269,27 +1273,20 @@ void main() {
       snowA *= left;
     }
 #endif
-    vec3 pSnow = PINE_SNOW;
+    // (Dec 30 2026, the user: "horrible from like 5m": the snow was one flat white wherever the picture had any. Now as
+    // bright as in the picture: thin and grey where it ends in the needles; from afar as before)
+    vec3 pSnow = PINE_SNOW * mix(clamp(dot(pineTex, vec3(0.3333)) * 1.17, 0.16, 1.08), 1.0, smoothstep(45.0, 130.0, dist));
 #ifndef SL_LOW
     float pNr = snowA * (1.0 - smoothstep(14.0, 45.0, dist));
     if (pNr > 0.01) {
-      // the snow pads close by: thick in the middle, thin and bluish at their rims (the texture's own coarse level as
-      // their thickness), with a crumbly surface that catches the light
-      float th = pineTexSnow(textureLod(uBase, vUV, 4.6).rgb);
+      // the snow pads close by: a crumbly surface that catches the light. (Their rims are the photographed branch's own;
+      // the twigs painted through them here drew a thin dark line round every pad)
       vec4 c1 = textureLod(uNoise, vUV * 7.0, 0.0), c2 = textureLod(uNoise, vUV * 19.0 + 0.37, 0.0);
       vec2 cr = (c1.rg - 0.5) + (c2.rg - 0.5) * 0.8;
       float g1 = smoothstep(0.28, 0.72, c1.r), g2 = smoothstep(0.28, 0.72, c2.r);
-      // (frayed: where a pad is thin the twigs come through it in crumbs, it has no cut edge)
-      float whole = smoothstep(0.34, 0.60, th * 0.72 + g2 * 0.30 + g1 * 0.14);
-      vec3 twig = vec3(0.022, 0.036, 0.021) * (0.6 + 0.9 * g1);
-      pSnow *= mix(vec3(1.0), mix(vec3(0.58, 0.66, 0.79), vec3(1.06), smoothstep(0.15, 0.9, th)) * (0.70 + 0.24 * g2 + 0.14 * g1), pNr);
-      pSnow = mix(pSnow, twig, (1.0 - whole) * pNr);
-      n = normalize(n + vec3(cr.x, 0.35 * (th - 0.5), cr.y) * 1.5 * pNr);
+      pSnow *= mix(1.0, 0.84 + 0.16 * g2 + 0.08 * g1, pNr);
+      n = normalize(n + vec3(cr.x, 0.0, cr.y) * 1.2 * pNr);
     }
-#else
-    // (the lowest setting: the pads' thickness alone: one look at the picture's coarse level)
-    float pNr = snowA * (1.0 - smoothstep(20.0, 45.0, dist));
-    if (pNr > 0.01) pSnow *= mix(vec3(1.0), mix(vec3(0.56, 0.64, 0.77), vec3(1.04), smoothstep(0.15, 0.85, pineTexSnow(textureLod(uBase, vUV, 4.6).rgb))), pNr);
 #endif
     base.rgb = mix(base.rgb, pSnow, snowA);
     rough = mix(max(rough, 0.82), 0.7, snowA);
@@ -1561,8 +1558,11 @@ void main() {
     float hy = clamp(vObj.y, 0.0, 1.0);
     // the crown's averaged self-shadow takes over where the trees stop casting into the shadow map
     float crown = mix(1.0, 0.42, smoothstep(SL_CROWN0, SL_CROWN1, dist));
-    L.dDiff *= crown; L.dSpec *= crown;
-    L.iDiff *= mix(0.62, 1.0, hy);
+    // (a bough's needles stand every way: no common shine. Against the sun it lay as a beige film over whole boughs)
+    float shine = 0.12 + 0.88 * snowA;
+    L.dDiff *= crown; L.dSpec *= crown * shine; L.iSpec *= shine;
+    // (close by, the snow all round throws light up into the needles: in the shade they were black, not green)
+    L.iDiff *= mix(0.62, 1.0, hy) * (1.0 + 1.1 * (1.0 - snowA) * (1.0 - smoothstep(20.0, 70.0, dist)));
 #if SL_FX >= 2
     float pNear = 1.0 - smoothstep(60.0, 110.0, dist);
     float cr = 0.3 * (1.0 - hy) + 0.03;

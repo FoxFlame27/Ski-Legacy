@@ -4,6 +4,8 @@
 #include "core/log.h"
 #include "engine/texcompress.h"
 
+#include <atomic>
+#include <utility>
 #include <array>
 #include <cstring>
 #include <glad/glad.h>
@@ -173,6 +175,8 @@ public:
     for (auto& [k, r] : rts_) glDeleteFramebuffers(1, &r.fbo);
   }
   const DeviceInfo& info() const override { return info_; }
+  uint32_t reserveId() override { return next_++; }
+  void nextId(uint32_t id) override { given_ = id; }
 
   Buffer createBuffer(BufferUsage usage, const void* data, size_t bytes, bool dynamic) override {
     GLuint b = 0;
@@ -182,7 +186,7 @@ public:
     glBindBuffer(target, b);
     glBufferData(target, GLsizeiptr(bytes), data, dynamic ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW);
     glBindBuffer(target, 0);
-    uint32_t h = next_++;
+    uint32_t h = newId();
     GLBuf& q = bufs_[h];
     q.id = b; q.target = target; q.size = bytes; q.tag = tag_;
     bufBytes_ += bytes;
@@ -297,7 +301,7 @@ public:
       glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
     }
     glBindTexture(GL_TEXTURE_2D, 0); boundTex_[active_] = 0;
-    uint32_t h = next_++;
+    uint32_t h = newId();
     size_t bpp = d.format == TexFormat::RGBA16F ? 8 : d.format == TexFormat::R8 ? 1 : (d.format == TexFormat::R16F || d.format == TexFormat::RG8) ? 2 : 4;
     size_t bytes = size_t(d.width) * d.height * bpp * (mips ? 4 : 3) / 3;
     texs_[h] = {t, GL_TEXTURE_2D, bytes, tag_};
@@ -336,7 +340,7 @@ public:
     if (mips && info_.maxAnisotropy > 1 && d.anisotropy > 1)
       glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, std::min(d.anisotropy, float(info_.maxAnisotropy)));
     glBindTexture(GL_TEXTURE_2D, 0); boundTex_[active_] = 0;
-    uint32_t hnd = next_++;
+    uint32_t hnd = newId();
     texs_[hnd] = {t, GL_TEXTURE_2D, bytes, tag_};
     texBytes_ += bytes; rows_[size_t(tag_)].textures += bytes; rows_[size_t(tag_)].nTex++;
     texLog(d, bytes, bc3 ? "bc3" : "bc1");
@@ -364,7 +368,7 @@ public:
     if (mips && info_.maxAnisotropy > 1 && d.anisotropy > 1)
       glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, std::min(d.anisotropy, float(info_.maxAnisotropy)));
     glBindTexture(GL_TEXTURE_2D, 0); boundTex_[active_] = 0;
-    uint32_t hnd = next_++;
+    uint32_t hnd = newId();
     texs_[hnd] = {t, GL_TEXTURE_2D, bytes, tag_};
     texBytes_ += bytes; rows_[size_t(tag_)].textures += bytes; rows_[size_t(tag_)].nTex++;
     texLog(d, bytes, "bc5");
@@ -428,7 +432,7 @@ public:
       return s;
     };
     GLuint v = compile(GL_VERTEX_SHADER, vs), f = compile(GL_FRAGMENT_SHADER, fs);
-    if (!v || !f) return Program{};
+    if (!v || !f) { badPrograms++; return Program{}; }
     GLuint p = glCreateProgram();
     glAttachShader(p, v);
     glAttachShader(p, f);
@@ -440,11 +444,11 @@ public:
     if (!ok) {
       char log[4096];
       glGetProgramInfoLog(p, sizeof log, nullptr, log);
-      SL_ERROR("program '%s' link: %s", name, log);
+      SL_ERROR("program '%s' link: %s", name, log); badPrograms++;
       glDeleteProgram(p);
       return Program{};
     }
-    uint32_t h = next_++;
+    uint32_t h = newId();
     GLProg& made = progs_[h];
     made.id = p; made.name = name;
     return Program{h};
@@ -473,7 +477,7 @@ public:
     if (index) glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, bufs_[index.id].id);
     glBindVertexArray(0); curVao_ = 0;
     glBindBuffer(GL_ARRAY_BUFFER, 0);
-    uint32_t h = next_++;
+    uint32_t h = newId();
     vaos_[h] = {vao, index && bufs_[index.id].half, layoutOf(attribs)};
     return VertexInput{h};
   }
@@ -508,7 +512,7 @@ public:
     GLenum st = glCheckFramebufferStatus(GL_FRAMEBUFFER);
     if (st != GL_FRAMEBUFFER_COMPLETE) SL_ERROR("framebuffer incomplete: 0x%x", st);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    uint32_t hd = next_++;
+    uint32_t hd = newId();
     rts_[hd] = rt;
     return RenderTarget{hd};
   }
@@ -533,9 +537,9 @@ public:
     if (st != GL_FRAMEBUFFER_COMPLETE) SL_ERROR("multisampled framebuffer incomplete: 0x%x", st);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     size_t bytes = size_t(w) * h * size_t(samples) * ((color == TexFormat::RGBA16F ? 8 : 4) + 4);
-    rtBytes_[next_] = bytes;
+    const uint32_t hd = newId();
+    rtBytes_[hd] = bytes;
     texBytes_ += bytes; msBytes_ += bytes;
-    uint32_t hd = next_++;
     rts_[hd] = rt;
     return RenderTarget{hd};
   }
@@ -912,7 +916,9 @@ private:
   }
 
   DeviceInfo info_;
-  uint32_t next_ = 1;
+  std::atomic<uint32_t> next_{1};   // (numbers are kept for worker threads too: gfx/defer_device)
+  uint32_t given_ = 0;
+  uint32_t newId() { return given_ ? std::exchange(given_, 0u) : next_++; }
   struct Vao { GLuint id = 0; bool half = false; uint16_t layout = 0; };   // (half: its indices are 16-bit, createIndices)
   ByHandle<GLBuf> bufs_;
   ByHandle<Vao> vaos_;

@@ -1,4 +1,5 @@
 #include "game/showroom.h"
+#include "engine/beside.h"
 #include "core/log.h"
 #include "engine/asset_manager.h"
 #include "engine/canvas2d.h"
@@ -235,6 +236,15 @@ std::shared_ptr<Model> Showroom::stands(gfx::Device& dev, const RoomDef& d) {
   return buildModel(dev, parts, "autohaus stands");
 }
 
+void Showroom::prepare(Beside& b, SceneFx& sfx) {
+  beside_ = &b;
+  const RoomDef* d = c_.data && c_.data->autohaus.ok ? &c_.data->autohaus : nullptr;
+  if (!d || stands_) return;
+  auto got = std::make_shared<std::shared_ptr<Model>>();
+  b.add("showroom stands", [this, got, d](gfx::DeferDevice& dev) { *got = stands(dev, *d); }, [this, got] { stands_ = *got; });
+  for (const RoomDef::Car& c : d->cars) sfx.plateModel(showPlate(c.id));
+}
+
 // ---------------------------------------------------------------- drawing
 void Showroom::draw(Renderer& r, SceneFx& sfx, gfx::Device& dev, const Camera& cam) {
   VehicleDraw& vd = vd_;
@@ -271,7 +281,7 @@ void Showroom::draw(Renderer& r, SceneFx& sfx, gfx::Device& dev, const Camera& c
     vd.addCar(*vm, O * c.M, 0, paint);
     CarPose pose;
     pose.vm = vm; pose.M = O * c.M; pose.plate = plate;
-    sfx.plates(vd, pose);
+    sfx.plates(vd, pose, cfg_.on && cfg_.car == int(i));
     if (mirror) {
       if (vm->split()) {
         vdMirror_.add(twoSided(vm->body.get()), FLIP * c.M, 0, paint);
@@ -282,6 +292,7 @@ void Showroom::draw(Renderer& r, SceneFx& sfx, gfx::Device& dev, const Camera& c
   }
   vd.submit(r, dev, cam.pos);
   if (made) {
+    if (!stands_ && beside_) beside_->finish("showroom stands");
     if (!stands_) stands_ = stands(dev, *d);
     if (stands_) r.submitModel(*stands_, o, mat4(1), nullptr, false);
   }

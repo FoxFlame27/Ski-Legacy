@@ -10,6 +10,7 @@
 #include "game/vehicles.h"
 #include <array>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,9 @@ public:
   /// the car's own instruments made ready (once per car; quick when it is the same one again); vm: its full-detail
   /// model, null when it has only the one
   void use(const std::string& car, const VehicleModel* vm);
+  /// (a worker thread, VehicleModels::fetchFull) the same instruments made beside the game; ready(): what all cars share, before it
+  void prepare(const std::string& car, const VehicleModel* vm, gfx::Device& dev);
+  void ready();
   void update(double dt, const State& s);
   /// M: the car's frame; wheelTurn: the steering wheel's angle as drawn
   void draw(Renderer& r, const glm::dmat4& M, double wheelTurn);
@@ -63,9 +67,9 @@ private:
 
   void atlas();
   void buffers();
-  Look build(const std::string& car, const VehicleModel* vm);
-  void tesla(Look& L) const;
-  void rings(Look& L, const VehicleModel& vm) const;
+  Look build(int kind, const VehicleModel* vm, gfx::Device& dev) const;
+  void tesla(Look& L, gfx::Device& dev) const;
+  void rings(Look& L, const VehicleModel& vm, gfx::Device& dev) const;
   // drawing (metres on the screen's face from its middle: a to the right, b up)
   void on(const Screen& s, float proud = 0.0016f) { cur_ = s; proud_ = proud; }
   vec3 at(float a, float b, int layer) const { return cur_.o + cur_.R * a + cur_.U * b + cur_.N * (proud_ + 0.0004f * float(layer + 1)); }
@@ -92,6 +96,8 @@ private:
   const Transport& t_;
   std::string car_;
   std::vector<std::pair<std::string, Look>> looks_;
+  std::vector<std::pair<std::string, Look>> coming_;   // (made beside the game, not used yet)
+  std::mutex comingM_;
   Look* look_ = nullptr;
   int kind_ = -1;
 

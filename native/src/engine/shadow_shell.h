@@ -22,6 +22,10 @@ namespace shells {
 /// next frame: whoever loads a model gives it its glass first. `most` > 0: the nearest level strays no further from the
 /// shape than this (the model's own units), whatever its size: a street's worth of railings is not a house.
 void want(const std::shared_ptr<Model>& m, std::vector<ShellPart> parts, float most = 0);
+/// (a worker thread that builds models beside the game) from here on its own models' shells are only noted; the function
+/// given back hands them over, on the main thread, once the models are done
+void holdBegin();
+std::function<void()> holdEnd();
 /// (every frame) begins what waits, uploads what is done, up to so many bytes
 void frame(gfx::Device& dev, size_t bytes = size_t(2) << 20);
 /// (the end of a loading screen) waits for all of them

@@ -1,4 +1,5 @@
 #include "game/interiors.h"
+#include "engine/beside.h"
 #include "core/log.h"
 #include "engine/asset_manager.h"
 #include "engine/mesh_kit.h"
@@ -300,6 +301,22 @@ void Interiors::rebuild() {
   if (!parts.empty() && c_.dev) mesh_ = buildModel(*c_.dev, parts, "interior");
 }
 
+void Interiors::prepare(Beside& b) {
+  // (Dec 30 2026, the user: "main important thing is no stutters": the first step into the Autohaus stood still for 0.35 s)
+  beside_ = &b;
+  if (!c_.dev || !c_.data) return;
+  auto make = [&](int k, const char* name, std::function<std::shared_ptr<RoomDecor>(gfx::Device&)> f) {
+    if (decors_[k]) return;
+    auto got = std::make_shared<std::shared_ptr<RoomDecor>>();
+    b.add(name, [got, f](gfx::DeferDevice& d) { *got = f(d); }, [this, k, got] { decors_[k] = *got; });
+  };
+  const PlayData* pd = c_.data;
+  const FontSet* fonts = c_.fonts;
+  if (pd->autohaus.ok) make(1, "showroom decor", [=](gfx::Device& d) { return decorShowroom(d, fonts, pd->autohaus); });
+  if (pd->shop.ok) make(0, "shop decor", [=](gfx::Device& d) { return decorShop(d, fonts, pd->shop); });
+  if (pd->chaletRoom.ok) make(2, "chalet decor", [=](gfx::Device& d) { return decorChalet(d, fonts, pd->chaletRoom); });
+}
+
 void Interiors::enter(Room r, std::function<void()> onLeave) {
   room_ = r;
   onLeave_ = std::move(onLeave);
@@ -324,6 +341,7 @@ void Interiors::enter(Room r, std::function<void()> onLeave) {
   if (!ch_ && !pr_) rebuild();
   if (c_.dev && (def_ || ch_)) {
     std::shared_ptr<RoomDecor>& d = decors_[ch_ ? 2 : r == Room::Shop ? 0 : 1];
+    if (!d && beside_) beside_->finish(ch_ ? "chalet decor" : r == Room::Shop ? "shop decor" : "showroom decor");
     if (!d && !made_) d = ch_ ? decorChalet(*c_.dev, c_.fonts, *ch_) : r == Room::Shop ? decorShop(*c_.dev, c_.fonts, *def_) : decorShowroom(*c_.dev, c_.fonts, *def_);
     decor = d;
   }

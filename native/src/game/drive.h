@@ -56,6 +56,9 @@ public:
   /// (Phase 4) a car of yours: a new owned car of `model` in a free bay of the Autohaus car park (your garage)
   /// -> parked index, -1 if the model is unknown
   int addOwned(const std::string& model, const std::string& plate, double damage);
+  /// the car you may soon drive: its inside and its instruments loaded beside the game
+  void fetch(const std::string& model);
+  void readyInstruments();
   /// (carconfig.js dressCar) a parked car's paint and rims (carconfig.js PAINTS / RIMS ids)
   void dress(int parkedIndex, const std::string& paint, const std::string& rims);
   /// (the debug switches) a car of `model` of yours in a bay of the Autohaus car park, added the first time (-1: unknown)

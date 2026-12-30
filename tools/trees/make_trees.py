@@ -12,77 +12,24 @@ from PIL import Image, ImageDraw, ImageFilter
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'public', 'models', 'trees')
 
 # ------------------------------------------------------------------ the atlas
-C = 512; SS = 3           # a cell's pixels, the drawing's oversampling
-def lerp(a, b, t): return tuple(a[i] + (b[i] - a[i]) * t for i in range(3))
-DARK, MID, TIP = (24, 33, 24), (44, 60, 40), (78, 96, 58)
-def spray(rng, snow, dense):
-    """a flat branch seen from above: root at the left's middle, tip at the right"""
-    W = C * SS; im = Image.new('RGBA', (W, W), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
-    white = Image.new('RGBA', (W, W), (0, 0, 0, 0)); w = ImageDraw.Draw(white)
-    def needles(p, q, r0, light):
-        L = math.dist(p, q); n = max(3, int(L / (3.3 * SS))); a = math.atan2(q[1] - p[1], q[0] - p[0])
-        for i in range(n):
-            t = (i + rng.random()) / n; x, y = p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t
-            r = r0 * (1.05 - 0.45 * t) * rng.uniform(0.8, 1.15)
-            for s in (-1, 1):
-                b = a + s * rng.uniform(0.55, 1.0); k = min(1, max(0, light + t * 0.45 + rng.uniform(-0.25, 0.25)))
-                c = lerp(DARK, MID, k * 2) if k < 0.5 else lerp(MID, TIP, k * 2 - 1)
-                d.line([x, y, x + math.cos(b) * r, y + math.sin(b) * r], fill=tuple(int(v) for v in c) + (255,), width=int(2.1 * SS))
-        k = [int(v) for v in lerp((52, 40, 30), (70, 62, 40), 0.5)]
-        d.line([p, q], fill=(*k, 255), width=max(1, int(1.6 * SS)))
-    def load(p, q, wd, amt):   # snow lying along a twig, in broken lumps
-        L = math.dist(p, q); n = int(L / (5 * SS)); on = rng.random() < amt
-        for i in range(n + 1):
-            t = i / max(1, n)
-            if rng.random() < 0.13: on = rng.random() < amt
-            if not on: continue
-            x, y = p[0] + (q[0] - p[0]) * t + rng.normal() * 1.2 * SS, p[1] + (q[1] - p[1]) * t + rng.normal() * 1.2 * SS
-            r = wd * (1.1 - 0.5 * t) * rng.uniform(0.65, 1.2); g = int(rng.uniform(228, 252))
-            w.ellipse([x - r, y - r * 0.85, x + r, y + r * 0.85], fill=(g, g + 1, min(255, g + 3), 255))
-    mid = W / 2; axis = [(W * (0.005 + 0.93 * t), mid + math.sin(t * 2.6 + rng.random()) * W * 0.012) for t in np.linspace(0, 1, 9)]
-    twigs = []
-    n = 13 if dense else 10
-    for i in range(n):
-        t = 0.05 + 0.90 * i / n
-        x = W * (0.005 + 0.93 * t); y = np.interp(t, np.linspace(0, 1, 9), [a[1] for a in axis])
-        for s in (-1, 1):
-            tt = t + rng.uniform(-0.02, 0.02)
-            ln = W * 0.50 * min(1, 0.45 + tt * 2.6) * (1 - tt) ** 0.55 * rng.uniform(0.70, 1.08)
-            a = s * (1.02 - 0.42 * tt + rng.uniform(-0.12, 0.12))
-            e = (x + math.cos(a) * ln, y + math.sin(a) * ln * 0.98); bend = (x + math.cos(a * 1.12) * ln * 0.5, y + math.sin(a * 1.12) * ln * 0.5)
-            twigs.append((x, y, bend, e, ln))
-    for x, y, b, e, ln in sorted(twigs, key=lambda q: q[4]):
-        for p, q, l0 in (((x, y), b, 0.05), (b, e, 0.3)):
-            needles(p, q, 12.5 * SS, l0)
-            for s in (-1, 1):       # the side shoots
-                for t in (0.3, 0.72):
-                    X, Y = p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t
-                    a = math.atan2(q[1] - p[1], q[0] - p[0]) + s * rng.uniform(0.6, 0.85); L = ln * rng.uniform(0.16, 0.27)
-                    E = (X + math.cos(a) * L, Y + math.sin(a) * L); needles((X, Y), E, 11 * SS, 0.22 + l0)
-                    if snow: load((X, Y), E, 6.5 * SS, snow * 0.8)
-        if snow: load((x, y), b, 9 * SS, snow); load(b, e, 7 * SS, snow * .8)
-    for p, q in zip(axis, axis[1:]): needles(p, q, 14 * SS, 0.15)
-    if snow:
-        for p, q in zip(axis, axis[1:]): load(p, q, 11 * SS, min(1, snow * 1.2))
-        # the lumps' own soft shading: lit above, a cool grey rim below
-        a = white.split()[3]; rim = a.filter(ImageFilter.GaussianBlur(4 * SS))
-        sh = np.asarray(rim, np.float32) / 255; arr = np.asarray(white).copy().astype(np.float32)
-        arr[..., :3] *= (0.80 + 0.20 * np.clip(sh * 1.35, 0, 1))[..., None]
-        im.alpha_composite(Image.fromarray(arr.astype(np.uint8)))
-    return im.resize((C, C), Image.LANCZOS)
+C = 512                   # a cell's pixels
+K = int(os.environ.get('SHARP', 2))   # 2: the picture twice as sharp
 def fill(rng):
-    """closed needles with snow, for the far skirts: u round the tree, v from the trunk (0) to the tips (1)"""
-    W = C; im = Image.new('RGB', (W, W // 2), (30, 46, 33)); d = ImageDraw.Draw(im)
-    for i in range(9000):
-        x, y = rng.random() * W, rng.random() * W / 2; k = np.clip(y / (W / 2) * 0.8 + rng.uniform(-0.3, 0.3), 0, 1)
-        c = lerp(DARK, MID, k * 2) if k < 0.5 else lerp(MID, TIP, k * 2 - 1); L = rng.uniform(6, 14)
-        for ox in (-W, 0, W): d.line([x + ox, y, x + ox + rng.uniform(-7, 7), y + L], fill=tuple(int(v) for v in c), width=2)
-    for i in range(74):      # a load on each bough: lumps thinning out towards the tips
-        X = (i + rng.random() * .7) * W / 74; top = rng.uniform(.06, .40); end = top + rng.uniform(.20, .55); v = top
-        while v < end:
-            x = X + rng.normal() * 3.2 + 9 * math.sin(v * 9 + i); y = v * W / 2; r = rng.uniform(2.6, 6.4) * (1.25 - .6 * (v - top) / (end - top)); g = int(rng.uniform(222, 250)); v += rng.uniform(.012, .05)
-            for ox in (-W, 0, W): d.ellipse([x + ox - r, y - r * 1.15, x + ox + r, y + r * 1.15], fill=(g, g + 1, min(255, g + 4)))
-    return im.filter(ImageFilter.GaussianBlur(0.6)).convert('RGBA')
+    """closed needles with snow, for the far skirts: u round the tree, v from the trunk (0) to the tips (1): the
+    photographed branches, hanging side by side and row over row (Dec 30 2026: it was drawn, its snow in round dots)"""
+    W = 2 * C * K; Hh = C * K; D = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sprays'); S = [Image.open(os.path.join(D, n + '.webp')).convert('RGBA') for n in ('green', 'snowy', 'sparse')]
+    im = Image.new('RGBA', (W, Hh), (13, 19, 13, 255))
+    for row in range(8, -1, -1):   # (the upper boughs hang over the lower ones; the loads lie further in, the tips are green)
+        v = -.17 + .118 * row; n = 15; q = float(np.interp(row, (0, 1, 2, 3, 4, 5, 6), (.40, .80, .97, .97, .55, .14, 0)))
+        for i in range(n):
+            s = S[1] if rng.random() < q else S[2 if rng.random() < q else 0]; L = int(Hh * rng.uniform(.34, .46)); t = s.resize((L, int(L * rng.uniform(.85, 1.05))), Image.LANCZOS)
+            if rng.random() < .5: t = t.transpose(Image.FLIP_TOP_BOTTOM)
+            t = np.asarray(t.rotate(-90 + rng.uniform(-24, 24), expand=True, resample=Image.BICUBIC)).astype(np.float32); t[..., :3] *= .88 + .015 * row; t[..., 3] = np.where(t[..., 3] > 90, 255, t[..., 3]); t = Image.fromarray(t.clip(0, 255).astype(np.uint8))
+            x = int((i + rng.uniform(.1, .9) + .5 * (row % 2)) * W / n) - t.width // 2; y = int(v * Hh + rng.uniform(-.03, .03) * Hh)
+            for ox in (-W, 0, W):
+                if x + ox < W and x + ox + t.width > 0:
+                    c = Image.new('RGBA', im.size, (0, 0, 0, 0)); c.paste(t, (x + ox, y)); im = Image.alpha_composite(im, c)
+    return im
 def bark(rng, w, h):
     im = Image.new('RGB', (w, h), (74, 58, 46)); d = ImageDraw.Draw(im)
     for i in range(900):
@@ -101,29 +48,34 @@ def bleed(im):
         k = 0.02 ** (math.log2(r)); acc = acc + f(rgb) * k; wt = wt + f(al) * k
     out = np.where(al > 0.98, a[..., :3], acc / np.maximum(wt, 1e-14)); return np.concatenate([out, a[..., 3:]], -1).clip(0, 255).astype(np.uint8)
 def atlas():
-    rng = np.random.default_rng(7); A = Image.new('RGBA', (2 * C, 2 * C), (0, 0, 0, 0))
-    A.paste(spray(rng, 0, True), (0, 0)); A.paste(spray(rng, 0.62, True), (C, 0)); A.paste(spray(rng, 0.28, False), (0, C))
-    A.paste(fill(rng), (C, C)); A.paste(bark(rng, C // 2, C // 2), (C, C + C // 2)); A.paste(Image.new('RGBA', (C // 2, C // 2), (246, 248, 251, 255)), (C + C // 2, C + C // 2))
-    A = A.resize((4 * C, 4 * C), Image.LANCZOS); NM = Image.new('RGB', A.size, (128, 128, 255)); D = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sprays')
-    H = C
-    def sheet(n, at, erode, mirror):
-        """the snow of a photographed branch by itself: white where it lies, a normal that rounds its edges off"""
-        s = Image.open(os.path.join(D, n + '.webp')).convert('RGBA'); a = np.asarray(s).astype(np.float32)
-        w = ((a[..., :3].min(-1) > 150) & (a[..., 3] > 128)).astype(np.float32); g = np.asarray(Image.fromarray((w * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(5)), np.float32) / 255
-        big = np.asarray(Image.fromarray((w * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(17)), np.float32) / 255
-        al = np.clip((g - (.42 + erode)) * 6 + .42, 0, 1); al[:, :int(al.shape[1] * .05)] = 0
-        gy, gx = np.gradient(big * 60); nn = np.stack([-gx * .55, -gy * .55, np.ones_like(gx)], -1); nn /= np.linalg.norm(nn, axis=-1, keepdims=True)
-        lum = 236 + 14 * np.clip((big - .35) * 2, 0, 1); rgb = np.stack([lum - 2, lum, np.minimum(255, lum + 4), al * 255], -1)
+    rng = np.random.default_rng(7); Q = 2 * C * K; H = Q // 2   # (Q: a big cell's pixels; the photographs have as many)
+    A = Image.new('RGBA', (2 * Q, 2 * Q), (0, 0, 0, 0)); NM = Image.new('RGB', A.size, (128, 128, 255)); D = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sprays')
+    A.paste(fill(np.random.default_rng(19)), (Q, Q)); A.paste(bark(rng, C // 2, C // 2).resize((H, H), Image.LANCZOS), (Q, Q + H)); A.paste(Image.new('RGBA', (H, H), (246, 248, 251, 255)), (Q + H, Q + H))
+    photo = lambda n, m: (lambda i: i if i.size[0] == Q else i.resize((Q, Q), Image.LANCZOS))(Image.open(os.path.join(D, n + '.webp')).convert(m))
+    def sheet(n, at, k):
+        """the snow of a photographed branch by itself: the thick of its loads (k 1: further in, the top layer), shaded by its
+        thickness, a normal that rounds it off; where it ends, the photograph's own frosted needles stick out, so its rim
+        looks like the bough below it and not like cut paper"""
+        a = np.asarray(photo(n, 'RGBA')).astype(np.float32); blur = lambda x, r: np.asarray(Image.fromarray(x).filter(ImageFilter.GaussianBlur(r * K)), np.float32)
+        w = (((a[..., :3].min(-1) > 150) & (a[..., 3] > 128)) * 255).astype(np.uint8); g = blur(w, 5) / 255; big = blur(w, 17) / 255
+        rg = np.random.default_rng(31 + at[0] // K + at[1] // K); no = lambda r: (lambda q: (q - q.mean()) / q.std())(blur(rg.normal(128, 50, size=w.shape).clip(0, 255).astype(np.uint8), r))
+        bs = g * (1 - k) + big * k; bs = bs - np.clip((.13 + .05 * k - np.linspace(0, 1, w.shape[1])[None] + .03 * no(9)) * 9, 0, 1)   # (it ends ragged before the trunk: a straight cut stood there like a sheet of paper)
+        al = np.clip((bs + (.10 * no(3.2) + .07 * no(1.5)) * np.clip((1 - bs) * 4, 0, 1) - .60) * 5 + .42, 0, 1); al[:, :int(al.shape[1] * .05)] = 0
+        gy, gx = np.gradient(big * 60 * K); nn = np.stack([-gx * .55, -gy * .55, np.ones_like(gx)], -1); nn /= np.linalg.norm(nn, axis=-1, keepdims=True)
+        lum = 214 + 30 * np.clip((big - .30) * 1.7, 0, 1) + 3.5 * no(4) + 2.5 * no(1.6); rgb = np.stack([lum - 5 * (1 - big), lum, np.minimum(255, lum + 5 + 4 * (1 - big)), al * 255], -1)
+        frost = np.clip((a[..., :3].min(-1) - 70) / 60, 0, 1) * a[..., 3] / 255 * np.clip((bs + .04 * no(6) - (.20 + .14 * k)) * 7, 0, 1); frost[:, :int(al.shape[1] * .05)] = 0
+        if k > 0: frost *= 0   # (the top layer lies on the one below: needles at its rim ran through the snow like cracks)
+        deep = np.clip((bs - .52) * 5, 0, 1)[..., None] if k == 0 else 1.; rgb[..., :3] = a[..., :3] * (1 - deep) + rgb[..., :3] * deep; rgb[..., 3] = np.maximum(al, frost) * 255
         i, j = Image.fromarray(rgb.clip(0, 255).astype(np.uint8), 'RGBA').resize((H, H), Image.LANCZOS), Image.fromarray(((nn + 1) * 127.5).clip(0, 255).astype(np.uint8)).resize((H, H), Image.LANCZOS)
         A.paste(i, at); NM.paste(j, at)
-    A.paste(Image.new('RGBA', (2 * C, 2 * C), (0, 0, 0, 0)), (0, 2 * C))
-    sheet('snowy', (0, 2 * C), 0, False); sheet('snowy', (H, 2 * C), .20, False); sheet('sparse', (0, 2 * C + H), 0, False); sheet('sparse', (H, 2 * C + H), .16, False)
-    for n, at in (('green', (0, 0)), ('snowy', (2 * C, 0))):
-        s = Image.open(os.path.join(D, n + '.webp')).convert('RGBA'); A.paste(s, at)
-        v = np.asarray(Image.open(os.path.join(D, n + '_n.webp')).convert('RGB')).astype(np.float32) / 127.5 - 1; al = np.asarray(s)[..., 3:].astype(np.float32) / 255
+    sheet('snowy', (0, Q), 0); sheet('snowy', (H, Q), 1); sheet('sparse', (0, Q + H), 0); sheet('sparse', (H, Q + H), .8)
+    for n, at in (('green', (0, 0)), ('snowy', (Q, 0))):
+        s = photo(n, 'RGBA'); A.paste(s, at)
+        v = np.asarray(photo(n + '_n', 'RGB')).astype(np.float32) / 127.5 - 1; al = np.asarray(s)[..., 3:].astype(np.float32) / 255
         v = v * [1, -1, 1]; v[..., 2] = np.abs(v[..., 2]) + .35; v = v * al + np.array([0, 0, 1.]) * (1 - al); v /= np.linalg.norm(v, axis=-1, keepdims=True) + 1e-6      # (green: down the picture, as the engine reads it)
         NM.paste(Image.fromarray(((v + 1) * 127.5).clip(0, 255).astype(np.uint8)), at)
-    b, c = io.BytesIO(), io.BytesIO(); Image.fromarray(bleed(A)).save(b, 'WEBP', quality=88, method=6, exact=True); NM.save(c, 'WEBP', quality=86, method=6); return (b.getvalue(), c.getvalue()), A
+    if K > 1: NM = NM.resize((4 * C, 4 * C), Image.LANCZOS)   # (the relief is soft: it needs no more)
+    b, c = io.BytesIO(), io.BytesIO(); Image.fromarray(bleed(A)).save(b, 'WEBP', quality=88 if K == 1 else 82, method=6, exact=True); NM.save(c, 'WEBP', quality=86, method=6); return (b.getvalue(), c.getvalue()), A
 M = 6 / (2 * C)
 CELL = {'green': (0, 0), 'snowy': (0.5, 0)}
 SNOW = {('snowy', 0): (0, .5), ('snowy', 1): (.25, .5), ('sparse', 0): (0, .75), ('sparse', 1): (.25, .75)}

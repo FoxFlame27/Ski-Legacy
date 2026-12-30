@@ -142,6 +142,13 @@ std::shared_ptr<const CpuImage> Model::pixels(int image) const {
   return ci;
 }
 
+std::unique_ptr<AssetManager> AssetManager::beside(gfx::Device& dev) const {
+  auto a = std::make_unique<AssetManager>(p_, dev, paths_);
+  a->texCacheDir = texCacheDir; a->stream = stream; a->textureCap = textureCap; a->textureScale = textureScale;
+  a->anisotropy = anisotropy; a->triangleBudget = triangleBudget; a->compressTextures = compressTextures;
+  a->gentle = true;
+  return a;
+}
 std::string AssetManager::modelPath(const std::string& name) const { return paths_.model(name); }
 bool AssetManager::readBytes(const std::string& path, std::vector<uint8_t>& out) const { return p_.readFile(path, out); }
 
@@ -215,8 +222,9 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
     if (const cgltf_texture* t = m.pbr_metallic_roughness.base_color_texture.texture) {
       srgb[size_t(t - d->textures)] = true;
       // (Dec 30 2026, the user: trees "horrible from like 5m": at 512 px a whole bough had 100 px, its needles were blots.
-      // Five pictures for all the forests: 28 MB)
-      if (m.name && !std::strcmp(m.name, "needles")) needles[size_t(t - d->textures)] = true;
+      // All the tree models wear the same picture: it lies on the graphics card once, whole from the start (never fetched
+      // in the middle of the game), twice as sharp as before in less memory than its seven copies took)
+      if (m.name && !std::strcmp(m.name, "needles")) { needles[size_t(t - d->textures)] = true; if (m.normal_texture.texture) needles[size_t(m.normal_texture.texture - d->textures)] = true; }
     }
     if (m.emissive_texture.texture) srgb[size_t(m.emissive_texture.texture - d->textures)] = true;
   }
@@ -224,19 +232,26 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
   const bool lodCol = opt.lodVertexColor && (!opt.lodRatios.empty() || !opt.lodCluster.empty());
   {
     std::vector<std::future<Image>> jobs;
+    std::vector<uint64_t> shareKey(d->textures_count, 0);
     for (cgltf_size i = 0; i < d->textures_count; i++) {
       const cgltf_texture& t = d->textures[i];
       const cgltf_image* img = t.has_webp && t.webp_image ? t.webp_image : t.image;
       // the size cap: the model's own budget x the preset's scale for the colour maps (what the eye reads as sharp or
       // blurry); normal / roughness maps keep the model's budget. Block compression (1/8 - 1/4 of the memory) pays
       // for the larger colour maps; normal maps stay uncompressed (BC1 blocks show in the highlights)
-      int cap = std::min(srgb[i] ? std::max(opt.colorTextureSize, opt.maxTextureSize * std::max(1, textureScale)) : opt.maxTextureSize, srgb[i] ? std::max({textureCap, opt.capFloor, needles[i] ? 2048 : 0}) : textureCap);
+      int cap = std::min(srgb[i] ? std::max(opt.colorTextureSize, opt.maxTextureSize * std::max(1, textureScale)) : opt.maxTextureSize, srgb[i] ? std::max({textureCap, opt.capFloor}) : textureCap);
+      if (needles[i] && srgb[i]) cap = textureCap >= 1024 ? 4096 : 2048;
+      if (needles[i] && img && img->buffer_view && cgltf_buffer_view_data(img->buffer_view)) {
+        const int key[2] = {cap, srgb[i] ? 1 : 0};
+        shareKey[i] = fnv64(reinterpret_cast<const uint8_t*>(key), sizeof key, fnv64(cgltf_buffer_view_data(img->buffer_view), img->buffer_view->size));
+        if (auto it = needles_.find(shareKey[i]); it != needles_.end()) { texOf[i] = it->second; jobs.emplace_back(); continue; }
+      }
       bool bc = compressTextures && dev_.supportsBC(srgb[i]) && !isNormal[i];   // (keepCpu too: the CPU copy is the RGBA kept beside the blocks)
       // (normal maps: BC5, two channels at 8 bits a pixel, the shader rebuilds z; not one that is a colour map as well)
       bool bc5 = compressTextures && dev_.supportsRG() && isNormal[i] && !srgb[i];
       const bool needRgba = lodCol;   // (the LODs' colours read the pixels)
       const std::string cacheRoot = (bc || bc5) && !texCacheDir.empty() ? texCacheDir : std::string();
-      jobs.push_back(std::async(std::launch::async, [img, cap, bc, bc5, needRgba, cacheRoot, only]() {
+      jobs.push_back(std::async(gentle ? std::launch::deferred : std::launch::async, [img, cap, bc, bc5, needRgba, cacheRoot, only = needles[i] ? 0 : only]() {
         Image im;
         if (!img || !img->buffer_view) return im;
         const uint8_t* data = cgltf_buffer_view_data(img->buffer_view);
@@ -264,6 +279,7 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
       }));
     }
     for (cgltf_size i = 0; i < d->textures_count; i++) {
+      if (!jobs[i].valid()) continue;   // (the forests' shared picture lies there already)
       Image im = jobs[i].get();
       if (im.w == 0) { SL_WARN("%s: texture %zu not decoded", name.c_str(), size_t(i)); continue; }
       gfx::TextureDesc td;
@@ -274,7 +290,7 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
         TexFile t;
         t.w = im.w; t.h = im.h; t.first = im.first; t.count = im.count; t.bc3 = im.bc3; t.bc5 = im.bc5; t.levels = std::move(im.levels);
         for (auto& l : t.levels) texBytes_ += l.size();
-        texOf[i] = stream->add(td, srgb[i], im.file, t);
+        texOf[i] = streamAdd ? streamAdd(td, srgb[i], im.file, t) : stream->add(td, srgb[i], im.file, t);
         small[i] = true;
       } else if (!im.levels.empty()) {
         texOf[i] = im.bc5 ? dev_.createCompressedTextureRG(td, im.levels) : dev_.createCompressedTexture(td, im.bc3, srgb[i], im.levels);
@@ -283,6 +299,7 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
         texOf[i] = dev_.createTexture(td, im.rgba.data());
         texBytes_ += size_t(im.w) * im.h * 4 * 4 / 3;
       }
+      if (shareKey[i]) needles_[shareKey[i]] = texOf[i];
       if (lodCol) {   // (the LODs' vertex colours are sampled from it below)
         if (lodImg.size() < d->textures_count) lodImg.resize(d->textures_count);
         auto ci = std::make_shared<CpuImage>();

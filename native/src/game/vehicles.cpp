@@ -1,5 +1,7 @@
 #include "core/flat_map.h"
 #include "game/vehicles.h"
+#include "engine/beside.h"
+#include "engine/tex_stream.h"
 #include "game/cabin.h"
 #include "core/log.h"
 #include "engine/asset_manager.h"
@@ -387,11 +389,9 @@ void VehicleModels::load(gfx::Device& dev, AssetManager& assets, Transport& t, R
           rail.body.ok() ? "ok" : "-", rail.cabin ? "ok" : "-", rail.frame ? "ok" : "-", rail.bogie ? "ok" : "-");
 }
 
-const VehicleModel* VehicleModels::full(const std::string& baseName) {
-  auto it = full_.find(baseName);
-  if (it != full_.end()) return it->second.ok() ? &it->second : nullptr;
+VehicleModel VehicleModels::loadFull(gfx::Device& dev, AssetManager& assets, const std::string& baseName) const {
   VehicleModel vm;
-  if (t_ && assets_ && dev_)
+  if (t_)
     for (const CarSpec& s : t_->carsFull) {
       if (s.kind != baseName) continue;
       ModelLoadOptions mc;
@@ -399,10 +399,10 @@ const VehicleModel* VehicleModels::full(const std::string& baseName) {
       mc.keepCpu = true;
       mc.whole = true;
       mc.shell = false;
-      auto base = assets_->model(s.name, mc);
+      auto base = assets.model(s.name, mc);
       if (!base) break;
       auto m = withHidden(base, s.hide);
-      const size_t nPlate = dropTriangles(*dev_, *m, s.fit, s.plateTris);
+      const size_t nPlate = dropTriangles(dev, *m, s.fit, s.plateTris);
       SL_INFO("vehicles: %s: %zu triangles of its own number plates left out", s.name.c_str(), nPlate);
       for (const auto& g : s.glass) if (g.i >= 0 && size_t(g.i) < m->materials.size()) { Material gm = glassMat(g.red, g.clear); gm.name = m->materials[size_t(g.i)].name; m->materials[size_t(g.i)] = gm; }
       vm.model = m; vm.fit = s.fit; vm.size = s.size;
@@ -410,15 +410,39 @@ const VehicleModel* VehicleModels::full(const std::string& baseName) {
       if (s.hasSteer) { vm.steerKnown = true; vm.steerC = s.steerC; vm.steerTilt = s.steerTilt; vm.steerRimR = s.steerRimR; }
       vm.spec = &s;
       solidTrim(*m, s);
-      splitWheels(*dev_, vm, &s);
+      splitWheels(dev, vm, &s);
       for (auto& mesh : base->meshes) for (auto& p : mesh.primitives) { p.cpuVerts.reset(); p.cpuIdx.reset(); }
       base->images.clear(); m->images.clear();
       for (auto& mesh : m->meshes) for (auto& p : mesh.primitives) { p.cpuVerts.reset(); p.cpuIdx.reset(); }
       break;
     }
-  full_[baseName] = vm;
-  auto& r = full_[baseName];
-  return r.ok() ? &r : nullptr;
+  return vm;
+}
+
+void VehicleModels::fetchFull(const std::string& baseName, std::function<void(gfx::Device&, const VehicleModel*)> also) {
+  if (!dev_ || !assets_ || !beside || full_.count(baseName)) return;
+  auto vm = std::make_shared<VehicleModel>();
+  beside->add("car " + baseName, [this, vm, baseName, also = std::move(also)](gfx::DeferDevice& d) {
+    const std::unique_ptr<AssetManager> assets = assets_->beside(d);
+    TexStream* const st = assets_->stream;
+    assets->streamAdd = [st, dev = &d](const gfx::TextureDesc& td, bool srgb, const std::string& file, const TexFile& t) {
+      const uint32_t id = dev->reserveId();
+      auto q = std::make_shared<TexFile>(t);
+      size_t n = 0;
+      for (const auto& l : t.levels) n += l.size();
+      dev->later(n, [=](gfx::Device& r) { r.nextId(id); st->add(td, srgb, file, *q); });
+      return gfx::Texture{id};
+    };
+    *vm = loadFull(d, *assets, baseName);
+    if (also) also(d, vm->ok() ? vm.get() : nullptr);
+  }, [this, vm, baseName] { full_[baseName] = std::move(*vm); });
+}
+
+const VehicleModel* VehicleModels::full(const std::string& baseName) {
+  if (!full_.count(baseName) && beside) beside->finish("car " + baseName);
+  if (!full_.count(baseName) && dev_ && assets_) full_[baseName] = loadFull(*dev_, *assets_, baseName);
+  auto it = full_.find(baseName);
+  return it != full_.end() && it->second.ok() ? &it->second : nullptr;
 }
 
 // (game/cabin) the car you sit in, as it looks from its seats: its own body and wheel, dressed as a cabin. The copy shares

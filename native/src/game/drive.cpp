@@ -141,10 +141,21 @@ int Drive::addOwned(const std::string& model, const std::string& plate, double d
   e.uid = nextUid_++;
   parked.push_back(e);
   // (its cockpit model and its instruments made now, at the load or the purchase, not in the frame you get in: ~175 ms)
+  // (Dec 30 2026, the user: "main important thing is no stutters": "Buy" stood still for 0.7 s. Once the game runs a
+  // worker thread makes them, from the moment you open the car's page)
+  if (models_.late) { fetch(model); return int(parked.size()) - 1; }
   const VehicleModel* full = models_.full(model);
   if (!cockpit_) cockpit_ = std::make_unique<Cockpit>(models_, world_, t_);
   if (!d_.on) cockpit_->use(model, full);
   return int(parked.size()) - 1;
+}
+void Drive::readyInstruments() {
+  if (!cockpit_) cockpit_ = std::make_unique<Cockpit>(models_, world_, t_);
+  cockpit_->ready();
+}
+void Drive::fetch(const std::string& model) {
+  readyInstruments();
+  models_.fetchFull(model, [c = cockpit_.get(), model](gfx::Device& dev, const VehicleModel* vm) { c->prepare(model, vm, dev); });
 }
 void Drive::dress(int idx, const std::string& paint, const std::string& rims) {
   if (idx < 0 || size_t(idx) >= parked.size()) return;

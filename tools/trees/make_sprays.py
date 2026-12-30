@@ -96,15 +96,28 @@ def snow(T, rng, amount):
     if small.any():   # (and no ring where its rim was)
         rim = nd.binary_dilation(small, iterations=16) & (load > 0); soft = nd.gaussian_filter(np.where(load > 0, np.maximum(load, .30), load), 7); load[rim] = np.maximum(soft[rim], .16)
     lab, cnt = nd.label(load > 0); size = np.bincount(lab.ravel()); crumb = np.isin(lab, np.nonzero(size < 420)[0]) & (lab > 0); load[crumb] = -.05
-    d = nd.distance_transform_edt(load > 0) / G; h = .040 * np.sqrt(1 - (1 - np.clip(d / .034, 0, 1)) ** 2) * (.75 + .35 * np.clip(load, 0, 1)) + .0045 * np.clip(f(5), -1, 1) * np.clip(load * 4, 0, 1) + .0009 * f(1.6) * np.clip(load * 4, 0, 1); keep = load > 0; idx = -np.ones((G, G), int); grow = nd.binary_dilation(keep); idx[grow] = np.arange(grow.sum())
-    ii, jj = np.nonzero(grow); V = np.c_[X0 + ii / G * SZ, -.52 + jj / G * SZ, z[ii, jj] + .010 + np.where(keep[ii, jj], h[ii, jj], -.006)]
-    a, b, c, d = idx[:-1, :-1], idx[1:, :-1], idx[1:, 1:], idx[:-1, 1:]; k = (a >= 0) & (b >= 0) & (c >= 0) & (d >= 0); print('snow', keep.mean()); return V, np.c_[a[k], b[k], c[k], d[k]]
+    d = nd.distance_transform_edt(load > 0) / G; h = .036 * np.sqrt(1 - (1 - np.clip((d - .004) / .055, 0, 1)) ** 2) * (.75 + .35 * np.clip(load, 0, 1)) + .0045 * np.clip(f(5), -1, 1) * np.clip(load * 4, 0, 1) + .0009 * f(1.6) * np.clip(load * 4, 0, 1); keep = load > 0; idx = -np.ones((G, G), int); grow = nd.binary_dilation(keep); idx[grow] = np.arange(grow.sum())
+    ii, jj = np.nonzero(grow); V = np.c_[X0 + ii / G * SZ, -.52 + jj / G * SZ, z[ii, jj] + .0045 + np.where(keep[ii, jj], h[ii, jj], -.006)]   # (thin at its rim: the needles stand up through it)
+    a, b, c, d = idx[:-1, :-1], idx[1:, :-1], idx[1:, 1:], idx[:-1, 1:]; k = (a >= 0) & (b >= 0) & (c >= 0) & (d >= 0); print('snow', keep.mean()); return V, np.c_[a[k], b[k], c[k], d[k]], load
+WHITE = np.array([.86, .885, .925])
+def rime(V, K, load, rng, amount):
+    """snow on the single needles: thick round a load's rim, thinning out into the green, a few crumbs everywhere (Dec 30
+    2026, the user: the trees look horrible from 5 m: the loads ended like cut paper). V, K: six points a needle"""
+    G = load.shape[0]; P = V.reshape(-1, 6, 3); n = len(P); f = lambda s: (lambda a: (a - a.mean()) / a.std())(nd.gaussian_filter(rng.normal(size=(G, G)), s))
+    near = load + .16 * f(7) + .10 * f(2.2); out = nd.distance_transform_edt(load <= 0) / G; near = np.where(load > 0, near, near * .35 - out / .055 + .05 * f(4))
+    at = lambda q: near[((q[:, 0] + .02) / 1.04 * G).astype(int).clip(0, G - 1), ((q[:, 1] + .52) / 1.04 * G).astype(int).clip(0, G - 1)]
+    crumbs = np.clip(f(3.2) * .5 + f(1.4) * .35 - (1.45 - .5 * amount), 0, 1); c = crumbs[((P[:, 3, 0] + .02) / 1.04 * G).astype(int).clip(0, G - 1), ((P[:, 3, 1] + .52) / 1.04 * G).astype(int).clip(0, G - 1)]
+    lot = rng.random(n); a = lambda q: np.clip((np.maximum(at(q) * 1.15 + .78, c * 1.6) - lot) * 2.4, 0, 1)
+    # (it lies on the upper side: the ridge and the tip whiter than the edges)
+    m, t = a(P[:, 3]), a(P[:, 5]); k = np.stack([m * .45, m * .45, m * .70, m, m * .70, t], 1).reshape(-1, 1) * .96
+    print('frosted', float((m > .5).mean())); return K * (1 - k) + WHITE * k
 
 def shoot(name, seed, dense, amount):
     bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene; rng = np.random.default_rng(seed); T = branch(rng, dense)
     M = [material('bark', col=srgb('#4a3a2c')), material('needle', 'col', rough=.6), material('snow', col=(.93, .94, .955))]
-    mesh('bark', *sticks(T), M[0], smooth=True); V, F, K = needles(T, rng); mesh('needles', V, F, M[1], K)
-    if amount > 0: mesh('snow', *snow(T, rng, amount), M[2], smooth=True)
+    mesh('bark', *sticks(T), M[0], smooth=True); V, F, K = needles(T, rng)
+    if amount > 0: a, b, load = snow(T, rng, amount); mesh('snow', a, b, M[2], smooth=True); K = rime(V, K, load, rng, amount)
+    mesh('needles', V, F, M[1], K)
     w = bpy.data.worlds.new('w'); sc.world = w; w.use_nodes = True; w.node_tree.nodes['Background'].inputs[0].default_value = (1, 1, 1, 1); w.node_tree.nodes['Background'].inputs[1].default_value = 1.0
     c = bpy.data.cameras.new('c'); c.type = 'ORTHO'; c.ortho_scale = 1.0; o = bpy.data.objects.new('c', c); o.location = (.5, 0, 2); sc.collection.objects.link(o); sc.camera = o
     sc.render.engine = 'CYCLES'; sc.cycles.samples = 56; sc.cycles.use_denoising = False; sc.cycles.filter_width = 1.1; sc.render.film_transparent = True; sc.render.resolution_x = sc.render.resolution_y = N; sc.view_settings.view_transform = 'Standard'
@@ -114,4 +127,5 @@ def shoot(name, seed, dense, amount):
         t = m.node_tree; e = t.nodes.new('ShaderNodeEmission'); g = t.nodes.new('ShaderNodeNewGeometry'); v = t.nodes.new('ShaderNodeVectorMath'); v.operation = 'MULTIPLY_ADD'; v.inputs[1].default_value = (.5, .5, .5); v.inputs[2].default_value = (.5, .5, .5)
         t.links.new(g.outputs['Normal'], v.inputs[0]); t.links.new(v.outputs[0], e.inputs[0]); t.links.new(e.outputs[0], t.nodes['Material Output'].inputs['Surface'])
     sc.view_settings.view_transform = 'Raw'; sc.cycles.samples = 24; sc.render.filepath = os.path.join(out, name + '_n.png'); bpy.ops.render.render(write_still=True)
-for a in (('green', 11, True, .10), ('snowy', 12, True, .66), ('sparse', 13, False, .34)): shoot(*a)
+if __name__ == '__main__':
+  for a in (('green', 11, True, .10), ('snowy', 12, True, .66), ('sparse', 13, False, .34)): shoot(*a)

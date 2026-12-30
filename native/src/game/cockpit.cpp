@@ -759,15 +759,27 @@ void Cockpit::use(const std::string& car, const VehicleModel* vm) {
   if (!vm && !heli) vm = models_.car(car);   // (most cars have their interior in their one model: no full-detail one beside it)
   for (int i = 0; i < NCAR; i++) if (car == NAMES[i]) kind_ = i;
   if (kind_ < 0 || (!vm && !heli) || !models_.device() || !models_.fonts()) { kind_ = -1; return; }
-  if (!made_) { made_ = true; atlas(); buffers(); }
+  ready();
+  { std::lock_guard<std::mutex> l(comingM_); looks_.reserve(NCAR); for (auto& q : coming_) looks_.push_back(std::move(q)); coming_.clear(); }
   for (auto& q : looks_) if (q.first == car) look_ = &q.second;
-  if (!look_) { looks_.reserve(NCAR); looks_.emplace_back(car, build(car, vm)); look_ = &looks_.back().second; }
+  if (!look_) { looks_.reserve(NCAR); looks_.emplace_back(car, build(kind_, vm, *models_.device())); look_ = &looks_.back().second; }
 }
 
-Cockpit::Look Cockpit::build(const std::string&, const VehicleModel* vm) {
+void Cockpit::ready() { if (!made_) { made_ = true; atlas(); buffers(); } }
+
+void Cockpit::prepare(const std::string& car, const VehicleModel* vm, gfx::Device& dev) {
+  if (!vm) vm = models_.car(car);
+  int kind = -1;
+  for (int i = 0; i < NCAR; i++) if (car == NAMES[i]) kind = i;
+  if (kind < 0 || !vm || !models_.fonts()) return;
+  Look L = build(kind, vm, dev);
+  std::lock_guard<std::mutex> l(comingM_);
+  coming_.emplace_back(car, std::move(L));
+}
+
+Cockpit::Look Cockpit::build(int kind, const VehicleModel* vm, gfx::Device& dev) const {
   Look L;
   const FontSet* fonts = models_.fonts();
-  gfx::Device& dev = *models_.device();
   std::vector<std::pair<Geo, Material>> faces;
   auto screen = [](vec3 c, vec3 n) {
     Screen s;
@@ -797,7 +809,7 @@ Cockpit::Look Cockpit::build(const std::string&, const VehicleModel* vm) {
   constexpr float D = DEGF;
   //      White      Grey       Dim        Accent     Accent2    Red        Green      Amber      Dark       Road       Main       Line
   theme({"#ffffff", "#9aa3ad", "#4a525a", "#e4002b", "#ffffff", "#ff2a22", "#39d353", "#ffab1f", "#07090c", "#79838f", "#e9edf2", "#46515e"});
-  switch (kind_) {
+  switch (kind) {
     case Golf: {
       L.s[0] = screen({0.3509f, 0.9475f, 0.5648f}, {0, 0.145f, -0.989f}); L.s[1] = screen({0.0031f, 0.9672f, 0.5036f}, {0.204f, 0.146f, -0.968f});
       L.col[Accent] = hexColor("#f0142d"); L.col[Accent2] = hexColor("#1696e6"); L.col[Dim] = hexColor("#8d949d"); L.col[Road] = hexColor("#ffffff"); L.col[Line] = hexColor("#b9bec6");
@@ -877,7 +889,7 @@ Cockpit::Look Cockpit::build(const std::string&, const VehicleModel* vm) {
       for (int i = 0; i < 7; i++) { const float x = -0.0180f + 0.0053f * float(i); h.rect(x, -0.0010f, x + 0.0036f, 0.0015f + 0.0014f * float(i), 0.0004f, i < 3 ? "#ff3040" : "#33383f"); }
       { const char* M[] = {"A/C", "SYNC", "REAR", "SEAT", "FAN"}; for (int i = 0; i < 5; i++) { const float x = -0.1020f + 0.0500f * float(i); h.rect(x - 0.0210f, -0.0360f, x + 0.0210f, -0.0150f, 0.002f, "#1a1d22"); h.text(M[i], x, -0.0255f, 0.0066f, i == 0 ? "#ffffff" : "#b7bec6"); } }
       put(L.s[2], box(-0.1255f, -0.0450f, 0.1215f, 0.0540f, 0.003f), h, 0.0012f);
-      rings(L, *vm);
+      rings(L, *vm, dev);
       L.ambient = {1.0f, 0.16f, 0.14f};
       break;
     }
@@ -903,7 +915,7 @@ Cockpit::Look Cockpit::build(const std::string&, const VehicleModel* vm) {
       f.text("21.0\xC2\xB0", -0.1650f, -0.0750f, 0.0105f, "#1a1c20", "center", true); f.text("21.0\xC2\xB0", 0.0700f, -0.0750f, 0.0105f, "#1a1c20", "center", true);
       { const char* M[] = {"Car", "Media", "Phone", "Camera", "Charge"}; for (int i = 0; i < 5; i++) f.text(M[i], -0.1080f + 0.0300f * float(i), -0.0750f, 0.0066f, "#565c63"); }
       put(L.s[0], box(-0.2022f, -0.0843f, 0.1878f, 0.1008f, 0.0035f), f);
-      tesla(L);
+      tesla(L, dev);
       L.ambient = {0.95f, 0.85f, 0.72f};
       break;
     }
@@ -1167,7 +1179,7 @@ Cockpit::Look Cockpit::build(const std::string&, const VehicleModel* vm) {
 
 // the RS 6's four rings in polished metal on the hub (its own badge is black on black there: it could not be read),
 // following the badge's slight curve; they turn with the wheel
-void Cockpit::rings(Look& L, const VehicleModel& vm) const {
+void Cockpit::rings(Look& L, const VehicleModel& vm, gfx::Device& dev) const {
   const vec3 n = -glm::normalize(vm.steerAxis), a = vec3(-1, 0, 0);
   vec3 u = glm::cross(n, a);
   if (u.y < 0) u = -u;
@@ -1182,12 +1194,12 @@ void Cockpit::rings(Look& L, const VehicleModel& vm) const {
   }
   Material m;
   m.baseColor = vec4(0.80f, 0.81f, 0.83f, 1); m.metallic = 1; m.roughness = 0.2f; m.shading = 7; m.doubleSided = true;
-  L.wheelTrim = buildModel(*models_.device(), {{g, m}}, "cockpit_rings");
+  L.wheelTrim = buildModel(dev, {{g, m}}, "cockpit_rings");
 }
 
 // the Model 3's bare dash: the air slot under the suede with its two vanes, the seam above it, a satin edge on the
 // wood, and the knurled scroll wheels in the steering wheel's spokes
-void Cockpit::tesla(Look& L) const {
+void Cockpit::tesla(Look& L, gfx::Device& dev) const {
   enum { Black, Satin, Thread, Rubber, KINDS };
   MeshKit kit(KINDS);
   constexpr int N = 72;
@@ -1226,7 +1238,6 @@ void Cockpit::tesla(Look& L) const {
   std::vector<std::pair<Geo, Material>> parts;
   auto mat = [](float rough, float metal) { Material m; m.baseColor = vec4(1); m.vertexColor = true; m.roughness = rough; m.metallic = metal; m.shading = 7; m.doubleSided = true; return m; };
   parts.push_back({kit.merge(Black, false), mat(0.95f, 0)}); parts.push_back({kit.merge(Satin, false), mat(0.34f, 0.75f)}); parts.push_back({kit.merge(Thread, false), mat(0.85f, 0)});
-  gfx::Device& dev = *models_.device();
   L.trim = buildModel(dev, parts, "cockpit_trim");
 
   // the scroll wheels: barrels with a fine knurl and rounded shoulders, in the wheel's own frame

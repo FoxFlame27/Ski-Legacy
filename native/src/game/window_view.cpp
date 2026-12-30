@@ -1,4 +1,5 @@
 #include "game/window_view.h"
+#include "engine/beside.h"
 #include "core/log.h"
 #include "engine/asset_manager.h"
 #include "engine/mesh_kit.h"
@@ -22,12 +23,31 @@ static Camera wide(const Camera& c) {
 void WindowView::clear() {
   if (c_.dev) for (auto* m : {&mesh_, &flip_, &soft_}) if (*m) for (auto& mesh : (*m)->meshes) for (Primitive& p : mesh.primitives) { c_.dev->destroy(p.input); c_.dev->destroy(p.vbo); c_.dev->destroy(p.ibo); }
   mesh_.reset(); flip_.reset(); soft_.reset();
-  if (c_.dev && skyTex_) c_.dev->destroy(skyTex_);
+  if (c_.dev && skyTex_ && skyTex_.id != village_.id) c_.dev->destroy(skyTex_);   // (the village's picture stays for the next room)
   skyTex_ = {};
   panes_.clear();
   where_ = nullptr;
   outdoors_ = has_ = false;
   rect_ = vec4(0); tick_ = shown_ = 0; near_ = 1;
+}
+
+// (4096 x 1824: read and unpacked it took 64 ms at every door, and 30 MB of the graphics memory)
+static gfx::Texture villagePicture(gfx::Device& dev, const AssetManager& assets) {
+  const std::string p = assets.modelPath("x");
+  std::vector<uint8_t> file, px;
+  int w = 0, h = 0;
+  const size_t q = p.rfind("models");
+  if (q == std::string::npos || !assets.readBytes(p.substr(0, q) + "textures/window_village.webp", file) || !decodeImageRGBA(file, w, h, px) || w < 2 || h < 2) return {};
+  gfx::TextureDesc td;
+  td.width = w; td.height = h; td.format = gfx::TexFormat::SRGBA8; td.wrap = gfx::Wrap::Repeat; td.pack = true;
+  return dev.createTexture(td, px.data());
+}
+
+void WindowView::prepare(Beside& b) {
+  beside_ = &b;
+  if (!misty || !c_.assets || village_) return;
+  auto got = std::make_shared<gfx::Texture>();
+  b.add("the village behind the windows", [got, assets = c_.assets](gfx::DeferDevice& d) { *got = villagePicture(d, *assets); }, [this, got] { village_ = *got; });
 }
 
 void WindowView::begin(std::vector<Pane> panes, Where where, const vec3& tint) {
@@ -73,15 +93,9 @@ void WindowView::build() {
   m.baseColor = vec4(0, 0, 0, 1); m.roughness = 1; m.metallic = misty ? 1.f : 0.f; m.doubleSided = true;
   m.shading = 9; m.emissive = tint_;
   if (misty && c_.assets) {   // (the village outside, out of focus behind the mist)
-    std::string p = c_.assets->modelPath("x");
-    std::vector<uint8_t> file, px;
-    int w = 0, h = 0;
-    if (const size_t q = p.rfind("models"); q != std::string::npos && c_.assets->readBytes(p.substr(0, q) + "textures/window_village.webp", file) && decodeImageRGBA(file, w, h, px) && w > 1 && h > 1) {
-      gfx::TextureDesc td;
-      td.width = w; td.height = h; td.format = gfx::TexFormat::SRGBA8; td.wrap = gfx::Wrap::Repeat;
-      skyTex_ = c_.dev->createTexture(td, px.data());
-      m.emissiveTex = skyTex_;
-    }
+    if (!village_ && beside_) beside_->finish("the village behind the windows");
+    if (!village_) village_ = villagePicture(*c_.dev, *c_.assets);
+    if (village_) { skyTex_ = village_; m.emissiveTex = skyTex_; }
   }
   m.baseColor.w = misty && skyTex_ ? 1.f : 0.f;
   mesh_ = buildModel(*c_.dev, {{all, m}}, "window_view");

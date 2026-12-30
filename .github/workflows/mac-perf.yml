@@ -1,0 +1,45 @@
+# How smoothly the game runs on a real Mac (Apple silicon, Apple's own OpenGL): the frame times of the test route.
+# Only for the branch perf-mac; it publishes nothing.
+name: Mac frame times
+on:
+  push:
+    branches: [perf-mac]
+permissions:
+  contents: read
+concurrency:
+  group: mac-perf
+  cancel-in-progress: true
+jobs:
+  released:
+    name: The released game
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Machine
+        run: |
+          sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+          system_profiler SPDisplaysDataType
+      - name: Get it
+        run: |
+          curl -sSL -o g.dmg "https://github.com/${{ github.repository }}/releases/download/latest-native/Ski-Legacy-Native-Mac.dmg"
+          hdiutil attach -nobrowse -mountpoint /tmp/sl g.dmg > /dev/null
+          cp -R "/tmp/sl/Ski Legacy.app" /tmp/SL.app
+          hdiutil detach /tmp/sl; rm g.dmg; xattr -cr /tmp/SL.app; ls /tmp/SL.app/Contents/MacOS
+      - name: Skiing
+        run: |
+          mkdir -p out
+          X=$(ls -d /tmp/SL.app/Contents/MacOS/* | head -1)
+          export SDL_AUDIODRIVER=dummy SKI_LEGACY_DEBUG=hitchtest,shotonly
+          perl -e 'alarm shift; exec @ARGV' 900 "$X" --no-intro --no-menu --autotest --size 1440x900 --quality balanced --frames 1500 --png out/ski.png > out/ski.log 2>&1 || true
+          grep -v "^model \|^\[gl\]" out/ski.log | tail -170 | cut -c1-260
+      - name: The whole route
+        run: |
+          X=$(ls -d /tmp/SL.app/Contents/MacOS/* | head -1)
+          export SDL_AUDIODRIVER=dummy SKI_LEGACY_DEBUG=hitchtest
+          perl -e 'alarm shift; exec @ARGV' 1300 "$X" --no-intro --no-menu --autotest --size 1440x900 --quality balanced --frames 600 --png out/all.png > out/all.log 2>&1 || true
+          grep "\[hitch\]\|\[perf\]\|gfx:\|quality:\|exit\|FAIL" out/all.log | tail -260 | cut -c1-260
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: released
+          path: out

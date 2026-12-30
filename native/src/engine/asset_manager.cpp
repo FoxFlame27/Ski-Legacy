@@ -208,11 +208,16 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
   std::vector<gfx::Texture> texOf(d->textures_count);
   std::vector<bool> srgb(d->textures_count, false), small(d->textures_count, false);
   const int only = stream && stream->on() ? TexStream::SMALL : 0;   // (big pictures: their small levels now, the rest when somebody is near)
-  std::vector<bool> isNormal(d->textures_count, false);
+  std::vector<bool> isNormal(d->textures_count, false), needles(d->textures_count, false);
   for (cgltf_size i = 0; i < d->materials_count; i++) {
     const cgltf_material& m = d->materials[i];
     if (m.normal_texture.texture) isNormal[size_t(m.normal_texture.texture - d->textures)] = true;
-    if (m.pbr_metallic_roughness.base_color_texture.texture) srgb[size_t(m.pbr_metallic_roughness.base_color_texture.texture - d->textures)] = true;
+    if (const cgltf_texture* t = m.pbr_metallic_roughness.base_color_texture.texture) {
+      srgb[size_t(t - d->textures)] = true;
+      // (Dec 30 2026, the user: trees "horrible from like 5m": at 512 px a whole bough had 100 px, its needles were blots.
+      // Five pictures for all the forests: 28 MB)
+      if (m.name && !std::strcmp(m.name, "needles")) needles[size_t(t - d->textures)] = true;
+    }
     if (m.emissive_texture.texture) srgb[size_t(m.emissive_texture.texture - d->textures)] = true;
   }
   std::vector<std::shared_ptr<CpuImage>> lodImg;
@@ -225,7 +230,7 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
       // the size cap: the model's own budget x the preset's scale for the colour maps (what the eye reads as sharp or
       // blurry); normal / roughness maps keep the model's budget. Block compression (1/8 - 1/4 of the memory) pays
       // for the larger colour maps; normal maps stay uncompressed (BC1 blocks show in the highlights)
-      int cap = std::min(srgb[i] ? std::max(opt.colorTextureSize, opt.maxTextureSize * std::max(1, textureScale)) : opt.maxTextureSize, srgb[i] ? std::max(textureCap, opt.capFloor) : textureCap);
+      int cap = std::min(srgb[i] ? std::max(opt.colorTextureSize, opt.maxTextureSize * std::max(1, textureScale)) : opt.maxTextureSize, srgb[i] ? std::max({textureCap, opt.capFloor, needles[i] ? 2048 : 0}) : textureCap);
       bool bc = compressTextures && dev_.supportsBC(srgb[i]) && !isNormal[i];   // (keepCpu too: the CPU copy is the RGBA kept beside the blocks)
       // (normal maps: BC5, two channels at 8 bits a pixel, the shader rebuilds z; not one that is a colour map as well)
       bool bc5 = compressTextures && dev_.supportsRG() && isNormal[i] && !srgb[i];

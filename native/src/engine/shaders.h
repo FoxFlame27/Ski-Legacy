@@ -116,6 +116,17 @@ float slTuft(vec2 p) {
   ivec2 c = ivec2(i);
   return mix(mix(tHash(c), tHash(c + ivec2(1, 0)), f.x), mix(tHash(c + ivec2(0, 1)), tHash(c + ivec2(1, 1)), f.x), f.y);
 }
+// two levels of detail of one tree, one taking over from the other: tuft by tuft from the top down, both the same way, so
+// every place in the crown has exactly one of them
+bool slLodGone(vec2 fade, vec2 how, vec3 o, float a) {   // a: the pixel's own threshold
+  if (fade.x >= 1.0 && fade.y <= 0.0) return false;
+  float b = a;
+  if (how.x + how.y > 0.5) {
+    float n = slTuft(vec2(o.x * 13.0 + o.z * 5.0, o.y * 17.0)) * 0.6 + slTuft(vec2(o.z * 13.0 - o.x * 5.0, o.y * 17.0 + 7.0)) * 0.4;
+    b = clamp(0.55 * (1.0 - o.y) + 0.45 * smoothstep(0.2, 0.8, n), 0.0, 0.999);
+  }
+  return (how.x > 0.5 ? b : a) >= fade.x || (how.y > 0.5 ? b : a) < fade.y;
+}
 bool slBoughGone(vec2 uv, float nd) {
   if (nd >= 3.2 || (uv.x > 0.5 && uv.x < 0.75 && uv.y > 0.75)) return false;   // (never the stem: the bark's corner of the trees' texture)
   float n = slTuft(uv * 120.0) * 0.62 + slTuft(uv * 410.0 + 17.0) * 0.38;
@@ -457,10 +468,11 @@ void slHurtBend(mat4 H, float S, inout vec3 q, inout vec3 n) {
 }
 #endif
 out vec2 vLodFade;                     // the LOD cross-fade: a pixel is kept while its dither is < x and >= y
+flat out vec2 vLodHow;                 // 1: that hand-over goes tuft by tuft through the crown (near trees), 0: by the screen's dither
 // (the foliage's depth prepass and its shading pass test for the same depth (GL_EQUAL): the same position, bit for bit)
 invariant gl_Position;
 void main() {
-  vLodFade = vec2(1.0, 0.0);
+  vLodFade = vec2(1.0, 0.0); vLodHow = vec2(0.0);
   vec4 p = vec4(aPos, 1.0);
   vTint = vec4(0.0);
   vRkHG = 10.0;
@@ -521,6 +533,9 @@ void main() {
     float dI = length(aInst0.xyz - uCamPos.xyz);
     if (aInst1.z > 0.0) vLodFade.x = clamp((dI - aInst1.z) / max(aInst1.z * 0.16, 4.0), 0.0, 1.0);
     if (aInst1.w > 0.0) vLodFade.y = clamp((dI - aInst1.w) / max(aInst1.w * 0.16, 4.0), 0.0, 1.0);
+    // (Dec 30 2026: close by the dither was a grid of dots over the whole tree; past 118 m, and to the far forest's
+    // pictures, it is finer than you can see)
+    vLodHow = vec2(aInst1.z > 0.0 && aInst1.z < 118.0, aInst1.w > 0.0 && aInst1.w < 118.0);
   }
 #ifdef SL_HURT
   {
@@ -602,6 +617,7 @@ in vec2 vUV;
 in vec3 vColor;
 in vec3 vObj;
 in vec2 vLodFade;
+flat in vec2 vLodHow;
 #ifdef SL_PINE
 // (the forests' program: the shading kind is the pine's, the other kinds' inputs are their defaults for an instance)
 #define SHK 1.0
@@ -753,7 +769,10 @@ vec3 pineNeedle(vec3 tex) {
   if (tex.r > tex.g * 1.08) return tex * 0.6;   // (the bark)
   // (Dec 25 2026: the needles' own colours, from the modelled branches' photographs; the old two greens only as a tint)
   float k = clamp(dot(tex, vec3(0.2126, 0.7152, 0.0722)) * uFlags3.w, 0.15, 2.2);
-  return mix(tex * 1.45, mix(vec3(0.011, 0.021, 0.014), vec3(0.040, 0.060, 0.032), smoothstep(0.4, 1.8, k)) * (0.6 + 0.4 * k), 0.3);
+  vec3 c = mix(tex * 1.45, mix(vec3(0.011, 0.021, 0.014), vec3(0.040, 0.060, 0.032), smoothstep(0.4, 1.8, k)) * (0.6 + 0.4 * k), 0.3);
+  // (Dec 30 2026: their olive came out khaki in the warm sun; spruce stays green in it)
+  c.r = min(c.r, c.g * 0.66);
+  return c;
 }
 float pineTexSnow(vec3 tex) {
   float hi = max(max(tex.r, tex.g), tex.b);
@@ -824,10 +843,7 @@ void main() {
 #ifndef SL_PREZ
   // (SL_PREZ: the alpha-tested foliage after its depth prepass: what the prepass kept is what passes the depth test,
   // so this variant has no discard and the GPU shades each pixel of the forest once)
-  if (vLodFade.x < 1.0 || vLodFade.y > 0.0) {
-    float ld = ign(gl_FragCoord.xy);
-    if (ld >= vLodFade.x || ld < vLodFade.y) discard;
-  }
+  if (slLodGone(vLodFade, vLodHow, vObj, ign(gl_FragCoord.xy))) discard;
 #endif
   if (SHK > 8.5 && SHK < 9.5 && uMat.x > 0.5) {
     // a room's misty window (below High): grey frosted glass seen from inside, the hour's soft light (uEmissive)
@@ -1081,6 +1097,40 @@ void main() {
     vec3 sn = normalize(gn + vec3((c.g - 0.5) * 0.28 + (f.g - 0.5) * 0.26 * seen, 0.0, (c.b - 0.5) * 0.28 + (f.b - 0.5) * 0.26 * seen) * ns);
     n = normalize(mix(n, sn, 0.94 * lying));
   }
+  if (kind == 19) {
+    // the railways' tunnels (world/rail_sweep.cpp, the pack's own): concrete cast in lengths of 8 m against formwork.
+    // vUV: metres round the tube and along it; vColor: how far from the floor and the crown (dark: near them)
+    vec2 Q = vUV;
+    float px = max(length(dFdx(Q)), length(dFdy(Q))), seen = 1.0 - smoothstep(0.006, 0.030, px), mid = 1.0 - smoothstep(0.03, 0.16, px);
+    vec4 a = texture(uNoise, Q * 0.037 + 0.2), b = texture(uNoise, mat2(0.8, -0.6, 0.6, 0.8) * Q * 0.17 + 0.4), c = texture(uNoise, Q * 0.83), f = texture(uNoise, Q.yx * 3.3 + 0.3);
+    float ring = floor(Q.y / 8.0 + 0.5), h1 = fract(sin(ring * 12.9898) * 43758.5453), h2 = fract(sin(ring * 78.233) * 12543.137);
+    float dj = (fract(Q.y / 8.0 + 0.5) - 0.5) * 8.0, ds = (fract(Q.y / 2.0 + 0.5) - 0.5) * 2.0, dr = (fract(Q.x / 1.25 + 0.5) - 0.5) * 1.25;
+    float low = 1.0 - smoothstep(0.24, 0.80, vColor.r), w = max(px, 0.003);
+    float tone = 0.90 + 0.62 * (a.r - 0.5) + 0.42 * (b.r - 0.5) + 0.26 * (c.r - 0.5) * mid + 0.20 * (f.r - 0.5) * seen;
+    // (each length a little other in shade, each board of the formwork too)
+    tone *= 0.90 + 0.17 * h1 + 0.05 * (fract(sin(dot(floor(vec2(Q.x / 1.25 + 0.5, Q.y / 2.0 + 0.5)), vec2(41.3, 17.7))) * 4375.85) - 0.5) * mid;
+    vec3 col = vec3(0.335, 0.328, 0.312) * tone;
+    float nearJ = 1.0 - smoothstep(0.0, 1.5, abs(dj)), joint = (1.0 - smoothstep(0.011, 0.011 + 1.6 * w, abs(dj))) * min(1.0, 0.030 / w);
+    float seam = max((1.0 - smoothstep(0.003, 0.003 + 1.6 * w, abs(ds))) * min(1.0, 0.010 / w), (1.0 - smoothstep(0.003, 0.003 + 1.6 * w, abs(dr))) * min(1.0, 0.010 / w));
+    float tie = (1.0 - smoothstep(0.013, 0.017 + px, length(abs(vec2(dr, ds)) - vec2(0.33, 0.62)))) * seen;
+    // water: it finds the joints and runs down from them, dark where it is wet, white with lime where it has dried
+    float s1 = texture(uNoise, vec2(Q.y * 0.55, Q.x * 0.030) + 0.6).r, s2 = texture(uNoise, vec2(Q.y * 2.3, Q.x * 0.075) + 0.1).g;
+    float run = smoothstep(0.56, 0.72, s1 * 0.62 + s2 * 0.38 + 0.10 * nearJ * step(0.45, h2));
+    float lime = smoothstep(0.55, 0.70, texture(uNoise, vec2(Q.y * 1.3, Q.x * 0.055) + 0.23).b + 0.08 * nearJ) * nearJ * step(0.55, h1);
+    float damp = clamp(run * 0.75 + low * smoothstep(0.42, 0.62, b.g) * 0.8, 0.0, 1.0);
+    col *= mix(vec3(1.0), vec3(0.50, 0.485, 0.46), run * 0.8);
+    col = mix(col, vec3(0.56, 0.55, 0.52) * (0.8 + 0.4 * c.g), lime * 0.6 * (1.0 - 0.6 * run));
+    col *= 1.0 - 0.24 * smoothstep(0.35, 1.0, -gn.y) * (0.6 + 0.8 * a.g);                            // (soot under the crown)
+    col *= mix(vec3(1.0), vec3(0.50, 0.465, 0.42), low * (0.65 + 0.35 * smoothstep(0.4, 0.6, b.b)));   // (brake dust and dirt along the feet)
+    col *= 1.0 - 0.72 * joint; col *= 1.0 - 0.30 * seam; col *= 1.0 - 0.55 * tie;
+    base = vec4(col, 1.0);
+    metallic = 0.0;
+    rough = mix(0.90, 0.38, damp);
+    vec3 tn = vec3((b.gb - 0.5) * 0.12 + (c.gb - 0.5) * 0.30 * mid * (1.0 - 0.6 * damp) + (f.gb - 0.5) * 0.34 * seen * (1.0 - 0.6 * damp), 0.0);
+    tn.y += clamp(dj / 0.03, -1.0, 1.0) * (1.0 - smoothstep(0.02, 0.05, abs(dj))) * 0.5 * seen;
+    tn.z = sqrt(max(1.0 - dot(tn.xy, tn.xy), 0.05));
+    n = perturbNormal(n, vRel, vUV, normalize(tn));
+  }
   if (kind == 13) {
     // the village's streets (world/village_paving.h): granite setts under what the day has left of the snow. It fills the
     // joints first, lies in trodden patches and is gone soonest along the middle, where everybody walks: there the stone is
@@ -1236,6 +1286,10 @@ void main() {
       pSnow = mix(pSnow, twig, (1.0 - whole) * pNr);
       n = normalize(n + vec3(cr.x, 0.35 * (th - 0.5), cr.y) * 1.5 * pNr);
     }
+#else
+    // (the lowest setting: the pads' thickness alone: one look at the picture's coarse level)
+    float pNr = snowA * (1.0 - smoothstep(20.0, 45.0, dist));
+    if (pNr > 0.01) pSnow *= mix(vec3(1.0), mix(vec3(0.56, 0.64, 0.77), vec3(1.04), smoothstep(0.15, 0.85, pineTexSnow(textureLod(uBase, vUV, 4.6).rgb))), pNr);
 #endif
     base.rgb = mix(base.rgb, pSnow, snowA);
     rough = mix(max(rough, 0.82), 0.7, snowA);
@@ -1823,12 +1877,11 @@ uniform sampler2D uBase;
 uniform vec4 uMat;
 uniform vec4 uFlags;
 uniform vec4 uBaseColor;
+in vec3 vObj;
+flat in vec2 vLodHow;
 out vec4 oColor;
 void main() {
-  if (vLodFade.x < 1.0 || vLodFade.y > 0.0) {
-    float ld = ign(gl_FragCoord.xy);
-    if (ld >= vLodFade.x || ld < vLodFade.y) discard;
-  }
+  if (slLodGone(vLodFade, vLodHow, vObj, ign(gl_FragCoord.xy))) discard;
   if (slClipped(vRel)) discard;
   // (boughs right at the lens dissolve: skiing through a tree they never fill the whole picture)
   float nd = length(vRel);

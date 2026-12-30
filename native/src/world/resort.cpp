@@ -1,3 +1,4 @@
+#include "world/rail_sweep.h"
 #include "world/viaducts.h"
 #include "world/resort.h"
 #include <set>
@@ -701,6 +702,9 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
     if (M.name.rfind("roadsnow-", 0) == 0) { M.shading = 8; M.roadSnow = M.name == "roadsnow-road" ? 1 : 2; }   // (bus.js snowCover: the snow on the roads)
     // (the streets' cobbles, decor.js: a double-sided strip whose picture repeats along the way only)
     if (m.value("transparent", false) && m.value("double", false) && m.contains("map") && m["map"].is_object() && m["map"].value("wrapT", false) && !m["map"].value("wrapS", false)) M.shading = 11;
+    // (the mountain railway's tunnels, railtrack.js: their painted picture ran its streaks along the tube. Concrete instead,
+    // the same as the Express's: engine/shaders.h kind 19, its uv in metres, below)
+    if (name == "transport" && M.baseTex && M.vertexColor && std::fabs(M.roughness - 0.92f) < 1e-4f && M.metallic == 0 && !m["glb"].is_object()) { M.baseTex = {}; M.shading = 19; }
     if (m.value("alphaTest", 0.f) > 0) { M.alpha = Material::Alpha::Mask; M.alphaCutoff = m["alphaTest"]; }
     else if (m.value("transparent", false)) M.alpha = Material::Alpha::Blend;
     if (m.value("basic", false)) { M.roughness = 1; M.metallic = 0; }
@@ -907,7 +911,26 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
   int tubeVerts = 0;
 
   if (platformLamps) SL_INFO("%s: %zu platform lamps", name.c_str(), platformLamps);
-  size_t oldPlatform = 0;
+  size_t oldPlatform = 0, oldPortal = 0;
+  // (the tunnels' packed entrances: plain slabs; world/tunnel_portals.cpp has stone ones: their walls and snow out)
+  std::vector<TunnelMouth> mouths;
+  if (!railStops.empty() && j["net"]["rail"].contains("tunnels")) {
+    auto spansOf = [](const nlohmann::json& a) { std::vector<Span> v; for (auto& t : a) v.push_back({t["s0"], t["s1"], t.value("end", false)}); return v; };
+    std::vector<Span> rt = spansOf(j["net"]["rail"]["tunnels"]);
+    for (Span& t : rt) if (std::fabs(t.s0 - RAIL_MOUTH_OLD) < 1) t.s0 = RAIL_MOUTH;
+    if (assets_.model("rail/portal_one", optFor("rail/portal_one"))) mouths = tunnelMouths(railLine, rt, false);
+    Line ex;
+    const std::vector<Span> et = Transport::readExpressLine(j["net"], bin, ex);
+    if (ex.length > 0 && assets_.model("rail/portal_two", optFor("rail/portal_two"))) for (const TunnelMouth& t : tunnelMouths(ex, et, true)) mouths.push_back(t);
+  }
+  auto portalMat = [&](int mi) {
+    if (mouths.empty() || mi < 0 || size_t(mi) >= j["materials"].size()) return false;
+    const auto& m = j["materials"][size_t(mi)];
+    const double r = m.value("rough", 1.0);
+    const bool map = m.contains("map") && m["map"].is_object(), vc = m.contains("vc") && m["vc"].is_boolean() && m["vc"].get<bool>();
+    if (m.contains("basic") && m["basic"].is_boolean() && m["basic"].get<bool>()) return false;
+    return (std::fabs(r - 0.82) < 0.001 && map && !vc) || (std::fabs(r - 0.9) < 0.001 && vc && !map) || (std::fabs(r - 0.7) < 0.001 && !map && !vc && m["color"][0].get<double>() > 0.85 && m["color"][0].get<double>() < 0.9);
+  };
   // ---- baked procedural meshes
   // (Phase 7) kept packed on the CPU and uploaded when the camera comes near (streamChunks)
   for (auto& m : j["meshes"]) {
@@ -945,6 +968,22 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
         SL_INFO("%s: a part of the first tunnel's portal (%zu vertices) moved to its new mouth", name.c_str(), verts);
       }
     }
+    if (!mouths.empty() && m["mat"].get<int>() >= 0) {   // (the dark: not a disc right in the arch but 10 m further in; the first railway's name boards 35 cm up, into their recess)
+      const auto& mj = j["materials"][m["mat"].get<size_t>()];
+      const bool dark = mj.contains("basic") && mj["basic"].is_boolean() && mj["basic"].get<bool>(), board = verts <= 8 && mj.contains("map") && mj["map"].is_object();
+      if (dark || board) for (size_t i = 0; i < verts; i++) {
+        vec3 q; std::memcpy(&q, rawb.data() + i * 28, 12);
+        const dvec3 g = c.origin + dvec3(q);
+        for (const TunnelMouth& t : mouths) {
+          const dvec3 d = g - t.p;
+          const double z = d.x * t.fx + d.z * t.fz, x = d.x * t.fz - d.z * t.fx;
+          if (std::fabs(z) > 0.6 || std::fabs(x) > 7 || d.y < -3 || d.y > 12) continue;
+          if (dark) q -= vec3(float(t.fx * 10), 0, float(t.fz * 10)); else if (!t.express) q.y += 0.35f;
+          std::memcpy(rawb.data() + i * 28, &q, 12);
+          break;
+        }
+      }
+    }
     if (!railStops.empty() && M.emissive.x > 4.9f && M.emissive.x < 5.1f) {   // (their glowing glasses go with them; the top station's hall keeps its lamps)
       const double hall = railStops.back().s0 - 10;
       std::vector<size_t> out;
@@ -964,6 +1003,10 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
     for (size_t i = 0; i < verts; i++) { vec3 q; std::memcpy(&q, rawb.data() + i * 28, 12); mn = glm::min(mn, q); mx = glm::max(mx, q); }
     c.bmin = c.origin + dvec3(mn); c.bmax = c.origin + dvec3(mx);
     c.shadow = M.alpha != Material::Alpha::Blend;
+    if (M.shading == 19) for (size_t i = 0; i < verts; i++) {   // (6 m a tile)
+      vec2 uv; std::memcpy(&uv, rawb.data() + i * 28 + 16, 8);
+      uv *= 6.f; std::memcpy(rawb.data() + i * 28 + 16, &uv, 8);
+    }
     c.mat = M; c.verts = verts; c.tris = tris; c.i16 = i16; c.raw = verts * 28 + ib;
     { const int mi = m["mat"]; c.what = name + " mesh, mat " + std::to_string(mi) + (mi >= 0 && size_t(mi) < matWhat.size() ? " " + matWhat[size_t(mi)] : std::string()); }
     if (!tubes.empty() && M.roadSnow == 1)
@@ -978,6 +1021,22 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
         tubeVerts++;
       }
     std::memcpy(rawb.data() + verts * 28, bin.data() + iOff, ib);
+    if (portalMat(m["mat"])) {
+      std::vector<uint8_t> in(verts, 0);
+      for (size_t i = 0; i < verts; i++) {
+        vec3 q; std::memcpy(&q, rawb.data() + i * 28, 12);
+        const dvec3 g = c.origin + dvec3(q);
+        for (const TunnelMouth& t : mouths) {
+          const dvec3 d = g - t.p;
+          if (std::fabs(d.x) > 20 || std::fabs(d.z) > 20) continue;
+          const double z = d.x * t.fx + d.z * t.fz, x = d.x * t.fz - d.z * t.fx;
+          if (std::fabs(x) < 14.2 && d.y > -4.5 && d.y < 13.5 && z > -6 && z < (t.express ? 13.8 : 7.5)) { in[i] = 1; break; }
+        }
+      }
+      uint8_t* ix = rawb.data() + verts * 28;
+      auto at = [&](size_t k) -> size_t { if (i16) { uint16_t v; std::memcpy(&v, ix + k * 2, 2); return v; } uint32_t v; std::memcpy(&v, ix + k * 4, 4); return v; };
+      for (size_t t = 0; t < tris; t++) if (in[at(t * 3)] && in[at(t * 3 + 1)] && in[at(t * 3 + 2)]) { std::memset(ix + t * 3 * (i16 ? 2 : 4), 0, 3 * (i16 ? 2 : 4)); oldPortal++; }
+    }
     if (!railStops.empty()) {   // (the packed platforms: out; the lamps' light pools up onto the new ones)
       std::vector<int8_t> on(verts, 0);   // (1: of a platform's slab, 2: a light pool on it)
       bool any = false;
@@ -1010,6 +1069,7 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
     chunks_.push_back(std::move(c));
   }
   stream_.chunks = chunks_.size();
+  if (oldPortal) SL_INFO("%s: %zu triangles of the packed tunnel entrances left out for the %zu stone ones", name.c_str(), oldPortal, mouths.size());
   if (oldPlatform) SL_INFO("%s: %zu triangles of the packed platforms taken out", name.c_str(), oldPlatform);
   if (tubeVerts) SL_INFO("%s: %d road vertices in the road tunnels (no snow on them)", name.c_str(), tubeVerts);
 

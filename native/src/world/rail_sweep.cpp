@@ -20,6 +20,10 @@ void sweep(Geo& g, const std::vector<dvec2>& sec, double s0, double s1, F frame,
   int n = std::max(1, int(std::ceil((s1 - s0) / STEP)));
   uint32_t base = uint32_t(g.pos.size());
   size_t m = sec.size();
+  double crown = -1e9;
+  for (const dvec2& v : sec) crown = std::max(crown, v.y);
+  std::vector<double> arc(m, 0);   // (metres round the section: the tunnels' concrete, engine/shaders.h kind 19)
+  for (size_t k = 1; k < m; k++) arc[k] = arc[k - 1] + glm::length(sec[k] - sec[k - 1]);
   for (int i = 0; i <= n; i++) {
     double s = s0 + (s1 - s0) * i / n;
     dvec3 p, r;
@@ -27,8 +31,10 @@ void sweep(Geo& g, const std::vector<dvec2>& sec, double s0, double s1, F frame,
     for (size_t k = 0; k < m; k++) {
       dvec3 q = p + r * sec[k].x + dvec3(0, sec[k].y, 0);
       g.pos.push_back(vec3(q - o));
-      g.col.push_back(col);
-      g.uv.push_back(vec2(float(sec[k].x), float(s * 0.25)));
+      // (a tube: how far from its floor and its crown, engine/shaders.h kind 19)
+      const double low = 1 - smoothstep(0.1, 1.7, sec[k].y), top = smoothstep(crown - 1.5, crown, sec[k].y);
+      g.col.push_back(flip ? vec3(float(std::pow(1 - 0.45 * low - 0.13 * top, 2.2))) : col);
+      g.uv.push_back(vec2(float(arc[k]), float(std::fmod(s, 4096.0))));
       // normal: perpendicular to the section's edge, in the cross plane
       dvec2 e = sec[std::min(k + 1, m - 1)] - sec[k > 0 ? k - 1 : 0];
       dvec2 nn = glm::normalize(dvec2(-e.y, e.x)) * (flip ? -1.0 : 1.0);
@@ -59,6 +65,7 @@ void RailSweep::build(gfx::Device& dev, const Transport& t) {
   dev_ = &dev;
   Material slab, lining;
   slab.baseColor = vec4(1); slab.roughness = 0.85f; slab.metallic = 0; slab.vertexColor = true;
+  slab.shading = 19;
   lining = slab; lining.roughness = 0.9f; lining.doubleSided = true;
   const vec3 cSlab = hexColor("#9a9893"), cRust = hexColor("#5f4335"), cLining = hexColor("#8f8c86");
 
@@ -129,7 +136,7 @@ void RailSweep::build(gfx::Device& dev, const Transport& t) {
                 dvec3 p, r; fr(s, p, r);
                 const uint32_t k0 = uint32_t(lin.pos.size());
                 const vec3 nn = vec3(glm::normalize(glm::cross(r, dvec3(0, 1, 0)))) * (s < 330 ? -1.f : 1.f);
-                for (size_t k = 0; k < wide.size(); k++) for (const dvec2& v : {wide[k], slim[k]}) { lin.pos.push_back(vec3(p + r * v.x + dvec3(0, v.y, 0) - o)); lin.nor.push_back(nn); lin.col.push_back(cLining * 0.8f); lin.uv.push_back(vec2(0)); }
+                for (size_t k = 0; k < wide.size(); k++) for (const dvec2& v : {wide[k], slim[k]}) { lin.pos.push_back(vec3(p + r * v.x + dvec3(0, v.y, 0) - o)); lin.nor.push_back(nn); lin.col.push_back(cLining * 0.8f); lin.uv.push_back(vec2(float(k) * 0.4f, 1)); }
                 for (uint32_t k = 0; k + 1 < uint32_t(wide.size()); k++) for (uint32_t i : {0u, 1u, 2u, 1u, 3u, 2u}) lin.idx.push_back(k0 + k * 2 + i);
               }
             }
@@ -333,6 +340,7 @@ void RailSweep::railsOff(const Transport& t, double now) {
 void RailSweep::submit(Renderer& r, const dvec3& cam) {
   submitPlatforms(r, cam);
   submitTunnelLamps(r, cam);
+  submitPortals(r, cam);
   for (const Chunk& c : chunks_) {
     dvec3 q = glm::clamp(cam, c.bmin, c.bmax);
     double d = glm::length(q - cam);

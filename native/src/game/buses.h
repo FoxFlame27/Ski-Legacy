@@ -221,7 +221,7 @@ private:
   bool mpOn_ = false;
   Mp mp_;
   std::map<std::string, Hold> holds_;
-  struct Ride { bool on = false, mp = false, departed = false; int bus = 0, from = -1, to = -1, seat = -1; double wait = 0, arrive = 0, held = 0; bool done = false, exitSent = false; } ride_;
+  struct Ride { bool on = false, mp = false, departed = false; int bus = 0, from = -1, to = -1, seat = -1; double wait = 0, arrive = 0, held = 0, queue = 0; bool done = false, exitSent = false; } ride_;
   vec3 seatLocal_{-0.9f, 1.4f, 0.5f};
   LivePicture info_, idle_;
 };

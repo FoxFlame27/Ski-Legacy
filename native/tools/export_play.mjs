@@ -10,6 +10,7 @@
 //   taxi       the taxi's places (game/taxi.js buildPlaces)
 //   prison, impound (the Autohaus car park), helipad, hospital, chalets (the 18 houses' frames, game/chalets.js) and
 //              the chalet's ground floor plan (game/build/chaletlayout.js), the furniture catalogue (game/build/catalog.js)
+import { applyLead } from './races/apply_leads.mjs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 globalThis.SL_FOREST_RUNS = true;   // (layout.js: this version's narrower runs, without fences where they lead through the woods)
@@ -44,10 +45,10 @@ export async function exportPlay({ THREE, SRC, world, L, busRoads, skibus, model
       start: pt(c.start), finish: pt(c.finish),
       checkpoints: (c.checkpoints || []).map((q) => ({ ...pt(q), name: q.name })),
       gates: (c.gates || []).map((g) => ({ s: r4(g.s), x: r4(g.x), y: r4(g.y ?? world.height(g.x, g.z)), z: r4(g.z), side: g.side, color: g.color, nx: r4(g.nx), nz: r4(g.nz), width: g.width || 8 })),
-      line: { n, ds: 2, X: f32(X), Y: f32(Y), Z: f32(Z), W: f32(W), H: f32(H), K: f32(K), B: f32(B), F: f32(F) },
+      line: { n, ds: 2, X, Y, Z, W, H, K, B, F },
       // (what bounds the piste at every sample, left and right: track.js BARRIER as letters a..j; the high nets' distance)
       bar: T.BAR ? [0, 1].map((k) => Array.from(T.BAR[k], (v) => String.fromCharCode(97 + v)).join('')) : null,
-      high: T.AN ? [0, 1].map((k) => f32(Array.from({ length: n }, (_, i) => (T.AN[k][i] ? (T.AOFF ? T.AOFF[k][i] : 4) : 0)))) : null,
+      high: T.AN ? [0, 1].map((k) => Array.from({ length: n }, (_, i) => (T.AN[k][i] ? (T.AOFF ? T.AOFF[k][i] : 4) : 0))) : null,
       night: !!(c.def?.night), masts: (c.floodlights || []).map((m) => [m.x, m.y, m.z, m.yaw, m.lx, m.ly, m.lz, m.ax, m.ay, m.az].map(r4)),
     };
     if (bus) { o.stop = e.stop; o.end = e.end; o.board = e.board ? { x: r4(e.board.x), z: r4(e.board.z), yaw: r4(e.board.yaw) } : null; }
@@ -66,6 +67,10 @@ export async function exportPlay({ THREE, SRC, world, L, busRoads, skibus, model
       const P = r.params, O = r.opts, b = r.surface.bounds;
       return [RT[O.type || 'kicker'] ?? 0, O.x, O.z, O.heading, P.height, P.lip, P.width, P.length, P.R || 0, P.upLen || 0, P.deckLen || 0, O.shaped ? 1 : 0, b.minx, b.maxx, b.minz, b.maxz].map((v) => Math.round(v * 1e6) / 1e6);
     });
+    // (the start right beside the platform of its train station: races/apply_leads.mjs)
+    o.lead = applyLead(o);
+    for (const k of ['X', 'Y', 'Z', 'W', 'H', 'K', 'B', 'F']) o.line[k] = f32(o.line[k]);
+    if (o.high) o.high = o.high.map(f32);
     return o;
   };
 
@@ -78,9 +83,11 @@ export async function exportPlay({ THREE, SRC, world, L, busRoads, skibus, model
       // game/races.cpp addPeople; their colliders stay)
       const nc = g?.userData?.crowd || 0;
       if (nc) for (const o of g.children) if (o.isInstancedMesh && o.count === nc) o.userData.slSkip = true;
-      for (const s of e.course.solids || []) pCols.push(s);
-      for (const m of e.course.floodlights || []) pCols.push({ x: m.x, z: m.z, r: 0.2, h: 11 });
-      out.courses.push(courseOut(e, false));
+      const o = courseOut(e, false), gone = o.lead?.covers || (() => false);
+      delete o.lead;
+      for (const s of e.course.solids || []) if (!gone(s.x, s.z)) pCols.push(s);
+      for (const m of o.masts) pCols.push({ x: m[0], z: m[2], r: 0.2, h: 11 });
+      out.courses.push(o);
     } catch (err) { log('course', e.id, 'skipped:', err.message); }
   }
   log('play: courses', out.courses.length);
@@ -105,7 +112,7 @@ export async function exportPlay({ THREE, SRC, world, L, busRoads, skibus, model
     const br = new BR.BusRaces({ scene: pScene, models, colliders: pCols, stops: skibus?.stops || [], sites });
     for (const e of BR.busRaceEntries()) {
       try { e.course.build(pScene, models); for (const s of e.course.solids || []) pCols.push(s); } catch (err) { log('bus race meshes', e.id, err.message); }
-      out.busRaces.push(courseOut(e, true));
+      { const o = courseOut(e, true); delete o.lead; out.busRaces.push(o); }
     }
     void br;
   } catch (err) { log('bus races skipped:', err.stack?.split('\n').slice(0, 3).join(' | ')); }

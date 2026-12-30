@@ -553,6 +553,15 @@ void BusLine::driveRide(double dt, bool fast) {
     if (b.li + 1 < int(b.legs.size())) {
       ride_.arrive -= dt;
       if (ride_.arrive > 0) return;
+      // (another bus or a car where the next road begins: behind it until it has left; it used to stand inside it)
+      const Pose nx = place(b.legs[size_t(b.li) + 1], b.legs[size_t(b.li) + 1].s0);
+      const double sy = std::sin(nx.yaw), cy = std::cos(nx.yaw);
+      if (ride_.queue < 30 && std::any_of(obs_.begin(), obs_.end(), [&](const Ob& o) {
+            const double dx = o.x - nx.pos.x, dz = o.z - nx.pos.z;
+            if (o.kind == Ob::BusK) return o.fleet != k && std::hypot(dx, dz) < t_.bus.len + 1;
+            return std::abs(dx * sy + dz * cy) < t_.bus.len / 2 + 3.5 && std::abs(dx * cy - dz * sy) < 2.6;   // (along it, beside it)
+          })) { ride_.queue += dt; return; }
+      ride_.queue = 0;
       b.li++; b.s = b.legs[size_t(b.li)].s0; b.v = 0;
       resetPass(b);
       ride_.arrive = 1.2;

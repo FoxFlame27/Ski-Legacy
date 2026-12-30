@@ -15,6 +15,7 @@ namespace sl {
 namespace {
 // what the finish needs, along the course from the line and across it
 constexpr double HALL_BACK = -24.5, HALL_SIDE = 13.2, STAND_FRONT = 17.5, STAND_AT[2] = {28, 42}, FAR_AWAY = 1000;
+constexpr double LEAD_HALF = 8.5;   // (the lane down from a start beside the platform)
 constexpr float NET_H = 2.0f, HIGH_H = 4.3f;
 
 dvec3 fwd(double yaw) { return {std::sin(yaw), 0, std::cos(yaw)}; }
@@ -144,6 +145,7 @@ bool RaceCourses::plan(const nlohmann::json& R) {
       o.at = dvec3(w["office"][0].get<double>(), w["office"][3].get<double>(), w["office"][1].get<double>()); o.yaw = w["office"][2].get<double>(); o.course = id;
       s.office = int(offices_.size()); offices_.push_back(o);
     }
+    if (R.contains("leads") && R["leads"].contains(id)) for (const auto& p : R["leads"][id]) s.lead.push_back(dvec3(p[0].get<double>(), p[1].get<double>(), p[2].get<double>()));
     sites_.push_back(std::move(s));
   }
   if (R.contains("host")) for (const auto& [id, host] : R["host"].items()) for (Office& o : offices_) if (o.course == host.get<std::string>()) o.far.push_back(id);
@@ -166,6 +168,8 @@ void RaceCourses::layGround(World& world) {
   auto area = [&](const dvec3& o, double yaw, double a0, double a1, double b0, double b1, double soft) { free_.push_back({o.x, o.z, std::cos(yaw), std::sin(yaw), a0, a1, b0, b1, soft}); };
   for (Site& s : sites_) {
     if (!s.hall) continue;
+    // (tools/races/leads.py: the start beside the platform, and the lane from there into the old line)
+    if (s.lead.size() > 2) world.addSnowWay(s.lead, LEAD_HALF);
     // the start: level from the hall's yard to the wands
     s.start.y = world.meshHeight(s.start.x, s.start.z);
     // the finish: the stands on the side where the ground beside the run lies lower, the big screen across from them
@@ -197,7 +201,7 @@ void RaceCourses::layGround(World& world) {
   for (Site& s : sites_) {
     if (!s.hall) continue;
     dvec2 mn(s.start.x, s.start.z), mx = mn;
-    for (const dvec3& p : s.way) { mn = glm::min(mn, dvec2(p.x, p.z)); mx = glm::max(mx, dvec2(p.x, p.z)); }
+    for (const auto* l : {&s.way, &s.lead}) for (const dvec3& p : *l) { mn = glm::min(mn, dvec2(p.x, p.z)); mx = glm::max(mx, dvec2(p.x, p.z)); }
     World::ForestCut c;
     c.bmin = mn - dvec2(46); c.bmax = mx + dvec2(46);
     c.fn = [this](double x, double z, double f) {

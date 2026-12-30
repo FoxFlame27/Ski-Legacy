@@ -22,6 +22,10 @@ struct Line;
 struct Span;
 namespace platform { class Platform; }
 
+/// a tunnel's mouth: on the line's middle at the portal's plane, top of the rail; (fx, fz) points out of the tunnel
+struct TunnelMouth { dvec3 p; double fx, fz; bool express; };
+std::vector<TunnelMouth> tunnelMouths(const Line& L, const std::vector<Span>& tunnels, bool express);
+
 class RailSweep {
 public:
   /// the sleepers' spacing, the crest of the stone between them (metres over / under the rails' top)
@@ -35,6 +39,8 @@ public:
   void buildPlatforms(gfx::Device& dev, const Transport& t);
   /// its tunnels' lamps and cable tray (world/tunnel_lamps.cpp)
   void buildTunnelLamps(gfx::Device& dev, const Transport& t);
+  /// the stone entrances of both railways' tunnels (world/tunnel_portals.cpp)
+  void buildPortals(const Transport& t, AssetManager& assets);
   void submit(Renderer& r, const dvec3& cam);
   /// (world/breakables.js) the sections of the rail lines broken through (Guardrail::offUntil past now: back) hidden
   void railsOff(const Transport& t, double now);
@@ -49,6 +55,9 @@ private:
   struct Plat { std::shared_ptr<Model> body; dvec3 origin{0}, bmin{0}, bmax{0}; };
   std::vector<Plat> plats_, tubes_;
   void submitTunnelLamps(Renderer& r, const dvec3& cam);
+  struct Portal { std::shared_ptr<Model> model; dvec3 at{0}; mat4 turn{1}; dvec3 bmin{0}, bmax{0}; };
+  std::vector<Portal> portals_;
+  void submitPortals(Renderer& r, const dvec3& cam);
   void submitPlatforms(Renderer& r, const dvec3& cam);
   struct Chunk { std::shared_ptr<Model> bed, slab, detail, lining; dvec3 origin; dvec3 bmin, bmax; };
   struct Sleeper { dvec3 p; double yaw, pitch; bool concrete; float snow; };

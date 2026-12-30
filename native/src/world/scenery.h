@@ -155,8 +155,13 @@ private:
   InstanceBatch hurtBatch_[TREE_KINDS][TREE_LODS], hurtShadow_[TREE_KINDS][TREE_LODS][4];
   static int64_t key(int64_t cx, int64_t cz) { return (cx << 32) ^ (cz & 0xffffffff); }
   static void genCell(const World& wd, const RailBedFn& rb, int64_t cx, int64_t cz, Cell& out, bool rocks);
-  void rebuildInstances(const dvec3& cam);
-  void rebuildRocks(const dvec3& cam);
+  // the trees and rocks round `cam` in their levels of detail, nearest first: laid out beside the game (8-14 ms, every
+  // 8 m you moved and several times a second on a fast train, held up the picture), put in place when it is ready
+  struct Near;
+  void rebuildInstances(const dvec3& cam, bool now);
+  void takeNear(Near& n);
+  static void layTrees(Near& n, const std::vector<std::shared_ptr<const Cell>>& cells, const VegetationSettings& vs);
+  static void layRocks(Near& n, const std::vector<std::shared_ptr<const Cell>>& cells, const VegetationSettings& vs);
 
   gfx::Device& dev_;
   World& world_;
@@ -172,7 +177,7 @@ private:
   std::shared_ptr<Model> rockModel_[ROCK_KINDS];
   mat4 rockFit_[ROCK_KINDS];
   MatrixInstanceBatch rockBatch_[ROCK_KINDS][3];   // full mesh (close), 25 %, 8 % (crags and outcrops far off)
-  dvec3 rockOrigin_{0}, lastRocks_{1e18};
+  dvec3 rockOrigin_{0};
   // (the lists the batches above were uploaded from, kept for a window's view: culled to its frustum each time)
   std::vector<InstanceBatch::Inst> treeList_[TREE_KINDS][TREE_LODS];
   struct RockInst { MatrixInstanceBatch::Inst i; vec3 c; float r; };   // (c: world centre minus rockOrigin_)
@@ -187,7 +192,17 @@ private:
   void submitView(Renderer& r);
   void submitForest(Renderer& r);
   size_t rocksDrawn_ = 0;
-  std::unordered_map<int64_t, Cell> cells_;
+  struct Near {
+    dvec3 cam{0}, origin{0};
+    std::vector<InstanceBatch::Inst> tree[TREE_KINDS][TREE_LODS];
+    std::vector<RockInst> rock[ROCK_KINDS][3];
+    std::shared_ptr<Model> rockModel[ROCK_KINDS];
+    mat4 rockFit[ROCK_KINDS];
+    size_t trees = 0, rocks = 0;
+  };
+  std::shared_ptr<Near> spare_;                      // (its lists' memory is used again)
+  std::future<std::shared_ptr<Near>> nearWork_;
+  std::unordered_map<int64_t, std::shared_ptr<const Cell>> cells_;   // (shared: the lists are laid out beside the game)
   std::unordered_set<int64_t> queued_;
   mutable std::mutex m_;
   std::vector<std::pair<int64_t, std::unique_ptr<Cell>>> done_;

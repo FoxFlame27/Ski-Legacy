@@ -847,6 +847,7 @@ int runGame(const GameOptions& opt) {
   sweep.buildGuardrails(*dev, transport, world);
   sweep.buildPlatforms(*dev, transport);
   sweep.buildTunnelLamps(*dev, transport);
+  sweep.buildPortals(transport, assets);
   if (transport.express.ok) {
     viaducts.build(*dev, transport, world, resort.viaductMat());
     std::vector<Collider> all = scenery.colliders(); viaducts.addColliders(all); scenery.setColliders(std::move(all));
@@ -4197,7 +4198,7 @@ int runGame(const GameOptions& opt) {
     }
 
     // autotest pilot: tuck down the run, steering toward a point 35 m ahead on its line
-    if (opt.autotest && run && onPiste && at == AT::Ski && !off("autoin")) {   // (the way-in test holds the stick itself)
+    if (opt.autotest && run && onPiste && at == AT::Ski && !off("autoin") && !off("buswalk")) {   // (the way-in and the bus test hold the stick themselves)
       size_t best = 0;
       double bd = 1e18;
       for (size_t i = 0; i < run->pts.size(); i++) {
@@ -5151,6 +5152,7 @@ int runGame(const GameOptions& opt) {
         }
         const StopInfo& q = transport.stops[size_t(from)];
         if (w == 0) { player.setSkisOn(false); player.teleport(q.x - std::cos(q.heading) * 2.6, q.z + std::sin(q.heading) * 2.6, q.heading); }
+        input.injectMove(0.f, 0.f); input.inject(Action::Sprint, false);   // (nothing left over from the skiing test: you stand still)
         if (++w == 40) shot("b_stop");
         if (tmap.travelOpen()) tmap.closeTravel();   // (you stand right at its door: the choice comes up by itself)
         if (w % 40 == 0 && w < 400 && !busCall.on) { if (save.money < 100) save.earn(500); travelPick = {1, from, to, true}; }

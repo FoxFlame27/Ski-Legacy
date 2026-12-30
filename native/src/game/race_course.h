@@ -66,7 +66,7 @@ private:
     dvec3 start{0}, finish{0};
     double startYaw = 0, finishYaw = 0;   // the way down there
     int stands = 1;                       // the lateral side of the finish's stands
-    std::vector<dvec3> way;
+    std::vector<dvec3> way, lead;   // (the path from the station; the lane from the start beside the platform into the old line)
     int office = -1;
     std::vector<float> dye[2], ice;       // laterals every sample of the line (|v| > 900: none)
     std::vector<uint8_t> net[2];          // 0 none, 1 a B-net, 2 a high A-net

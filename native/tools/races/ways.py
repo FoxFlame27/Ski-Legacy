@@ -10,10 +10,13 @@
 # Needs numpy and zstandard.
 import heapq, json, math, os, sys
 import numpy as np, zstandard
+from scipy.spatial import cKDTree
 HERE = os.path.dirname(os.path.abspath(__file__)); DATA = os.path.join(HERE, '../../data')
 rd = lambda f: zstandard.ZstdDecompressor().stream_reader(open(os.path.join(DATA, f), 'rb')).read()
 G = sys.argv[1]
 play = json.loads(rd('play.json.zst'))['play']; tr = json.loads(rd('transport.json.zst')); R = json.loads(rd('races.json.zst')); TB = rd('transport.bin.zst')
+PB = rd('play.bin.zst') if os.path.exists(os.path.join(DATA, 'play.bin.zst')) else open(os.path.join(DATA, 'play.bin'), 'rb').read()
+LEADS = json.load(open(os.path.join(HERE, 'leads.json')))
 E = tr['net']['express']; arr = lambda q: np.frombuffer(TB, '<f4', q['n'], q['off']).astype(float)
 LX, LZ = arr(E['X']), arr(E['Z'])
 courses = {c['id']: c for c in play['courses']}
@@ -25,9 +28,12 @@ def smooth(y, n):
     return np.convolve(np.pad(y, n // 2, mode='edge'), k, mode='valid')[:len(y)]
 
 def lay(st):
-    c = courses[st['course']]; S = c['start']; x0, z0 = math.floor(S['x']) - 260, math.floor(S['z']) - 260
+    c = courses[st['course']]; S = c['start']; O = LEADS[c['id']]['old'] if c['id'] in LEADS else (S['x'], S['z']); x0, z0 = math.floor(O[0]) - 260, math.floor(O[1]) - 260   # (the ground files lie round the web game's starts)
     a = np.fromfile(os.path.join(G, c['id'] + '_s.f32'), np.float32).reshape(521, 521, 3).astype(float)
     H, D, F = a[..., 0], a[..., 1], a[..., 2]
+    if c['id'] in LEADS:   # (the lane as it runs now: leads.py)
+        q = c['line']; X_, Z_ = [np.frombuffer(PB, '<f4', q[k]['n'], q[k]['off']).astype(float)[2:260] for k in 'XZ']
+        j_, i_ = np.mgrid[0:521, 0:521]; D = cKDTree(np.c_[X_, Z_]).query(np.c_[i_.ravel() + x0, j_.ravel() + z0])[0].reshape(521, 521) - 9.0
     def h(x, z):
         fx, fz = np.clip(x - x0, 0, 519.999), np.clip(z - z0, 0, 519.999); i, j = int(fx), int(fz); u, v = fx - i, fz - j
         return (H[j, i] * (1 - u) + H[j, i + 1] * u) * (1 - v) + (H[j + 1, i] * (1 - u) + H[j + 1, i + 1] * u) * v
@@ -117,6 +123,8 @@ for st in E['stations']:
     if st.get('course'):
         R['ways'][st['course']], q = lay(st); pics.append((st['course'], q))
 R['host'] = HOST
+# the lanes from the starts beside the platforms into the old lines: their ground (RaceCourses::layGround)
+R['leads'] = {k: [[round(v, 2) for v in p] for p in q['pts']] for k, q in LEADS.items()}
 # where every course starts and ends (the ground there is made level before the play pack is read)
 R['places'] = {c['id']: [[round(float(c[k][q]), 4) for q in ('x', 'y', 'z', 'heading')] for k in ('start', 'finish')] for c in play['courses'] + play['busRaces']}
 from zstandard import ZstdCompressor, ZstdCompressionParameters

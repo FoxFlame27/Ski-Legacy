@@ -301,7 +301,7 @@ void Scenery::update(const dvec3& cam, bool force) {
   }
   {
     std::lock_guard<std::mutex> l(m_);
-    for (auto& [k, c] : done_) { cells_[k] = std::move(*c); queued_.erase(k); dirty_ = true; }
+    for (auto& [k, c] : done_) { cells_[k] = std::shared_ptr<const Cell>(std::move(c)); queued_.erase(k); dirty_ = true; }
     done_.clear();
   }
   // drop far cells
@@ -312,7 +312,10 @@ void Scenery::update(const dvec3& cam, bool force) {
     else ++it;
   }
   const auto now = std::chrono::steady_clock::now();
-  if (force || (dirty_ && (queued_.empty() || std::chrono::duration<double>(now - builtAt_).count() > 0.12)) || std::hypot(cam.x - lastBuild_.x, cam.z - lastBuild_.z) > 8) { builtAt_ = now; rebuildInstances(cam); }
+  if (nearWork_.valid() && nearWork_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) { spare_ = nearWork_.get(); takeNear(*spare_); }
+  const double gone = std::hypot(cam.x - lastBuild_.x, cam.z - lastBuild_.z);
+  if (force || gone > 60) { builtAt_ = now; rebuildInstances(cam, true); }   // (somewhere else altogether: at once)
+  else if (!nearWork_.valid() && ((dirty_ && (queued_.empty() || std::chrono::duration<double>(now - builtAt_).count() > 0.12)) || gone > 8)) { builtAt_ = now; rebuildInstances(cam, false); }
   if (vs_.impostorR > vs_.farR) updateFar(cam);
 }
 
@@ -442,19 +445,41 @@ void Scenery::finish(const dvec3& cam, double farWait) {
   SL_INFO("scenery: %zu far forest cells, %u impostors", far_.size(), impostors_.count());
 }
 
-void Scenery::rebuildInstances(const dvec3& cam) {
+void Scenery::rebuildInstances(const dvec3& cam, bool now) {
+  if (now && nearWork_.valid()) takeNear(*nearWork_.get());
   lastBuild_ = cam;
   dirty_ = false;
-  auto& lists = treeList_;   // (kept: no reallocation each rebuild; a window's view culls them)
+  std::vector<std::shared_ptr<const Cell>> cells;
+  cells.reserve(cells_.size());
+  for (const auto& kv : cells_) cells.push_back(kv.second);
+  std::shared_ptr<Near> n = spare_ ? std::move(spare_) : std::make_shared<Near>();
+  spare_.reset();
+  n->cam = cam;
+  for (int v = 0; v < ROCK_KINDS; v++) { n->rockModel[v] = rockModel_[v]; n->rockFit[v] = rockFit_[v]; }
+  auto lay = [cells = std::move(cells), vs = vs_](Near& q) { layTrees(q, cells, vs); layRocks(q, cells, vs); };
+  if (now) { lay(*n); takeNear(*n); spare_ = std::move(n); return; }
+  nearWork_ = std::async(std::launch::async, [n = std::move(n), lay = std::move(lay)] { lay(*n); return n; });
+}
+
+void Scenery::takeNear(Near& n) {
+  for (int t = 0; t < TREE_KINDS; t++) for (int l = 0; l < TREE_LODS; l++) treeList_[t][l].swap(n.tree[t][l]);
+  for (int v = 0; v < ROCK_KINDS; v++) for (int l = 0; l < 3; l++) rockList_[v][l].swap(n.rock[v][l]);
+  rockOrigin_ = n.origin; drawn_ = n.trees; rocksDrawn_ = n.rocks;
+}
+
+void Scenery::layTrees(Near& n, const std::vector<std::shared_ptr<const Cell>>& cells, const VegetationSettings& vs) {
+  const dvec3 cam = n.cam;
+  auto& lists = n.tree;   // (kept: no reallocation each rebuild; a window's view culls them)
   for (auto& lv : lists) for (auto& l : lv) l.clear();
   // (the LODs hand over in dithered bands, shaders.h vLodFade: a tree within a band is in both lists, each with the
-  // distances it fades in / out at; SLACK covers the camera's travel until the lists are rebuilt)
-  const double r2 = vs_.farR * vs_.farR, SLACK = 12;
-  const double n0 = vs_.nearR, n1 = vs_.midR, nf = vs_.farR * 0.86, n2 = vs_.lod3R > n1 * 1.2 && vs_.lod3R < nf ? vs_.lod3R : 0;
+  // distances it fades in / out at; SLACK covers the camera's travel until the next lists are there; submitForest leaves
+  // out the one of the two you would not see)
+  const double r2 = vs.farR * vs.farR, SLACK = 18;
+  const double n0 = vs.nearR, n1 = vs.midR, nf = vs.farR * 0.86, n2 = vs.lod3R > n1 * 1.2 && vs.lod3R < nf ? vs.lod3R : 0;
   auto band = [](double r) { return std::max(r * 0.16, 4.0); };
-  drawn_ = 0;
-  for (auto& [k, c] : cells_)
-    for (const Tree& t : c.trees) {
+  n.trees = 0;
+  for (const auto& c : cells)
+    for (const Tree& t : c->trees) {
       double dx = t.x - cam.x, dz = t.z - cam.z, d2 = dx * dx + dz * dz;
       if (d2 > r2) continue;
       double dy = t.y - cam.y, d = std::sqrt(d2 + dy * dy);
@@ -462,7 +487,7 @@ void Scenery::rebuildInstances(const dvec3& cam) {
       if (d > n0 - SLACK && d < n1 + band(n1) + SLACK) lists[t.type][1].push_back({vec4(t.x, t.y, t.z, t.s), vec4(t.rot, 0, float(n0), float(n1))});
       if (d > n1 - SLACK && (n2 <= 0 || d < n2 + band(n2) + SLACK)) lists[t.type][2].push_back({vec4(t.x, t.y, t.z, t.s), vec4(t.rot, 0, float(n1), float(n2 > 0 ? n2 : nf))});
       if (n2 > 0 && d > n2 - SLACK) lists[t.type][3].push_back({vec4(t.x, t.y, t.z, t.s), vec4(t.rot, 0, float(n2), float(nf))});
-      drawn_++;
+      n.trees++;
     }
   // (nearest first: the near crowns fill the depth buffer before the ones they hide are shaded; the alpha-tested
   // foliage defeats the GPU's own hidden-surface removal, so in a forest the order alone saves much of the shading)
@@ -472,24 +497,21 @@ void Scenery::rebuildInstances(const dvec3& cam) {
         const float ax = a.posScale.x - float(cam.x), az = a.posScale.z - float(cam.z), bx = b.posScale.x - float(cam.x), bz = b.posScale.z - float(cam.z);
         return ax * ax + az * az < bx * bx + bz * bz;
       });
-  rebuildRocks(cam);   // (the trees' batches are filled each frame from these lists, culled: submitForest)
 }
 
 // vegetation.js rebuildRocks: the rocks within the preset's reach (crags and outcrops BIG_FAR wide and up to twice it),
 // the full mesh close by, meshoptimizer's 25 % to the reach, 8 % beyond. Instance tint = the terrain plane under the
 // rock (gradient x, z; its height over the model's base) for the snow banked at its foot (shaders: kind 4).
-void Scenery::rebuildRocks(const dvec3& cam) {
-  lastRocks_ = cam;
-  rockOrigin_ = dvec3(std::floor(cam.x), std::floor(cam.y), std::floor(cam.z));
-  const double rockR = vs_.rockR, bigR = std::min(rockR * 2, double(vs_.farR)), closeR = std::max(45.0, double(vs_.nearR) * 0.6);
+void Scenery::layRocks(Near& n, const std::vector<std::shared_ptr<const Cell>>& cells, const VegetationSettings& vs) {
+  const dvec3 cam = n.cam;
+  n.origin = dvec3(std::floor(cam.x), std::floor(cam.y), std::floor(cam.z));
+  const double rockR = vs.rockR, bigR = std::min(rockR * 2, double(vs.farR)), closeR = std::max(45.0, double(vs.nearR) * 0.6);
   const double rR2 = rockR * rockR, bR2 = bigR * bigR, cR2 = closeR * closeR;
-  static thread_local std::vector<MatrixInstanceBatch::Inst> lists[ROCK_KINDS][3];
-  for (auto& lv : lists) for (auto& l : lv) l.clear();
-  for (auto& lv : rockList_) for (auto& l : lv) l.clear();
-  rocksDrawn_ = 0;
-  for (auto& [k, c] : cells_)
-    for (const Rock& r : c.rocks) {
-      if (r.v < 0 || !rockModel_[size_t(r.v)]) continue;
+  for (auto& lv : n.rock) for (auto& l : lv) l.clear();
+  n.rocks = 0;
+  for (const auto& c : cells)
+    for (const Rock& r : c->rocks) {
+      if (r.v < 0 || !n.rockModel[size_t(r.v)]) continue;
       double dx = r.x - cam.x, dz = r.z - cam.z, d2 = dx * dx + dz * dz;
       bool big = r.w >= BIG_FAR;
       if (d2 > (big ? bR2 : rR2)) continue;
@@ -498,18 +520,14 @@ void Scenery::rebuildRocks(const dvec3& cam) {
       for (int col = 0; col < 3; col++)
         for (int row = 0; row < 3; row++) M[col][row] = r.m[col * 3 + row];
       M[3] = glm::dvec4(r.x, r.base, r.z, 1);
-      M = M * glm::dmat4(rockFit_[size_t(r.v)]);
-      lists[size_t(r.v)][lod].push_back(MatrixInstanceBatch::pack(M, rockOrigin_, vec4(r.gx, r.gz, r.gh - r.base, 0)));
-      {   // (its bounding sphere, for a window's view)
-        const Model& rm = *rockModel_[size_t(r.v)];
-        const glm::dvec3 c = glm::dvec3(M * glm::dvec4(glm::dvec3((rm.bmin + rm.bmax) * 0.5f), 1)) - rockOrigin_;
-        const double sc = std::max({glm::length(glm::dvec3(M[0])), glm::length(glm::dvec3(M[1])), glm::length(glm::dvec3(M[2]))});
-        rockList_[size_t(r.v)][lod].push_back({lists[size_t(r.v)][lod].back(), vec3(c), float(glm::length(glm::dvec3(rm.bmax - rm.bmin)) * 0.5 * sc)});
-      }
-      rocksDrawn_++;
+      M = M * glm::dmat4(n.rockFit[size_t(r.v)]);
+      // (with its bounding sphere)
+      const Model& rm = *n.rockModel[size_t(r.v)];
+      const glm::dvec3 ce = glm::dvec3(M * glm::dvec4(glm::dvec3((rm.bmin + rm.bmax) * 0.5f), 1)) - n.origin;
+      const double sc = std::max({glm::length(glm::dvec3(M[0])), glm::length(glm::dvec3(M[1])), glm::length(glm::dvec3(M[2]))});
+      n.rock[size_t(r.v)][lod].push_back({MatrixInstanceBatch::pack(M, n.origin, vec4(r.gx, r.gz, r.gh - r.base, 0)), vec3(ce), float(glm::length(glm::dvec3(rm.bmax - rm.bmin)) * 0.5 * sc)});
+      n.rocks++;
     }
-  for (int v = 0; v < ROCK_KINDS; v++)
-    if (rockModel_[v]) for (int l = 0; l < 3; l++) rockBatch_[v][l].upload(dev_, lists[v][l]);
 }
 
 // a window's view: the trees and rocks of the lists that stand in the renderer's frustum (narrowed to the windows' part
@@ -652,19 +670,24 @@ void Scenery::submitForest(Renderer& r) {
         // (unit height, base at y: the crown within 0.45 x its height round the trunk; +1 m for the sway)
         const float s = i.posScale.w, rad = s * 0.82f + 1.f;
         const vec3 c(float(double(i.posScale.x) - eye.x), float(double(i.posScale.y) - eye.y) + s * 0.5f, float(double(i.posScale.z) - eye.z));
+        // (in the lists' overlap a tree stands in two of them. The vertex shader's vLodFade there: not come in yet, or gone
+        // out altogether, every pixel thrown away: on the lowest setting that was as many full trees again as you saw)
+        const float d = std::sqrt(c.x * c.x + (c.y - s * 0.5f) * (c.y - s * 0.5f) + c.z * c.z);
+        if (i.rot.z > 0 && d < i.rot.z - 0.05f) continue;
+        const bool over = i.rot.w > 0 && d > i.rot.w + std::max(i.rot.w * 0.16f, 4.f) + 0.05f;
+        if (over && l + 1 < vs_.shadowLods) continue;   // (the next one casts its shadow as well)
         if (anyHurt && c.x * c.x + c.z * c.z < 175.f * 175.f) {
           if (const int k = slot(i); k >= 0) {
             InstanceBatch::Inst q = i;
             q.rot.y = float(k + 1);
-            if (r.sphereVisible(c, rad * 1.3f)) hv.push_back(q);
+            if (!over && r.sphereVisible(c, rad * 1.3f)) hv.push_back(q);
             if (cast) for (int w = 0; w < nc; w++) if (r.sphereInCascade(c, rad * 1.3f, w)) hs[w].push_back(q);
             continue;
           }
         }
-        if (r.sphereVisible(c, rad)) {
+        if (!over && r.sphereVisible(c, rad)) {
           // (in a fade band, as the vertex shader's vLodFade: with the dither's discard; past them: solid)
-          const double d = glm::length(dvec3(i.posScale.x, i.posScale.y, i.posScale.z) - eye);
-          const bool fading = (i.rot.z > 0 && d < double(i.rot.z) + std::max(double(i.rot.z) * 0.16, 4.0) + 0.5) || (i.rot.w > 0 && d > double(i.rot.w) - 0.5);
+          const bool fading = (i.rot.z > 0 && d < i.rot.z + std::max(i.rot.z * 0.16f, 4.f) + 0.5f) || (i.rot.w > 0 && d > i.rot.w - 0.5f);
           (fading ? fade : vis).push_back(i);
         }
         if (cast) for (int k = 0; k < nc; k++) if (r.sphereInCascade(c, rad, k)) sh[k].push_back(i);
@@ -703,7 +726,7 @@ void Scenery::submitRocks(Renderer& r) {
     if (!rockModel_[v]) continue;
     for (int l = 0; l < 3; l++) {
       const bool cast = l < 2 || vs_.shadowLods >= 2;
-      if (noCull) { r.submitInstances(rockBatch_[v][l], rockOrigin_, l, cast); continue; }
+      if (noCull) { vis.clear(); for (const RockInst& q : rockList_[v][l]) vis.push_back(q.i); rockBatch_[v][l].upload(dev_, vis); r.submitInstances(rockBatch_[v][l], rockOrigin_, l, cast); continue; }
       vis.clear(); sh[0].clear(); sh[1].clear();
       for (const RockInst& q : rockList_[v][l]) {
         const vec3 c = vec3(rockOrigin_ - eye) + q.c;
@@ -748,7 +771,7 @@ void Scenery::boughsAt(double x, double z, double r, std::vector<Tree>& out) con
     for (int64_t cz = cz0; cz <= cz1; cz++) {
       const auto it = cells_.find(key(cx, cz));
       if (it == cells_.end()) continue;
-      for (const Tree& t : it->second.trees) {
+      for (const Tree& t : it->second->trees) {
         const double dx = x - t.x, dz = z - t.z, tr = r + boughReach(t);
         if (dx * dx + dz * dz < tr * tr) out.push_back(t);
       }
@@ -764,7 +787,7 @@ const Tree* Scenery::treeAt(double x, double z, double r, bool crown) const {
     for (int64_t cz = cz0; cz <= cz1; cz++) {
       auto it = cells_.find(key(cx, cz));
       if (it == cells_.end()) continue;
-      for (const Tree& t : it->second.trees) {
+      for (const Tree& t : it->second->trees) {
         double dx = x - t.x, dz = z - t.z, tr = crown ? t.crown : t.trunk;
         if (dx * dx + dz * dz < (r + tr) * (r + tr)) return &t;
       }
@@ -793,7 +816,7 @@ const Rock* Scenery::rockAt(double x, double z, double r, double minSize) const 
     for (int64_t cz = cz0; cz <= cz1; cz++) {
       auto it = cells_.find(key(cx, cz));
       if (it == cells_.end()) continue;
-      for (const Rock& k : it->second.rocks) {
+      for (const Rock& k : it->second->rocks) {
         if (k.s < minSize) continue;
         double dx = x - k.x, dz = z - k.z;
         if (dx * dx + dz * dz < (r + k.r) * (r + k.r)) return &k;

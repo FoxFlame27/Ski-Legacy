@@ -84,7 +84,7 @@ void Police::load(AssetManager& assets) {
     ModelLoadOptions h;
     h.colorTextureSize = 4096; h.lodRatios = {0.3f, 0.08f, 0.025f}; h.lodSloppy = false; h.keepShape = true; h.capFloor = assets.textureCap < 2048 ? 2048 : 4096;
     house_ = assets.model("village/police_station", h);
-    if (house_) { auto lit = std::make_shared<Model>(*house_); for (auto& mt : lit->materials) mt.glow = 3; house_ = lit; }
+    if (house_) { auto lit = std::make_shared<Model>(*house_); lit->sameShape(); for (auto& mt : lit->materials) mt.glow = 3; house_ = lit; }
   }
 }
 

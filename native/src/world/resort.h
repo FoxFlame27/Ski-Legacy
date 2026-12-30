@@ -114,8 +114,8 @@ public:
   bool partMatrix(int64_t h, glm::dmat4& M, vec3& bmin, vec3& bmax) const;
 
 private:
-  struct Cell { dvec3 origin; std::vector<glm::dmat4> inst; MatrixInstanceBatch lod[4]; double radius = 10; dvec3 bmin{1e30}, bmax{-1e30}; std::vector<uint8_t> band; };   // band: each instance's last LOD (0 near .. 3 far, OFF, DOWN: knocked over)
-  struct PropSet { std::shared_ptr<Model> model; float radius = 5; std::vector<Cell> cells; bool shadow = true; std::string what; std::vector<uint64_t> loc; };   // loc: the pack's instance k -> (cell << 20 | index in it)
+  struct Cell { dvec3 origin; std::vector<glm::dmat4> inst; double radius = 10; dvec3 bmin{1e30}, bmax{-1e30}; std::vector<uint8_t> band; };   // band: each instance's last LOD (0 near .. 3 far, OFF, DOWN: knocked over)
+  struct PropSet { std::shared_ptr<Model> model; float radius = 5, reach = 0; int levels = 1; std::vector<Cell> cells; bool shadow = true; std::string what; std::vector<uint64_t> loc; };   // loc: the pack's instance k -> (cell << 20 | index in it)
   std::map<int, BreakParts> brk_;   // collider index -> its parts (handles as knockProp's)
   int64_t hideHandle(int64_t h, KnockedProp& out);
   struct Chunk {
@@ -130,7 +130,6 @@ private:
   std::vector<dvec3> lamps_;
   std::vector<glm::dmat4> cannons_;
   void rebuild(const dvec3& cam);
-  void uploadCell(Cell& c);
   std::shared_ptr<Model> partsModel(const nlohmann::json& parts, const std::vector<uint8_t>& bin, const std::vector<Material>& mats);
   bool loadPack(platform::Platform& p, const AssetPaths& paths, const std::string& name, std::vector<Collider>& cols, size_t& nSurf);
   std::shared_ptr<nlohmann::json> tjson_;
@@ -149,6 +148,13 @@ private:
   struct ViewProps { MatrixInstanceBatch lod[4]; uint32_t cap = 0; };
   std::vector<ViewProps> viewProps_;
   void submitPropsView(Renderer& r);
+  // (outdoors) of each set: the instances in view, and those casting into each shadow area, one batch per level each; sent
+  // again only when they are others (`at`: the 64 m square they are measured from)
+  struct Gather { std::vector<uint32_t> ids; dvec3 at{1e300}; uint32_t cap = 0; MatrixInstanceBatch b; };
+  struct PropDraw { Gather see[4], cast[4][4]; };
+  std::vector<std::unique_ptr<PropDraw>> propDraw_;
+  void submitProps(Renderer& r);
+  void drawGather(Renderer& r, const PropSet& ps, Gather& g, const std::vector<uint32_t>& ids, const dvec3& o, int level, int cascade);
   std::vector<Chunk> chunks_;
   std::map<size_t, std::future<std::vector<uint8_t>>> unpacking_;   // (chunks being decompressed on a worker: streamChunks; after chunks_: gone first, the workers read their packed bytes)
   struct Placed { std::shared_ptr<Model> model; dvec3 pos; mat4 local; float radius; };

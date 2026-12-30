@@ -158,16 +158,24 @@ public:
   void release(gfx::Device& d);
   uint32_t count() const { return count_; }
   const Model* model() const { return model_; }
-  const std::vector<gfx::VertexInput>& inputs() const { return inputs_; }
+  /// how many parts its model has, and the vertex input of part k (p: that part), made the first time it is drawn: a
+  /// house in four levels and two shadow areas is a hundred and sixty of them, most never needed
+  size_t parts() const { return inputs_.size(); }
+  gfx::VertexInput input(gfx::Device& d, size_t k, const Primitive& p) const;
+  /// (set by whoever fills it) how far off its nearest instance is; < 0: not known
+  float off = -1;
   static Inst pack(const glm::dmat4& world, const dvec3& origin, const vec4& tint = vec4(1, 1, 1, 0));
   /// the biggest size : distance of its instances from a camera at -o (o: the batch's origin seen from the camera): Renderer::Item::span
   float nearness(const vec3& o) const;
+  /// the same instances of its model's shadow shape (Model::shell)
+  gfx::VertexInput shellInput(gfx::Device& d, const ShadowShell& s) const;
 private:
+  mutable gfx::VertexInput shell_;
   std::vector<vec4> at_;   // (the instances' places and sizes, for nearness; empty: none of its pictures comes and goes)
   float reach_ = 1;
   const Model* model_ = nullptr;
   gfx::Buffer buf_;
-  std::vector<gfx::VertexInput> inputs_;
+  mutable std::vector<gfx::VertexInput> inputs_;
   uint32_t count_ = 0, capacity_ = 0;
 };
 
@@ -218,6 +226,9 @@ public:
   void submitInstances(const MatrixInstanceBatch& b, const dvec3& origin, int lod, bool castShadow, const Material* matOverride = nullptr, bool visible = true, int cascade = -1);
   void submitTerrain(gfx::VertexInput vi, uint32_t indexCount, const dvec3& origin, bool castShadow, bool visible = true,
                      const dvec3& bmin = dvec3(0), const dvec3& bmax = dvec3(0), uint32_t firstIndex = 0);
+  /// the ground: `n` tiles of one buffer in one draw, their corners places in the world, `hi` a round place near the
+  /// camera; cascade < 0: the lit picture, else cast into this shadow area
+  void submitLand(gfx::VertexInput vi, const gfx::Device::MultiDraw* d, uint32_t n, const dvec3& hi, int cascade);
   void submitImpostors(const ImpostorBatch& b, bool castShadow);
   /// the snow trails (world/snowtrails): stamps drawn into the trail map this frame, the map's centre
   void trailStamp(const TrailStamp& s) { if (set_.trailSize > 0) stamps_.push_back(s); }
@@ -256,6 +267,10 @@ public:
   void hudRect(float x, float y, float w, float h, const vec4& color);
   static float hudTextWidth(const std::string& text, float scale);
 
+  /// after the first whole picture (its lights and matrices are in place): every program made ready, `seconds` at a time, before
+  /// the first picture is shown (gfx::Device::warm). warming(): not through yet
+  bool warming() const { return warmDue_ && dev_ && dev_->frame > 0; }
+  void warmUp(double seconds);
   void endFrame();
   /// A second view in the same frame (the rooms' windows: game/window_view, the web game's liveportal.js): what was
   /// submitted since beginFrame is drawn as the world seen from that camera into the portal target (HDR, at
@@ -317,6 +332,9 @@ private:
     int8_t layer = 0;           // (blendLayer)
     float height = 1;           // (pines) model height for the sway
     bool hurt = false;   // (submitHurt)
+    float dist = 0;      // (roughly how far off: what is near is drawn first)
+    uint32_t multi = 0, multiN = 0;   // (submitLand) its tiles in multi_
+    vec3 hi{0};
     float span = -1;     // (Material::streamed) the metres its pictures' whole width covers : its distance; < 0: not known
   };
   void wantPictures(const Item& it, float share);
@@ -324,7 +342,21 @@ private:
   float pxPerRad_ = 1000;     // (the screen's pixels a metre covers, a metre away)
   struct Cascade { mat4 viewProj{1}, view{1}; float radius = 1, end = 1, texel = 1; vec4 rect{0, 0, 1, 1}; };
   void drawItems(bool shadowPass, int cascade);
-  void drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps, gfx::Program& cur);
+  /// one item, or `n` of the same part and material (Kind::Mesh, run[0] == &it) in one draw
+  void drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps, gfx::Program& cur, const Item* const* run = nullptr, int n = 1);
+  gfx::Program programOf(const Item& it, bool shadowPass) const;
+  void drawShadows(int cascade);
+  void drawOrder(bool shadowPass, gfx::PipelineState& ps, gfx::Program& cur);
+  /// the order the frame's parts are drawn in: by program, then material (the nearest first), then part: what is the same
+  /// follows each other, its settings are sent once, and the same part several times is one draw (DRAW_RUN)
+  struct Order { uint64_t a, b; const Item* it; };
+  static constexpr int DRAW_RUN = 16;
+  std::vector<gfx::Device::MultiDraw> multi_;   // (submitLand)
+  std::vector<Order> order_;
+  struct MatSlot { const Material* m = nullptr; uint32_t seen = 0, no = 0; float dist = 0; };
+  std::vector<MatSlot> matSlots_;
+  uint32_t matSeen_ = 0;
+  Material solidMat_;   // (what a shadow's shape carries: nothing of it is read)
   /// the alpha-tested instanced foliage (the forests): depth first, then lit with GL_EQUAL (prezFoliage)
   bool prezItem(const Item& it) const;
   void drawPrepass(const Item& it, gfx::PipelineState& ps, gfx::Program& cur);
@@ -375,6 +407,7 @@ private:
   // pass of its own: the corners, the floor under the racks and shelves, the gaps between the planks
   int aoLevel() const { return set_.ao > 0 ? set_.ao : light_.interior && !set_.lowShaders && !dbgNoRoomAo_ ? 1 : 0; }
   void ensureAo();
+  size_t warmAt_ = 0; bool warmDue_ = true; double warmMs_ = 0;
   gfx::Program build(const char* name, const char* defines, const char* vs, const char* fs, bool lit, const char* extra = nullptr);
   bool inCascade(const Item& it, int c) const;
 
@@ -407,7 +440,7 @@ private:
   std::vector<gfx::RenderTarget> bloom_;
   std::vector<std::pair<int, int>> bloomSize_;
   int aw_ = 1, ah_ = 1, atlasW_ = 1, atlasH_ = 1;
-  gfx::Buffer frameUbo_, shadowUbo_[4], hudVbo_, lightsUbo_, stampVbo_, stampQuad_, stampIdx_, partVbo_;
+  gfx::Buffer frameUbo_, shadowUbo_[4], hudVbo_, lightsUbo_, cellsUbo_, stampVbo_, stampQuad_, stampIdx_, partVbo_;
   gfx::VertexInput stampVi_, partVi_;
   gfx::Program glare_, bloomDown_, bloomUp_, ao_, aoBlur_, final_, fxaa_, upscale_, crisp_, env_p_, stamp_, trailFade_, particle_, impostor_, depthImp_;
   std::vector<PointLight> lights_;
@@ -428,7 +461,7 @@ private:
   void uploadLights();
   void bloomPass();
   gfx::VertexInput hudVi_, emptyVi_;
-  gfx::Program mesh_, meshOpq_, meshSkin_, meshInst_, meshPine_, meshInstEq_, preInst_, meshInstMOpq_, meshInstM_, meshHouse_, terrain_, depthMesh_, depthSkin_, depthInst_, depthInstM_, depthTerrain_, sky_, hud_;
+  gfx::Program mesh_, meshOpq_, meshSkin_, meshInst_, meshPine_, meshInstEq_, preInst_, meshInstMOpq_, meshInstM_, meshHouse_, terrain_, depthMesh_, depthSkin_, depthInst_, depthInstM_, depthSolid_, depthSolidM_, depthPineOpq_, depthTerrain_, sky_, hud_;
   bool snowScan_ = false;
   gfx::Texture noise_, white_, flatN_, skyNoise_, detail_, snowTex_, rockTex_, blackTex_, tracksTex_;
   void bakeTracks();

@@ -93,10 +93,10 @@ struct Quality {
     q.name = n;
     if (n == "super" || n == "performance") {
       q.terrainLodK = 1.15f; q.shadowSize = 1024; q.shadowRange = 60; q.treeNear = 25; q.treeMid = 100; q.treeFar = 380; q.renderScale = n == "super" ? 0.75f : 1.0f;   // (Performance: the full resolution: the user found 0.85 x the pixel budget blurry)
-      q.maxTexture = 1024; q.lodScale = 0.75f; q.farZ = 20000; q.npcScale = 0.75f; q.maxLights = 8; q.maxPeople = 36;
+      q.maxTexture = 1024; q.lodScale = 0.75f; q.farZ = 20000; q.npcScale = 0.75f; q.maxLights = 12; q.maxPeople = 36;
       q.fx = 0; q.terrainDetail = 0; q.msaa = 2; q.sharpen = 0.25f; q.detailTex = 0; q.trailSize = 512; q.trailRange = 64; q.envSize = 128; q.aniso = n == "super" ? 4.f : 8.f;
       // (no FXAA: MSAA 2x for the edges; the reduced 3D resolution is upscaled with Catmull-Rom + a contrast-adaptive sharpen)
-      q.impostorR = n == "super" ? 1400 : 1900; q.maxImpostors = n == "super" ? 8000 : 15000; q.sprayScale = 0.5f;
+      q.impostorR = 1900; q.maxImpostors = 15000; q.sprayScale = 0.5f;
     } else if (n == "high") {
       q.terrainLodK = 2.9f; q.shadowSize = 2048; q.shadowRange = 320; q.cascades = 3; q.treeNear = 70; q.treeMid = 250; q.treeFar = 900; q.lodScale = 1.25f;
       q.fx = 2; q.terrainDetail = 2; q.msaa = 4; q.ao = 1; q.aoDirs = 2; q.aoSteps = 6; q.shafts = true; q.fxaa = false; q.sharpen = 0.3f;
@@ -112,9 +112,11 @@ struct Quality {
       q.detailTex = 2048; q.trailSize = 3072; q.trailRange = 150; q.envSize = 512; q.aniso = 16; q.impostorR = 3800; q.maxImpostors = 80000; q.sprayScale = 1.5f;
     } else if (n == "switch") {
       q.terrainLodK = 1.05f; q.shadowSize = 1024; q.shadowRange = 50; q.treeNear = 22; q.treeMid = 85; q.treeFar = 320; q.renderScale = 1.0f;
-      q.maxTexture = 512; q.lodScale = 0.6f; q.farZ = 14000; q.npcScale = 0.5f; q.maxLights = 4; q.lowShaders = true; q.dynamicRes = true; q.maxPeople = 24; q.compressTextures = true; q.triangleBudget = 90000;
+      q.maxTexture = 512; q.lodScale = 0.6f; q.farZ = 14000; q.npcScale = 0.5f; q.maxLights = 8; q.lowShaders = true; q.dynamicRes = true; q.maxPeople = 24; q.compressTextures = true; q.triangleBudget = 90000;
       q.fx = 0; q.terrainDetail = 0; q.fxaa = false; q.sharpen = 0; q.grade = 1; q.detailTex = 0; q.trailSize = 512; q.trailRange = 48; q.envSize = 64; q.aniso = 4;
-      q.impostorR = 1200; q.maxImpostors = 6000; q.sprayScale = 0.35f;
+      // (Dec 30 2026, the user's picture of the slope left of the Legacy Gondola: at 1200 m / 6000 its wood was not drawn and
+      // the dark, streaky ground under it lay bare; a far tree is two triangles, all of them in one draw)
+      q.impostorR = 1900; q.maxImpostors = 15000; q.sprayScale = 0.35f;
     } else {
       q.name = "balanced";
       q.terrainLodK = 2.2f; q.shadowSize = 2048; q.shadowRange = 160; q.cascades = 2; q.treeNear = 40; q.treeMid = 150; q.treeFar = 600;

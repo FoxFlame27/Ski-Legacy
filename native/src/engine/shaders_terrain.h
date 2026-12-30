@@ -18,13 +18,14 @@ layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec4 aData;     // forest, groomed, piste dir xz (length 4 + lateral / 50)
 layout(location = 3) in vec2 aMacro;    // large-scale slope without the cliff bands (terrain.js aMacro); y: a run or its bank (snow, however steep)
 uniform vec3 uOrigin;                   // node origin relative to the camera
+uniform vec3 uHi;                       // (the ground itself: its corners are places in the world. A round place near the camera, taken off them first: exact)
 out vec3 vRel;
 out vec3 vNormal;
 out vec4 vData;
 out float vMacro;
 out float vMade;
 void main() {
-  vec3 rel = aPos + uOrigin;
+  vec3 rel = (aPos - uHi) + uOrigin;
   vRel = rel;
   vNormal = aNormal;
   vData = aData * vec4(1.0, 1.0, 8.0, 8.0);   // (engine/vertex_pack.h packGround)
@@ -138,9 +139,10 @@ vec4 pisteTracks(vec2 P, vec2 dir, vec2 dx, vec2 dy) {
 // and neighbouring pools melt into one another
 vec3 snowLights(vec3 albedo, vec3 n, vec3 rel) {
   vec3 sum = vec3(0.0);
-  int cnt = int(uLightCount.x);
-  for (int i = 0; i < SL_MAX_LIGHTS; i++) {
-    if (i >= cnt) break;
+  uvec4 cell = slLamps(rel);
+  for (int k = 0; k < SL_MAX_LIGHTS; k++) {
+    int i = slLamp(cell, k);
+    if (i > 127) break;
     vec4 a = uLight[i * 3], b = uLight[i * 3 + 1], c = uLight[i * 3 + 2];
     vec3 d = a.xyz - rel;
     float d2 = dot(d, d), R2 = a.w * a.w;

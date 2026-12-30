@@ -1,6 +1,8 @@
+#include "engine/shadow_shell.h"
 #include "engine/renderer.h"
 #include "engine/tex_stream.h"
 #include "engine/shaders.h"
+#include "engine/warm_list.h"
 #include "engine/shaders_clouds.h"
 #include "core/log.h"
 #include <algorithm>
@@ -65,19 +67,22 @@ void MatrixInstanceBatch::init(gfx::Device& d, const Model& m, uint32_t capacity
   capacity_ = std::max(1u, capacity);
   buf_ = d.createBuffer(gfx::BufferUsage::Vertex, nullptr, sizeof(Inst) * capacity_, true);
   // (one vertex input per primitive in NODE order, as submitInstances walks them)
-  for (auto& node : m.nodes) {
-    if (node.mesh < 0) continue;
-    const Mesh& mesh = m.meshes[size_t(node.mesh)];
-    for (auto& p : mesh.primitives) {
-      const uint32_t is = sizeof(Inst);
-      auto a = vertexLayout(p);
-      a.push_back({9, 1, 4, gfx::AttribType::Float, false, 0, is, true});
-      a.push_back({10, 1, 4, gfx::AttribType::Float, false, 16, is, true});
-      a.push_back({11, 1, 4, gfx::AttribType::Float, false, 32, is, true});
-      a.push_back({12, 1, 4, gfx::AttribType::Float, false, 48, is, true});
-      inputs_.push_back(d.createVertexInput(a, {p.vbo, buf_}, p.ibo));
-    }
+  size_t n = 0;
+  for (auto& node : m.nodes) if (node.mesh >= 0) n += m.meshes[size_t(node.mesh)].primitives.size();
+  inputs_.assign(n, gfx::VertexInput{});
+}
+gfx::VertexInput MatrixInstanceBatch::input(gfx::Device& d, size_t k, const Primitive& p) const {
+  gfx::VertexInput& v = inputs_[k];
+  if (!v) {
+    const uint32_t is = sizeof(Inst);
+    auto a = vertexLayout(p);
+    a.push_back({9, 1, 4, gfx::AttribType::Float, false, 0, is, true});
+    a.push_back({10, 1, 4, gfx::AttribType::Float, false, 16, is, true});
+    a.push_back({11, 1, 4, gfx::AttribType::Float, false, 32, is, true});
+    a.push_back({12, 1, 4, gfx::AttribType::Float, false, 48, is, true});
+    v = d.createVertexInput(a, {p.vbo, buf_}, p.ibo);
   }
+  return v;
 }
 static bool anyStreamed(const Model& m) { for (const Material& q : m.materials) if (q.streamed) return true; return false; }
 float MatrixInstanceBatch::nearness(const vec3& o) const {
@@ -87,9 +92,19 @@ float MatrixInstanceBatch::nearness(const vec3& o) const {
   return best;
 }
 void MatrixInstanceBatch::release(gfx::Device& d) {
-  for (gfx::VertexInput v : inputs_) d.destroy(v);
+  for (gfx::VertexInput v : inputs_) if (v) d.destroy(v);
+  if (shell_) d.destroy(shell_);
   if (buf_) d.destroy(buf_);
-  inputs_.clear(); buf_ = {}; count_ = capacity_ = 0; model_ = nullptr;
+  inputs_.clear(); buf_ = {}; shell_ = {}; count_ = capacity_ = 0; model_ = nullptr;
+}
+gfx::VertexInput MatrixInstanceBatch::shellInput(gfx::Device& d, const ShadowShell& s) const {
+  if (!shell_ && buf_) {
+    const uint32_t is = sizeof(Inst);
+    shell_ = d.createVertexInput({{0, 0, 3, gfx::AttribType::Float, false, 0, uint32_t(sizeof(vec3))},
+                                  {9, 1, 4, gfx::AttribType::Float, false, 0, is, true}, {10, 1, 4, gfx::AttribType::Float, false, 16, is, true},
+                                  {11, 1, 4, gfx::AttribType::Float, false, 32, is, true}}, {s.vbo, buf_}, s.ibo);
+  }
+  return shell_;
 }
 void MatrixInstanceBatch::upload(gfx::Device& d, const std::vector<Inst>& inst) {
   count_ = uint32_t(std::min<size_t>(inst.size(), capacity_));
@@ -133,14 +148,14 @@ void ImpostorBatch::upload(gfx::Device& d, const std::vector<Inst>& inst) {
 gfx::Program Renderer::build(const char* name, const char* defines, const char* vs, const char* fs, bool lit, const char* extra) {
   char head[512];
   std::snprintf(head, sizeof head, "#version 410 core\n%s\n%s%s%s%s#define SL_MAX_LIGHTS %d\n#define SL_FX %d\n#define SL_CASCADES %d\n#define TERRAIN_DETAIL %d\n",
-                defines, set_.lowShaders ? "#define SL_LOW 1\n" : "", set_.msaa > 1 ? "#define SL_A2C 1\n" : "", set_.pcss ? "" : "#define SL_NO_PCSS 1\n", snowScan_ ? "#define SL_SCANS 1\n" : "", set_.lowShaders ? 4 : 16, set_.fx, std::max(1, nCasc_), set_.terrainDetail);
+                defines, set_.lowShaders ? "#define SL_LOW 1\n" : "", set_.msaa > 1 ? "#define SL_A2C 1\n" : "", set_.pcss ? "" : "#define SL_NO_PCSS 1\n", snowScan_ ? "#define SL_SCANS 1\n" : "", set_.lowShaders ? 8 : 16, set_.fx, std::max(1, nCasc_), set_.terrainDetail);
   std::string h = std::string(head) + shaders::kCommon;
   std::string fsrc = h + (lit ? shaders::kLighting : "") + (extra ? extra : "") + fs;
   gfx::Program p = dev_->createProgram(name, h + vs, fsrc);
   if (p) {
     dev_->useProgram(p);
     dev_->setUniformBlock("Frame", 0);
-    dev_->setUniformBlock("Lights", 1);
+    dev_->setUniformBlock("Lights", 1); dev_->setUniformBlock("LightCells", 2);
     dev_->setInt("uBase", U_BASE); dev_->setInt("uMR", U_MR); dev_->setInt("uNormalMap", U_NORMAL); dev_->setInt("uNoise", U_NOISE);
     dev_->setInt("uEmissiveMap", U_EMISSIVE); dev_->setInt("uShadowMap", U_SHADOW); dev_->setInt("uEnvMap", U_ENV);
     dev_->setInt("uTrailMap", U_TRAIL); dev_->setInt("uDetail", U_DETAIL); dev_->setInt("uTracks", U_MR); dev_->setInt("uRaceMap", U_EMISSIVE); dev_->setInt("uSnowTex", U_SNOW); dev_->setInt("uRockTex", U_ROCK);
@@ -493,6 +508,10 @@ bool Renderer::init(gfx::Device& dev, const RenderSettings& s) {
   meshInstM_ = build("mesh_instmat", "#define INSTMAT 1", shaders::kMeshVS, shaders::kMeshFS, true);
   meshHouse_ = build("mesh_house", "#define INSTMAT 1", shaders::kMeshVS, shaders::kHouseFS, true);   // (the houses' windows)
   depthInstM_ = build("depth_instmat", "#define INSTMAT 1", shaders::kMeshVS, shaders::kDepthFS, false);
+  // (what is solid all over casts by its places alone: nothing to look up, nothing that could be left out)
+  depthSolid_ = build("depth_solid", "", shaders::kDepthSolidVS, shaders::kDepthSolidFS, false);
+  depthSolidM_ = build("depth_solid_instmat", "#define INSTMAT 1", shaders::kDepthSolidVS, shaders::kDepthSolidFS, false);
+  depthPineOpq_ = build("depth_pine_solid", "#define INSTANCED 1\n#define SL_PINE 1", shaders::kMeshVS, shaders::kDepthSolidFS, false);
   terrain_ = build("terrain", dbgTerrainDefs_.c_str(), shaders::kTerrainVS, shaders::kTerrainFS, true);
   if (abOn_ && !abDefs_.empty()) terrainB_ = build("terrain_b", (dbgTerrainDefs_ + abDefs_).c_str(), shaders::kTerrainVS, shaders::kTerrainFS, true);
   depthMesh_ = build("depth_mesh", "", shaders::kMeshVS, shaders::kDepthFS, false);
@@ -558,10 +577,12 @@ bool Renderer::init(gfx::Device& dev, const RenderSettings& s) {
       rayI_[i] = INT[t][0] + rnd() * (INT[t][1] - INT[t][0]);
     }
   }
+  if (!depthSolid_ || !depthSolidM_ || !depthPineOpq_) return false;
   if (!mesh_ || !meshSkin_ || !meshInst_ || !meshInstM_ || !depthInstM_ || !terrain_ || !depthMesh_ || !depthSkin_ || !depthInst_ ||
       !depthTerrain_ || !sky_ || !env_p_ || !hud_ || !bloomDown_ || !bloomUp_ || !ao_ || !aoBlur_ || !final_ || !fxaa_ || !upscale_ || !crisp_ || !stamp_ ||
       !trailFade_ || !particle_ || !impostor_) return false;
-  lightsUbo_ = dev.createBuffer(gfx::BufferUsage::Uniform, nullptr, 16 + 48 * 16, true);
+  lightsUbo_ = dev.createBuffer(gfx::BufferUsage::Uniform, nullptr, 16 + 384 * 16, true);
+  cellsUbo_ = dev.createBuffer(gfx::BufferUsage::Uniform, nullptr, 1024 * 16, true);
   frameUbo_ = dev.createBuffer(gfx::BufferUsage::Uniform, nullptr, 4096, true);
   for (auto& b : shadowUbo_) b = dev.createBuffer(gfx::BufferUsage::Uniform, nullptr, 4096, true);
   hudVbo_ = dev.createBuffer(gfx::BufferUsage::Vertex, nullptr, 1 << 16, true);
@@ -691,7 +712,8 @@ void Renderer::ensureAo() {
   }
 }
 
-// the frame's lights: the strongest near the camera (and in view) first, up to maxLights
+// the frame's lights: up to 128 of those in view, the strongest near the camera first, and the grid that says which of them
+// reach a place (shaders.h slLamps): a surface goes through the few lamps round it, however many stand in the village
 void Renderer::uploadLights() {
   struct Cand { float score; const PointLight* l; };
   std::vector<Cand> c;
@@ -705,8 +727,8 @@ void Renderer::uploadLights() {
     c.push_back({l.first * lum * l.range / (d + l.range * 0.5f + 1), &l});
   }
   std::sort(c.begin(), c.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
-  int n = std::min<int>(int(c.size()), set_.maxLights);
-  std::vector<vec4> buf(1 + 48, vec4(0));
+  const int n = std::min<int>(int(c.size()), 128);
+  std::vector<vec4> buf(1 + size_t(n) * 3, vec4(0));
   buf[0] = vec4(float(n), 0, 0, 0);
   for (int i = 0; i < n; i++) {
     const PointLight& l = *c[size_t(i)].l;
@@ -716,6 +738,36 @@ void Renderer::uploadLights() {
   }
   dev_->updateBuffer(lightsUbo_, buf.data(), buf.size() * sizeof(vec4));
   lightsUsed_ = n;
+  if (n == 0) return;
+  constexpr int N = 32;
+  constexpr float A = 110.f;
+  const size_t most = size_t(std::clamp(set_.maxLights, 1, 16));
+  struct Near { float e; uint8_t i; };
+  static std::vector<Near> cell;       // (16 a cell, the strongest there first)
+  static std::vector<uint8_t> held;
+  cell.resize(size_t(N * N * 16)); held.assign(size_t(N * N), 0);
+  auto at = [](float x) { return std::clamp(int(x / (std::fabs(x) + A) * 16.f + 16.f), 0, N - 1); };
+  auto edge = [](int k) { const float g = std::clamp((float(k) - 16.f) / 16.f, -0.999f, 0.999f); return g * A / (1.f - std::fabs(g)); };   // (where cell k begins)
+  for (int i = 0; i < n; i++) {
+    const PointLight& l = *c[size_t(i)].l;
+    const vec3 p(l.pos - cam_.pos);
+    const float lum = l.color.x * 0.3f + l.color.y * 0.6f + l.color.z * 0.1f, r2 = l.range * l.range;
+    const int x0 = at(p.x - l.range), x1 = at(p.x + l.range), z0 = at(p.z - l.range), z1 = at(p.z + l.range);
+    for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++) {
+      const float dx = std::max({edge(x) - p.x, p.x - edge(x + 1), 0.f}), dz = std::max({edge(z) - p.z, p.z - edge(z + 1), 0.f}), d2 = dx * dx + dz * dz;
+      if (d2 >= r2) continue;
+      const float win = 1.f - d2 * d2 / (r2 * r2), e = l.first * lum * win * win / (d2 + 9.f);
+      Near* q = &cell[size_t((z * N + x) * 16)];
+      uint8_t& h = held[size_t(z * N + x)];
+      size_t k = h;
+      if (k == most) { if (e <= q[k - 1].e) continue; k--; } else h++;
+      for (; k > 0 && q[k - 1].e < e; k--) q[k] = q[k - 1];
+      q[k] = {e, uint8_t(i)};
+    }
+  }
+  std::vector<uint8_t> grid(size_t(N * N * 16), 255);
+  for (size_t k = 0; k < held.size(); k++) for (size_t j = 0; j < held[k]; j++) grid[k * 16 + j] = cell[k * 16 + j].i;
+  dev_->updateBuffer(cellsUbo_, grid.data(), grid.size());
 }
 
 // ---------------------------------------------------------------- the sky model (sky.js Environment.update)
@@ -989,7 +1041,7 @@ void Renderer::beginFrame(const Camera& cam, const Lighting& L, const dvec3& foc
   cam_.aspect = float(w_) / float(h_);
   pxPerRad_ = 0.5f * float(h_) / std::tan(glm::radians(std::clamp(cam.fovY, 1.f, 170.f)) * 0.5f);
   light_ = L;
-  items_.clear();
+  items_.clear(); multi_.clear();
   lights_.clear();
   hudVerts_.clear();
   if (stamps_.size() > 60000) stamps_.clear();   // (else kept till a trail pass took them: a held frame draws none)
@@ -1163,10 +1215,16 @@ void Renderer::askPictures() {
 
 void Renderer::submitModel(const Model& m, const dvec3& origin, const mat4& local, const Pose* pose, bool castShadow, int lod, bool visible) {
   mat4 rel = glm::translate(mat4(1), vec3(origin - cam_.pos)) * local;
+  // (its shadow as one piece, once that is made: the parts in it then cast nothing by themselves)
+  const ShadowShell* sh = castShadow && !pose ? m.castShell() : nullptr;
+  size_t k0 = 0;
   for (size_t i = 0; i < m.nodes.size(); i++) {
     const Node& n = m.nodes[i];
     if (n.mesh < 0) continue;
     for (const Primitive& p : m.meshes[size_t(n.mesh)].primitives) {
+      const bool inShell = sh && k0 < sh->has.size() && sh->has[k0];
+      k0++;
+      if (inShell && !visible && !m.materialFor(p.material, std::min<int>(lod, int(p.lods.size()) - 1)).streamed) continue;
       Item it{};
       it.kind = Item::Kind::Mesh;
       it.src = &m;
@@ -1188,13 +1246,29 @@ void Renderer::submitModel(const Model& m, const dvec3& origin, const mat4& loca
         it.model = rel * g;
       }
       it.sphere = it.skinned ? vec4(vec3(rel[3]), 2.5f) : boundsSphere(it.model, p.bmin, p.bmax);
-      if (it.mat->streamed && p.uvSpan > 0) it.span = p.uvSpan * sizeOf(it.model) / std::max(0.5f, glm::length(vec3(it.sphere)) - it.sphere.w);
-      it.shadow = castShadow;
+      const float far = std::max(0.f, glm::length(vec3(it.sphere)) - it.sphere.w);
+      if (it.mat->streamed && p.uvSpan > 0) it.span = p.uvSpan * sizeOf(it.model) / std::max(0.5f, far);
+      it.dist = far;
+      it.shadow = castShadow && !inShell;
       it.main = visible;
       it.occl = occlusionTag;
       it.layer = int8_t(it.mat && it.mat->roadSnow == 3 ? -2 : blendLayer);   // (a road junction's sheet: under the paving that runs on to it)
       items_.push_back(it);
     }
+  }
+  if (sh) {
+    Item it{};
+    it.kind = Item::Kind::Mesh;
+    it.src = &m;
+    it.vi = sh->input;
+    const auto& L = sh->lods[size_t(std::min<int>(lod + 1, int(sh->lods.size()) - 1))];
+    it.first = it.sFirst = L.first; it.count = it.sCount = L.count;
+    it.mat = &solidMat_;
+    it.model = rel;
+    it.sphere = boundsSphere(rel, m.bmin, m.bmax);
+    it.shadow = true;
+    it.main = false;
+    if (L.count) items_.push_back(it);
   }
 }
 
@@ -1246,6 +1320,8 @@ void Renderer::submitInstances(const MatrixInstanceBatch& b, const dvec3& origin
   size_t k = 0;
   vec3 o = vec3(origin - cam_.pos);
   const float near = (visible || castShadow) && stream ? b.nearness(o) : -1.f;
+  const ShadowShell* sh = castShadow && !matOverride ? m.castShell() : nullptr;
+  size_t k0 = 0;
   for (size_t i = 0; i < m.nodes.size(); i++) {
     if (m.nodes[i].mesh < 0) continue;
     mat4 g(1);
@@ -1254,11 +1330,14 @@ void Renderer::submitInstances(const MatrixInstanceBatch& b, const dvec3& origin
       g = glm::translate(mat4(1), nd.t) * glm::mat4_cast(nd.r) * glm::scale(mat4(1), nd.s) * g;
     }
     for (const Primitive& p : m.meshes[size_t(m.nodes[i].mesh)].primitives) {
-      if (k >= b.inputs().size()) break;
+      if (k >= b.parts()) break;
+      const bool inShell = sh && k0 < sh->has.size() && sh->has[k0];
+      k0++;
+      if (inShell && !visible && !(near >= 0 && p.uvSpan > 0)) { k++; continue; }
       Item it{};
       it.kind = Item::Kind::InstMat;
       it.src = &m;
-      it.vi = b.inputs()[k++];
+      it.vi = b.input(*dev_, k++, p);
       const auto& L = p.lods[size_t(std::min<int>(lod, int(p.lods.size()) - 1))];
       it.first = L.first; it.count = L.count; it.instances = b.count();
       const auto& SL = p.lods[size_t(std::min<int>(cascade == -2 ? lod + 1 : lod, int(p.lods.size()) - 1))];   // (buildings: the light copy casts, as submitModel)
@@ -1267,12 +1346,27 @@ void Renderer::submitInstances(const MatrixInstanceBatch& b, const dvec3& origin
       it.model = g;
       if (near >= 0 && p.uvSpan > 0) it.span = p.uvSpan * sizeOf(g) * near;
       it.origin = o;
-      it.shadow = castShadow && it.mat->alpha != Material::Alpha::Blend;
+      it.shadow = castShadow && !inShell && it.mat->alpha != Material::Alpha::Blend;
       it.main = visible;
+      it.dist = b.off >= 0 ? b.off : float(lod) * 60.f;
       it.cascade = int8_t(cascade);
       it.layer = int8_t(it.mat && it.mat->roadSnow == 3 ? -2 : blendLayer);   // (a road junction's sheet: under the paving that runs on to it)
       items_.push_back(it);
     }
+  }
+  if (sh) {
+    Item it{};
+    it.kind = Item::Kind::InstMat;
+    it.src = &m;
+    it.vi = b.shellInput(*dev_, *sh);
+    const auto& L = sh->lods[size_t(std::min<int>(cascade == -2 ? lod + 1 : lod, int(sh->lods.size()) - 1))];
+    it.first = it.sFirst = L.first; it.count = it.sCount = L.count; it.instances = b.count();
+    it.mat = &solidMat_;
+    it.origin = o;
+    it.shadow = true;
+    it.main = false;
+    it.cascade = int8_t(cascade);
+    if (L.count) items_.push_back(it);
   }
 }
 
@@ -1288,6 +1382,20 @@ void Renderer::submitTerrain(gfx::VertexInput vi, uint32_t indexCount, const dve
     vec3 c = vec3((bmin + bmax) * 0.5 - cam_.pos);
     it.sphere = vec4(c, float(glm::length(bmax - bmin) * 0.5));
   }
+  items_.push_back(it);
+}
+
+void Renderer::submitLand(gfx::VertexInput vi, const gfx::Device::MultiDraw* d, uint32_t n, const dvec3& hi, int cascade) {
+  if (!n) return;
+  Item it{};
+  it.kind = Item::Kind::Terrain;
+  it.vi = vi;
+  it.origin = vec3(hi - cam_.pos); it.hi = vec3(hi);
+  it.shadow = cascade >= 0; it.main = cascade < 0;
+  it.cascade = int8_t(cascade);
+  it.multi = uint32_t(multi_.size()); it.multiN = n;
+  for (uint32_t i = 0; i < n; i++) it.count += d[i].count;
+  multi_.insert(multi_.end(), d, d + n);
   items_.push_back(it);
 }
 
@@ -1380,7 +1488,27 @@ static void triReport() {
   drawLog.clear(); progLog = matLog = 0;
 }
 
-void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps, gfx::Program& cur) {
+// what an item is drawn with
+gfx::Program Renderer::programOf(const Item& it, bool shadowPass) const {
+  if (it.kind == Item::Kind::Terrain) return shadowPass ? depthTerrain_ : abB_ && terrainB_ ? terrainB_ : terrain_;
+  if (it.kind == Item::Kind::Impostor) return impostor_;
+  const bool opaque = it.mat->alpha == Material::Alpha::Opaque;
+  if (it.hurt) return shadowPass ? depthHurt_ : pineHurt_;
+  if (it.kind == Item::Kind::Instanced) {
+    const bool pine = it.mat->shading == 1;
+    if (shadowPass) return pine && opaque ? depthPineOpq_ : depthInst_;
+    // (a forest LOD whose instances are all past their fade bands, opaque (the clustered LODs: vertex colours, no alpha
+    // map): the pine shading without any discard; the GPU removes the hidden pixels before shading them)
+    if (prezItem(it) || (pine && it.solid && !inPortal_ && meshInstEq_ && opaque && !dbgNoSolid_ && !(abB_ && abNoSolid_))) return meshInstEq_;
+    return pine ? meshPine_ : meshInst_;
+  }
+  const bool opq = !shadowPass && !inPortal_ && meshOpq_ && meshInstMOpq_ && opaque && it.mat->fanCol.w >= 1.f && it.mat->fanBase.w >= -0.5f;
+  if (it.kind == Item::Kind::InstMat) return shadowPass ? (opaque ? depthSolidM_ : depthInstM_) : it.mat->shading == 18 && meshHouse_ ? meshHouse_ : opq ? meshInstMOpq_ : meshInstM_;
+  if (it.skinned) return shadowPass ? depthSkin_ : meshSkin_;
+  return shadowPass ? (opaque ? depthSolid_ : depthMesh_) : opq ? meshOpq_ : mesh_;
+}
+
+void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps, gfx::Program& cur, const Item* const* run, int n) {
   auto use = [&](gfx::Program p) { if (p.id != cur.id) { dev_->useProgram(p); cur = p; lastMat_ = nullptr; progLog++; } };
   if (it.kind == Item::Kind::Terrain) {
     const uint32_t was = cur.id;
@@ -1398,8 +1526,10 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
     ps.alphaToCoverage = false;
     dev_->setPipeline(ps);
     dev_->setVec3("uOrigin", glm::value_ptr(it.origin));
-    if (TRILOG) triCount(nullptr, "terrain/ground", shadowPass ? 1 : 0, it.count);
-    dev_->drawIndexed(it.vi, gfx::IndexType::U32, it.count, it.first);
+    dev_->setVec3("uHi", glm::value_ptr(it.hi));
+    if (TRILOG) triCount(nullptr, it.multiN ? "ground" : "snow laid on it", shadowPass ? 1 : 0, it.count);
+    if (it.multiN) dev_->drawIndexedMulti(it.vi, &multi_[it.multi], it.multiN);
+    else dev_->drawIndexed(it.vi, gfx::IndexType::U32, it.count, it.first);
     return;
   }
   if (it.kind == Item::Kind::Impostor) {
@@ -1414,15 +1544,9 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
   }
   const bool eq = !shadowPass && prezItem(it);
   bool pine = it.kind == Item::Kind::Instanced && it.mat->shading == 1;
-  const bool opq = !shadowPass && !inPortal_ && meshOpq_ && meshInstMOpq_ && it.mat->alpha == Material::Alpha::Opaque && it.mat->fanCol.w >= 1.f &&
-                   it.mat->fanBase.w >= -0.5f;
-  // (a forest LOD whose instances are all past their fade bands, opaque (the clustered LODs: vertex colours, no alpha
-  // map): the pine shading without any discard; the GPU removes the hidden pixels before shading them)
-  const bool pineOpq = pine && !it.hurt && !shadowPass && !eq && it.solid && !inPortal_ && meshInstEq_ && it.mat->alpha == Material::Alpha::Opaque && !dbgNoSolid_ && !(abB_ && abNoSolid_);
-  gfx::Program p = it.hurt ? (shadowPass ? depthHurt_ : pineHurt_) : it.kind == Item::Kind::Instanced ? (shadowPass ? depthInst_ : eq || pineOpq ? meshInstEq_ : pine ? meshPine_ : meshInst_)
-                 : it.kind == Item::Kind::InstMat ? (shadowPass ? depthInstM_ : it.mat->shading == 18 && meshHouse_ ? meshHouse_ : opq ? meshInstMOpq_ : meshInstM_)
-                 : it.skinned ? (shadowPass ? depthSkin_ : meshSkin_) : (shadowPass ? depthMesh_ : opq ? meshOpq_ : mesh_);
+  const gfx::Program p = programOf(it, shadowPass);
   use(p);
+  const bool solid = shadowPass && (p.id == depthSolid_.id || p.id == depthSolidM_.id);   // (its places alone)
   if (it.hurt) dev_->setMat4("uHurt[0]", glm::value_ptr(hurt_[0]), 24);
   // (the same material as the draw before, in the same program: its uniforms and textures are still set. A prop's
   // cells, a car's instances, a model's primitives sharing a material follow each other)
@@ -1433,7 +1557,7 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
     if (!sameMat) setMaterial(*it.mat, pine, it.height);
     ps.cull = it.mat->doubleSided ? gfx::Cull::None : gfx::Cull::Back;
     ps.alphaToCoverage = set_.msaa > 1 && it.mat->alpha == Material::Alpha::Mask;
-  } else if (sameMat) {
+  } else if (sameMat || solid) {
     ps.cull = gfx::Cull::None;
   } else {
     // alpha-tested foliage casts its shape
@@ -1445,7 +1569,7 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
     dev_->setVec4("uBaseColor", glm::value_ptr(it.mat->baseColor));
     ps.cull = gfx::Cull::None;
   }
-  if (shadowPass && !sameMat) {
+  if (shadowPass && !sameMat && !solid) {
     vec4 f3(0, pine ? 1.f : 0.f, it.height, 1.f);
     dev_->setVec4("uFlags3", glm::value_ptr(f3));
   }
@@ -1454,12 +1578,20 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
   if (eq) { ps.depth = gfx::DepthTest::Equal; ps.depthWrite = false; ps.alphaToCoverage = false; }
   dev_->setPipeline(ps);
   if (eq) { ps.depth = d0; ps.depthWrite = w0; ps.alphaToCoverage = c0; }
-  dev_->setMat4("uModel", glm::value_ptr(it.model));
+  if (it.kind != Item::Kind::Mesh || it.skinned) dev_->setMat4("uModel", glm::value_ptr(it.model));
+  else if (n <= 1) { n = 1; dev_->setMat4("uModels[0]", glm::value_ptr(it.model)); }
+  else {
+    mat4 M[DRAW_RUN];
+    n = std::min(n, DRAW_RUN);
+    for (int i = 0; i < n; i++) M[i] = run[i]->model;
+    dev_->setMat4("uModels[0]", glm::value_ptr(M[0]), n);
+  }
+  const uint32_t inst = it.instances * uint32_t(std::max(1, n));
   if (it.kind == Item::Kind::InstMat) dev_->setVec3("uInstOrigin", glm::value_ptr(it.origin));
   if (it.skinned && it.joints) dev_->setMat4("uJoints[0]", glm::value_ptr((*it.joints)[0]), int(std::min<size_t>(64, it.joints->size())));
-  if (TRILOG) triCount(it.src, "mesh", shadowPass ? 1 : 0, uint64_t(shadowPass && it.sCount ? it.sCount : it.count) * it.instances);
-  if (shadowPass && it.sCount) dev_->drawIndexed(it.vi, gfx::IndexType::U32, it.sCount, it.sFirst, it.instances);
-  else dev_->drawIndexed(it.vi, gfx::IndexType::U32, it.count, it.first, it.instances);
+  if (TRILOG) triCount(it.src, "mesh", shadowPass ? 1 : 0, uint64_t(shadowPass && it.sCount ? it.sCount : it.count) * inst);
+  if (shadowPass && it.sCount) dev_->drawIndexed(it.vi, gfx::IndexType::U32, it.sCount, it.sFirst, inst);
+  else dev_->drawIndexed(it.vi, gfx::IndexType::U32, it.count, it.first, inst);
 }
 
 bool Renderer::prezItem(const Item& it) const {
@@ -1493,29 +1625,95 @@ void Renderer::drawPrepass(const Item& it, gfx::PipelineState& ps, gfx::Program&
   dev_->drawIndexed(it.vi, gfx::IndexType::U32, it.count, it.first, it.instances);
 }
 
-void Renderer::drawItems(bool shadowPass, int cascade) {
+void Renderer::drawShadows(int cascade) {
   gfx::PipelineState ps;
-  if (shadowPass) { ps.colorWrite = false; ps.cull = gfx::Cull::None; ps.depthBiasFactor = 1.4f; ps.depthBiasUnits = 2.f; }
+  ps.colorWrite = false; ps.cull = gfx::Cull::None; ps.depthBiasFactor = 1.4f; ps.depthBiasUnits = 2.f;
   gfx::Program cur{};
   lastMat_ = nullptr;
-  bool occl = false, prezDone = false;
-  // terrain first (largest occluder), then opaque meshes, impostors, then (main pass) the transparent ones back to front
-  blend_.clear();
-  for (int pass = 0; pass < 3; pass++)
-    for (const Item& it : items_) {
-      if (shadowPass ? !it.shadow : !it.main) continue;
-      int want = it.kind == Item::Kind::Terrain ? 0 : it.kind == Item::Kind::Impostor ? 2 : 1;
-      if ((terrainLast_ != (abB_ && abTlast_)) && !shadowPass && want < 2) want = 1 - want;
-      if (pass != want) continue;
-      if (shadowPass && !inCascade(it, cascade)) continue;
-      if (!shadowPass && prezItem(it) && !prezDone) {   // (the forests' depth first, then everything lit)
-        prezDone = true;
-        for (const Item& f : items_) if (prezItem(f)) drawPrepass(f, ps, cur);
+  // the ground, then what casts by its places alone, then the rest (what has holes, the people, the trees)
+  order_.clear();
+  for (const Item& it : items_) {
+    if (!it.shadow || it.kind == Item::Kind::Impostor || (it.mat && it.mat->alpha == Material::Alpha::Blend) || !inCascade(it, cascade)) continue;
+    const gfx::Program p = programOf(it, true);
+    const uint64_t rank = it.kind == Item::Kind::Terrain ? 0 : p.id == depthSolid_.id ? 1 : p.id == depthSolidM_.id ? 2 : 3 + (p.id & 63);
+    order_.push_back({rank << 32 | it.vi.id, it.sCount ? it.sFirst : it.first, &it});
+  }
+  std::sort(order_.begin(), order_.end(), [](const Order& a, const Order& b) { return a.a != b.a ? a.a < b.a : a.b != b.b ? a.b < b.b : a.it < b.it; });
+  drawOrder(true, ps, cur);
+}
+
+// the list as it was sorted: a run of the same part and material is one draw
+void Renderer::drawOrder(bool shadowPass, gfx::PipelineState& ps, gfx::Program& cur) {
+  const Item* run[DRAW_RUN];
+  for (size_t i = 0; i < order_.size();) {
+    const Item& it = *order_[i].it;
+    int n = 1;
+    run[0] = &it;
+    if (it.kind == Item::Kind::Mesh && !it.skinned)
+      for (size_t j = i + 1; j < order_.size() && n < DRAW_RUN; j++) {
+        const Item& q = *order_[j].it;
+        if (q.kind != Item::Kind::Mesh || q.skinned || q.vi.id != it.vi.id || order_[j].b != order_[i].b || q.count != it.count || q.sCount != it.sCount || (q.mat != it.mat && !(shadowPass && q.mat->alpha == Material::Alpha::Opaque && it.mat->alpha == Material::Alpha::Opaque)) || q.height != it.height) break;
+        run[n++] = &q;
       }
-      if (it.mat && it.mat->alpha == Material::Alpha::Blend) { if (!shadowPass) blend_.push_back(&it); continue; }
-      if (it.occl && !shadowPass) { occl = true; continue; }
-      drawItem(it, shadowPass, ps, cur);
+    drawItem(it, shadowPass, ps, cur, run, n);
+    i += size_t(n);
+  }
+}
+
+void Renderer::drawItems(bool shadowPass, int cascade) {
+  if (shadowPass) { drawShadows(cascade); return; }
+  gfx::PipelineState ps;
+  gfx::Program cur{};
+  lastMat_ = nullptr;
+  bool occl = false, prez = false;
+  // the ground (the largest occluder, or last), the parts, the far forest, then the transparent ones back to front
+  blend_.clear();
+  order_.clear();
+  // (what each material is nearest at: a small table, by its address)
+  if (matSlots_.empty()) matSlots_.resize(4096);
+  matSeen_++;
+  uint32_t nMat = 0;
+  auto slotOf = [&](const Material* m) -> MatSlot& {
+    const size_t mask = matSlots_.size() - 1;
+    for (size_t h = size_t((uintptr_t(m) >> 4) * 0x9E3779B97F4A7C15ull >> 40) & mask;; h = (h + 1) & mask) {
+      MatSlot& s = matSlots_[h];
+      if (s.seen != matSeen_) { s = {m, matSeen_, nMat++, 1e30f}; return s; }
+      if (s.m == m) return s;
     }
+  };
+  for (const Item& it : items_) {
+    if (!it.main || it.kind == Item::Kind::Terrain || it.kind == Item::Kind::Impostor) continue;
+    if (it.mat->alpha == Material::Alpha::Blend) { blend_.push_back(&it); continue; }
+    if (it.occl) { occl = true; continue; }
+    if (nMat * 2 > matSlots_.size()) {   // (more materials in one picture than ever: a bigger table, from the start again)
+      matSlots_.assign(matSlots_.size() * 2, MatSlot{});
+      nMat = 0;
+      for (const Order& o : order_) { MatSlot& s = slotOf(o.it->mat); s.dist = std::min(s.dist, o.it->dist); }
+    }
+    MatSlot& s = slotOf(it.mat);
+    s.dist = std::min(s.dist, it.dist);
+    order_.push_back({0, 0, &it});
+    prez = prez || prezItem(it);
+  }
+  for (Order& o : order_) {
+    const Item& it = *o.it;
+    const gfx::Program p = programOf(it, false);
+    // (the solid ones first, they hide the most; then the windows, what has holes, the people; the forest last)
+    const uint64_t rank = p.id == meshInstMOpq_.id ? 0 : p.id == meshOpq_.id ? 1 : p.id == meshHouse_.id ? 2 : p.id == meshInstM_.id ? 3 : p.id == mesh_.id ? 4 : p.id == meshSkin_.id ? 5 : 6;
+    if (rank == 6) { o.a = rank << 60; o.b = 0; continue; }   // (in the order they came)
+    const MatSlot& s = slotOf(it.mat);
+    const uint64_t far = uint64_t(std::clamp(s.dist * 4.f, 0.f, 65535.f));
+    o.a = rank << 60 | far << 40 | uint64_t(s.no & 0xffffff) << 8;
+    o.b = uint64_t(it.vi.id) << 32 | it.first;
+  }
+  std::sort(order_.begin(), order_.end(), [](const Order& a, const Order& b) { return a.a != b.a ? a.a < b.a : a.b != b.b ? a.b < b.b : a.it < b.it; });
+  auto land = [&] { for (const Item& it : items_) if (it.kind == Item::Kind::Terrain && it.main) drawItem(it, false, ps, cur); };
+  const bool last = terrainLast_ != (abB_ && abTlast_);
+  if (!last) land();
+  if (prez) for (const Item& f : items_) if (prezItem(f)) drawPrepass(f, ps, cur);   // (the forests' depth first, then everything lit)
+  drawOrder(false, ps, cur);
+  if (last) land();
+  for (const Item& it : items_) if (it.kind == Item::Kind::Impostor && it.main) drawItem(it, false, ps, cur);
   // (the windows, last, under an occlusion query: is the view out worth drawing next time)
   if (occl) {
     const int slot = occFrame_ & 3;
@@ -2142,7 +2340,7 @@ void Renderer::bloomPass() {
 void Renderer::scenePasses(bool portal) {
   askPictures();
   uploadLights();
-  dev_->bindUniformBuffer(1, lightsUbo_);
+  dev_->bindUniformBuffer(1, lightsUbo_); dev_->bindUniformBuffer(2, cellsUbo_);
   if (!portal) {   // (a window's view: the frame's own trail map and sky light, drawn for the room's pass)
     dev_->gpuPass("trail map");
     trailPass();
@@ -2265,11 +2463,19 @@ void Renderer::readOcclusion() {
   } else occSeen_ = -1;   // (no windows drawn then: no answer)
 }
 
+void Renderer::warmUp(double seconds) {
+  const auto t0 = std::chrono::steady_clock::now();
+  const bool through = dev_->warm(shaders::kWarmList, warmAt_, seconds);
+  warmMs_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  if (through) { warmDue_ = false; SL_INFO("[warm] the programs are ready: %.0f ms", warmMs_); }
+}
 void Renderer::endFrame() {
   // (holdFrame: a screen transition is covering a move: the scene passes are skipped, the HDR / bloom / AO targets
   // still hold the last frame and the final pass shows it again)
   const bool held = holdFrame && frameDrawn_;
   if (!held) { scenePasses(false); frameDrawn_ = true; }
+  dev_->frame++;
+  shells::frame(*dev_);   // (the shadows' shapes that were made meanwhile)
   if (stream && !held && !stream->waits()) stream->frame(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
   readOcclusion();
   // (the windows' picture let go of a few seconds after the last room with a view)

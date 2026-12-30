@@ -82,8 +82,20 @@ bool slClipped(vec3 rel) {
 // colour x intensity + cos of the outer cone (< -1.5: a point light), direction + cos of the inner cone
 layout(std140) uniform Lights {
   vec4 uLightCount;
-  vec4 uLight[48];
+  vec4 uLight[384];
 };
+// which of them shine into a place: a grid round the camera, 7 m fine beside you and coarse far off, each cell with the up
+// to 16 lamps that reach it (a byte each, 255 = no more). Before, the 16 strongest of the whole view were all there was:
+// the floodlit run and the cars took them, and the village's lamps stood dark
+layout(std140) uniform LightCells {
+  uvec4 uLightCell[1024];
+};
+uvec4 slLamps(vec3 rel) {
+  if (uLightCount.x < 0.5) return uvec4(0xffffffffu);
+  ivec2 c = clamp(ivec2(rel.xz / (abs(rel.xz) + 110.0) * 16.0 + 16.0), ivec2(0), ivec2(31));
+  return uLightCell[c.y * 32 + c.x];
+}
+int slLamp(uvec4 cell, int k) { return int((cell[k >> 2] >> uint((k & 3) * 8)) & 255u); }
 const float PI = 3.14159265;
 const float RECIPROCAL_PI = 0.31830989;
 float saturate(float x) { return clamp(x, 0.0, 1.0); }
@@ -301,9 +313,10 @@ vec3 sumLit(Lit o, float ao) { return o.dDiff + o.dSpec + (o.iDiff + o.iSpec) * 
 // lamps' and headlights' light pools: diffuse + a GGX highlight, smooth range falloff (inverse square, windowed)
 vec3 localLights(vec3 albedo, vec3 n, vec3 rel, vec3 v, float rough, vec3 f0) {
   vec3 sum = vec3(0.0);
-  int cnt = int(uLightCount.x);
-  for (int i = 0; i < SL_MAX_LIGHTS; i++) {
-    if (i >= cnt) break;
+  uvec4 cell = slLamps(rel);
+  for (int k = 0; k < SL_MAX_LIGHTS; k++) {
+    int i = slLamp(cell, k);
+    if (i > 127) break;
     vec4 a = uLight[i * 3], b = uLight[i * 3 + 1], c = uLight[i * 3 + 2];
     vec3 d = a.xyz - rel;
     float dist = length(d);
@@ -398,7 +411,12 @@ layout(location = 12) in vec4 aTint;   // per instance: paint colour / livery (a
 uniform vec3 uInstOrigin;              // the batch's origin relative to the camera
 #endif
 layout(location = 7) in vec3 aColor;
+#if defined(SKINNED) || defined(INSTANCED) || defined(INSTMAT)
 uniform mat4 uModel;                   // camera-relative (or the per-model fit transform when instanced)
+#else
+uniform mat4 uModels[16];              // (camera-relative; the same part several times over in one draw: Renderer::drawOrder)
+#define uModel uModels[gl_InstanceID]
+#endif
 uniform vec4 uFlags3;                  // x paint mode, y shading kind (1 pine), z model height (pine sway), w -
 out vec3 vRel;
 out vec3 vNormal;
@@ -1770,6 +1788,30 @@ void main() {
   if (uMat.w >= 0.0 && uFlags.x > 0.5 && texture(uBase, vUV).a * uBaseColor.a < uMat.w) discard;
   oColor = vec4(1.0);
 }
+)GLSL";
+// what is solid all over: its places alone
+inline const char* kDepthSolidVS = R"GLSL(
+layout(location = 0) in vec3 aPos;
+#ifdef INSTMAT
+layout(location = 9) in vec4 aRow0;
+layout(location = 10) in vec4 aRow1;
+layout(location = 11) in vec4 aRow2;
+uniform vec3 uInstOrigin;
+uniform mat4 uModel;
+#else
+uniform mat4 uModels[16];
+#endif
+void main() {
+#ifdef INSTMAT
+  vec4 p = vec4((uModel * vec4(aPos, 1.0)).xyz, 1.0);
+  gl_Position = uViewProj * vec4(vec3(dot(aRow0, p), dot(aRow1, p), dot(aRow2, p)) + uInstOrigin, 1.0);
+#else
+  gl_Position = uViewProj * vec4((uModels[gl_InstanceID] * vec4(aPos, 1.0)).xyz, 1.0);
+#endif
+}
+)GLSL";
+inline const char* kDepthSolidFS = R"GLSL(
+void main() {}
 )GLSL";
 // the alpha-tested foliage's depth prepass (main view): the same coverage the lit shader's alpha test and alpha to
 // coverage give (the LOD dither, the sharpened alpha edge), depth only; the lit pass then runs with GL_EQUAL

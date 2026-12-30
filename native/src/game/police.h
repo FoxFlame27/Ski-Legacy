@@ -139,6 +139,8 @@ private:
     double backT = 0;                     // (how long he has been on his way back to the car)
     int goal = -1;                        // (a point of the road net: searching, on its round, driving off)
     double goalT = 0;
+    double cutT = 0;   // (over the snow round a jam, for so long yet)
+    int cuts = 0;
     double jamT = 0, jamX = 1e18, jamZ = 1e18;   // (how long it has been wanting to get on and has not, and from where)
   };
   // ---- the units

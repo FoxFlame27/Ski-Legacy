@@ -240,9 +240,10 @@ void main() {
     float tw = pow(abs(sin(uCamPos.w * (5.0 + 9.0 * vMisc.z) + vMisc.z * 61.0)), 14.0);
     float star = max(1.0 - r * 1.6, 0.0) + 0.55 * max(0.0, 1.0 - 9.0 * min(abs(vUV.x), abs(vUV.y))) * (1.0 - r);
     vec3 lit = uSunColor.rgb * (0.15 + 0.85 * shadowAt(vCenter, vec3(0.0, 1.0, 0.0))) * (0.05 + 1.1 * tw);
-    int cn4 = int(uLightCount.x);
-    for (int i = 0; i < SL_MAX_LIGHTS; i++) {
-      if (i >= cn4) break;
+    uvec4 cell4 = slLamps(vCenter);
+    for (int k = 0; k < SL_MAX_LIGHTS; k++) {
+      int i = slLamp(cell4, k);
+      if (i > 127) break;
       vec4 la = uLight[i * 3], lb = uLight[i * 3 + 1], lc = uLight[i * 3 + 2];
       vec3 dl = la.xyz - vCenter;
       float d2 = dot(dl, dl);
@@ -326,9 +327,10 @@ void main() {
   // the lamps and floodlights round it: snow dust scatters their light through and through (no dark side: with a
   // surface's cosine the spray stood as black smoke before a floodlit run), and the lit snow under it shines up into it
   vec3 col = vCol.rgb * (sun + amb) * (1.0 + grain);
-  int cnt = int(uLightCount.x);
-  for (int i = 0; i < SL_MAX_LIGHTS; i++) {
-    if (i >= cnt) break;
+  uvec4 cell = slLamps(vRel);
+  for (int k = 0; k < SL_MAX_LIGHTS; k++) {
+    int i = slLamp(cell, k);
+    if (i > 127) break;
     vec4 la = uLight[i * 3], lb = uLight[i * 3 + 1], lc = uLight[i * 3 + 2];
     vec3 dl = la.xyz - vRel;
     float dist = length(dl);
@@ -418,9 +420,10 @@ void main() {
   // hemisphere light's colour x lerp(0.12, 0.9, day): the same white for every flake, whatever is behind it
   vec3 hemiC = uHemiSky.rgb / max(max(uHemiSky.r, uHemiSky.g), max(uHemiSky.b, 1e-4));
   vec3 col = hemiC * (mix(0.12, 0.9, uTrueSun.w) * 1.25) + uSunColor.rgb * (uSunColor.w * 0.55 / 3.4) + skyE * 0.0 * back;
-  int cnt = int(uLightCount.x);
-  for (int i = 0; i < SL_MAX_LIGHTS; i++) {
-    if (i >= cnt) break;
+  uvec4 cell = slLamps(wp);
+  for (int k = 0; k < SL_MAX_LIGHTS; k++) {
+    int i = slLamp(cell, k);
+    if (i > 127) break;
     vec4 la = uLight[i * 3], lb = uLight[i * 3 + 1], lc = uLight[i * 3 + 2];
     vec3 dl = la.xyz - wp;
     float ld = length(dl);
@@ -705,9 +708,10 @@ void main() {
   if (dot(uSunColor.rgb, vec3(1.0)) > 0.01) sunSh = shadowAt(ce, up);
 #endif
   col += uSunColor.rgb * sunSh * (uPlKey.w < 0.5 ? K : 0.75) * (0.25 + 0.30 * pow(cs, 4.0) + 0.9 * pow(cs, 24.0));
-  int cnt = int(uLightCount.x);
-  for (int i = 0; i < SL_MAX_LIGHTS; i++) {
-    if (i >= cnt) break;
+  uvec4 cell = slLamps(ce);
+  for (int k = 0; k < SL_MAX_LIGHTS; k++) {
+    int i = slLamp(cell, k);
+    if (i > 127) break;
     vec4 la = uLight[i * 3], lb = uLight[i * 3 + 1], lc = uLight[i * 3 + 2];
     vec3 dl = la.xyz - ce;
     float dist = length(dl);

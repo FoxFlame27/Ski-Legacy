@@ -500,7 +500,8 @@ void Menus::scrSettings() {
       const std::vector<std::string> labels(QUALITY_LABELS, QUALITY_LABELS + kQualityCount);
       const float h = 108 * k, f = rowBack(h);
       const std::vector<Box> b = segBoxes(labels, rw, true);
-      name(r.label, rw, 56 * k, f);
+      name(r.label, rw * 0.4f, 56 * k, f);
+      if (qi >= 4) ui_.textLH(R, ry, 56 * k, 23 * k, UiFont::CondBold, mix(vec4(vec3(ink), 0.72f), white, f), "Only recommended with a strong graphics card", UiAlign::Right);
       segDraw(labels, b, ry + 54 * k, qi, f);
       auto set = [this, qi, applyKey](int i) {
         const int n = std::clamp(i, 0, kQualityCount - 1);

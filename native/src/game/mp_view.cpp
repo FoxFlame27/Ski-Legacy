@@ -1,4 +1,5 @@
 // The other players drawn, and the multiplayer overlays (see mp_view.h).
+#include "world/lifts.h"
 #include "game/mp_view.h"
 #include "engine/asset_manager.h"
 #include "engine/renderer.h"
@@ -72,11 +73,13 @@ void MpView::addPeople(const Multiplayer& mp, People& people, const dvec3& cam, 
     dvec3 hp; double hyaw;
     if (hr.ok && net::St(hr.st) != net::St::Fly && hr.vehs.contains("heli") && atOf(hr.vehs["heli"], hp, hyaw) && glm::length(hp - cam) < 3000) { RescueDraw o; o.heli = true; o.hp = hp; o.yaw = hyaw; helis_.push_back(o); }
   }
-  int fallback = people.kind("skier_blue");
+  // (your friends as they see themselves. By the passers-by's names of old they stood there in somebody else's body, and in
+  // clothes of their own with all three of its copies drawn into each other: the white patches of Dec 30 2026)
+  const int man = people.own("skier_red"), woman = people.own("skier_blue"), fallback = woman;
   for (const auto& [id, r] : mp.players) {
     if (!visible(r, interior, cam)) { trace += std::to_string(id) + (r.ok ? r.interior != interior ? ":other-room " : ":far " : ":no-rows "); continue; }
     std::string ch = r.look.is_object() ? str(r.look, "c") : "";
-    int kind = ch.empty() ? -1 : people.kind(ch);
+    int kind = ch == "skier_red" ? man : ch == "skier_blue" ? woman : ch.empty() ? -1 : people.kind(ch);
     if (kind < 0) kind = fallback;
     if (kind < 0) { trace += std::to_string(id) + ":nokind "; continue; }
     // their walk / ski cycle: advanced by their own speed here
@@ -300,6 +303,7 @@ void MpView::freeAv(Av& a) {
   if (dev) for (auto& t : a.tex) dev->destroy(t);
   a.tex.clear();
   a.dressed.reset();
+  a.dressing.reset();
 }
 
 // remote.js ensureRig: their skis (makeRig(look.c, look.s): skiById(s) || the rental's model) and their outfit
@@ -312,6 +316,7 @@ void MpView::dress(Av& a, const RemotePlayer& r, People& people, int kind) {
   if (L.is_object() && L.contains("o") && L["o"].is_object())
     for (int i = 0; i < 4; i++) { auto it = L["o"].find(SLOT[i]); if (it != L["o"].end() && it->is_string()) ids[i] = it->get<std::string>(); }
   const std::string key = std::to_string(kind) + "|" + ids[0] + "|" + ids[1] + "|" + ids[2] + "|" + ids[3];
+  if (a.dressing && dev && a.dressing->ready()) { a.dressed = finishDress(*dev, *a.dressing, a.tex); a.dressing.reset(); }   // (dyed beside the game)
   if (key == a.outfitKey) return;
   a.outfitKey = key;
   freeAv(a);
@@ -319,8 +324,8 @@ void MpView::dress(Av& a, const RemotePlayer& r, People& people, int kind) {
   if (!dev || !K.rig) return;
   const OutfitLook look = outfitLookOf(ids[0], ids[1], ids[2], ids[3]);
   if (!look.any()) return;
-  a.dressed = dressModel(*dev, *K.rig, look, a.tex);
-  SL_INFO("mp: %s wears %s %s %s %s -> %s", r.name.c_str(), ids[0].c_str(), ids[1].c_str(), ids[2].c_str(), ids[3].c_str(), a.dressed ? "baked" : "the original");
+  a.dressing = startDress(*dev, K.rig, look);
+  SL_INFO("mp: %s wears %s %s %s %s -> %s", r.name.c_str(), ids[0].c_str(), ids[1].c_str(), ids[2].c_str(), ids[3].c_str(), "dyed");
 }
 
 // remote.js poseOne: the avatar is the game's own skier rig, posed from their presence (ski / walk / sit / a wipeout)
@@ -415,6 +420,7 @@ void MpView::poseRig(const RemotePlayer& r, People& people, int kind, const dvec
   const bool onChair = lift && rideK == "chair" && (r.flags & net::F::hasSkis);
   bool racked = false;
   if (lift) { st.ease = true; st.dangle = onChair; }
+  if (lift && rideK == "gondola") st.cabinBench(pos.y - (LiftLine::CABIN_FLOOR - LiftLine::CABIN_SEAT));
   if (lift && rideK == "gondola" && (r.flags & net::F::hasSkis) && cabinRack) {
     dvec3 at, up, out;
     if (cabinRack(rideV, rideN, at, up, out)) { racked = true; st.rack = 1; st.rackAt = three::V3(at); st.rackUp = three::V3(up); st.rackOut = three::V3(out); }
@@ -481,7 +487,7 @@ void MpView::poseRig(const RemotePlayer& r, People& people, int kind, const dvec
   a.st = st;
   st.hasNormal = true; st.normal = three::V3(0, 1, 0);
   rig.polesHidden = patient;   // (in bed: no skis, no poles, no snow)
-  const bool skisVisible = !st.hasBench && !patient && (S == net::St::Ski || st.carry || onChair || racked || (fall && (r.flags & net::F::skisOn)));
+  const bool skisVisible = (!st.hasBench || st.bench.hangs) && !patient && (S == net::St::Ski || st.carry || onChair || racked || (fall && (r.flags & net::F::skisOn)));
   if (a.skis != int(skisVisible)) { a.skis = int(skisVisible); rig.setSkisVisible(skisVisible); }
   // walking with skis: on the back (the rig's carry pose), never on the feet
   const bool carry = (st.carry || racked) && S != net::St::Ski;

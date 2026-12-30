@@ -40,6 +40,10 @@ public:
   void at(const dvec2& p) { mine_.p = p; }                      // where you are now
   dvec2 place() const;                                         // the place you have
   int ahead() const { return std::max(0, mine_.slot); }         // how many stand before you in your lane
+  /// (a gondola) the seat that is left for you in that cabin (-1: full), and after: how long until the last of those who are
+  /// getting in now is through its doors, s
+  int freeSeat(int line, int car, int seats, double& after) const;
+  bool filled(int line, int car) const { auto it = lines_.find(line); return it != lines_.end() && it->second.called == car; }   // (those who wait have been sorted into it)
   bool taken(int line, int car) const;                         // (others are on their way to that car, or fill it)
   void take(int car) { mine_.car = car; mine_.before = -1; }    // this car is yours, and theirs who wait with you
   void drop() { mine_.car = -1; mine_.before = -1; }            // (it went by)

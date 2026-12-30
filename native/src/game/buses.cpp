@@ -200,7 +200,11 @@ void BusLine::gather(const dvec3& player, double dt, Drive* you, Traffic* traffi
     for (size_t i = 0; i < traffic->list.size(); i++) {
       const Traffic::Car& c = traffic->list[i];
       if (c.mode == Traffic::Car::Mode::Gone) continue;
-      add(c.x, c.y, c.z, c.yaw, c.w / 2, c.l / 2, c.mode == Traffic::Car::Mode::Road ? c.v : 0, Ob::Car).car = int(i);
+      // (one turning round takes the whole road for a few seconds, whichever lane it is over just now: wait for it. It used
+      // to back into the bus that was passing or pulling up beside it)
+      const bool turning = c.mode == Traffic::Car::Mode::Road && c.uturn && !c.legs.empty();
+      Ob& o = add(c.x, c.y, c.z, c.yaw, turning ? 3.3 : c.w / 2, turning ? 3.3 : c.l / 2, c.mode == Traffic::Car::Mode::Road && !turning ? c.v : 0, Ob::Car);
+      o.car = int(i); o.uturn = turning;
     }
   if (you) {
     for (size_t i = 0; i < you->parked.size(); i++) {
@@ -217,7 +221,7 @@ void BusLine::gather(const dvec3& player, double dt, Drive* you, Traffic* traffi
   for (size_t k = 0; k < fleet_.size(); k++) {
     const Bus& b = fleet_[k];
     if (!b.visible) continue;
-    add(b.pose.pos.x, b.pose.pos.y, b.pose.pos.z, b.pose.yaw, t_.bus.width / 2, t_.bus.len / 2, b.at >= 0 ? 0 : b.v, Ob::BusK).fleet = int(k);
+    add(b.pose.pos.x, b.pose.pos.y, b.pose.pos.z, b.pose.yaw, t_.bus.width / 2, t_.bus.len / 2, b.at >= 0 ? 0 : b.v * b.rate, Ob::BusK).fleet = int(k);
   }
   // you, on foot or on skis (not in your car, not riding the bus): your speed from your motion
   if (dt > 0) {
@@ -240,6 +244,9 @@ void BusLine::gather(const dvec3& player, double dt, Drive* you, Traffic* traffi
 // PASS_V), passes with room to spare and pulls back in once its lane is clear beside and behind it. Held up RAM_T in
 // all it drives on through at RAM_V (ramContact shoves what its front runs into aside).
 double BusLine::clearAhead(const Leg& t, Bus& r, double dt, double want, int self, bool probe) {
+  // (a bus sped up drives its own seconds `rate` times as fast as everybody else's: to it the cars go that much slower. It
+  // took them at their full speed, "keeping behind" one at eight times its speed: straight through it)
+  const double R = std::max(1.0, r.rate);
   const auto& B = t_.bus;
   const dvec3 g = r.pose.pos;
   const double sh = r.shift;
@@ -279,7 +286,7 @@ double BusLine::clearAhead(const Leg& t, Bus& r, double dt, double want, int sel
     if (std::fabs(latC) - across > ROAD_HALF + (ped ? 0.05 : 0.6)) continue;   // (off the road: the verge, the waiting area at a stop)
     const double W = B.width / 2 + across + (ped ? 0.3 : 0.35);
     const bool inOwn = std::fabs(latC - B.lane) < W, inOther = std::fabs(latC + B.lane) < W;
-    const double ds = s - r.s, vAlong = o.v * (std::sin(o.yaw) * ux + std::cos(o.yaw) * uz);
+    const double ds = s - r.s, vAlong = o.v / R * (std::sin(o.yaw) * ux + std::cos(o.yaw) * uz);
     // the other lane: anything near the bus or ahead of it there (something coming the other way: further ahead, by
     // how far it closes in while the bus passes)
     if (inOther) {
@@ -294,7 +301,7 @@ double BusLine::clearAhead(const Leg& t, Bus& r, double dt, double want, int sel
     // going the bus's way: follow at its speed; anything else: stop short of it (further back from something
     // standing: room to pull round it); pulling round, as close as it needs
     const double vo = std::max(0.0, vAlong);
-    const double keep = r.passing && inOwn ? 1.2 : vo < 0.6 ? STOP_GAP : CLEAR_GAP;
+    const double keep = r.passing && inOwn ? 1.2 : vo * R < 0.6 ? STOP_GAP : CLEAR_GAP;
     const double room = gap - keep, v = room > 0 ? std::sqrt(vo * vo + 2 * CLEAR_DEC * room) : 0;
     if (v < lim) { lim = v; blocker = &o; }
     if (inOwn && (!own.on || gap < own.gap)) own = {true, gap, vo, along};
@@ -306,9 +313,9 @@ double BusLine::clearAhead(const Leg& t, Bus& r, double dt, double want, int sel
   // difference, at its own speed; the other lane must be clear that far (at least 60 m: oncoming traffic's approach
   // included) and the road must go on far enough (not into its stop)
   const double vWant = std::max(8.0, std::min(want, B.cruise));
-  const bool standing = own.on && own.vo < 0.6;
+  const bool standing = own.on && own.vo * R < 0.6;
   const bool slowed = own.on && own.gap < 45 && (standing ? r.v < 0.8 : own.vo < vWant * 0.8 && r.v < vWant * 0.85);
-  r.slowT = slowed ? r.slowT + dt : 0;
+  r.slowT = slowed ? r.slowT + dt * R : 0;
   r.dOtherAhead = otherAhead; r.dOtherNear = otherNear; r.dOwn = own.on; r.dOwnV = own.vo; r.dLeft = t.s1 - r.s;
   r.dNeed = own.on ? std::min(450.0, std::max(60.0, ((own.gap + 2 * own.along + B.len + 12) / std::max(3.0, (own.vo < 3 ? std::max(PASS_V, own.vo + 3) : vWant) - own.vo)) * (own.vo < 3 ? std::max(PASS_V, own.vo + 3) : vWant) + 20)) : 0;
   if (!r.passing && !r.ram && r.slowT > (standing ? PASS_WAIT : 1.5)) {
@@ -328,7 +335,7 @@ double BusLine::clearAhead(const Leg& t, Bus& r, double dt, double want, int sel
   const bool held = blocker && r.v < 1 && lim < 2;
   r.heldT = held ? r.heldT + dt : 0;
   r.blockT = held || (r.passing && r.v < 2) ? r.blockT + dt : std::max(0.0, r.blockT - dt * 0.5);
-  if (r.heldT > 3 && blocker && blocker->car >= 0 && traffic_ && !r.ram) { traffic_->takeOff(blocker->car); r.heldT = 0; }   // (a traffic car: off the road)
+  if (r.heldT > (blocker && blocker->uturn ? 15 : 3) && blocker && blocker->car >= 0 && traffic_ && !r.ram) { traffic_->takeOff(blocker->car); r.heldT = 0; }   // (a traffic car: off the road)
   if (held && blocker->kind != Ob::BusK) {
     if (r.heldT > HORN_T && r.horn == 0) { r.horn = 1; departures.push_back(g); }
     else if (r.heldT > HORN_T + 6 && r.horn == 1) { r.horn = 2; departures.push_back(g); }
@@ -524,7 +531,8 @@ TrainRide BusLine::walkRide() const {
 void BusLine::driveRide(double dt, bool fast) {
   Bus& b = fleet_[size_t(ride_.bus)];
   const int k = ride_.bus;
-  const double h = dt * (fast ? 8 : 1);
+  b.rate = fast ? 8 : 1;
+  const double hAll = dt * b.rate;
   if (ride_.done) return;   // (at your stop: it stands there with its door open)
   if (b.at >= 0) {
     if (!settled) return;   // (you are on the steps or in the aisle)
@@ -557,19 +565,23 @@ void BusLine::driveRide(double dt, bool fast) {
     if (!ride_.done) { ride_.done = true; ride_.arrive = 1.2; }
     return;
   }
+  const int n = std::max(1, int(std::ceil(hAll / 0.07)));   // (sped up: in small steps, it looks ahead before each)
+  const double h = hAll / n;
+  b.visible = true;
+  for (int step = 0; step < n && b.s < t.s1 - 0.05; step++) {
   const int i = legIndex(t.S, b.s);
   const size_t i1 = std::min<size_t>(t.S.size() - 1, size_t(i + 1));
   const double f = clamp((b.s - t.S[size_t(i)]) / std::max(1e-3, t.S[i1] - t.S[size_t(i)]), 0, 1);
   double vt = std::max(b.s < t.s1 - 0.5 ? 1.2 : 0.0, t.V[size_t(i)] + (t.V[i1] - t.V[size_t(i)]) * f);
   // anything in its lane ahead, along the road it drives: it never drives through it, it brakes in time and waits,
   // pulls round it, or after RAM_T pushes through
-  vt = std::min(vt, clearAhead(t, b, dt, vt, k));
+  vt = std::min(vt, clearAhead(t, b, dt / n, vt, k));
   steerShift(b, h, b.v, t_.bus.lane);
   b.v += clamp(vt - b.v, -t_.bus.brake * 2 * h, t_.bus.acc * 1.5 * h);
   b.s = std::min(t.s1, b.s + b.v * h);
   b.pose = place(t, b.s, b.shift, b.shiftV, b.v);
-  b.visible = true;
   if (b.ram) ramContact(b, k, h);
+  }
 }
 
 // ---------------------------------------------------------------- the timetable (bus.js fleetTarget .. updateFleet)
@@ -611,7 +623,8 @@ void BusLine::fleetReset(Bus& b, const Target& T) {
 // A bus near you: where its timetable has it, less a delay of its own while it is held up by something in its lane
 // (clearAhead), and a lane offset while it overtakes. Never ahead of its timetable; behind it, it catches up (up to
 // CATCH faster, more when its next stop is near); it leaves every stop when the timetable does (late: LATE_HOLD)
-void BusLine::fleetDrive(Bus& b, const Target& T, double dt) {
+void BusLine::fleetDrive(Bus& b, const Target& T, double real) {
+  const double dt = real * b.rate;   // (its own seconds)
   const int self = int(&b - fleet_.data());
   Path* P = b.dir ? &b.back : &b.out;
   auto last = [&]() { return int(P->marks.size()) - 1; };
@@ -636,7 +649,7 @@ void BusLine::fleetDrive(Bus& b, const Target& T, double dt) {
     const double vRoad = std::max(1.5, P->V[size_t(legIndex(P->S, clamp(b.s, 0, P->S.back())))]);
     const double lag = std::max(0.0, Ts - b.s);
     P->s1 = ns;
-    const double lim = clearAhead(*P, b, dt, std::max(vRoad, Tv), self);
+    const double lim = clearAhead(*P, b, real, std::max(vRoad, Tv), self);
     if (lim >= Tv && !b.passing && b.shift < 0.002 && lag < 0.05 && std::fabs(b.v - Tv) < 0.6) {
       b.s = Ts; b.v = Tv;   // (on time, nothing in the way: exactly where the timetable has it)
     } else {
@@ -775,6 +788,7 @@ void BusLine::updateFleet(double dt, const dvec3& p) {
     const Target T = fleetTarget(b);
     const double d = std::hypot(b.pose.pos.x - p.x, b.pose.pos.z - p.z);
     b.near = d < FLEET_SHOW;
+    b.rate = mpOn_ && mp_.rate ? std::max(1.0, mp_.rate(t_.fleet.buses[size_t(b.fi)].line)) : 1;   // (sped up by those aboard)
     b.vPrev = b.st && b.mark < 0 ? b.v : 0;
     // online: the bus's shared hold-up record, if it has one
     HoldAt H;
@@ -792,7 +806,7 @@ void BusLine::updateFleet(double dt, const dvec3& p) {
         b.lagS = std::max(0.0, (T.dir == b.dir ? T.s : b.s) - b.s);
       }
     } else if (!b.st || d > FLEET_SIM || (b.lag > 180 && d > 600) || (froze && !b.own)) fleetReset(b, T);   // far from you (or new): exactly where the timetable has it
-    else for (int i = 0; i < steps; i++) fleetDrive(b, T, gone / steps);   // near you: the timetable plus its own delay
+    else for (int i = 0, m = steps * std::max(1, int(std::ceil(b.rate))); i < m; i++) fleetDrive(b, T, gone / m);   // near you: the timetable plus its own delay
     if (mpOn_ && b.st && (b.own || (!hasH && d < FLEET_SIM))) holdReport(b, now);   // (held up near you -> reported; on time -> cleared)
     b.dist = d;
   }
@@ -1075,6 +1089,12 @@ double BusLine::busYaw() const { return ride_.on ? fleet_[size_t(ride_.bus)].pos
 
 void BusLine::boxes(std::vector<Obb>& out) const {
   for (const Bus& b : fleet_) if (b.visible) out.push_back({b.pose.pos.x, b.pose.pos.z, b.pose.yaw, t_.bus.width / 2 + 0.05, t_.bus.len / 2});
+}
+std::vector<Collider> BusLine::rideBox() const {
+  if (!ride_.on) return {};
+  const Bus& b = fleet_[size_t(ride_.bus)];
+  Collider c; c.x = b.pose.pos.x; c.z = b.pose.pos.z; c.hw = t_.bus.width / 2; c.hd = t_.bus.len / 2; c.rot = -b.pose.yaw;
+  return {c};
 }
 void BusLine::fillColliders(std::vector<Collider>& out) const {
   for (size_t k = 0; k < fleet_.size(); k++) {

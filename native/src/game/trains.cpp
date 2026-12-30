@@ -16,8 +16,10 @@ namespace sl {
 // stop, the speed. Both lines have them now
 namespace {
 struct Trip { std::string line; std::vector<std::string> stops; int pos = -1, kmh = 0; bool at = false, departed = false; std::string next; };
-gfx::Texture tripScreen(gfx::Device& dev, const FontSet& fonts, const Trip& T) {
-  const float W = 1024, H = 256;
+constexpr int TRIP_W = 1024, TRIP_H = 256;
+// (painted beside the game: engine/live_picture.h)
+std::vector<uint8_t> tripScreen(const FontSet& fonts, const Trip& T) {
+  const float W = float(TRIP_W), H = float(TRIP_H);
   Canvas2D g(int(W), int(H), &fonts);
   g.scale(2, 2);
   const float w = 512, h = 128;
@@ -55,15 +57,11 @@ gfx::Texture tripScreen(gfx::Device& dev, const FontSet& fonts, const Trip& T) {
   const auto& px = g.pixels();
   std::vector<uint8_t> flip(px.size());
   for (int yy = 0; yy < int(H); yy++) std::memcpy(&flip[size_t(yy) * size_t(W) * 4], &px[size_t(int(H) - 1 - yy) * size_t(W) * 4], size_t(W) * 4);
-  gfx::TextureDesc d;
-  d.width = int(W); d.height = int(H); d.format = gfx::TexFormat::SRGBA8; d.pack = true; d.anisotropy = 8; d.wrap = gfx::Wrap::Clamp;
-  return dev.createTexture(d, flip.data());
+  return flip;
 }
-void setScreen(gfx::Device& dev, Material& M, gfx::Texture& held, gfx::Texture t) {
+void setScreen(Material& M, gfx::Texture t) {
   M.baseTex = t; M.emissiveTex = t;
   M.baseColor = vec4(1); M.emissive = vec3(0.9f); M.emissiveNight = vec2(1, 0); M.roughness = 0.4f; M.metallic = 0;
-  if (held) dev.destroy(held);
-  held = t;
 }
 // (the stations' names without the race's kind: / (Giant Slalom|Slalom|Super-G|Downhill)$/)
 std::string stopName(std::string nm) {
@@ -105,9 +103,7 @@ void Express::drawInfo(gfx::Device& dev, const FontSet& fonts) {
   }
   q.next = nextK >= 0 && nextK < n ? stopName(S[size_t(nextK)].name) : std::string();
   const std::string key = q.next + "|" + q.stops.back() + "|" + std::to_string(q.kmh) + "|" + std::to_string(st.at) + "|" + (ride_.departed ? "1" : "0");
-  if (key == infoKey_) return;
-  infoKey_ = key;
-  setScreen(dev, cm->materials[0], infoTex_, tripScreen(dev, fonts, q));
+  if (info_.show(dev, key, TRIP_W, TRIP_H, [&fonts, q] { return tripScreen(fonts, q); })) setScreen(cm->materials[0], info_.texture());
 }
 
 void Railway::drawInfo(gfx::Device& dev, const FontSet& fonts) {
@@ -126,9 +122,7 @@ void Railway::drawInfo(gfx::Device& dev, const FontSet& fonts) {
   if (q.pos < 0) q.pos = int(q.stops.size()) - 1;
   q.next = q.stops[size_t(q.pos)];
   const std::string key = q.next + "|" + q.stops.back() + "|" + std::to_string(q.kmh) + "|" + std::to_string(st.at) + "|" + (ride_.departed ? "1" : "0");
-  if (key == infoKey_) return;
-  infoKey_ = key;
-  setScreen(dev, cm->materials[0], infoTex_, tripScreen(dev, fonts, q));
+  if (info_.show(dev, key, TRIP_W, TRIP_H, [&fonts, q] { return tripScreen(fonts, q); })) setScreen(cm->materials[0], info_.texture());
 }
 
 
@@ -628,12 +622,20 @@ namespace {
 void seatPassengers(People& people, const Transport::RailData& R, size_t car, const glm::dmat4& M, const std::vector<int>& taken) {
   if (R.passengers.empty()) return;
   const double carYaw = std::atan2(M[2][0], M[2][2]);
+  // (Dec 30 2026, "why are always the same people in the train": the six skiers were all there was to choose from, four or
+  // five of each to a carriage. Everybody there is now, in an order of its own for each carriage, nobody twice before all
+  // the others have had their turn; seats next to each other never the same)
+  std::vector<int> cast = people.fanKinds;
+  cast.insert(cast.end(), people.skierKinds.begin(), people.skierKinds.end());
+  uint32_t h = uint32_t(car) * 2654435761u + 977u;
+  for (size_t i = cast.size(); i > 1; i--) { h = h * 1664525u + 1013904223u; std::swap(cast[i - 1], cast[(h >> 16) % i]); }
+  size_t nth = 0;
   for (const auto& q : R.passengers[car % R.passengers.size()]) {
+    const size_t mine = nth++;
     if (q.seat < 0 || size_t(q.seat) >= R.seats.size()) continue;
     if (std::find(taken.begin(), taken.end(), int(car * R.seats.size()) + q.seat) != taken.end()) continue;   // (another player sits there)
     const vec4& st = R.seats[size_t(q.seat)];
-    int kind = size_t(q.look) < R.passengerLooks.size() ? people.kind(R.passengerLooks[size_t(q.look)]) : -1;
-    if (kind < 0 && !people.skierKinds.empty()) kind = people.skierKinds[size_t(q.look) % people.skierKinds.size()];
+    const int kind = cast.empty() ? -1 : cast[mine % cast.size()];
     if (kind < 0) continue;
     Person p;
     p.kind = kind; p.pos = dvec3(M * glm::dvec4(st.x, st.y, st.z, 1)); p.yaw = carYaw + double(st.w) + double(q.yaw);

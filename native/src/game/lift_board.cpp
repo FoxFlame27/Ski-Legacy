@@ -82,7 +82,7 @@ void LiftBoarding::path(LiftLine& line, bool up) {
 
 void LiftBoarding::start(LiftLine& line, bool up, std::function<void(int)> onSeat) {
   rack_ = 0; rackCar_ = -1;
-  shared_ = false; car_ = -1; onSeat_ = std::move(onSeat);
+  shared_ = false; car_ = -1; seat_ = -1; left_ = 99; onSeat_ = std::move(onSeat);
   path(line, up);
 }
 void LiftBoarding::startShared(LiftLine& line, bool up, int car, int seat, int rank, std::function<void(int)> onSeat) {
@@ -143,7 +143,7 @@ void LiftBoarding::carrySkis(double dt) {
     const int before = shared_ ? rank_ : crowd_.before();
     const double L2 = 2 * line_->L, past = pm(line_->s[size_t(car_)] - Lifts::boardTarget(*line_, up_, false), L2);
     const double eta = past < 8 ? -past / std::max(0.1, line_->speedAt(line_->s[size_t(car_)])) : line_->travelTime(line_->s[size_t(car_)], L2 - past);
-    want = eta - (LiftCrowd::LEAD - LiftCrowd::TURN * before) < LiftCrowd::TAKE ? 0.4 : 0;
+    want = (shared_ || !up_ ? eta - (LiftCrowd::LEAD - LiftCrowd::TURN * before) : left_) < LiftCrowd::TAKE ? 0.4 : 0;
   } else if (phase_ == Phase::Off && car_ >= 0) want = stepper_.rack();
   if (phase_ == Phase::Load || phase_ == Phase::Wait) { if (car_ >= 0) { rackCar_ = car_; rackSeat_ = seatNo(); rackHand_ = CabinStep::hand(rackSeat_, false); } }
   const double most = dt * (want > 0.4 || rack_ > 0.4 ? 1.6 : 0.4 / LiftCrowd::TAKES);
@@ -264,6 +264,7 @@ void LiftBoarding::step(double dt) {
     return;
   }
   auto timeTo = [&](int i) { return l.travelTime(l.s[size_t(i)], pm(target - l.s[size_t(i)], L2)); };
+  if (l.gondola && up_ && !shared_ && phase_ != Phase::Load) { toCabin(dt); return; }
   // how long the way onto the mat takes you, and the car that is at the line just after that
   double walk = LiftCrowd::LEAD;
   if (!l.gondola) {
@@ -327,7 +328,7 @@ void LiftBoarding::step(double dt) {
   }
   eta_ = timeTo(car_);
   if (l.gondola) {   // through the open doors while the cabin creeps on
-    if (!stepper_.on) stepper_.in(l, size_t(car_), player_.pos, player_.heading, seatNo());
+    if (!stepper_.on) stepper_.in(l, size_t(car_), player_.pos, player_.heading, seatNo(), 1 + 0.25 * std::clamp((pm(l.s[size_t(car_)] - target + l.L, L2) - l.L + 1.6) / 2.4, 0.0, 1.0));   // (a cabin further on: a little quicker, its doors will close)
     const bool done = stepper_.tick(l, dt, [&](double x, double z, double y) { return world_.groundHeight(x, z, y); });
     player_.scriptTo(stepper_.root, stepper_.heading, std::min(stepper_.speed, 1.6), false);
     if (!done) return;
@@ -366,6 +367,60 @@ void LiftBoarding::step(double dt) {
     if (f) f(c);
   } else if (past < L2 * 0.5 && past >= 6 && !shared_) { car_ = -1; crowd_.drop(); phase_ = Phase::Wait; t_ = 0; sceneT_ = 99; }
 }
+
+// (Dec 30 2026, the user: "when I was getting on the gondola there were like 3 empty ones and only then I took one, make it so
+// the next one with space": one strolled to a fixed spot first, and only a cabin that had not reached the platform yet counted;
+// they come every five seconds) Straight to the doors of the first cabin that still stands open when you get there and has a
+// seat left, whoever waits before you first.
+void LiftBoarding::toCabin(double dt) {
+  LiftLine& l = *line_;
+  const int li = int(&l - lifts_.lines().data());
+  const double target = Lifts::boardTarget(l, true, false), L2 = 2 * l.L, v = std::max(0.1, l.speedAt(target));
+  constexpr double WALK = 2.2, LAST = 1.45;   // (m/s; how far past the line a cabin's doors stay open long enough to step in)
+  const dvec2 me = mine();
+  crowd_.at(me);
+  auto way = [&](const dvec2& to) { dvec2 p = me; double w = 0; for (int k = 0; k < 8; k++) { const dvec2 q = through(true, p, to); w += glm::length(q - p); p = q; if (q == to) break; } return w; };
+  auto past = [&](int i) { const double p = pm(l.s[size_t(i)] - target, L2); return p > l.L ? p - L2 : p; };
+  struct Plan { double wait = 1e9; int seat = -1; dvec3 at{0}; };
+  auto plan = [&](int i) {
+    Plan P;
+    const double p = past(i);
+    if (p > LAST || p < -26) return P;
+    double after = -1e9;
+    const bool mineToo = car_ == i && crowd_.called();
+    const int seat = mineToo ? seat_ : crowd_.freeSeat(li, i, l.seatCount(), after), before = crowd_.before();
+    if (seat < 0 || (!mineToo && (before >= l.seatCount() || (before > 0 && crowd_.filled(li, i))))) return P;
+    const double first = std::max(-p / v - (LiftCrowd::LEAD - LiftCrowd::TURN * before), mineToo ? -1e9 : after);
+    double w = std::max(0.0, first);
+    for (int k = 0; k < 5; k++) { P.at = LiftCrowd::beside(l, size_t(i), w, seat); w = std::max({0.0, first, (way(into(P.at)) - 0.3) / WALK}); }
+    if (p + v * w > LAST) return P;
+    P.wait = w; P.seat = seat;
+    return P;
+  };
+  Plan P;
+  if (car_ >= 0) { P = plan(car_); if (P.seat < 0) { car_ = -1; crowd_.drop(); } }
+  if (car_ < 0) {
+    for (size_t i = 0; i < l.s.size(); i++) if (const Plan q = plan(int(i)); q.seat >= 0 && q.wait < P.wait) { P = q; car_ = int(i); }
+    if (car_ >= 0) crowd_.take(car_);
+  }
+  left_ = 99;
+  if (car_ < 0) {   // (nothing in reach yet: up the queue)
+    phase_ = Phase::Queue; eta_ = 0;
+    const dvec2 at = crowd_.place(), to = through(true, me, at);
+    const double far = glm::length(at - me);
+    if (far > 0.22) go(local(to.x, to.y), std::min(WALK, 0.5 + far), dt); else stand0(yaw_ + (at.x < -5.4 && at.y > -6 ? PI / 2 : 0), dt);
+    return;
+  }
+  seat_ = P.seat; left_ = P.wait;
+  phase_ = Phase::Wait; eta_ = std::max(0.0, -past(car_) / v); sceneCar_ = car_;
+  if (P.wait < 3.4 && sceneT_ > 90) sceneT_ = 0;   // (the scene begins as you walk up to it)
+  const bool queue = crowd_.before() > 0 && !crowd_.called() && P.wait > 2.0;   // (in your place while there are people before you)
+  const dvec2 b = queue ? crowd_.place() : into(P.at), to = through(true, me, b);
+  const double d = way(b);
+  if (P.wait <= 0.02 && d < 0.5) { crowd_.go(); phase_ = Phase::Load; t_ = 0; stepper_.stop(); return; }
+  if (d > 0.12) go(local(to.x, to.y), queue ? std::min(WALK, 0.5 + d) : std::clamp(d / std::max(0.4, P.wait) + 0.35, 0.8, WALK), dt); else stand0(yaw_ + PI / 2, dt);
+}
+void LiftBoarding::stand0(double heading, double dt) { speed_ = 0; const double h = turned(heading, 1.35, dt); player_.scriptTo(player_.pos, h, 0, player_.skisOn); }
 
 // (you are on it at once; how the body gets down there is the figure's own: SkierRig::easeSeat)
 dvec3 LiftBoarding::seat(const dvec3& s, double) { return s; }

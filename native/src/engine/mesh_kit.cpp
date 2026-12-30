@@ -1,3 +1,4 @@
+#include "engine/shadow_shell.h"
 #include "engine/mesh_kit.h"
 #include <cstring>
 #include "gfx/gfx.h"
@@ -291,7 +292,7 @@ Geo MeshKit::merge(int kind, bool mirror) const {
 
 // ---------------------------------------------------------------- upload
 bool keepSolid = false;
-std::shared_ptr<Model> buildModel(gfx::Device& dev, const std::vector<std::pair<Geo, Material>>& parts, const std::string& name) {
+std::shared_ptr<Model> buildModel(gfx::Device& dev, const std::vector<std::pair<Geo, Material>>& parts, const std::string& name, bool cast) {
   auto m = std::make_shared<Model>();
   m->name = name;
   Mesh mesh;
@@ -344,6 +345,23 @@ std::shared_ptr<Model> buildModel(gfx::Device& dev, const std::vector<std::pair<
   n.mesh = 0;
   m->nodes.push_back(n);
   m->roots.push_back(0);
+  // (its shadow as one piece: engine/shadow_shell. The parts' places are metres here: within a centimetre)
+  size_t solid = 0, tris = 0;
+  for (auto& [g, mat] : parts) if (!g.empty() && mat.alpha == Material::Alpha::Opaque) { solid++; tris += (g.lods.empty() ? g.idx.size() : size_t(g.lods[0])) / 3; }
+  if (cast && (solid >= 2 || tris >= 3000)) {
+    std::vector<ShellPart> shell;
+    for (auto& [g, mat] : parts) {
+      if (g.empty()) continue;
+      ShellPart sp;
+      if (mat.alpha == Material::Alpha::Opaque) {
+        sp.pos = g.pos;
+        if (g.lods.empty()) sp.lods.emplace_back(g.idx.begin(), g.idx.end());
+        else { size_t at = 0; for (uint32_t c : g.lods) { sp.lods.emplace_back(g.idx.begin() + long(at), g.idx.begin() + long(at + c)); at += c; } }
+      }
+      shell.push_back(std::move(sp));
+    }
+    shells::want(m, std::move(shell), 0.01f);
+  }
   return m;
 }
 

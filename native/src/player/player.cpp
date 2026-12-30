@@ -34,7 +34,7 @@ const double POP_MIN = 2.8, POP_MAX = 5.2, CHARGE_TIME = 0.55, COYOTE = 0.16;
 const double IMPACT_FRICTION = 0.3, IMPACT_FREE = 3.5;
 const double BODY_SLIDE = 8.5, GETUP_TIME = 1.35;
 const double CRASH_IMPACT = 16;
-const double CRASH_HIT = 11;
+const double CRASH_HIT = 11, SURE_FALL = 9.5;   // m/s into something solid: above it you always go down
 // ---- on foot
 const double FOOT_SPEED = 4.2, SPRINT_K = 1.5;
 const double WALK_FULL = std::tan(30 * DEG), WALK_MAX = std::tan(50 * DEG);
@@ -577,6 +577,22 @@ void Player::dropFrom(double y) {
   takeoff(false);
 }
 
+// somebody skied into you, or you into them: always a knock, and the harder the likelier you both go down
+void Player::bumped(const dvec3& push, double speed) {
+  vel += dvec3(push.x, 0, push.z);
+  if (mode != PlayerMode::Ski || air || hitCool_ > 0) return;
+  hitCool_ = 0.9;
+  if (speed > 7 || (speed > 2.5 && !steadyStraight && rnd01() < 0.75 * smoothstep(2.5, 7, speed))) {
+    crash(push.x * std::cos(heading) - push.z * std::sin(heading) > 0 ? 1 : -1, FallState::Kind::Slam, true);
+    return;
+  }
+  if (speed < 0.8) return;
+  absorbV += std::min(2.4, speed * 0.4);
+  shake_ = std::max(shake_, std::min(0.6, 0.1 + speed / 14));
+  rattle_ = std::max(rattle_, std::min(0.7, speed / 9));
+  events.push_back({PlayerEvent::Type::Bump, float(clamp(0.2 + speed / 10, 0.25, 0.9))});
+}
+
 void Player::knockDown(int side, const dvec3& v, int kind, bool strike) {
   if (mode == PlayerMode::Fall || mode == PlayerMode::Sit) return;
   if (mode == PlayerMode::Walk && skisOn) skisOn = false;
@@ -910,16 +926,37 @@ void Player::bounce(double nx, double nz, double speed, bool soft) {
     double hard = -vn;
     vel.x -= nx * vn * 1.25; vel.z -= nz * vn * 1.25;
     vel *= std::max(0.45, 1 - hard * 0.035);
+    if (mode == PlayerMode::Ski && !steadyStraight && hitCool_ <= 0 && hard > 8 && rnd01() < 0.6 * smoothstep(8, 16, hard)) {   // (fast into a net: now and then it throws you)
+      hitCool_ = 0.8; before_ = v0; hasBefore_ = true;
+      crash(rnd01() < 0.5 ? -1 : 1, FallState::Kind::Tumble, true);
+      return;
+    }
     if (hard > 3) { shake_ = std::max(shake_, std::min(0.5, hard / 16)); events.push_back({PlayerEvent::Type::Bump, float(std::min(1.0, hard / 14))}); }
     return;
   }
   if (vn < 0) {
-    if (mode == PlayerMode::Ski && -vn > CRASH_HIT) {
-      double hard = -vn;
+    // (Dec 30 2026, the user: "if you crash while skiing you should collide and sometimes fall", on every slope: below 40 km/h
+    // you just stood still. Now the thing throws you back, you feel the knock, and the harder it is the likelier you go down)
+    double hard = -vn;
+    const bool ski = mode == PlayerMode::Ski, fresh = hitCool_ <= 0;
+    const bool down = ski && (steadyStraight ? hard > CRASH_HIT : hard > SURE_FALL || (fresh && hard > 3.2 && rnd01() < 0.12 + 0.68 * smoothstep(3.2, SURE_FALL, hard)));
+    if (ski && fresh && hard > 1.2) hitCool_ = 0.7;
+    if (down) {
       vel.x -= nx * vn * 1.3; vel.z -= nz * vn * 1.3;
       vel *= 0.3;
       before_ = v0; hasBefore_ = true;
       crash(rnd01() < 0.5 ? -1 : 1, hard > 12 ? FallState::Kind::Roll : FallState::Kind::Slam, true);
+    } else if (ski && hard > 1.2) {
+      const double back = 1 + (fresh ? 0.42 : 0.1), along = fresh ? std::max(0.4, 1 - hard * 0.07) : 1;
+      vel.x -= nx * vn; vel.z -= nz * vn;                        // (what is left runs along it, slowed by the knock)
+      vel.x *= along; vel.z *= along;
+      vel.x -= nx * vn * (back - 1); vel.z -= nz * vn * (back - 1);
+      if (fresh) {
+        absorbV += std::min(3.2, hard * 0.42);                   // (the knees give)
+        shake_ = std::max(shake_, std::min(0.75, 0.12 + hard / 13));
+        rattle_ = std::max(rattle_, std::min(0.9, hard / 9));
+        events.push_back({PlayerEvent::Type::Bump, float(clamp(0.25 + hard / 10, 0.3, 1))});
+      }
     } else { vel.x -= nx * vn; vel.z -= nz * vn; }
   }
 }
@@ -948,10 +985,10 @@ void Player::animateSki(double dt) {
   double slip = !air && vh > 1.5 ? std::fabs(std::sin(wrapPi(velYaw - heading))) : 0;
   sideslip = lerp(sideslip, std::max(std::max(slip * 1.3, skidAmt_ * 0.9), plow * 0.4), 1 - std::exp(-dt * 12));
   tuck = ctl_.tuck && sp > W_PUSH_V - 1 && !air;
-  // Nobody runs straight down a mountain for long: past some 55 km/h with no edge set the skis start to flutter, the
-  // view shakes harder and harder, and held too long it ends in a fall. Any turn, or braking, settles them again.
+  // Straight down above 170 km/h (the user, Dec 30 2026: only above that) the skis start to flutter, the view shakes harder
+  // and harder, and held too long it ends in a fall. Any turn, or braking, settles them again.
   {
-    const double fast = smoothstep(15, 30, sp);
+    const double fast = smoothstep(170 / 3.6, 205 / 3.6, sp);
     const bool loose = !steadyStraight && mode == PlayerMode::Ski && !air && !brake && std::fabs(steer) < 0.2 && fast > 0;
     wobble_ = clamp(wobble_ + dt * (loose ? 0.1 + 0.3 * fast : -0.8), 0, 1);
     if (wobble_ > 0.25 && !air) {
@@ -964,6 +1001,7 @@ void Player::animateSki(double dt) {
     if (wobble_ >= 1) { wobble_ = 0; crash(rnd01() < 0.5 ? -1 : 1, FallState::Kind::Tumble, true); }
   }
   popT_ += dt;
+  hitCool_ = std::max(0.0, hitCool_ - dt);
   double crouchT = tuck ? 0.21 : brake ? 0.3 : 0.16 + std::fabs(steer) * 0.07 + std::fabs(edge) * 0.06;
   if (charging && !air) crouchT = 0.3 + 0.62 * charge;
   if (air) crouchT = 0.32;

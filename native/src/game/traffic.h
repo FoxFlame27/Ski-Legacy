@@ -49,6 +49,8 @@ public:
     enum class Mode : uint8_t { Road, Parked, Knocked, Gone, Wreck } mode = Mode::Gone;   // (Wreck: traffic.js 'wreck', knocked to a stop: it rests there, crooked, hazards on, until the watchdog takes it out of sight)
     int road = -1, dir = 1;
     double s = 0, v = 0, off = 0, offT = 0, offQ = 0, brake = 0;
+    bool uturn = false;    // turning round across the whole road (deadEnd), while it has legs to drive
+    double turnT = 0;      // how long it has waited at the road's end for a bus to pass before it turns round
     int nextJ = -2;        // junction index (-1 none, -2 not picked yet)
     double x = 0, y = 0, z = 0, yaw = 0, pitch = 0;
     double wait = 0, trip = 0, simAcc = 0, odo = 0;   // odo: metres driven along roads (autotest)
@@ -85,9 +87,11 @@ private:
   double clearance(const Car& c, const dvec3& player, const Drive* you, const std::vector<Obb>& buses) const;
   void placeOnRoad(Car& c);
   void planPass(Car& c, const Drive* you, const std::vector<Obb>& buses);
+  double dt_ = 0;
   std::vector<dvec2> busWas_, busV_;   // (how fast each bus really goes: one at its stop is no oncoming traffic)
   void toRoad(Car& c, int ri, double s, int dir, double v);
   void deadEnd(Car& c, const dvec3& player);
+  bool busComing(const Car& c) const;                      // a bus so near that turning round now would block or touch it
   void addLeg(Car& c, dvec2 from, double yaw0, dvec2 to, double yaw1, bool rev) const;
   void turnOnto(Car& c, int ri, double s, int dir);        // a curve from where it stands onto road ri's lane at s
   void driveLegs(Car& c, double dt, const dvec3& player, const Drive* you, const std::vector<Obb>& buses);

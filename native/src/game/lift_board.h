@@ -33,7 +33,7 @@ public:
   void startShared(LiftLine& line, bool up, int car, int seat, int rank, std::function<void(int)> onSeat);
   /// (multiplayer) how long you take from here until you can get on, s
   double needs(const LiftLine& line, bool up) const;
-  int seatNo() const { return shared_ && seat_ >= 0 ? seat_ : line_ && line_->gondola ? line_->preferredSeat() : 1; }
+  int seatNo() const { return (shared_ || (line_ && line_->gondola)) && seat_ >= 0 ? seat_ : line_ && line_->gondola ? line_->preferredSeat() : 1; }
   /// off the chair at the unloading line: a glide to e, then the skis are yours again
   void unload(const LiftExit& e, double lineYaw, LiftLine* line = nullptr, bool up = true, int car = -1);
   /// out of the cabin at the top: onto the platform while it creeps on, out of the hall and back into the skis
@@ -90,6 +90,9 @@ private:
   double ox_ = 0, oy_ = 0, oz_ = 0, yaw_ = 0, floor_ = -1e30, speed_ = 0, eta_ = 0, t_ = 0, rideT_ = 0, lookT_ = 99, offYaw_ = 0, glance_ = 0, squat_ = 0, sceneT_ = 99, after_ = 99;
   dvec3 load_{0}, wait_{0}, camP_{0}, camL_{0};
   CabinStep stepper_;
+  void stand0(double heading, double dt);
+  void toCabin(double dt);                                    // (from the queue to the next cabin's doors)
+  double left_ = 99;                                          // (s until you start to step in)
   void carrySkis(double dt);                                   // (off your back by hand, into the tube, out of it: rack_)
   double rack_ = 0; int rackCar_ = -1, rackSeat_ = 1, rackHand_ = 1;
   dvec3 sceneAt_{0};

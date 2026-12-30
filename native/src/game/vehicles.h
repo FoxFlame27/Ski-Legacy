@@ -41,6 +41,8 @@ struct CarPose;   // (Phase 7, game/scenefx.h)
 
 struct VehicleModel {
   std::shared_ptr<Model> model;
+  // the car as you see it past 70 m, in the car's own frame: one part a picture, the plain colours together (farCar)
+  std::shared_ptr<Model> far;
   mat4 fit{1};
   vec3 size{1.9f, 1.5f, 4.7f};
   bool ok() const { return bool(model); }
@@ -174,7 +176,7 @@ public:
               const vec4& rim = vec4(1, 1, 1, 0));
   void submit(Renderer& r, gfx::Device& dev, const dvec3& cam);
 private:
-  struct Batch { std::vector<std::pair<glm::dmat4, vec4>> inst[3]; MatrixInstanceBatch gpu[3]; uint32_t cap[3] = {0, 0, 0}; };
+  struct Batch { std::vector<std::pair<glm::dmat4, vec4>> inst[3]; MatrixInstanceBatch gpu[3]; uint32_t cap[3] = {0, 0, 0}; uint64_t id = 0; int idle = 0; };
   std::unordered_map<const Model*, Batch> batches_;
   std::unordered_map<const Model*, const Model*> mid_;   // (this frame's bodies and their lighter ones)
 };

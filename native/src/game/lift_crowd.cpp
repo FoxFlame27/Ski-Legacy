@@ -76,6 +76,17 @@ void LiftCrowd::join(int li, bool gondola, int lane, const dvec2& me) {
 }
 dvec2 LiftCrowd::slot(bool gondola, int k) { return placeOf(gondola, 0, std::max(0, k)); }
 dvec2 LiftCrowd::place() const { return placeOf(mine_.gondola, mine_.lane, std::max(0, mine_.slot)); }
+int LiftCrowd::freeSeat(int li, int car, int seats, double& after) const {
+  after = -1e9;
+  unsigned used = 0;
+  if (auto it = lines_.find(li); it != lines_.end()) {
+    if (auto r = it->second.riders.find(car); r != it->second.riders.end()) for (auto& [look, seat] : r->second) used |= 1u << seat;
+    for (const Agent& g : it->second.agents) if (g.car == car && g.state != Agent::Queue) { used |= 1u << g.seat; after = std::max(after, g.leg ? -9.0 : (g.step.on ? -g.step.t : -g.t) + TURN); }
+  }
+  static const int BEST[6] = {1, 4, 0, 3, 2, 5};
+  for (int k : BEST) if (k < seats && !(used >> k & 1)) return k;
+  return -1;
+}
 bool LiftCrowd::taken(int li, int car) const {
   auto it = lines_.find(li);
   if (it == lines_.end()) return false;
@@ -104,7 +115,7 @@ void LiftCrowd::moveUp(double dt, int li, Line& Q, bool gondola) {
     if (g.wake < 0) g.wake = g.v > 0.35 ? 0 : 0.15 + rnd() * 0.7;   // (who is walking up already just walks on)
     if ((g.wake -= dt) <= 0) { g.slot--; g.wake = -1; }
   }
-  if (mine_.line == li && mine_.slot > 0 && slotFree(li, Q, mine_.lane, mine_.slot - 1) && glm::length(placeOf(gondola, mine_.lane, mine_.slot) - mine_.p) < 0.8) mine_.slot--;
+  if (mine_.line == li && mine_.slot > 0 && slotFree(li, Q, mine_.lane, mine_.slot - 1) && (gondola || glm::length(placeOf(gondola, mine_.lane, mine_.slot) - mine_.p) < 0.8)) mine_.slot--;
 }
 
 void LiftCrowd::update(double dt, Lifts& lifts, World& world, const dvec3& cam, double quiet, int playerLine, int playerCar, int playerSeat) {
@@ -245,6 +256,7 @@ void LiftCrowd::cabins(double dt, int li, LiftLine& l, Line& Q, const dvec3& cam
   for (int c = 0; c < int(l.s.size()); c++) {
     const double q = l.s[size_t(c)], p = c < int(Q.last.size()) ? Q.last[size_t(c)] : q;
     auto crossed = [&](double at) { const double x = pm(q - at, L2), y = pm(at - p, L2); return x < 12 && y < 12 && q != p; };
+    if (watched() && crossed(target) && atBottom) { int in = 0; for (const Agent& g : Q.agents) in += g.car == c && g.state == Agent::Load; auto r = Q.riders.find(c); SL_INFO("[cabin] %.2f line %d car %d at the platform: %d aboard, %d getting in%s", clock_, li, c, r == Q.riders.end() ? 0 : int(r->second.size()), in, li == playerLine_ && c == playerCar_ ? ", yours" : ""); }
     if (crossed(target) && !atBottom && !(li == playerLine_ && c == playerCar_)) { Q.riders.erase(c); for (int k = 0, n = inCabin(li, c); k < n; k++) Q.riders[c].push_back({int(hash1(c * 7 + k, li) * 6), CABIN_SEATS[k]}); }
     if (crossed(off) || (q > off && q < l.L + 8)) {   // the top: out onto the platform, one after the other
       auto r = Q.riders.find(c);
@@ -494,6 +506,7 @@ void LiftCrowd::add(People& people, Lifts& lifts, World& world, const dvec3& cam
         p.pos = dvec3(from.x, y, from.y) + (p.pos - dvec3(from.x, y, from.y)) * e; p.yaw = face + wrapPi(p.yaw - face) * e;
       } else if (k < 1) { const dvec3 a = l.cabinAt(size_t(c), from.x, from.y); const double e = k * k * (3 - 2 * k); p.pos.x = a.x + (p.pos.x - a.x) * e; p.pos.z = a.z + (p.pos.z - a.z) * e; }
       p.skis = !l.gondola; p.anim = PAnim::Sit; p.speed = 0;
+      if (l.gondola) p.cabin = float(LiftLine::CABIN_FLOOR - LiftLine::CABIN_SEAT);
       if (l.gondola) { p.pack = true; p.rack = 1; l.rackOf(size_t(c), seat, p.rackAt, p.rackUp, p.rackOut); }   // (a cabin's skis are in the tubes on its door)
       people.add(p);
     };

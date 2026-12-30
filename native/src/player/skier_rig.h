@@ -67,7 +67,9 @@ struct RigState {
   bool hasSeat = false; three::V3 seat{0};
   /// a bench / a chair / a car or train seat (seating.js): along the facing from the seat point (m); NaN = none
   bool hasBench = false;
-  struct Bench { double back = std::nan(""), front = std::nan(""), floorY = std::nan(""), recline = 0; bool legsOut = false; int wall = 0; } bench;   // (wall: a carriage's side right beside you, -1 left, 1 right: that arm and leg close in)
+  struct Bench { double back = std::nan(""), front = std::nan(""), floorY = std::nan(""), recline = 0; bool legsOut = false; int wall = 0; bool hangs = false; } bench;   // (hangs: a lift's cabin, the ground outside is not its floor)
+  void cabinBench(double floorY) { hasBench = true; bench = Bench(); bench.back = -0.16; bench.front = 0.24; bench.floorY = floorY; bench.hangs = true; }
+    // (wall: a carriage's side right beside you, -1 left, 1 right: that arm and leg close in)
   /// astride a snowmobile (snowmobile.js): seat-relative grip / foot (x left, y up, z forward), steering column
   bool hasSled = false;
   struct Sled { three::V3 grip{0}, foot{0}; double pivot = 0, turn = 0, steer = 0; three::V3 up{0, 1, 0}; } sled;   // (up: the machine lies along the slope and you with it)
@@ -225,7 +227,7 @@ public:
 
   // ---- first person: the view model (skier.js buildFpView / updateFpView): the gloved hands holding their poles,
   // carried in the camera's frame. Per frame after the camera.
-  struct FpViewState { bool skiing = false, air = false; double speed = 0, absorb = 0, brake = 0, rough = 0.5; double edge = 0, tuck = 0, charge = 0; bool foot = false; double tow = 0; three::V3 stick{0}, stickDown{0, -1, 0}, fwd{0, 0, 1}; };   // (tow: on a button lift, one hand on its stick, the poles in the other; foot: on foot in first person: the fists of a run)
+  struct FpViewState { bool skiing = false, air = false; double speed = 0, absorb = 0, brake = 0, rough = 0.5; double edge = 0, tuck = 0, charge = 0; bool foot = false; double aisle = 0, step = 0; double tow = 0; three::V3 stick{0}, stickDown{0, -1, 0}, fwd{0, 0, 1}; };   // (tow: on a button lift, one hand on its stick, the poles in the other; foot: on foot in first person: your hands swing; aisle: the same up the steps and along the aisle of a train or bus, how much of a walk it is (0..1), step: how far through your stride)
   struct FpHand { three::V3 p{0}, v{0}, d{0}, e{0}, ev{0}, dv{0}; bool init = false; three::V3 rootP{0}, cuffP{0}; three::Q rootQ{1, 0, 0, 0}, cuffQ{1, 0, 0, 0}; };
   struct FpView {
     bool built = false, visible = false, arms = true, poles = true, both = false;   // arms: the glove and sleeve are loaded; poles: in the fists
@@ -458,6 +460,10 @@ public:
   /// rig.updateFpView with fpViewState); loads the arm the first time
   void updateFpView(double dt, const Camera& cam, const Player& p, gfx::Device& dev, AssetManager& assets);
   void submit(Renderer& r, bool hideBody) const;
+  struct { double on = 0, step = 0; } aisle;   // (on your way in or out of a train or bus, with your own eyes: FpViewState::aisle, step)
+  /// the arms of the first person, before you need them (they took a moment to load as you first set off)
+  void readyHands(gfx::Device& dev, AssetManager& assets);
+  std::shared_ptr<Model> wornBody() const { return dressed_; }   // (your body in the clothes you put on; none: as it comes)
   /// (drive.js placeRig) you at the wheel of your car: set by the game every frame while you drive (on = false when
   /// out); the rig is posed in the seat after its update, its eyes (in the car's frame) come back in eyeRig
   /// at the helicopter's controls, seen through your own eyes (game/heli_cockpit): your arms, lap and legs
@@ -490,7 +496,9 @@ public:
   /// the original piece). Baked once into the albedo (UV space, like the JS bake), the texture's shading kept.
   void applyOutfit(gfx::Device& dev, const vec4& jacket, const vec4& trousers, const vec4& helmet);
   /// outfits.js applyOutfit(rig, charId, getEquipped(...)): the equipped item ids per slot ("" = the original)
-  void applyOutfitIds(gfx::Device& dev, const std::string& jacket, const std::string& trousers, const std::string& helmet, const std::string& lens);
+  /// (now: waits for it, behind a loading screen; else what you wore stays on until the new look is ready)
+  void applyOutfitIds(gfx::Device& dev, const std::string& jacket, const std::string& trousers, const std::string& helmet, const std::string& lens, bool now = true);
+  void changeClothes();   // (every frame: the new look on, once it is ready)
   /// (showcase.js) the skier select's skier: the athletic ski stance on its skis, looking about, no poles
   bool showcase = false;
   int generation() const { return gen_; }
@@ -510,7 +518,8 @@ private:
   mutable const Model* ownOf_ = nullptr;
   mutable std::string ownGen_;
   std::vector<gfx::Texture> outfitTex_;
-  std::string lookKey_;
+  std::string lookKey_, wornKey_;   // (the look asked for, the one that is on)
+  std::shared_ptr<class DressJob> dressing_;
   gfx::Device* dev_ = nullptr;
   double showT_ = 0;
   Pose pose_;

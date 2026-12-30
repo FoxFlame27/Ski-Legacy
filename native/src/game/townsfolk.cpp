@@ -902,7 +902,7 @@ void PeopleSim::submit(Renderer& r, const dvec3& cam) {
   if (!S.blobInst.empty() && S.blob) {
     if (S.blobInst.size() > S.blobCap) {
       S.blobCap = uint32_t(std::max<size_t>(64, S.blobInst.size()));
-      S.blobs = MatrixInstanceBatch();
+      S.blobs.release(r.device());
       S.blobs.init(r.device(), *S.blob, S.blobCap);
     }
     S.blobs.upload(r.device(), S.blobInst);

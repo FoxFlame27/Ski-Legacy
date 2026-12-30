@@ -356,9 +356,9 @@ void SceneFx::submit(Renderer& r, VehicleDraw& vd, Shapes& shapes, const Camera&
   // ---- the lamp posts' light pools
   if (night_ > 0.2f)
     for (const dvec3& p : lamps_)
-      if (glm::length(p - cp) < 260 * std::max(0.6f, lodScale_)) {
+      if (const double d = glm::length(p - cp), far = 260 * std::max(0.6f, lodScale_); d < far) {
         PointLight l;
-        l.pos = p; l.color = vec3(1.0f, 0.78f, 0.52f) * 55.f * night_; l.range = 17;
+        l.pos = p; l.color = vec3(1.0f, 0.78f, 0.52f) * 55.f * night_ * float(1 - smoothstep(far * 0.7, far, d)); l.range = 17;
         r.addLight(l);
         nLamps_++;
       }

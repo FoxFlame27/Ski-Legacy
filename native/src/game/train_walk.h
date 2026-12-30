@@ -96,6 +96,16 @@ struct TrainWalk {
     begin(true);
     t = -wait;
   }
+  /// (after leave) you are up and about in the carriage already: out from where you stand, eye and dir as the camera is now
+  void from(const TrainRide& tr, const dvec3& eye, const dvec3& dir) {
+    const glm::dmat4 I = glm::inverse(tr.car);
+    const dvec3 p = dvec3(I * glm::dvec4(eye, 1));
+    double best = 1e18;
+    for (double k = 0.5; k < T_.back(); k += 0.05) { const dvec3 q = at(k); const double d = std::hypot(q.x - p.x, q.z - p.z); if (std::fabs(q.x) < 0.7 && d < best) { best = d; t0_ = k; } }
+    t = t0_; dir0_ = last_ = glm::normalize(dvec3(I * glm::dvec4(dir, 0)));
+    look_ = p - at(t0_);
+    if (glm::length(look_) > 4) look_ = dvec3(0);
+  }
   /// one frame on; false: there
   bool step(double dt) { if (!on) return false; t += dt; if (t >= T_.back()) on = false; return on; }
   /// 0 while you walk, to 1 as you sit down (out: 1 to 0 as you stand up): how much of the view is the seat's own
@@ -113,6 +123,15 @@ struct TrainWalk {
     vel = dvec3(tr.car * glm::dvec4(v.x, 0, v.z, 0));
     return true;
   }
+  /// (your own hands) how much of a walk it is right now, and how far through your stride you are: in time with the steps
+  /// in view()
+  double stepping() const {
+    if (!on || t <= 0) return 0;
+    const double k = std::clamp(t, 0.0, T_.back());
+    const dvec3 v = (at(std::min(T_.back(), k + 0.06)) - at(std::max(0.0, k - 0.06))) / 0.12;
+    return smooth(std::hypot(v.x, v.z) / 0.7) * (1 - settled());
+  }
+  double stride() const { return std::fmod(std::max(0.0, t) * 0.95 + 0.25, 1.0); }
   /// still (or again) outside the carriage
   bool outside() const { return on && std::fabs(at(std::clamp(t, 0.0, T_.back())).x) > 1.28; }
   void view(const TrainRide& tr, dvec3& eye, dvec3& dir) const {
@@ -120,9 +139,10 @@ struct TrainWalk {
     dvec3 p = at(k), q = at(std::min(e, k + 0.5)) - at(std::max(0.0, k - 0.05));
     q.y = 0;
     dvec3 d = glm::length(q) > 0.08 ? glm::normalize(glm::normalize(q) + dvec3(0, -0.10, 0)) : out ? last_ : seat_;
-    d = turn(dir0_, d, smooth(k / 0.7));
+    d = turn(dir0_, d, smooth((k - t0_) / 0.7));
     if (!out) d = turn(d, seat_, smooth((k - (e - 2.2)) / 1.3));
     if (!out && look_ != dvec3(0)) p += look_ * (1 - smooth((t + 0.05) / 0.75));   // (from the camera behind you into your own eyes)
+    if (out && look_ != dvec3(0)) p += look_ * (1 - smooth((k - t0_) / 1.2));
     p.y -= 0.022 * std::fabs(std::sin(k * 1.9 * PI)) * smooth(k / 0.4) * smooth((e - k) / 1.0);   // (your steps)
     last_ = d;
     eye = dvec3(tr.car * glm::dvec4(p, 1));
@@ -171,7 +191,7 @@ private:
     add(dvec3(sx * 0.62, way.row, row), WALK * 0.7);
     add(dvec3(sx, tr.seatLocal.y + eyeUp, sz + f * 0.19), 1.0);
   }
-  void begin(bool o) { on = true; out = o; t = 0; last_ = dir0_; }
+  void begin(bool o) { on = true; out = o; t = t0_ = 0; last_ = dir0_; }
   dvec3 at(double k) const {   // (through the points at their times, without a corner)
     size_t i = 0;
     while (i + 2 < T_.size() && T_[i + 1] < k) i++;
@@ -183,7 +203,7 @@ private:
   std::vector<double> T_;
   std::vector<dvec3> by_;
   dvec3 dir0_{0, 0, 1}, seat_{0, 0, 1}, from_{0}, for_{0}, look_{0};
-  double s_ = 1, dz_ = 0, quick_ = 1;
+  double s_ = 1, dz_ = 0, quick_ = 1, t0_ = 0;
   mutable dvec3 last_{0, 0, 1};
 };
 

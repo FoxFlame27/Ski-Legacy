@@ -769,7 +769,13 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
       if (model->name == "rail/station_halt") for (const glm::dmat4& M : inst) for (double x : {-5.6, 1.6, 7.0}) lamps_.push_back(dvec3(M * glm::dvec4(x, 2.7, 1.6, 1)));
       if (model->name == "rail/shelter") for (const glm::dmat4& M : inst) lamps_.push_back(dvec3(M * glm::dvec4(0, 2.35, 0.1, 1)));
     }
-    if (glow > 0) { auto m2 = std::make_shared<Model>(*model); for (auto& mt : m2->materials) mt.glow = glow; model = m2; }
+    if (glow > 0) { auto m2 = std::make_shared<Model>(*model); m2->sameShape(); for (auto& mt : m2->materials) mt.glow = glow; model = m2; }
+    if (model->name == "lamp_post") {   // (lit at night, and seen to be: the panes stayed a dull beige beside a dark post)
+      for (Material& q : model->materials) {
+        if (q.name == "lit_pane") { q.emissive = hexColor("#ffd9a0") * 1.9f; q.emissiveNight = vec2(0.10f, 1.0f); }
+        else if (q.name == "lit_flame") { q.emissive = hexColor("#ffe6bd") * 3.2f; q.emissiveNight = vec2(0.10f, 1.0f); }
+      }
+    }
     if (model->name == "lamp_post") {   // (Phase 7) the head: the top of the bounds, over the box's centre
       vec3 c = (model->bmin + model->bmax) * 0.5f;
       for (const glm::dmat4& M : inst) lamps_.push_back(dvec3(M * glm::dvec4(c.x, model->bmax.y * 0.96, c.z, 1)));
@@ -784,6 +790,7 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
     for (const glm::dmat4& M : inst) {
       double sc = std::cbrt(std::fabs(glm::determinant(glm::dmat3(M))));
       ps.radius = std::max(ps.radius, float(glm::length(dim) * 0.5 * sc));
+      ps.reach = std::max(ps.reach, glm::length(glm::max(glm::abs(model->bmin), glm::abs(model->bmax))) * float(sc));   // (from where it stands to its furthest corner)
       int64_t cx = int64_t(std::floor(M[3][0] / PROP_CELL)), cz = int64_t(std::floor(M[3][2] / PROP_CELL));
       int64_t k = (cx << 32) ^ (cz & 0xffffffff);
       auto it = cellOf.find(k);
@@ -799,11 +806,9 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
       nProps_++;
     }
     for (Cell& c : ps.cells) {
-      c.radius = ps.radius;
-      size_t levels = 2;
-      for (const Mesh& m : model->meshes) for (const Primitive& p : m.primitives) levels = std::max(levels, p.lods.size());
-      for (size_t k = 0; k < std::min<size_t>(4, levels); k++) c.lod[k].init(dev_, *model, uint32_t(c.inst.size()));
+      c.radius = std::max(ps.radius, ps.reach);
     }
+    for (const Mesh& m : model->meshes) for (const Primitive& p : m.primitives) ps.levels = std::clamp(int(p.lods.size()), ps.levels, 4);
     props_.push_back(std::move(ps));
   };
   // (the lifts' towers, terminals and cars are our own models: world/chair_station.h)
@@ -1255,19 +1260,13 @@ void Resort::rebuild(const dvec3& cam) {
       } else if (n == 2 && t0 > 60000) D[0] = std::min(D[0], std::max(45.0, R * 2.5) * k);
     }
     for (Cell& c : ps.cells) {
-      // (a cell is uploaded again only when one of its props changed band: the camera moving 8 m used to re-send every
-      // cell of the resort, a thousand buffers, in one frame)
-      const bool first = c.band.size() != c.inst.size();
-      if (first) c.band.assign(c.inst.size(), 255);
-      bool changed = first;
+      if (c.band.size() != c.inst.size()) c.band.assign(c.inst.size(), 255);
       for (size_t i = 0; i < c.inst.size(); i++) {
         if (c.band[i] == DOWN) continue;   // (knocked over: knockProp)
         const double d = glm::length(dvec3(c.inst[i][3]) - cam);
         const uint8_t b = d > farD ? OFF : d < D[0] ? 0 : d < D[1] ? 1 : d < D[2] ? 2 : 3;
-        if (b != c.band[i]) { c.band[i] = b; changed = true; }
+        c.band[i] = b;
       }
-      if (!changed) continue;
-      uploadCell(c);
     }
   }
 }
@@ -1306,7 +1305,6 @@ int64_t Resort::hideHandle(int64_t h, KnockedProp& out) {
   if (c.band[i] == DOWN) return -1;   // (down already)
   out.model = ps.model; out.M = c.inst[i]; out.radius = ps.radius; out.handle = h;
   c.band[i] = DOWN;
-  uploadCell(c);
   return h;
 }
 
@@ -1335,14 +1333,6 @@ void Resort::standProp(int64_t h) {
   const size_t i = size_t(h & 0xfffff);
   if (i >= c.band.size() || c.band[i] != DOWN) return;
   c.band[i] = 0;   // (its band again at the next rebuild; near you: the full model at once)
-  uploadCell(c);
-}
-
-void Resort::uploadCell(Cell& c) {
-  std::vector<MatrixInstanceBatch::Inst> l[4];
-  for (size_t i = 0; i < c.inst.size(); i++)
-    if (i < c.band.size() && c.band[i] < 4) l[c.band[i]].push_back(MatrixInstanceBatch::pack(c.inst[i], c.origin));
-  for (int k = 0; k < 4; k++) if (!l[k].empty() || c.lod[k].count()) c.lod[k].upload(dev_, l[k]);
 }
 
 void Resort::update(double dt, const dvec3& cam) {
@@ -1510,26 +1500,72 @@ void Resort::submitPropsView(Renderer& r) {
   }
 }
 
-void Resort::submit(Renderer& r, bool props, bool meshes, bool view) {
+void Resort::drawGather(Renderer& r, const PropSet& ps, Gather& g, const std::vector<uint32_t>& ids, const dvec3& o, int level, int cascade) {
+  if (ids.empty()) return;
   const dvec3 cam = r.camera().pos;
-  if (props && view) submitPropsView(r);
-  if (props && !view) for (const PropSet& ps : props_)
-    for (const Cell& c : ps.cells) {
-      dvec3 e(c.radius);
-      dvec3 mn = c.bmin - e, mx = c.bmax + e;
-      bool vis = r.visible(mn, mx), cast = ps.shadow && r.castsShadow(mn, mx);
-      if (!vis && !cast) continue;
-      // (Dec 23) buildings cast into every cascade, near and far copies alike: small props stop at the near cascades, and
-      // with Balanced's two that left the houses unshadowed beyond ~17 m, with a half-lit weave of pixels where the near
-      // cascade hands over
-      const bool big = c.radius > 4;
-      if (c.lod[0].count()) r.submitInstances(c.lod[0], c.origin, 0, cast, nullptr, vis, big ? -2 : -1);   // (only shading the view: the shadow pass only)
-      // (a small prop's second level still stands within the near cascades: it casts as the full one does)
-      for (int k = 1; k < 4; k++) {
-        const bool sh = cast && (big || k == 1);
-        if (c.lod[k].count() && (vis || sh)) r.submitInstances(c.lod[k], c.origin, k, sh, nullptr, vis, big ? -2 : -1);
+  double best = 1e30;
+  for (uint32_t id : ids) { const dvec3 d = dvec3(ps.cells[id >> 20].inst[id & 0xfffff][3]) - cam; best = std::min(best, glm::dot(d, d)); }
+  if (g.at != o || g.ids != ids) {
+    if (ids.size() > g.cap) {
+      g.b.release(dev_);
+      g.cap = uint32_t(std::max<size_t>(4, ids.size() * 3 / 2));
+      g.b.init(dev_, *ps.model, g.cap);
+    }
+    static std::vector<MatrixInstanceBatch::Inst> pk;
+    pk.clear();
+    for (uint32_t id : ids) pk.push_back(MatrixInstanceBatch::pack(ps.cells[id >> 20].inst[id & 0xfffff], o));
+    g.b.upload(dev_, pk);
+    g.ids = ids; g.at = o;
+  }
+  g.b.off = std::max(0.f, float(std::sqrt(best)) - ps.reach);
+  r.submitInstances(g.b, o, level, cascade >= 0, nullptr, cascade < 0, cascade);
+}
+
+void Resort::submitProps(Renderer& r) {
+  if (propDraw_.size() != props_.size()) { propDraw_.clear(); propDraw_.resize(props_.size()); }
+  const dvec3 cam = r.camera().pos, o = glm::floor(cam / 64.0) * 64.0;
+  const int nC = std::min(4, r.shadowCascades());
+  static std::vector<uint32_t> see[4], cast[4][4];
+  for (size_t si = 0; si < props_.size(); si++) {
+    const PropSet& ps = props_[si];
+    if (!ps.model) continue;
+    for (int l = 0; l < 4; l++) { see[l].clear(); for (int c = 0; c < 4; c++) cast[l][c].clear(); }
+    // (Dec 23) buildings cast into every cascade, near and far copies alike: small props stop at the near cascades, and
+    // with Balanced's two that left the houses unshadowed beyond ~17 m, with a half-lit weave of pixels where the near
+    // cascade hands over
+    const bool big = ps.radius > 4;
+    const int nK = big ? nC : std::min(nC, nC >= 3 ? 2 : 1);
+    const float R = std::max(ps.radius, ps.reach);
+    bool any = false;
+    for (size_t ci = 0; ci < ps.cells.size(); ci++) {
+      const Cell& c = ps.cells[ci];
+      if (c.band.size() != c.inst.size()) continue;
+      const dvec3 e(c.radius), mn = c.bmin - e, mx = c.bmax + e;
+      const bool vis = r.visible(mn, mx), sh = ps.shadow && r.castsShadow(mn, mx);
+      if (!vis && !sh) continue;
+      for (size_t i = 0; i < c.inst.size(); i++) {
+        if (c.band[i] >= 4) continue;
+        const int b = std::min(int(c.band[i]), ps.levels - 1);
+        const vec3 p = vec3(dvec3(c.inst[i][3]) - cam);
+        const uint32_t id = uint32_t(ci << 20 | i);
+        if (vis && r.sphereVisible(p, R)) { see[b].push_back(id); any = true; }
+        // (a small prop's second level still stands within the near cascades: it casts as the full one does)
+        if (sh && (big || c.band[i] <= 1)) for (int k = 0; k < nK; k++) if (r.sphereInCascade(p, R, k)) { cast[b][k].push_back(id); any = true; }
       }
     }
+    if (!any) continue;
+    if (!propDraw_[si]) propDraw_[si] = std::make_unique<PropDraw>();
+    PropDraw& D = *propDraw_[si];
+    for (int l = 0; l < 4; l++) {
+      drawGather(r, ps, D.see[l], see[l], o, l, -1);
+      for (int k = 0; k < nK; k++) drawGather(r, ps, D.cast[l][k], cast[l][k], o, big ? l + 1 : l, k);   // (a building's lighter copy casts, as submitModel)
+    }
+  }
+}
+
+void Resort::submit(Renderer& r, bool props, bool meshes, bool view) {
+  const dvec3 cam = r.camera().pos;
+  if (props) { if (view) submitPropsView(r); else submitProps(r); }
   if (meshes) {
     for (const Chunk& c : chunks_) {
       if (!c.model) continue;

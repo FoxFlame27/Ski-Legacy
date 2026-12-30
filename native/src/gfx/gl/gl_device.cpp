@@ -13,12 +13,14 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <chrono>
+#include <string>
 
 namespace sl::gfx {
 
 namespace {
 struct GLTex { GLuint id = 0; GLenum target = GL_TEXTURE_2D; size_t bytes = 0; int tag = 0; };
-struct GLRT { GLuint fbo = 0; Texture color, depth; int w = 0, h = 0; GLuint rbColor = 0, rbDepth = 0; int samples = 1; };
+struct GLRT { GLuint fbo = 0; Texture color, depth; int w = 0, h = 0; GLuint rbColor = 0, rbDepth = 0; int samples = 1; int cf = -1, df = -1; };   // (cf, df: the formats, -1 none)
 // (a uniform: its name, where the name stood when it was last asked for, its place, the value it has: `have` bytes of v)
 struct Uni { std::string n; const char* p = nullptr; GLint l = -1; size_t have = 0; float v[16] = {}; };
 struct GLProg {
@@ -29,6 +31,32 @@ struct GLProg {
   std::array<int, SLOTS> slot;   // (by the name's address: which of them)
   GLProg() { slot.fill(-1); }
 };
+// (a buffer: its room on the card, whether it holds 16-bit indices, and what replaceBuffer put in last: so many bytes, their sum)
+struct GLBuf { GLuint id = 0; GLenum target = GL_ARRAY_BUFFER; size_t size = 0; int tag = 0; bool half = false; size_t used = 0; uint64_t sum = 0; };
+// What is looked up for every draw and every picture bound, by its handle: an array. (A hash map missed the caches for each
+// of them, with tens of thousands of things in it: near a millisecond a frame.)
+template <class T> class ByHandle {
+public:
+  struct Slot { T second{}; bool on = false; };
+  T& operator[](uint32_t h) { if (h >= v_.size()) v_.resize(std::max(size_t(h) + 1, v_.size() + v_.size() / 2)); v_[h].on = true; return v_[h].second; }
+  Slot* find(uint32_t h) { return h < v_.size() && v_[h].on ? &v_[h] : nullptr; }
+  Slot* end() { return nullptr; }
+  void erase(Slot* s) { *s = Slot{}; }
+  template <class F> void each(F&& f) { for (Slot& s : v_) if (s.on) f(s.second); }
+private:
+  std::vector<Slot> v_;
+};
+uint64_t sumOf(const void* data, size_t n) {
+  const uint8_t* p = static_cast<const uint8_t*>(data);
+  uint64_t h[4] = {0x9E3779B97F4A7C15ull ^ n, 0xC2B2AE3D27D4EB4Full, 0x165667B19E3779F9ull, 0x27D4EB2F165667C5ull};
+  auto mix = [](uint64_t& a, uint64_t w) { a = (a ^ w) * 0x9FB21C651E98DF25ull; a ^= a >> 32; };
+  uint64_t w;
+  for (; n >= 32; n -= 32) for (int k = 0; k < 4; k++, p += 8) { std::memcpy(&w, p, 8); mix(h[k], w); }
+  for (; n >= 8; n -= 8, p += 8) { std::memcpy(&w, p, 8); mix(h[0], w); }
+  if (n) { w = 0; std::memcpy(&w, p, n); mix(h[1], w); }
+  mix(h[0], h[1]); mix(h[2], h[3]); mix(h[0], h[2]);
+  return h[0];
+}
 
 GLenum attribType(AttribType t) {
   switch (t) {
@@ -138,9 +166,9 @@ public:
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
   }
   ~GLDevice() override {
-    for (auto& [k, v] : vaos_) glDeleteVertexArrays(1, &v.id);
-    for (auto& [k, t] : texs_) glDeleteTextures(1, &t.id);
-    for (auto& [k, b] : bufs_) glDeleteBuffers(1, &b);
+    vaos_.each([](Vao& v) { glDeleteVertexArrays(1, &v.id); });
+    texs_.each([](GLTex& t) { glDeleteTextures(1, &t.id); });
+    bufs_.each([](GLBuf& b) { glDeleteBuffers(1, &b.id); });
     for (auto& [k, p] : progs_) glDeleteProgram(p.id);
     for (auto& [k, r] : rts_) glDeleteFramebuffers(1, &r.fbo);
   }
@@ -150,16 +178,15 @@ public:
     GLuint b = 0;
     glGenBuffers(1, &b);
     GLenum target = usage == BufferUsage::Index ? GL_ELEMENT_ARRAY_BUFFER : usage == BufferUsage::Uniform ? GL_UNIFORM_BUFFER : GL_ARRAY_BUFFER;
-    if (target == GL_ELEMENT_ARRAY_BUFFER) glBindVertexArray(0); curVao_ = 0;
+    if (target == GL_ELEMENT_ARRAY_BUFFER) noVao();
     glBindBuffer(target, b);
     glBufferData(target, GLsizeiptr(bytes), data, dynamic ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW);
     glBindBuffer(target, 0);
     uint32_t h = next_++;
-    bufs_[h] = b;
-    bufTarget_[h] = target;
-    bufSize_[h] = bytes;
+    GLBuf& q = bufs_[h];
+    q.id = b; q.target = target; q.size = bytes; q.tag = tag_;
     bufBytes_ += bytes;
-    bufTag_[h] = tag_; rows_[size_t(tag_)].buffers += bytes; rows_[size_t(tag_)].nBuf++;
+    rows_[size_t(tag_)].buffers += bytes; rows_[size_t(tag_)].nBuf++;
     return Buffer{h};
   }
   Buffer createIndices(const uint32_t* idx, size_t n) override {
@@ -169,31 +196,61 @@ public:
     std::vector<uint16_t> s(n + (n & 1), 0);
     for (size_t i = 0; i < n; i++) s[i] = uint16_t(idx[i]);
     const Buffer b = createBuffer(BufferUsage::Index, s.data(), s.size() * 2, false);
-    short_.insert(b.id);
+    bufs_[b.id].half = true;
     return b;
   }
   void updateBuffer(Buffer b, const void* data, size_t bytes, size_t offset) override {
-    GLenum t = bufTarget_[b.id];
-    if (t == GL_ELEMENT_ARRAY_BUFFER) glBindVertexArray(0); curVao_ = 0;
-    glBindBuffer(t, bufs_[b.id]);
-    glBufferSubData(t, GLintptr(offset), GLsizeiptr(bytes), data);
-    glBindBuffer(t, 0);
+    auto it = bufs_.find(b.id);
+    if (it == bufs_.end()) return;
+    GLBuf& q = it->second;
+    if (q.target == GL_ELEMENT_ARRAY_BUFFER) noVao();
+    q.used = 0;
+    glBindBuffer(q.target, q.id);
+    glBufferSubData(q.target, GLintptr(offset), GLsizeiptr(bytes), data);
+    glBindBuffer(q.target, 0);
+  }
+  void writeFresh(Buffer b, const void* data, size_t bytes, size_t offset) override {
+    auto it = bufs_.find(b.id);
+    if (it == bufs_.end()) return;
+    GLBuf& q = it->second;
+    if (q.target == GL_ELEMENT_ARRAY_BUFFER) noVao();
+    q.used = 0;
+    glBindBuffer(q.target, q.id);
+    void* p = glMapBufferRange(q.target, GLintptr(offset), GLsizeiptr(bytes), GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
+    if (p) std::memcpy(p, data, bytes);
+    if (!p || !glUnmapBuffer(q.target)) glBufferSubData(q.target, GLintptr(offset), GLsizeiptr(bytes), data);
+    glBindBuffer(q.target, 0);
   }
   void replaceBuffer(Buffer b, const void* data, size_t bytes) override {
-    GLenum t = bufTarget_[b.id];
-    if (t == GL_ELEMENT_ARRAY_BUFFER) glBindVertexArray(0); curVao_ = 0;
-    glBindBuffer(t, bufs_[b.id]);
-    if (bytes > bufSize_[b.id]) { bufBytes_ += bytes - bufSize_[b.id]; rows_[size_t(bufTag_[b.id])].buffers += bytes - bufSize_[b.id]; bufSize_[b.id] = bytes; }
-    glBufferData(t, GLsizeiptr(bufSize_[b.id]), nullptr, GL_DYNAMIC_DRAW); // orphan
-    if (bytes) glBufferSubData(t, 0, GLsizeiptr(bytes), data);
-    glBindBuffer(t, 0);
+    auto it = bufs_.find(b.id);
+    if (it == bufs_.end() || !bytes) return;
+    GLBuf& q = it->second;
+    // (the very same as it holds: the lamps and houses in view that stand where they stood in the last picture)
+    const uint64_t sum = sumOf(data, bytes);
+    if (q.used == bytes && q.sum == sum) return;
+    q.used = bytes; q.sum = sum;
+    if (q.target == GL_ELEMENT_ARRAY_BUFFER) noVao();
+    // new room for it, the old one may still be read by the picture before: as much as it needs, in steps (the driver has
+    // one of that size ready again); it used to ask for the most the buffer could ever hold, every time
+    size_t room = 256;
+    while (room < bytes) room *= 2;
+    if (room != q.size) {
+      bufBytes_ += room; bufBytes_ -= std::min(bufBytes_, q.size);
+      MemRow& r = rows_[size_t(q.tag)];
+      r.buffers += room; r.buffers -= std::min(r.buffers, q.size);
+      q.size = room;
+    }
+    glBindBuffer(q.target, q.id);
+    glBufferData(q.target, GLsizeiptr(room), nullptr, GL_DYNAMIC_DRAW);
+    glBufferSubData(q.target, 0, GLsizeiptr(bytes), data);
+    glBindBuffer(q.target, 0);
   }
   bool readBuffer(Buffer b, std::vector<uint8_t>& out) override {
     out.clear();
     auto it = bufs_.find(b.id);
     if (it == bufs_.end()) return false;
-    out.resize(bufSize_[b.id]);
-    glBindBuffer(GL_COPY_READ_BUFFER, it->second);
+    out.resize(it->second.size);
+    glBindBuffer(GL_COPY_READ_BUFFER, it->second.id);
     glGetBufferSubData(GL_COPY_READ_BUFFER, 0, GLsizeiptr(out.size()), out.data());
     glBindBuffer(GL_COPY_READ_BUFFER, 0);
     return true;
@@ -201,16 +258,15 @@ public:
   void destroy(Buffer b) override {
     auto it = bufs_.find(b.id);
     if (it == bufs_.end()) return;
-    glDeleteBuffers(1, &it->second);
-    bufBytes_ -= std::min(bufBytes_, bufSize_[b.id]);
-    { MemRow& r = rows_[size_t(bufTag_[b.id])]; r.buffers -= std::min(r.buffers, bufSize_[b.id]); r.nBuf--; bufTag_.erase(b.id); }
-    bufSize_.erase(b.id);
-    bufTarget_.erase(b.id);
-    short_.erase(b.id);
+    GLBuf& q = it->second;
+    glDeleteBuffers(1, &q.id);
+    bufBytes_ -= std::min(bufBytes_, q.size);
+    { MemRow& r = rows_[size_t(q.tag)]; r.buffers -= std::min(r.buffers, q.size); r.nBuf--; }
     bufs_.erase(it);
   }
 
   void packPictures(bool on) override { pack_ = on; }
+  bool packing() const override { return pack_ && supportsBC(true) && supportsBC(false); }
   Texture createTexture(const TextureDesc& d, const void* pixels) override {
     const bool srgb = d.format == TexFormat::SRGBA8;
     if (d.pack && pack_ && pixels && d.mipmaps && d.filter == Filter::Trilinear && (srgb || d.format == TexFormat::RGBA8) && d.width >= 16 && d.height >= 16 && supportsBC(srgb)) {
@@ -408,17 +464,17 @@ public:
     glBindVertexArray(vao);
     curVao_ = vao;
     for (const auto& a : attribs) {
-      glBindBuffer(GL_ARRAY_BUFFER, bufs_[buffers[a.buffer].id]);
+      glBindBuffer(GL_ARRAY_BUFFER, bufs_[buffers[a.buffer].id].id);
       glEnableVertexAttribArray(a.location);
       glVertexAttribPointer(a.location, a.components, attribType(a.type), a.normalized ? GL_TRUE : GL_FALSE,
                             GLsizei(a.stride), reinterpret_cast<const void*>(uintptr_t(a.offset)));
       glVertexAttribDivisor(a.location, a.perInstance ? 1 : 0);
     }
-    if (index) glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, bufs_[index.id]);
+    if (index) glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, bufs_[index.id].id);
     glBindVertexArray(0); curVao_ = 0;
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     uint32_t h = next_++;
-    vaos_[h] = {vao, index && short_.count(index.id) > 0};
+    vaos_[h] = {vao, index && bufs_[index.id].half, layoutOf(attribs)};
     return VertexInput{h};
   }
   void destroy(VertexInput v) override {
@@ -432,7 +488,7 @@ public:
   RenderTarget createRenderTarget(int w, int h, bool withColor, TexFormat color, bool withDepth, TexFormat depth,
                                   bool depthCompare) override {
     GLRT rt;
-    rt.w = w; rt.h = h;
+    rt.w = w; rt.h = h; rt.cf = withColor ? int(color) : -1; rt.df = withDepth ? int(depth) : -1;
     glGenFramebuffers(1, &rt.fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, rt.fbo);
     if (withColor) {
@@ -458,7 +514,7 @@ public:
   }
   RenderTarget createRenderTargetMS(int w, int h, int samples, TexFormat color, TexFormat depth) override {
     GLRT rt;
-    rt.w = w; rt.h = h; rt.samples = samples;
+    rt.w = w; rt.h = h; rt.samples = samples; rt.cf = int(color); rt.df = int(depth);
     glGenFramebuffers(1, &rt.fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, rt.fbo);
     GLint ci, di; GLenum f, t;
@@ -534,6 +590,7 @@ public:
 
   void bindRenderTarget(RenderTarget rt, int w, int h) override {
     glBindFramebuffer(GL_FRAMEBUFFER, rt ? rts_[rt.id].fbo : 0);
+    into_ = rt.id;
     glViewport(0, 0, w, h);
     glDisable(GL_SCISSOR_TEST);
   }
@@ -611,7 +668,7 @@ public:
     glBindTexture(GL_TEXTURE_2D, id);
     if (unit >= 0 && unit < MAX_UNITS) boundTex_[unit] = id;
   }
-  void bindUniformBuffer(int binding, Buffer b) override { glBindBufferBase(GL_UNIFORM_BUFFER, binding, bufs_[b.id]); }
+  void bindUniformBuffer(int binding, Buffer b) override { glBindBufferBase(GL_UNIFORM_BUFFER, binding, bufs_[b.id].id); }
 
   // (a value the program has already is not sent again: a driver takes every one as a change, and gives the next draw a
   // fresh copy of all of them)
@@ -627,6 +684,68 @@ public:
     else u->have = 0;
     glUniformMatrix4fv(u->l, count, GL_FALSE, m);
   }
+  void noteWays(bool on) override { noting_ = on; }
+  std::string ways() const override { std::vector<std::string> w = ways_; std::sort(w.begin(), w.end()); std::string s; for (auto& l : w) s += l + "\n"; return s; }
+  bool warm(const char* list, size_t& at, double seconds) override {
+    const auto t0 = std::chrono::steady_clock::now();
+    if (!warmBuf_) {
+      const std::vector<uint8_t> none(4096, 0);
+      glGenBuffers(1, &warmBuf_); glBindBuffer(GL_ARRAY_BUFFER, warmBuf_); glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(none.size()), none.data(), GL_STATIC_DRAW); glBindBuffer(GL_ARRAY_BUFFER, 0);
+      noVao();
+      glGenBuffers(1, &warmIdx_); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, warmIdx_); glBufferData(GL_ELEMENT_ARRAY_BUFFER, 64, none.data(), GL_STATIC_DRAW); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    }
+    bool more = false;
+    const char* p = list + std::min(at, std::strlen(list));
+    while (*p) {
+      const char* e = std::strchr(p, '\n');
+      if (!e) e = p + std::strlen(p);
+      const std::string l(p, e);
+      p = *e ? e + 1 : e;
+      const size_t a = l.find('|'), b = a == std::string::npos ? a : l.find('|', a + 1), c = b == std::string::npos ? b : l.find('|', b + 1);
+      if (c == std::string::npos) continue;
+      GLuint prog = 0;
+      for (auto& [h, g] : progs_) if (g.name.size() == a && l.compare(0, a, g.name) == 0) prog = g.id;
+      int cf = -1, df = -1, ms = 0, st = 0;
+      if (!prog || std::sscanf(l.c_str() + b + 1, "%d %d %d|%d", &cf, &df, &ms, &st) != 4) continue;
+      GLuint fbo = 0; bool there = cf == -2, isMs = false;
+      for (auto& [h, r] : rts_) if (r.cf == cf && r.df == df && (!there || (r.samples > 1) == (ms != 0))) { fbo = r.fbo; isMs = r.samples > 1; there = true; }
+      if (!there) continue;
+      GLuint vao = 0;
+      glGenVertexArrays(1, &vao); glBindVertexArray(vao);
+      glBindBuffer(GL_ARRAY_BUFFER, warmBuf_);
+      const std::string lay = l.substr(a + 1, b - a - 1);
+      for (size_t q = 0; q < lay.size();) {
+        unsigned loc = 0, buf = 0, off = 0, stride = 0; int n = 0, ty = 0, norm = 0, inst = 0;
+        const size_t s = lay.find(';', q);
+        if (std::sscanf(lay.c_str() + q, "%u %u %d %d %d %u %u %d", &loc, &buf, &n, &ty, &norm, &off, &stride, &inst) == 8) {
+          glEnableVertexAttribArray(loc);
+          glVertexAttribPointer(loc, n, attribType(AttribType(ty)), norm ? GL_TRUE : GL_FALSE, GLsizei(stride), reinterpret_cast<const void*>(uintptr_t(off)));
+          glVertexAttribDivisor(loc, inst ? 1 : 0);
+        }
+        if (s == std::string::npos) break;
+        q = s + 1;
+      }
+      glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, warmIdx_);
+      glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+      glViewport(0, 0, 4, 4); glEnable(GL_SCISSOR_TEST); glScissor(0, 0, 1, 1);
+      PipelineState ps; ps.depth = DepthTest::Off; ps.depthWrite = false; ps.cull = Cull::None;
+      ps.blend = Blend(st & 15); ps.colorWrite = (st & 16) != 0; ps.alphaToCoverage = (st & 32) != 0 && isMs;
+      pipeValid_ = false; setPipeline(ps);
+      glUseProgram(prog);
+      if (st & 64) glDrawElements(GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, nullptr); else glDrawArrays(GL_TRIANGLES, 0, 3);
+      glBindVertexArray(0);
+      glDeleteVertexArrays(1, &vao);
+      if (std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() > seconds && *p) { more = true; break; }
+    }
+    at = size_t(p - list);
+    glFlush();
+    while (glGetError() != GL_NO_ERROR) {}   // (a way this quality has no use for)
+    glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0); into_ = 0;
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glUseProgram(0); cur_ = nullptr; curProg_ = 0; curVao_ = 0; pipeValid_ = false;
+    return !more;
+  }
   void setUniformBlock(const char* n, int binding) override {
     if (!cur_) return;
     GLuint idx = glGetUniformBlockIndex(cur_->id, n);
@@ -635,6 +754,7 @@ public:
 
   void draw(VertexInput v, uint32_t count, uint32_t first) override {
     bindVao(vaos_[v.id].id);
+    if (noting_) note(vaos_[v.id].layout, false);
     glDrawArrays(GL_TRIANGLES, GLint(first), GLsizei(count));
     draws_++;
     tris_ += count / 3;
@@ -642,6 +762,7 @@ public:
   void drawIndexed(VertexInput v, IndexType t, uint32_t count, uint32_t first, uint32_t instances) override {
     const Vao vao = vaos_[v.id];
     bindVao(vao.id);
+    if (noting_) note(vao.layout, true);
     const bool half = t == IndexType::U16 || vao.half;
     const GLenum it = half ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
     const void* off = reinterpret_cast<const void*>(uintptr_t(first) * (half ? 2 : 4));
@@ -649,6 +770,19 @@ public:
     else glDrawElementsInstanced(GL_TRIANGLES, GLsizei(count), it, off, GLsizei(instances));
     draws_++;
     tris_ += uint64_t(count / 3) * instances;
+  }
+  void drawIndexedMulti(VertexInput v, const MultiDraw* d, uint32_t n) override {
+    if (!n) return;
+    const Vao vao = vaos_[v.id];
+    bindVao(vao.id);
+    if (noting_) note(vao.layout, true);
+    mCount_.resize(n); mAt_.resize(n); mBase_.resize(n);
+    for (uint32_t i = 0; i < n; i++) {
+      mCount_[i] = GLsizei(d[i].count); mAt_[i] = reinterpret_cast<const void*>(uintptr_t(d[i].first) * (vao.half ? 2 : 4)); mBase_[i] = GLint(d[i].base);
+      tris_ += d[i].count / 3;
+    }
+    glMultiDrawElementsBaseVertex(GL_TRIANGLES, mCount_.data(), vao.half ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT, mAt_.data(), GLsizei(n), mBase_.data());
+    draws_++;
   }
   void readPixels(int w, int h, std::vector<uint8_t>& rgba) override {
     rgba.resize(size_t(w) * h * 4);
@@ -728,6 +862,7 @@ private:
     if (e && double(bytes) >= std::atof(e) * 1048576) SL_INFO("[tex] %.2f MB %d x %d %s, %s", double(bytes) / 1048576, d.width, d.height, kind, rows_[size_t(tag_)].tag.c_str());
   }
   void bindVao(GLuint vao) { if (vao != curVao_) { glBindVertexArray(vao); curVao_ = vao; } }
+  void noVao() { glBindVertexArray(0); curVao_ = 0; }   // (binding an index buffer would change the vertex input in use)
   // a uniform of the program in use: found by its name's address, no string built or hashed per uniform per draw (the
   // name compared as well: a caller may format several names into one buffer). nullptr: the program has none of that name
   Uni* uni(const char* n) {
@@ -748,15 +883,40 @@ private:
     return false;
   }
 
+  // ---- (Device::warm) a way of drawing: "program|layout of the points|picture drawn into|state"
+  std::vector<std::string> layouts_{std::string()};   // (each "location buffer components type normalised offset stride instanced;...")
+  uint32_t into_ = 0;
+  bool noting_ = false;
+  std::vector<std::string> ways_;
+  std::unordered_set<uint64_t> wayKeys_;
+  GLuint warmBuf_ = 0, warmIdx_ = 0;
+  uint16_t layoutOf(const std::vector<VertexAttrib>& at) {
+    std::string s;
+    char b[80];
+    for (const auto& a : at) { std::snprintf(b, sizeof b, "%u %u %d %d %d %u %u %d;", a.location, a.buffer, a.components, int(a.type), int(a.normalized), a.offset, a.stride, int(a.perInstance)); s += b; }
+    for (size_t i = 0; i < layouts_.size(); i++) if (layouts_[i] == s) return uint16_t(i);
+    layouts_.push_back(s);
+    return uint16_t(layouts_.size() - 1);
+  }
+  void note(uint16_t layout, bool indexed) {
+    if (!cur_) return;
+    const GLRT* rt = nullptr;
+    if (into_) if (auto it = rts_.find(into_); it != rts_.end()) rt = &it->second;
+    const int cf = rt ? rt->cf : -2, df = rt ? rt->df : -2, ms = rt && rt->samples > 1;
+    const int st = int(state_.blend) | int(state_.colorWrite) << 4 | int(state_.alphaToCoverage) << 5 | int(indexed) << 6;
+    const uint64_t key = uint64_t(cur_->id) << 40 | uint64_t(layout) << 24 | uint64_t((cf + 3) & 15) << 20 | uint64_t((df + 3) & 15) << 16 | uint64_t(ms) << 15 | uint64_t(st);
+    if (!wayKeys_.insert(key).second) return;
+    char b[64];
+    std::snprintf(b, sizeof b, "|%d %d %d|%d", cf, df, ms, st);
+    ways_.push_back(cur_->name + "|" + layouts_[layout] + b);
+  }
+
   DeviceInfo info_;
   uint32_t next_ = 1;
-  struct Vao { GLuint id = 0; bool half = false; };   // (half: its indices are 16-bit, createIndices)
-  std::unordered_map<uint32_t, GLuint> bufs_;
-  std::unordered_map<uint32_t, Vao> vaos_;
-  std::unordered_set<uint32_t> short_;
-  std::unordered_map<uint32_t, GLenum> bufTarget_;
-  std::unordered_map<uint32_t, size_t> bufSize_;
-  std::unordered_map<uint32_t, GLTex> texs_;
+  struct Vao { GLuint id = 0; bool half = false; uint16_t layout = 0; };   // (half: its indices are 16-bit, createIndices)
+  ByHandle<GLBuf> bufs_;
+  ByHandle<Vao> vaos_;
+  ByHandle<GLTex> texs_;
   std::unordered_map<uint32_t, GLProg> progs_;
   std::unordered_map<uint32_t, GLRT> rts_;
   std::unordered_map<uint32_t, size_t> rtBytes_;
@@ -774,7 +934,9 @@ private:
   size_t texBytes_ = 0, bufBytes_ = 0, msBytes_ = 0;
   std::vector<MemRow> rows_{MemRow{"(untagged)", 0, 0, 0, 0}};
   int tag_ = 0;
-  std::unordered_map<uint32_t, int> bufTag_;
+  std::vector<GLsizei> mCount_;   // (drawIndexedMulti's lists)
+  std::vector<const void*> mAt_;
+  std::vector<GLint> mBase_;
   enum { RING = 4 };
   struct GpuPass { std::string name; GLuint q[RING] = {0, 0, 0, 0}; bool pending[RING] = {false, false, false, false}; double sum = 0, max = 0; int n = 0; };
   std::vector<GpuPass> passes_;

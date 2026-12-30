@@ -34,6 +34,7 @@ struct ModelLoadOptions {
   // (the cars) never simplified to the triangle budget: seen from 40 cm away inside, a thinned cabin is shards; they
   // get lighter by their own levels of detail far away (game/vehicles)
   bool whole = false;
+  bool shell = true;              // its shadow as one piece (engine/shadow_shell); false: a model that is only taken apart (the cars)
   bool solid = false;             // keep the triangles as what stops and carries somebody on foot (world/solid_map)
   // The extra LODs are drawn with per-vertex colours taken from the base colour map instead of the textures
   // (Model::lodMaterials). For Meshy models whose atlas is thousands of tiny UV islands (the gondola cabin): any

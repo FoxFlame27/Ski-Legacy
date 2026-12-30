@@ -1,5 +1,6 @@
 // The player's body: player.js's feed of the skier rig (update(): the rig state from the controller, every frame),
 // the models (main.js makeRig: your character's _rigged / _anims, the equipped skis, the poles) and drawing.
+#include "world/lifts.h"
 #include "world/drag_gear.h"
 #include "world/snowtrails.h"
 #include "game/pageexport.h"
@@ -90,16 +91,20 @@ std::shared_ptr<RigModel> rigModel(AssetManager& assets, const std::string& char
                                    const std::string& animsIn) {
   const std::string file = fileIn.empty() ? charId + "_rigged" : fileIn, animsName = animsIn == "-" ? charId + "_anims" : animsIn;
   auto& cache = rigModels();
-  auto it = cache.find(charId);
+  // (by the file it comes from: the skiers on the slopes go by the same names as your own two. Kept by the name alone,
+  // whoever changed from the man to the woman in the menu got the passer-by's body, all three of its copies at once,
+  // the light patches of one coming through the other. Dec 30 2026, the user's picture: "why does she look so bugged out")
+  const std::string who = charId + "|" + file + "|" + animsName;
+  auto it = cache.find(who);
   if (it != cache.end()) return it->second;
   ModelLoadOptions oc;
   oc.maxTextureSize = 1024;
-  // (the first character loaded is yours, seen from a few metres all game long: its 2048 px colour map, +17 MB; the
-  // others on the slopes keep 1024 px)
-  if (cache.empty()) oc.colorTextureSize = 2048;
+  // (your own two, seen from a few metres all game long: their 2048 px colour map, +17 MB each; the others on the slopes
+  // keep 1024 px)
+  const bool mine = file == "skier_drip_rigged" || file == "skier_blue_rigged", shell = file.rfind("skier_own_", 0) == 0;
+  if (mine || cache.empty()) oc.colorTextureSize = 2048;
   oc.keepCpu = true;   // (the measurements read the skinned vertices; the outfits the albedo)
   // (your own two down jackets the most; the shell jackets on the slopes a little)
-  const bool mine = charId == "skier_drip" || charId == "skier_blue", shell = file.rfind("skier_own_", 0) == 0;
   static const bool full = std::getenv("SKI_LEGACY_FULLJACKET") != nullptr;   // (as they were, for comparing)
   if (!full && mine) oc.reshape = [](Model& m, std::vector<float>& v) { slimJacket(m, v, {0.68, 0.70, 0.83, 0.86, 0.92, 0.036}); };
   else if (!full && shell) oc.reshape = [](Model& m, std::vector<float>& v) { slimJacket(m, v, {0.82, 0.80, 0.86, 0.94, 0.97, 0.014}); };
@@ -111,13 +116,13 @@ std::shared_ptr<RigModel> rigModel(AssetManager& assets, const std::string& char
   auto m = std::make_shared<RigModel>();
   if (!body || !m->build(body, anims.get(), [&](double x, double z, double y) { return ground(x, z, y); })) {
     SL_WARN("rig: %s could not be built", charId.c_str());
-    cache[charId] = nullptr;
+    cache[who] = nullptr;
     return nullptr;
   }
   m->bindSkiClips(SkiClips::get(assets));
   SL_INFO("rig %s: %zu bones, legs %.3f m, arms %.3f m, hips +-%.3f, back %.3f / seat %.3f, clips %s", charId.c_str(), m->bones.size(), m->legLen, m->armLen,
           m->hipHalfW, m->backDepth, m->seatDepth, m->hasClips ? "idle / walk / run" : "none");
-  cache[charId] = m;
+  cache[who] = m;
   return m;
 }
 
@@ -150,7 +155,7 @@ bool PlayerSkier::load(AssetManager& assets, const std::string& colour, const st
   rig.init(model_, gear_, true, true, [](double, double, double) { return 0.0; });
   gen_++;
   dressed_.reset();
-  lookKey_.clear();
+  lookKey_.clear(); wornKey_.clear(); dressing_.reset();
   return true;
 }
 
@@ -233,9 +238,10 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
   st.seat = V3(p.renderPos);
   if (p.mode == PlayerMode::Sit && sled) { st.hasSled = true; st.sled = sledShape; }
   else if (p.mode == PlayerMode::Sit && trainSeat > 0) { st.hasBench = true; st.bench.back = -0.20; st.bench.front = 0.25; st.bench.floorY = p.renderPos.y - trainSeat; st.bench.recline = 0; st.bench.wall = trainWall; }
+  else if (p.mode == PlayerMode::Sit && p.liftSeat && !onChair) st.cabinBench(p.renderPos.y - (LiftLine::CABIN_FLOOR - LiftLine::CABIN_SEAT));
   st.dangle = p.mode == PlayerMode::Sit && onChair && !sled && !car.on;
   st.bar = st.dangle ? chairBar : 0; st.barGrip[0] = chairGrip[0]; st.barGrip[1] = chairGrip[1];
-  st.carry = p.hasSkis && !p.skisOn && !atDoor && !st.hasBench;
+  st.carry = p.hasSkis && !p.skisOn && !atDoor && (!st.hasBench || st.bench.hangs);
   st.rack = p.hasSkis && !p.skisOn && !atDoor ? rack : 0; st.rackAt = V3(rackAt); st.rackUp = V3(rackUp); st.rackOut = V3(rackOut); st.rackHand = rackHand;
   st.airY = p.mode == PlayerMode::Walk ? p.footJumpY : 0;
   st.footJump = p.mode == PlayerMode::Walk; st.footWind = p.footWindK();   // (the jump on foot: foot_jump.cpp)
@@ -358,6 +364,13 @@ void PlayerSkier::updateStanding(double dt, const dvec3& pos, double heading, Wo
 
 std::string PlayerSkier::zones() const { return model_ ? outfitZonesInfo(*model_) : std::string(); }
 
+void PlayerSkier::readyHands(gfx::Device& dev, AssetManager& assets) {
+  if (fpHands_ && fpHands_->loaded()) return;
+  if (!fpHands_) fpHands_ = std::make_shared<FpHands>();
+  fpColourKey_.clear();
+  fpHands_->load(dev, assets);
+}
+
 // player.js fpViewState + skier.js updateFpView / syncFpArms
 void PlayerSkier::updateFpView(double dt, const Camera& cam, const Player& p, gfx::Device& dev, AssetManager& assets) {
   if (!rig.ready()) return;
@@ -375,13 +388,10 @@ void PlayerSkier::updateFpView(double dt, const Camera& cam, const Player& p, gf
   }
   // the arms in your colours: the sleeve your jacket (the outfit's jacket colour, else the character's own sleeve),
   // the gloves the character's own; follows the shop
-  if ((o.skiing || o.foot) && rig.firstPerson() && !(fpHands_ && fpHands_->loaded())) {
-    if (!fpHands_) fpHands_ = std::make_shared<FpHands>();
-    fpColourKey_.clear();
-    fpHands_->load(dev, assets);
-  }
+  o.aisle = aisle.on; o.step = aisle.step;
+  if (((o.skiing || o.foot) && rig.firstPerson()) || o.aisle > 0) readyHands(dev, assets);
   if (fpHands_ && fpHands_->armsLoaded()) {
-    std::string key = std::to_string(gen_) + "|" + lookKey_;
+    std::string key = std::to_string(gen_) + "|" + wornKey_;
     if (key != fpColourKey_) {
       fpColourKey_ = key;
       vec3 glove = hexColor("#2a2d33"), sleeve = hexColor("#1f6fd1");   // (fpArmMaterial's defaults)
@@ -401,7 +411,7 @@ void PlayerSkier::updateFpView(double dt, const Camera& cam, const Player& p, gf
   if (drv && !fpHands_->driver.loaded()) fpHands_->driver.load(dev, assets);
   if (fpHands_) fpHands_->driving = drv && fpHands_->driver.ok();
   if (fpHands_ && fpHands_->driving) {
-    const std::string key = std::to_string(gen_) + "|" + lookKey_;
+    const std::string key = std::to_string(gen_) + "|" + wornKey_;
     if (key != fpHands_->driverKey) {
       fpHands_->driverKey = key;
       auto hex = [](uint32_t c) { char hx[8]; std::snprintf(hx, sizeof hx, "#%06x", unsigned(c & 0xffffff)); return hexColor(hx); };
@@ -427,8 +437,8 @@ const Model& PlayerSkier::ownView(const Model& whole) const {
   uint32_t tail = 0;
   for (const Mesh& m : whole.meshes) for (const Primitive& p : m.primitives) tail += p.tail;
   if (!tail) return whole;
-  if (!ownView_ || ownOf_ != &whole || ownGen_ != lookKey_) {
-    ownView_ = std::make_shared<Model>(whole); ownOf_ = &whole; ownGen_ = lookKey_;
+  if (!ownView_ || ownOf_ != &whole || ownGen_ != wornKey_) {
+    ownView_ = std::make_shared<Model>(whole); ownOf_ = &whole; ownGen_ = wornKey_;
     for (Mesh& m : ownView_->meshes) for (Primitive& p : m.primitives)
       if (p.tail && !p.lods.empty() && p.lods[0].count > p.tail) { p.lods.resize(1); p.lods[0].count -= p.tail; p.tail = 0; }
   }
@@ -461,7 +471,7 @@ void PlayerSkier::submit(Renderer& r, bool hideBody) const {
     pageexport::rig().frame(dumpT_ += 1.0, o, B, pose_.joints, rig.gearVisible && !seated && rig.hasSkis() && rig.skis[0].visible, S, rig.gearVisible && !seated && rig.hasPoles() && rig.poles[0].visible, P);
   }
   if (driving && (pilot.on || carFrames_ > 3)) fpHands_->driver.submit(r, true);
-  if (fpHands_ && !hideBody) fpHands_->submit(r, rig.fpView, gear_.get());
+  if (fpHands_ && (!hideBody || aisle.on > 0)) fpHands_->submit(r, rig.fpView, gear_.get());
   if (!rig.gearVisible || seated || pilot.on || pilot.shown) return;
   if (rig.hasSkis())
     for (int s = 0; s < 2; s++) {
@@ -488,24 +498,38 @@ void PlayerSkier::applyOutfit(gfx::Device& dev, const vec4& jacket, const vec4& 
   look_ = L;
   dev_ = &dev;
   if (L.key() == lookKey_) return;
-  lookKey_ = L.key();
+  lookKey_ = wornKey_ = L.key(); dressing_.reset();
   for (auto& t : outfitTex_) dev.destroy(t);
   outfitTex_.clear();
   dressed_ = model_ ? dressModel(dev, *model_, L, outfitTex_) : nullptr;
 }
 
-void PlayerSkier::applyOutfitIds(gfx::Device& dev, const std::string& jacket, const std::string& trousers, const std::string& helmet, const std::string& lens) {
+void PlayerSkier::applyOutfitIds(gfx::Device& dev, const std::string& jacket, const std::string& trousers, const std::string& helmet, const std::string& lens, bool now) {
   OutfitLook L = outfitLookOf(jacket, trousers, helmet, lens);
   look_ = L;
   dev_ = &dev;
-  if (L.key() == lookKey_ && (dressed_ || !L.any())) return;
+  if (L.key() == lookKey_ && (dressed_ || dressing_ || !L.any())) return;
   lookKey_ = L.key();
+  dressing_.reset();
+  if (!now && model_ && L.any()) { dressing_ = startDress(dev, model_, L); return; }
   for (auto& t : outfitTex_) dev.destroy(t);
   outfitTex_.clear();
+  wornKey_ = lookKey_;
   dressed_ = model_ ? dressModel(dev, *model_, L, outfitTex_) : nullptr;
   if (model_ && L.any())
     SL_INFO("outfit: %s wears %s%s%s%s -> %s (zones: %s)", model_->name.c_str(), jacket.empty() ? "" : (jacket + " ").c_str(), trousers.empty() ? "" : (trousers + " ").c_str(),
             helmet.empty() ? "" : (helmet + " ").c_str(), lens.c_str(), dressed_ ? "baked" : "the original", outfitZonesInfo(*model_).c_str());
+}
+
+void PlayerSkier::changeClothes() {
+  if (!dressing_ || !dev_ || !dressing_->ready()) return;
+  std::vector<gfx::Texture> tex;
+  auto m = finishDress(*dev_, *dressing_, tex);
+  dressing_.reset();
+  for (auto& t : outfitTex_) dev_->destroy(t);
+  outfitTex_ = std::move(tex);
+  dressed_ = std::move(m);
+  wornKey_ = lookKey_;
 }
 
 } // namespace sl

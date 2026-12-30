@@ -1,3 +1,4 @@
+#include "core/flat_map.h"
 #include "game/vehicles.h"
 #include "game/cabin.h"
 #include "core/log.h"
@@ -80,8 +81,10 @@ size_t dropTriangles(gfx::Device& dev, Model& m, const mat4& fit, const std::vec
     return (uint64_t(x & 0x1fffff) << 42) | (uint64_t(y & 0x1fffff) << 21) | uint64_t(z & 0x1fffff);
   };
   std::unordered_multimap<uint64_t, vec3> at;
-  for (size_t i = 0; i + 2 < cen.size(); i += 3) { const vec3 p(cen[i], cen[i + 1], cen[i + 2]); at.emplace(cell(p, 0, 0, 0), p); }
+  FlatMap<char> about(cen.size() * 9);   // (the cells next to one of them: nearly every triangle is told no at once)
+  for (size_t i = 0; i + 2 < cen.size(); i += 3) { const vec3 p(cen[i], cen[i + 1], cen[i + 2]); at.emplace(cell(p, 0, 0, 0), p); for (int d = 0; d < 27; d++) about[cell(p, d % 3 - 1, d / 3 % 3 - 1, d / 9 - 1)] = 1; }
   auto hit = [&](const vec3& c) {
+    if (!about.find(cell(c, 0, 0, 0))) return false;
     for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) {
       auto r = at.equal_range(cell(c, dx, dy, dz));
       for (auto it = r.first; it != r.second; ++it) if (glm::length(it->second - c) < 0.0006f) return true;
@@ -159,12 +162,103 @@ void VehicleModels::init(gfx::Device& dev, AssetManager& assets, Transport& t, c
   dev_ = &dev; assets_ = &assets; t_ = &t; fonts_ = &fonts;
 }
 
+/// A car from afar (the traffic and the car parks past 70 m, where a pixel is 5 cm and more): what shares a picture is one
+/// part, the plain colours are one too, each in its corners, and nothing strays more than 2 cm from the shape. The models
+/// come in as many pieces as whoever made them left (the RS6: 746, every one a draw, for each kind of car in the street)
+static std::shared_ptr<Model> farCar(gfx::Device& dev, const Model& m, const mat4& fit, const std::string& name) {
+  struct Part { Geo g; Material mat; bool plain = false; double area = 0, metal = 0, rough = 0; };
+  std::vector<Part> parts;
+  std::map<std::pair<int, int>, size_t> of;
+  Pose rest;
+  m.restPose(rest);
+  m.finishPose(rest);
+  for (size_t ni = 0; ni < m.nodes.size(); ni++) {
+    const Node& nd = m.nodes[ni];
+    if (nd.mesh < 0 || size_t(nd.mesh) >= m.meshes.size()) continue;
+    const mat4 G = fit * rest.global[ni];
+    const float det = glm::determinant(mat3(G));
+    if (std::fabs(det) < 1e-12f) continue;   // (hidden)
+    const mat3 N = glm::transpose(glm::inverse(mat3(G)));
+    for (const Primitive& p : m.meshes[size_t(nd.mesh)].primitives) {
+      if (!p.cpuVerts || !p.cpuIdx || p.skinned || p.material < 0 || size_t(p.material) >= m.materials.size()) return nullptr;
+      const auto& V = *p.cpuVerts;
+      const auto& I = *p.cpuIdx;
+      if (I.empty()) continue;
+      const Material& q = m.materials[size_t(p.material)];
+      const bool plain = q.alpha == Material::Alpha::Opaque && !q.baseTex && !q.mrTex && !q.normalTex && !q.emissiveTex && !q.paint && q.emissive == vec3(0) && q.glow == 0;
+      const std::pair<int, int> key = plain ? std::pair<int, int>(-1 - int(q.shading), (q.metallic > 0.5f ? 2 : 0) + (q.roughness < 0.35f ? 1 : 0)) : std::pair<int, int>(p.material, 0);
+      auto it = of.find(key);
+      if (it == of.end()) { it = of.emplace(key, parts.size()).first; parts.push_back({}); parts.back().mat = q; parts.back().plain = plain; }
+      Part& P = parts[it->second];
+      P.mat.doubleSided = P.mat.doubleSided || q.doubleSided;
+      const uint32_t base = uint32_t(P.g.pos.size());
+      const vec3 col = plain ? vec3(q.baseColor) : vec3(1);
+      for (size_t v = 0; v + 7 < V.size(); v += 8) {
+        const vec3 n = N * vec3(V[v + 3], V[v + 4], V[v + 5]);
+        const float l = glm::length(n);
+        P.g.pos.push_back(vec3(G * vec4(V[v], V[v + 1], V[v + 2], 1)));
+        P.g.nor.push_back(l > 1e-12f ? n / l : vec3(0, 1, 0));
+        P.g.uv.push_back(vec2(V[v + 6], V[v + 7]));
+        P.g.col.push_back(col);
+      }
+      for (size_t t = 0; t + 2 < I.size(); t += 3) {
+        const uint32_t a = base + I[t], b = base + I[t + (det < 0 ? 2 : 1)], c = base + I[t + (det < 0 ? 1 : 2)];
+        const double A = 0.5 * double(glm::length(glm::cross(P.g.pos[b] - P.g.pos[a], P.g.pos[c] - P.g.pos[a])));
+        P.area += A; P.metal += A * q.metallic; P.rough += A * q.roughness;
+        P.g.idx.insert(P.g.idx.end(), {a, b, c});
+      }
+    }
+  }
+  std::vector<std::pair<Geo, Material>> out;
+  size_t was = 0, now = 0;
+  for (Part& P : parts) {
+    Geo& g = P.g;
+    if (g.idx.empty()) continue;
+    if (P.plain) {
+      P.mat.baseColor = vec4(1); P.mat.vertexColor = true;
+      if (P.area > 0) { P.mat.metallic = float(P.metal / P.area); P.mat.roughness = float(P.rough / P.area); }
+    }
+    struct Corner { float f[11]; };
+    std::vector<Corner> C(g.pos.size());
+    for (size_t i = 0; i < C.size(); i++) {
+      const float f[11] = {g.pos[i].x, g.pos[i].y, g.pos[i].z, g.nor[i].x, g.nor[i].y, g.nor[i].z, g.uv[i].x, g.uv[i].y, g.col[i].x, g.col[i].y, g.col[i].z};
+      std::copy(f, f + 11, C[i].f);
+    }
+    std::vector<uint32_t> remap(C.size());
+    const size_t nu = meshopt_generateVertexRemap(remap.data(), g.idx.data(), g.idx.size(), C.data(), C.size(), sizeof(Corner));
+    std::vector<Corner> U(nu);
+    std::vector<uint32_t> I(g.idx.size()), S(g.idx.size());
+    meshopt_remapVertexBuffer(U.data(), C.data(), C.size(), sizeof(Corner), remap.data());
+    meshopt_remapIndexBuffer(I.data(), g.idx.data(), g.idx.size(), remap.data());
+    const float tw = P.mat.baseTex ? 0.5f : 0.f, cw = P.plain ? 0.02f : 0.f, w[8] = {0.01f, 0.01f, 0.01f, tw, tw, cw, cw, cw};
+    const size_t n = meshopt_simplifyWithAttributes(S.data(), I.data(), I.size(), U[0].f, nu, sizeof(Corner), U[0].f + 3, sizeof(Corner), w, 8, nullptr, 0, 0.02f,
+                                                    meshopt_SimplifyErrorAbsolute | meshopt_SimplifyPrune, nullptr);
+    was += I.size() / 3; now += n / 3;
+    if (!n) continue;
+    S.resize(n);
+    std::vector<uint32_t> fetch(nu);
+    const size_t nv = meshopt_optimizeVertexFetchRemap(fetch.data(), S.data(), S.size(), nu);
+    std::vector<Corner> F(nv);
+    meshopt_remapVertexBuffer(F.data(), U.data(), nu, sizeof(Corner), fetch.data());
+    meshopt_remapIndexBuffer(S.data(), S.data(), S.size(), fetch.data());
+    Geo r;
+    r.idx = std::move(S);
+    for (const Corner& c : F) {
+      r.pos.push_back({c.f[0], c.f[1], c.f[2]}); r.nor.push_back({c.f[3], c.f[4], c.f[5]}); r.uv.push_back({c.f[6], c.f[7]}); r.col.push_back({c.f[8], c.f[9], c.f[10]});
+    }
+    out.push_back({std::move(r), P.mat});
+  }
+  if (out.empty()) return nullptr;
+  SL_INFO("vehicles: %s from afar: %zu parts, %zu -> %zu triangles", name.c_str(), out.size(), was, now);
+  return buildModel(dev, out, name + "_far", false);
+}
+
 // one car: its model whole, whatever the preset's triangle budget (a cabin thinned out is shards of chrome)
 bool VehicleModels::loadCar(const CarSpec& s) {
   gfx::Device& dev = *dev_;
   ModelLoadOptions mc;
   mc.maxTextureSize = 1024;   // (seen from the seat; block-compressed: only two of the cars carry larger maps than 512)
-  mc.lodRatios.push_back(0.12f);   // the traffic's far version (cars.js farMesh: a few thousand triangles)
+  mc.shell = false;         // (what is drawn, and casts, is the body and the wheels it is split into)
   mc.keepCpu = true;        // (Phase 7: the wheels are split off, then the CPU copy is dropped)
   mc.whole = true;
   auto base = assets_->model(s.name, mc);
@@ -181,6 +275,7 @@ bool VehicleModels::loadCar(const CarSpec& s) {
   vm.lampR = vec3(s.size.x * 0.36f, 0.85f, -s.size.z * 0.5f + 0.1f);
   if (s.hasSteer) { vm.steerKnown = true; vm.steerC = s.steerC; vm.steerTilt = s.steerTilt; vm.steerRimR = s.steerRimR; }
   solidTrim(*m, s);
+  vm.far = farCar(dev, *m, s.fit, s.name);
   splitWheels(dev, vm, &s, assets_->triangleBudget > 0);
   for (auto& mesh : base->meshes) for (auto& p : mesh.primitives) { p.cpuVerts.reset(); p.cpuIdx.reset(); }
   base->images.clear(); m->images.clear();
@@ -252,6 +347,7 @@ void VehicleModels::load(gfx::Device& dev, AssetManager& assets, Transport& t, R
       rail.body.model = b; rail.body.fit = t.rail.bodyFit;
       // (Phase 7) the Legacy Express's blue livery: the same body, its red repainted per instance (livery mode)
       auto e = std::make_shared<Model>(*b);
+      e->sameShape();
       for (auto& mt : e->materials) mt.paint = 2;
       rail.express.model = e; rail.express.fit = t.rail.bodyFit;
     }
@@ -279,6 +375,7 @@ void VehicleModels::load(gfx::Device& dev, AssetManager& assets, Transport& t, R
       if (rm.contains("lo")) rail.lo = resort.transportModel(rm["lo"]);
       if (rail.lo) {   // (express.js: the far version in the Express's livery too, paintMat)
         rail.loExpress = std::make_shared<Model>(*rail.lo);
+        rail.loExpress->sameShape();
         for (auto& mt : rail.loExpress->materials) mt.paint = 2;
       }
     }
@@ -301,6 +398,7 @@ const VehicleModel* VehicleModels::full(const std::string& baseName) {
       mc.maxTextureSize = 1024;   // (seen from the driver's seat)
       mc.keepCpu = true;
       mc.whole = true;
+      mc.shell = false;
       auto base = assets_->model(s.name, mc);
       if (!base) break;
       auto m = withHidden(base, s.hide);
@@ -308,7 +406,7 @@ const VehicleModel* VehicleModels::full(const std::string& baseName) {
       SL_INFO("vehicles: %s: %zu triangles of its own number plates left out", s.name.c_str(), nPlate);
       for (const auto& g : s.glass) if (g.i >= 0 && size_t(g.i) < m->materials.size()) { Material gm = glassMat(g.red, g.clear); gm.name = m->materials[size_t(g.i)].name; m->materials[size_t(g.i)] = gm; }
       vm.model = m; vm.fit = s.fit; vm.size = s.size;
-      if (const VehicleModel* b = car(baseName)) { vm.hasPlates = b->hasPlates; vm.plates = b->plates; vm.lampF = b->lampF; vm.lampR = b->lampR; }
+      if (const VehicleModel* b = car(baseName)) { vm.hasPlates = b->hasPlates; vm.plates = b->plates; vm.lampF = b->lampF; vm.lampR = b->lampR; vm.far = b->far; }
       if (s.hasSteer) { vm.steerKnown = true; vm.steerC = s.steerC; vm.steerTilt = s.steerTilt; vm.steerRimR = s.steerRimR; }
       vm.spec = &s;
       solidTrim(*m, s);
@@ -377,11 +475,13 @@ const VehicleModel* VehicleModels::dressed(const VehicleModel* vm, int finish, c
     auto paint = [&](const std::shared_ptr<Model>& src) -> std::shared_ptr<Model> {
       if (!src) return src;
       auto m = std::make_shared<Model>(*src);
+      m->sameShape();
       for (auto* list : {&m->materials, &m->lodMaterials})
         for (Material& q : *list) if (q.paint == 1) { q.roughness = FIN[finish][0]; q.metallic = FIN[finish][1]; q.clearcoat = FIN[finish][2]; }
       return m;
     };
     out->model = paint(vm->model);
+    out->far = paint(vm->far);
     out->body = paint(vm->body);
     out->bodyMid = paint(vm->bodyMid);
   }
@@ -397,6 +497,7 @@ const VehicleModel* VehicleModels::dressed(const VehicleModel* vm, int finish, c
     for (auto& w : out->wheels) {
       if (!w.model) continue;
       auto m = std::make_shared<Model>(*w.model);
+      m->sameShape();
       for (Material& q : m->materials) {
         if (tyre(q.name)) continue;
         q.baseColor = vec4(vec3(q.baseColor) * lin, q.baseColor.w);
@@ -424,6 +525,7 @@ const VehicleModel* VehicleModels::dented(const VehicleModel* vm, uint64_t owner
   E.sig = sig;
   auto out = std::make_unique<VehicleModel>(*vm);
   auto body = std::make_shared<Model>(*vm->body);
+  body->sameShape();   // (a dent is not seen in the shadow)
   std::vector<uint8_t> vb;
   size_t moved = 0;
   for (size_t mi = 0; mi < body->meshes.size(); mi++)
@@ -513,6 +615,7 @@ vec4 rimColor(const std::string& id) {
 
 void VehicleDraw::addCar(const VehicleModel& vm, const glm::dmat4& M, int lod, const vec4& tint, double spin, double steer, double wheelTurn, const vec4& rim) {
   if (!vm.ok()) return;
+  if (lod > 0 && vm.far) { add(vm.far.get(), M, 1, tint); return; }
   if (lod > 0 || !vm.split()) { add(vm.model.get(), M * glm::dmat4(vm.fit), lod, tint); return; }
   add(vm.body.get(), M, 0, tint);
   if (vm.bodyMid) mid_[vm.body.get()] = vm.bodyMid.get();
@@ -561,14 +664,25 @@ static void roundOff(std::vector<Geo>& gs, const std::vector<char>& on, const st
     const int64_t x = int64_t(std::lround(p.x * 20000.f)), y = int64_t(std::lround(p.y * 20000.f)), z = int64_t(std::lround(p.z * 20000.f));
     return (uint64_t(x & 0x1fffff) << 42) | (uint64_t(y & 0x1fffff) << 21) | uint64_t(z & 0x1fffff);
   };
-  std::unordered_map<uint64_t, At> at;
+  size_t corners = 0;
+  for (const Geo& g : gs) corners += g.pos.size();
+  // (every corner's place as a number: the table is asked once a corner, not for every edge of every triangle)
+  FlatMap<uint32_t> no(corners);
+  std::vector<At> at;
+  at.reserve(corners);
+  auto place = [&](uint64_t k) { bool fresh; uint32_t& v = no.at(k, fresh); if (fresh) { v = uint32_t(at.size()); at.push_back(At{}); } return v; };
+  struct Keys { std::vector<uint64_t> key; std::vector<uint32_t> at; };
+  std::vector<Keys> of(gs.size());
   for (size_t gi = 0; gi < gs.size(); gi++) {
     const Geo& g = gs[gi];
+    Keys& K = of[gi];
+    K.key.resize(g.pos.size()); K.at.assign(g.pos.size(), ~0u);
     for (size_t t = 0; t + 2 < g.idx.size(); t += 3) {
       const bool ok = on[gi] && in((g.pos[g.idx[t]] + g.pos[g.idx[t + 1]] + g.pos[g.idx[t + 2]]) / 3.f);
       for (int k = 0; k < 3; k++) {
         const uint32_t i = g.idx[t + size_t(k)];
-        At& a = at[key(g.pos[i])];
+        if (K.at[i] == ~0u) { K.key[i] = key(g.pos[i]); K.at[i] = place(K.key[i]); }
+        At& a = at[K.at[i]];
         if (!ok) a.fixed = true;
         else if (glm::dot(a.n, a.n) < 0.5f) a.n = g.nor[i];
         else if (glm::dot(a.n, g.nor[i]) < 0.965f) a.fixed = true;
@@ -576,23 +690,26 @@ static void roundOff(std::vector<Geo>& gs, const std::vector<char>& on, const st
     }
   }
   for (int round = 0; round < 2; round++) {
-    std::vector<std::pair<uint64_t, vec3>> fresh;
+    struct Fresh { uint32_t gi, i; vec3 n; };
+    std::vector<Fresh> fresh;
     for (size_t gi = 0; gi < gs.size(); gi++) {
       if (!on[gi]) continue;
       Geo& g = gs[gi];
+      Keys& K = of[gi];
       std::vector<uint32_t> out;
       out.reserve(g.idx.size() + g.idx.size() / 4);
-      std::unordered_map<uint64_t, int64_t> midOf;
+      FlatMap<int64_t> midOf(g.idx.size() / 2 + 8);
       auto mid = [&](uint32_t i, uint32_t j) -> int64_t {
         const uint64_t ek = (uint64_t(std::min(i, j)) << 32) | std::max(i, j);
-        if (auto it = midOf.find(ek); it != midOf.end()) return it->second;
+        bool first;
+        int64_t& known = midOf.at(ek, first);
+        if (!first) return known;
         int64_t r = -1;
         uint32_t a = i, b = j;
-        const uint64_t ka = key(g.pos[a]), kb = key(g.pos[b]);
-        if (ka > kb) std::swap(a, b);
-        const At &A = at[std::min(ka, kb)], &B = at[std::max(ka, kb)];
+        if (K.key[a] > K.key[b]) std::swap(a, b);
+        const At &A = at[K.at[a]], &B = at[K.at[b]];
         const vec3 e = g.pos[b] - g.pos[a];
-        if (ka != kb && !A.fixed && !B.fixed && glm::dot(e, e) > 0.005f * 0.005f) {
+        if (K.key[a] != K.key[b] && !A.fixed && !B.fixed && glm::dot(e, e) > 0.005f * 0.005f) {
           const float bow = (glm::dot(e, B.n) - glm::dot(e, A.n)) * 0.125f;   // (the middle's height over the chord, along the mean normal)
           const vec3 off = (glm::dot(e, B.n) * B.n - glm::dot(e, A.n) * A.n) * 0.125f;
           const float l = glm::length(off);
@@ -600,11 +717,11 @@ static void roundOff(std::vector<Geo>& gs, const std::vector<char>& on, const st
             const vec3 p = (g.pos[a] + g.pos[b]) * 0.5f + off, n = glm::normalize(A.n + B.n);
             r = int64_t(g.pos.size());
             g.pos.push_back(p); g.nor.push_back(n); g.uv.push_back((g.uv[a] + g.uv[b]) * 0.5f); g.col.push_back(vec3(1));
-            fresh.push_back({key(p), n});
+            K.key.push_back(key(p)); K.at.push_back(~0u);
+            fresh.push_back({uint32_t(gi), uint32_t(r), n});
           }
         }
-        midOf.emplace(ek, r);
-        return r;
+        return known = r;
       };
       auto tri = [&](uint32_t a, uint32_t b, uint32_t c) { out.push_back(a); out.push_back(b); out.push_back(c); };
       for (size_t t = 0; t + 2 < g.idx.size(); t += 3) {
@@ -623,7 +740,7 @@ static void roundOff(std::vector<Geo>& gs, const std::vector<char>& on, const st
       }
       g.idx.swap(out);
     }
-    for (const auto& f : fresh) { At& a = at[f.first]; if (glm::dot(a.n, a.n) < 0.5f) a.n = f.second; }
+    for (const Fresh& f : fresh) { Keys& K = of[f.gi]; At& a = at[K.at[f.i] = place(K.key[f.i])]; if (glm::dot(a.n, a.n) < 0.5f) a.n = f.n; }
   }
 }
 
@@ -716,14 +833,15 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
   // again here by where they are (2 mm cells, within 0.6 mm)
   const CarSpec* sp = steerSpec;
   std::unordered_multimap<uint64_t, vec3> steerAt;
+  FlatMap<char> about;
   auto cell = [](const vec3& p, int dx, int dy, int dz) {
     const int64_t x = int64_t(std::floor(p.x * 500.f)) + dx, y = int64_t(std::floor(p.y * 500.f)) + dy, z = int64_t(std::floor(p.z * 500.f)) + dz;
     return (uint64_t(x & 0x1fffff) << 42) | (uint64_t(y & 0x1fffff) << 21) | uint64_t(z & 0x1fffff);
   };
   if (sp && sp->hasSteer)
-    for (size_t i = 0; i + 2 < sp->steerTris.size(); i += 3) { const vec3 p(sp->steerTris[i], sp->steerTris[i + 1], sp->steerTris[i + 2]); steerAt.emplace(cell(p, 0, 0, 0), p); }
+    for (size_t i = 0; i + 2 < sp->steerTris.size(); i += 3) { const vec3 p(sp->steerTris[i], sp->steerTris[i + 1], sp->steerTris[i + 2]); steerAt.emplace(cell(p, 0, 0, 0), p); for (int d = 0; d < 27; d++) about[cell(p, d % 3 - 1, d / 3 % 3 - 1, d / 9 - 1)] = 1; }
   auto isSteer = [&](const vec3& c) {
-    if (steerAt.empty()) return false;
+    if (steerAt.empty() || !about.find(cell(c, 0, 0, 0))) return false;
     for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) {
       auto r = steerAt.equal_range(cell(c, dx, dy, dz));
       for (auto it = r.first; it != r.second; ++it) if (glm::length(it->second - c) < 0.0006f) return true;
@@ -748,7 +866,7 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
   };
   // split the triangles
   std::vector<std::vector<Geo>> parts(6, std::vector<Geo>(nMat + nMir));
-  std::vector<std::vector<std::unordered_map<uint64_t, uint32_t>>> seen(6, std::vector<std::unordered_map<uint64_t, uint32_t>>(nMat + nMir));
+  std::vector<std::vector<FlatMap<uint32_t>>> seen(6, std::vector<FlatMap<uint32_t>>(nMat + nMir));
   size_t nSteer = 0;
   for (const Tri& t : tris) {
     vec3 cen = (t.p[0] + t.p[1] + t.p[2]) / 3.f;
@@ -768,9 +886,10 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
     auto& sn = seen[size_t(part)][slot];
     vec3 off = part < 4 ? q[part].c : part == 5 ? sp->steerC : vec3(0);
     for (int k = 0; k < 3; k++) {
-      auto [it, fresh] = sn.emplace(t.key[k], uint32_t(g.pos.size()));
-      if (fresh) { g.pos.push_back(t.p[k] - off); g.nor.push_back(t.n[k]); g.uv.push_back(t.uv[k]); g.col.push_back(vec3(1)); }
-      g.idx.push_back(it->second);
+      bool fresh;
+      uint32_t& no = sn.at(t.key[k], fresh);
+      if (fresh) { no = uint32_t(g.pos.size()); g.pos.push_back(t.p[k] - off); g.nor.push_back(t.n[k]); g.uv.push_back(t.uv[k]); g.col.push_back(vec3(1)); }
+      g.idx.push_back(no);
     }
   }
   auto build = [&](int part) -> std::shared_ptr<Model> {
@@ -875,28 +994,35 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
 }
 
 void VehicleDraw::submit(Renderer& r, gfx::Device& dev, const dvec3& cam) {
-  // a model nothing drew this frame loses its batch at once: models come and go (a car dressed in a new paint / rims,
-  // another player's car, a LOD) and a new one can be allocated at a freed one's address; a batch kept under that key
-  // still held the old model's buffers (the crash in submitInstances)
+  // a model nothing drew for a while loses its batch. Models come and go (a car dressed in a new paint / rims, another
+  // player's car, a LOD) and a new one can be allocated at a freed one's address: a batch kept under that key still held
+  // the old model's buffers (the crash in submitInstances), so it knows its model by its number
   for (auto it = batches_.begin(); it != batches_.end();) {
-    if (it->second.inst[0].empty() && it->second.inst[1].empty() && it->second.inst[2].empty()) it = batches_.erase(it); else ++it;
+    Batch& b = it->second;
+    if (!b.inst[0].empty() || !b.inst[1].empty() || !b.inst[2].empty()) {
+      if (b.id != it->first->id.n) { for (int l = 0; l < 3; l++) { b.gpu[l].release(dev); b.cap[l] = 0; } b.id = it->first->id.n; }
+      b.idle = 0; ++it;
+    } else if (++b.idle > 300) { for (auto& g : b.gpu) g.release(dev); it = batches_.erase(it); }
+    else ++it;
   }
   // (a preset with a triangle budget: the cars further off with their lighter body)
   for (const auto& [m, light] : mid_) {
     Batch& lo = batches_[light];
+    if (lo.id != light->id.n) { for (int l = 0; l < 3; l++) { lo.gpu[l].release(dev); lo.cap[l] = 0; } lo.id = light->id.n; }
     auto& near = batches_[m].inst[0];
     const auto far = std::partition(near.begin(), near.end(), [&](const std::pair<glm::dmat4, vec4>& q) { const dvec3 d = dvec3(q.first[3]) - cam; return glm::dot(d, d) < 14.0 * 14.0; });
     lo.inst[0].insert(lo.inst[0].end(), far, near.end());
     near.erase(far, near.end());
   }
-  std::vector<MatrixInstanceBatch::Inst> pk;
+  static std::vector<MatrixInstanceBatch::Inst> pk;
+  const dvec3 o = glm::floor(cam / 64.0) * 64.0;   // (measured from the 64 m square: what stands still is the same bytes as the frame before, and is not sent again)
   for (auto& [m, b] : batches_) {
     for (int l = 0; l < 3; l++) {
       auto& list = b.inst[l];
       if (list.empty()) continue;
       if (list.size() > b.cap[l]) {
-        b.cap[l] = uint32_t(std::max<size_t>(16, list.size() * 2));
-        b.gpu[l] = MatrixInstanceBatch();
+        b.cap[l] = uint32_t(std::max<size_t>(4, list.size() * 2));
+        b.gpu[l].release(dev);
         b.gpu[l].init(dev, *m, b.cap[l]);
       }
       // (each instance on its own: in view, or casting into a shadow cascade. The fleet's bounding box spans the map,
@@ -904,17 +1030,20 @@ void VehicleDraw::submit(Renderer& r, gfx::Device& dev, const dvec3& cam) {
       pk.clear();
       const dvec3 e(14);
       bool cast = false;
+      double best = 1e30;
       for (const auto& [M, tint] : list) {
         const dvec3 c(M[3]);
         const bool cs = (l == 0 || m->castsFar) && r.castsShadow(c - e, c + e);
         if (!cs && !r.visible(c - e, c + e)) continue;
         cast = cast || cs;
-        pk.push_back(MatrixInstanceBatch::pack(M, cam, tint));
+        best = std::min(best, glm::length(c - cam));
+        pk.push_back(MatrixInstanceBatch::pack(M, o, tint));
       }
       if (pk.empty()) { b.gpu[l].upload(dev, pk); continue; }
       { static int nLog = 0; if (nLog < 6 && m->name.size() > 7 && m->name.compare(m->name.size() - 7, 7, "_dented") == 0) { nLog++; SL_INFO("cardamage: drawing %s x%zu (batch model %s)", m->name.c_str(), pk.size(), b.gpu[l].model() ? b.gpu[l].model()->name.c_str() : "-"); } }
       b.gpu[l].upload(dev, pk);
-      r.submitInstances(b.gpu[l], cam, l, cast);
+      b.gpu[l].off = float(best);
+      r.submitInstances(b.gpu[l], o, l, cast);
     }
   }
 }

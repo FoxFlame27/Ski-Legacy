@@ -1,7 +1,7 @@
 // The ski bus's inside (Dec 29 2026, the user: "make the bus interior a lot better"): modelled by Astra to the bus's own
 // shell, public/models/bus/*.glb: walls, ceiling and racks; the seats; the driver's place with the partition and the
 // steps; rails, straps and stop buttons. They stand in the bus's own frame (front towards +z, metres), the body around
-// them has none of its old inside left (tools/bus/strip_inside.mjs). The sign over the aisle shows the next stop.
+// them has none of its old inside left (tools/bus/strip_inside.mjs). The sign over the windscreen shows the next stop.
 #include "core/log.h"
 #include "engine/asset_manager.h"
 #include "engine/canvas2d.h"
@@ -29,8 +29,9 @@ void pane(Geo& g, const vec3& a, const vec3& r, const vec3& u, vec4 uv = {0, 0, 
 constexpr int SW = 1024, SH = 512;   // the screens' picture: the sign (upper half), the driver's and the ticket machine's
 constexpr float V_SIGN = 1 - 281.f / SH, V_LOW = 225.f / SH;
 
-// the sign over the aisle as buses have it (amber on black), the driver's instruments, the ticket machine
-gfx::Texture screens(gfx::Device& dev, const FontSet& fonts, const std::string& small, const std::string& big, int kmh, bool door) {
+// the sign over the windscreen as buses have it (amber on black), the driver's instruments, the ticket machine
+// (painted beside the game: engine/live_picture.h)
+std::vector<uint8_t> screens(const FontSet& fonts, const std::string& small, const std::string& big, int kmh, bool door) {
   Canvas2D g(SW, SH, &fonts);
   const std::string F = "\"Barlow Condensed\"";
   g.fillStyle("#050607"); g.fillRect(0, 0, float(SW), float(SH));
@@ -68,9 +69,7 @@ gfx::Texture screens(gfx::Device& dev, const FontSet& fonts, const std::string& 
   const auto& p = g.pixels();
   std::vector<uint8_t> flip(p.size());
   for (int y = 0; y < SH; y++) std::memcpy(&flip[size_t(y) * SW * 4], &p[size_t(SH - 1 - y) * SW * 4], size_t(SW) * 4);
-  gfx::TextureDesc d;
-  d.width = SW; d.height = SH; d.format = gfx::TexFormat::SRGBA8; d.pack = true; d.anisotropy = 8; d.wrap = gfx::Wrap::Clamp;
-  return dev.createTexture(d, flip.data());
+  return flip;
 }
 void show(Model& m, gfx::Texture t) {
   Material& q = m.materials[0];
@@ -108,8 +107,8 @@ void VehicleModels::loadBusInside() {
   b.fittings = part("fittings", {0.30f, 0.07f});
   if (!b.ok()) return;
   Geo g;
-  pane(g, {0.300f, 2.630f, 1.9365f}, {-0.600f, 0, 0}, {0, 0.150f, 0}, {0, V_SIGN, 1, 1});
-  pane(g, {-0.300f, 2.630f, 2.0615f}, {0.600f, 0, 0}, {0, 0.150f, 0}, {0, V_SIGN, 1, 1});
+  pane(g, {0.300f, 2.490f, 3.3365f}, {-0.600f, 0, 0}, {0, 0.150f, 0}, {0, V_SIGN, 1, 1});
+  pane(g, {-0.300f, 2.490f, 3.4615f}, {0.600f, 0, 0}, {0, 0.150f, 0}, {0, V_SIGN, 1, 1});
   pane(g, {0.845f, 1.583f, 3.7385f}, {-0.290f, 0, 0}, {0, 0.110f, 0.012f}, {0, 0, 520.f / SW, V_LOW - 0.006f});
   pane(g, {-0.166f, 1.729f, 3.486f}, {-0.133f, 0, 0}, {0, 0.102f, 0.081f}, {544.f / SW, 0, 1, V_LOW - 0.006f});
   Material q;
@@ -186,7 +185,7 @@ void BusLine::addPeople(People& people, const dvec3& cam) const {
 void BusLine::drawInfo(gfx::Device& dev, const FontSet& fonts) {
   auto& in = models_.busIn;
   if (!in.ok()) return;
-  if (!idleTex_ && in.idle) { idleTex_ = screens(dev, fonts, "Willkommen \xC2\xB7 Welcome", "Skibus Ski Legacy", 0, true); show(*in.idle, idleTex_); }
+  if (in.idle && !idle_.texture() && idle_.show(dev, "idle", SW, SH, [&fonts] { return screens(fonts, "Willkommen \xC2\xB7 Welcome", "Skibus Ski Legacy", 0, true); })) show(*in.idle, idle_.texture());
   if (!ride_.on || !in.live) return;
   const Bus& b = fleet_[size_t(ride_.bus)];
   std::string small = "N\xC3\xA4" "chster Halt \xC2\xB7 Next stop", big = stopName(ride_.to);
@@ -197,12 +196,8 @@ void BusLine::drawInfo(gfx::Device& dev, const FontSet& fonts) {
   }
   const int kmh = int(std::floor(b.v * 3.6 * (ride_.mp && mp_.rate ? mp_.rate(rideLine()) : 1) / 5 + 0.5)) * 5;
   const std::string key = small + "|" + big + "|" + std::to_string(kmh) + (b.door > 0.1 ? "o" : "c");
-  if (key == infoKey_) return;
-  infoKey_ = key;
-  const gfx::Texture t = screens(dev, fonts, small, big, kmh, b.door > 0.1);
-  show(*in.live, t);
-  if (infoTex_) dev.destroy(infoTex_);
-  infoTex_ = t;
+  const bool door = b.door > 0.1;
+  if (info_.show(dev, key, SW, SH, [&fonts, small, big, kmh, door] { return screens(fonts, small, big, kmh, door); })) show(*in.live, info_.texture());
 }
 
 } // namespace sl

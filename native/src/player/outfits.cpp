@@ -1,8 +1,14 @@
 // outfits.js, ported (see outfits.h). Float32Array storage in the JS is mirrored with float here where it changes
 // the numbers (the clustering's samples and centres, the region fractions), so the zones come out as the JS's.
+#include "engine/texcompress.h"
 #include "player/outfits.h"
 #include "core/log.h"
 #include "player/skier_rig.h"
+#include <chrono>
+#include <functional>
+#include <future>
+#include <mutex>
+#include <thread>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -757,6 +763,8 @@ std::unordered_map<const RigModel*, std::shared_ptr<OutfitZones>>& zoneCache() {
 } // namespace
 
 std::shared_ptr<OutfitZones> outfitZones(const RigModel& rig) {
+  static std::mutex one;
+  std::lock_guard<std::mutex> hold(one);
   auto& c = zoneCache();
   auto it = c.find(&rig);
   if (it != c.end()) return it->second;
@@ -777,16 +785,29 @@ std::string outfitZonesInfo(const RigModel& rig) {
 }
 
 // ---------------------------------------------------------------- the bake (bakeLook)
-std::shared_ptr<Model> dressModel(gfx::Device& dev, const RigModel& rig, const OutfitLook& look, std::vector<gfx::Texture>& owned) {
-  if (!look.any()) return nullptr;
+namespace {
+struct Picture { int size = 0; std::vector<uint8_t> rgba; std::vector<std::vector<uint8_t>> levels; bool bc3 = false; };
+struct Baked { bool ok = false; int mat = 0; Picture p[2]; };
+// f(from, to) over 0 .. n in a few strips at once
+void strips(int n, int threads, const std::function<void(int, int)>& f) {
+  std::vector<std::thread> T;
+  for (int k = 1; k < threads; k++) T.emplace_back(f, n * k / threads, n * (k + 1) / threads);
+  f(0, n / threads);
+  for (std::thread& t : T) t.join();
+}
+
+Baked bakeLook(const RigModel& rig, const OutfitLook& look, bool pack, int threads) {
+  Baked B;
+  if (!look.any()) return B;
   auto Z = outfitZones(rig);
-  if (!Z) return nullptr;
+  if (!Z) return B;
   const Model& md = *rig.body;
   const Primitive& prim = md.meshes[size_t(rig.skinMesh)].primitives[size_t(rig.skinPrim)];
   int mi = std::max(0, prim.material);
   const Material& mat = md.materials[size_t(mi)];
   const auto cloth = md.pixels(mat.baseImage), finish = md.pixels(mat.mrImage);
-  if (!cloth || cloth->w < 1) return nullptr;
+  if (!cloth || cloth->w < 1) return B;
+  B.mat = mi;
   const CpuImage& alb = *cloth;
   const CpuImage* rm = finish.get();
   const Uni U = uniformsFor(*Z, look);
@@ -809,14 +830,14 @@ std::shared_ptr<Model> dressModel(gfx::Device& dev, const RigModel& rig, const O
   for (int pass = 0; pass < 2; pass++) {
     const int size = pass == 0 ? BAKE : AUX;
     std::vector<float> out(size_t(size) * size * 4, 0.f);   // rgb + alpha (island)
-    for (size_t t = 0; t + 2 < I.size(); t += 3) {
+    strips(size, threads, [&](int from, int to) { for (size_t t = 0; t + 2 < I.size(); t += 3) {
       size_t ix[3] = {I[t], I[t + 1], I[t + 2]};
       double X[3], Y[3];
       for (int k = 0; k < 3; k++) { X[k] = V[ix[k] * 16 + 6] * size; Y[k] = V[ix[k] * 16 + 7] * size; }
       double area = (X[1] - X[0]) * (Y[2] - Y[0]) - (X[2] - X[0]) * (Y[1] - Y[0]);
       if (std::fabs(area) < 1e-12) continue;
       int x0 = std::max(0, int(std::floor(std::min({X[0], X[1], X[2]})))), x1 = std::min(size - 1, int(std::ceil(std::max({X[0], X[1], X[2]}))));
-      int y0 = std::max(0, int(std::floor(std::min({Y[0], Y[1], Y[2]})))), y1 = std::min(size - 1, int(std::ceil(std::max({Y[0], Y[1], Y[2]}))));
+      int y0 = std::max(from, int(std::floor(std::min({Y[0], Y[1], Y[2]})))), y1 = std::min(to - 1, int(std::ceil(std::max({Y[0], Y[1], Y[2]}))));
       for (int y = y0; y <= y1; y++)
         for (int x = x0; x <= x1; x++) {
           double sx = x + 0.5, sy = y + 0.5;
@@ -849,10 +870,10 @@ std::shared_ptr<Model> dressModel(gfx::Device& dev, const RigModel& rig, const O
           }
           px[3] = 1;
         }
-    }
+    } });
     // pad the islands (the nearest island texel within PAD), the original elsewhere
     std::vector<uint8_t> img(size_t(size) * size * 4);
-    for (int y = 0; y < size; y++)
+    strips(size, threads, [&](int from, int to) { for (int y = from; y < to; y++)
       for (int x = 0; x < size; x++) {
         const float* c = &out[(size_t(y) * size + x) * 4];
         if (c[3] < 0.5f) {
@@ -878,19 +899,59 @@ std::shared_ptr<Model> dressModel(gfx::Device& dev, const RigModel& rig, const O
         }
         for (int i = 0; i < 3; i++) o[i] = uint8_t(std::lround(std::clamp(pass == 0 ? linToSrgb(std::clamp(rgb[i], 0.0, 1.0)) : rgb[i], 0.0, 1.0) * 255));
         o[3] = 255;
-      }
-    gfx::TextureDesc d;
-    d.width = size; d.height = size; d.format = pass == 0 ? gfx::TexFormat::SRGBA8 : gfx::TexFormat::RGBA8; d.anisotropy = 8; d.pack = true;
-    owned.push_back(dev.createTexture(d, img.data()));
+      } });
+    Picture& P = B.p[pass];
+    P.size = size;
+    if (pack) compressBC(img.data(), size, size, P.levels, P.bc3, threads);
+    P.rgba = std::move(img);
   }
-  auto dressed = std::make_shared<Model>(md);
+  B.ok = true;
+  return B;
+}
+
+std::shared_ptr<Model> wear(gfx::Device& dev, const RigModel& rig, Baked& B, std::vector<gfx::Texture>& owned) {
+  if (!B.ok) return nullptr;
+  for (int pass = 0; pass < 2; pass++) {
+    const Picture& P = B.p[pass];
+    gfx::TextureDesc d;
+    d.width = P.size; d.height = P.size; d.format = pass == 0 ? gfx::TexFormat::SRGBA8 : gfx::TexFormat::RGBA8; d.anisotropy = 8; d.pack = true;
+    owned.push_back(P.levels.empty() ? dev.createTexture(d, P.rgba.data()) : dev.createCompressedTexture(d, P.bc3, pass == 0, P.levels));
+  }
+  auto dressed = std::make_shared<Model>(*rig.body);
   dressed->images.clear();
-  Material& m = dressed->materials[size_t(mi)];
+  if (rig.body->findNode("own_rig") >= 0) for (Mesh& q : dressed->meshes) if (q.primitives.size() > 1) q.primitives.resize(1);   // (its copies for further off lie in the same mesh)
+  Material& m = dressed->materials[size_t(B.mat)];
   m.baseTex = owned[owned.size() - 2];
   m.mrTex = owned.back();
   m.baseColor = vec4(1, 1, 1, m.baseColor.w);
   m.roughness = 1; m.metallic = 1;
   return dressed;
+}
+int cores() { return std::clamp(int(std::thread::hardware_concurrency()) - 1, 1, 4); }
+} // namespace
+
+struct DressWork { std::shared_ptr<RigModel> rig; Baked baked; std::future<void> done; };
+bool DressJob::ready() const { return !w_ || !w_->done.valid() || w_->done.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }
+std::shared_ptr<DressJob> startDress(gfx::Device& dev, std::shared_ptr<RigModel> rig, const OutfitLook& look) {
+  // (one that is not wanted any more runs to its end here, nobody waits for it)
+  static std::vector<std::shared_ptr<DressWork>> running;
+  std::erase_if(running, [](const auto& w) { return !w->done.valid() || w->done.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
+  auto job = std::make_shared<DressJob>();
+  auto w = job->w_ = std::make_shared<DressWork>();
+  w->rig = std::move(rig);
+  DressWork* p = w.get();
+  w->done = std::async(std::launch::async, [p, look, pack = dev.packing()] { p->baked = bakeLook(*p->rig, look, pack, std::max(1, cores() - 1)); });
+  running.push_back(w);
+  return job;
+}
+std::shared_ptr<Model> finishDress(gfx::Device& dev, DressJob& job, std::vector<gfx::Texture>& owned) {
+  if (!job.w_) return nullptr;
+  if (job.w_->done.valid()) job.w_->done.wait();
+  return wear(dev, *job.w_->rig, job.w_->baked, owned);
+}
+std::shared_ptr<Model> dressModel(gfx::Device& dev, const RigModel& rig, const OutfitLook& look, std::vector<gfx::Texture>& owned) {
+  Baked B = bakeLook(rig, look, dev.packing(), cores());
+  return wear(dev, rig, B, owned);
 }
 
 // ---------------------------------------------------------------- the catalogue (outfits.js OUTFIT_ITEMS, OUTFIT_KITS)

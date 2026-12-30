@@ -65,7 +65,7 @@ Terrain::Terrain(gfx::Device& dev, World& world, JobSystem& jobs, float lodK)
 Terrain::~Terrain() {
   *alive_ = 0;
   while (jobs_.pending() > 0) std::this_thread::yield();
-  for (auto& [k, n] : active_) { dev_.destroy(n.vi); dev_.destroy(n.vbo); }
+  for (Page& p : pages_) { dev_.destroy(p.vi); dev_.destroy(p.vbo); }
   dev_.destroy(ibo_);
 }
 
@@ -125,7 +125,7 @@ void Terrain::build(const Key& k, CpuNode& out) const {
       double hd = H[size_t(j) * W + i + 1], hu = H[size_t(j + 2) * W + i + 1];
       double nx = hl - hr, ny = 2 * st, nz = hd - hu, nl = std::sqrt(nx * nx + ny * ny + nz * nz);
       nx /= nl; ny /= nl; nz /= nl;
-      o[0] = float(i * st); o[1] = float(h); o[2] = float(j * st);
+      o[0] = float(x0 + i * st); o[1] = float(h); o[2] = float(z0 + j * st);   // (its place in the world: whole metres, exact)
       o[3] = float(nx); o[4] = float(ny); o[5] = float(nz);
       double wx = x0 + i * st, wz = z0 + j * st;
       double forest = world_.forest(wx, wz, h, std::sqrt(std::max(0.0, 1 - ny * ny)) / std::max(ny, 0.05));
@@ -170,8 +170,24 @@ void Terrain::build(const Key& k, CpuNode& out) const {
 void Terrain::upload(CpuNode& n) {
   GpuNode g;
   const PackedVerts pv = packGround(n.verts.data(), n.verts.size() / FLOATS, FLOATS);
-  g.vbo = dev_.createBuffer(gfx::BufferUsage::Vertex, pv.data.data(), pv.data.size());
-  g.vi = dev_.createVertexInput(pv.layout, {g.vbo}, ibo_);
+  for (size_t i = 0; i < given_.size();) {   // (three pictures are in the making at most)
+    if (given_[i].frame + 4 > dev_.frame) { i++; continue; }
+    pages_[size_t(given_[i].page)].free.push_back(given_[i].slot);
+    given_[i] = given_.back(); given_.pop_back();
+  }
+  g.page = -1;
+  for (size_t i = 0; i < pages_.size() && g.page < 0; i++) if (!pages_[i].free.empty()) g.page = int(i);
+  if (g.page < 0) {
+    g.page = int(pages_.size());
+    Page p;
+    p.vbo = dev_.createBuffer(gfx::BufferUsage::Vertex, nullptr, pv.data.size() * size_t(SLOTS));
+    p.vi = dev_.createVertexInput(pv.layout, {p.vbo}, ibo_);
+    for (int i = SLOTS - 1; i >= 0; i--) p.free.push_back(i);
+    pages_.push_back(std::move(p));
+  }
+  Page& p = pages_[size_t(g.page)];
+  g.slot = p.free.back(); p.free.pop_back();
+  dev_.writeFresh(p.vbo, pv.data.data(), pv.data.size(), pv.data.size() * size_t(g.slot));
   g.minY = n.minY; g.maxY = n.maxY;
   if (keepHeights) { g.h.resize(size_t(V) * V); for (size_t i = 0; i < g.h.size(); i++) g.h[i] = n.verts[i * FLOATS + 1]; }
   active_[n.key] = g;
@@ -179,7 +195,7 @@ void Terrain::upload(CpuNode& n) {
 
 void Terrain::prune() {
   for (auto it = active_.begin(); it != active_.end();) {
-    if (!desiredSet_.count(it->first)) { dev_.destroy(it->second.vi); dev_.destroy(it->second.vbo); it = active_.erase(it); }
+    if (!desiredSet_.count(it->first)) { giveBack(it->second); it = active_.erase(it); }
     else ++it;
   }
 }
@@ -306,27 +322,50 @@ int Terrain::pending() const {
 void Terrain::submit(Renderer& r, double shadowMax, bool coarse) {
   bool missing = false;
   for (const Key& k : desired_) if (!active_.count(k)) { missing = true; break; }
+  const dvec3 cam = r.camera().pos, hi = glm::floor(cam / 64.0) * 64.0;
+  const int nC = std::min(4, r.shadowCascades());
+  seen_.clear();
   std::vector<Piece> part;
   for (auto& [k, n] : active_) {
     const bool want = desiredSet_.count(k) > 0;
     if (!want && !missing) continue;
-    dvec3 bmin(double(k.x), n.minY, double(k.z)), bmax(double(k.x + k.size), n.maxY, double(k.z + k.size));
-    bool vis = r.visible(bmin, bmax), cast = double(k.size) <= shadowMax && r.castsShadow(bmin, bmax);
-    if (!vis && !cast) continue;
+    const dvec3 bmin(double(k.x), n.minY, double(k.z)), bmax(double(k.x + k.size), n.maxY, double(k.z + k.size));
+    int mask = r.visible(bmin, bmax) ? 1 : 0;
+    if (double(k.size) <= shadowMax && r.castsShadow(bmin, bmax)) {
+      const vec3 c((bmin + bmax) * 0.5 - cam);
+      const float R = float(glm::length(bmax - bmin) * 0.5);
+      for (int q = 0; q < nC; q++) if (r.sphereInCascade(c, R, q)) mask |= 2 << q;
+    }
+    if (!mask) continue;
+    const double d = std::hypot(std::max({bmin.x - cam.x, cam.x - bmax.x, 0.0}), std::max({bmin.z - cam.z, cam.z - bmax.z, 0.0}));
+    // (the far half of where a size of tile is drawn, from some 800 m on: every other line of its grid, a quarter of the
+    // triangles. The next size up, a little further off, is that coarse anyway; a cell stays under eight pixels)
+    const bool light = coarse || (double(k.size) > MIN_SIZE && d > double(k.size) * lodK_ * 1.45);
     if (!want) {   // (an old node: only where its replacements are not built yet)
       part = pieces(k);
       if (part.empty()) continue;
       if (part[0].m < SEG) {
         for (const Piece& q : part) {
-          const int c = coarse ? 2 : 1;
-          if (q.m < c) continue;
-          const uint32_t first = (coarse ? coarseFirst_ : 0) + cellAt(uint32_t(q.i / c), uint32_t(q.j / c)) * 6, count = uint32_t(q.m / c) * uint32_t(q.m / c) * 6;
-          r.submitTerrain(n.vi, count, dvec3(double(k.x), 0, double(k.z)), cast, vis, bmin, bmax, first);
+          const int c = light ? 2 : 1;
+          if (q.m < c) { seen_.push_back({d, n.page, n.slot, cellAt(uint32_t(q.i), uint32_t(q.j)) * 6, uint32_t(q.m) * uint32_t(q.m) * 6, mask}); continue; }
+          seen_.push_back({d, n.page, n.slot, (light ? coarseFirst_ : 0) + cellAt(uint32_t(q.i / c), uint32_t(q.j / c)) * 6, uint32_t(q.m / c) * uint32_t(q.m / c) * 6, mask});
         }
         continue;
       }
     }
-    r.submitTerrain(n.vi, coarse ? coarseCount_ : indexCount_, dvec3(double(k.x), 0, double(k.z)), cast, vis, bmin, bmax, coarse ? coarseFirst_ : 0);
+    seen_.push_back({d, n.page, n.slot, light ? coarseFirst_ : 0, light ? coarseCount_ : indexCount_, mask});
+  }
+  std::sort(seen_.begin(), seen_.end(), [](const Seen& a, const Seen& b) { return a.d < b.d; });   // (the near ground hides the far)
+  for (Page& p : pages_) for (auto& l : p.list) l.clear();
+  for (const Seen& e : seen_)
+    for (int q = 0; q <= nC; q++) if (e.mask >> q & 1) pages_[size_t(e.page)].list[q].push_back({e.first, e.count, uint32_t(e.slot) * uint32_t(V * V + int(ring_.size()))});
+  for (const Page& p : pages_)
+    for (int q = 0; q <= nC; q++) r.submitLand(p.vi, p.list[q].data(), uint32_t(p.list[q].size()), hi, q - 1);
+  // (after a long way or a jump the tiles are in fewer buffers again: an empty last one goes)
+  if (pages_.size() > 1) {
+    Page& p = pages_.back();
+    p.idle = p.free.size() == size_t(SLOTS) ? p.idle + 1 : 0;
+    if (p.idle > 600) { dev_.destroy(p.vi); dev_.destroy(p.vbo); pages_.pop_back(); }
   }
 }
 

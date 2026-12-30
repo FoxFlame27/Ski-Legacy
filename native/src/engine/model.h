@@ -3,6 +3,7 @@
 #pragma once
 #include "core/math.h"
 #include "gfx/gfx.h"
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <string>
@@ -115,8 +116,33 @@ struct Pose {
   std::vector<mat4> joints;    // per joint of skin 0 (global * inverse bind)
 };
 
+/// What a whole model casts its shadow as (engine/shadow_shell.h): its solid parts as they stand, their places alone, one
+/// run of triangles per level of detail. has: which of its primitives, in the order the renderer walks them, are in it
+struct ShadowShell {
+  gfx::Buffer vbo, ibo;
+  gfx::VertexInput input;
+  std::vector<Primitive::Lod> lods;
+  std::vector<uint8_t> has;
+};
+
+/// a number no other model ever had (an address can come again)
+struct ModelId {
+  uint64_t n;
+  ModelId() : n(next()) {}
+  ModelId(const ModelId&) : n(next()) {}
+  ModelId& operator=(const ModelId&) { n = next(); return *this; }
+  static uint64_t next() { static std::atomic<uint64_t> c{1}; return c++; }
+};
+
 struct Model {
   std::string name;
+  ModelId id;
+  // Its shadow's shape, and the model it was made for: a copy whose parts are moved, hidden or cut away casts part by
+  // part again; one that only changes its colours says so with sameShape()
+  std::shared_ptr<ShadowShell> shell;
+  const Model* shellOf = nullptr;
+  void sameShape() { shellOf = this; }
+  const ShadowShell* castShell() const { return shell && shellOf == this && shell->input ? shell.get() : nullptr; }
   std::vector<Node> nodes;
   std::vector<int> roots;
   std::vector<Mesh> meshes;

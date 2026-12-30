@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include "engine/texcompress.h"
 #include "engine/tex_stream.h"
+#include "engine/shadow_shell.h"
 #include "core/assets_path.h"
 #include "core/log.h"
 #include "platform/platform.h"
@@ -374,8 +375,11 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
     if (total > size_t(triangleBudget)) triRatio = double(triangleBudget) / double(total);
   }
   // ---- meshes: one interleaved float vertex buffer per primitive
+  const bool cast = opt.shell && opt.lodCluster.empty() && d->skins_count == 0 && d->animations_count == 0;   // (its shadow as one piece: not the trees, not the people)
+  std::vector<std::vector<ShellPart>> castParts;
   for (cgltf_size mi = 0; mi < d->meshes_count; mi++) {
     const cgltf_mesh& mesh = d->meshes[mi];
+    castParts.emplace_back();
     Mesh om;
     om.name = mesh.name ? mesh.name : "";
     for (cgltf_size pi = 0; pi < mesh.primitives_count; pi++) {
@@ -598,6 +602,15 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
         op.lods.push_back({uint32_t(all.size()), uint32_t(cnt)});
         all.insert(all.end(), lod.begin(), lod.begin() + long(cnt));
       }
+      if (cast) {   // (what it casts its shadow as: engine/shadow_shell)
+        ShellPart sp;
+        if (!skinned) {
+          sp.pos.resize(n);
+          for (size_t v = 0; v < n; v++) sp.pos[v] = vec3(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]);
+          for (const auto& l : op.lods) sp.lods.emplace_back(all.begin() + long(l.first), all.begin() + long(l.first + l.count));
+        }
+        castParts.back().push_back(std::move(sp));
+      }
       op.material = pr.material ? int(pr.material - d->materials) : 0;
       if (op.material >= 0 && size_t(op.material) < model->materials.size() && model->materials[size_t(op.material)].streamed) {
         const float* q = vb.data();
@@ -684,6 +697,18 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
         model->bmin = glm::min(model->bmin, w);
         model->bmax = glm::max(model->bmax, w);
       }
+  }
+  if (cast && !model->ownLods && model->skins.empty()) {
+    std::vector<ShellPart> parts;
+    std::vector<int> left(model->meshes.size(), 0);   // (a mesh that stands in several places: copied for all but the last)
+    for (const Node& nd : model->nodes) if (nd.mesh >= 0) left[size_t(nd.mesh)]++;
+    for (const Node& nd : model->nodes) {
+      if (nd.mesh < 0) continue;
+      auto& of = castParts[size_t(nd.mesh)];
+      if (--left[size_t(nd.mesh)] == 0) for (ShellPart& q : of) parts.push_back(std::move(q));
+      else parts.insert(parts.end(), of.begin(), of.end());
+    }
+    shells::want(model, std::move(parts));
   }
   size_t tris = 0;
   for (auto& m : model->meshes) for (auto& p : m.primitives) tris += p.lods[0].count / 3;

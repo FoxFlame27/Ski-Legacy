@@ -1,0 +1,67 @@
+# Puts the finished packages of commit 762cd7a into the latest-native release: the Mac one from the Intel Mac's run, Windows
+# and Linux from the normal run. Only for the branch perf-mac; the same steps as native.yml's release job.
+name: Release from the finished packages
+on:
+  push:
+    branches: [perf-mac]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: mac-release
+  cancel-in-progress: false
+env:
+  COMMIT: 762cd7abc4dcb5330512926948b41883f53a2738
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 762cd7abc4dcb5330512926948b41883f53a2738
+      - uses: actions/download-artifact@v4
+        with:
+          name: Ski-Legacy-Native-Mac.dmg
+          path: dist
+          run-id: 52836216568
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: Ski-Legacy-Native-Windows.zip
+          path: dist
+          run-id: 52833281315
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: Ski-Legacy-Native-Linux.tar.gz
+          path: dist
+          run-id: 52833281315
+          github-token: ${{ github.token }}
+      - name: What is in them
+        run: |
+          ls -la dist; tar -tzf dist/Ski-Legacy-Native-Linux.tar.gz > l.txt; unzip -l dist/Ski-Legacy-Native-Windows.zip > w.txt
+          for f in l.txt w.txt; do echo "$f: $(wc -l < $f) files, windows $(grep -c 'textures/windows/' $f), kit $(grep -c 'kit' $f), village $(grep -c 'models/village/' $f)"; done
+          test "$(stat -c %s dist/Ski-Legacy-Native-Mac.dmg)" -gt 700000000
+      - name: Move the latest-native tag to this commit
+        run: |
+          git tag -f latest-native "$COMMIT"
+          git push -f origin refs/tags/latest-native
+      - name: Update the latest-native release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-native
+          name: Ski Legacy native (latest build)
+          body: |
+            Latest native C++ build of Ski Legacy (commit ${{ env.COMMIT }}): the port in native/ (see native/README.md).
+            - **Ski-Legacy-Native-Mac.dmg**: open it and drag Ski Legacy into Applications (Apple silicon: M1 and newer,
+              macOS 11+). Not signed: the first time right-click the app, Open, Open (or `xattr -cr "/Applications/Ski Legacy.app"`).
+            - **Ski-Legacy-Native-Windows.zip**: unzip and run SkiLegacy.exe (Windows 10+, OpenGL 4.1).
+            - **Ski-Legacy-Native-Linux.tar.gz**: untar and run ./ski-legacy.sh (x86_64, OpenGL 4.1).
+          prerelease: true
+          make_latest: false
+          files: |
+            dist/Ski-Legacy-Native-Mac.dmg
+            dist/Ski-Legacy-Native-Windows.zip
+            dist/Ski-Legacy-Native-Linux.tar.gz
+          overwrite_files: true

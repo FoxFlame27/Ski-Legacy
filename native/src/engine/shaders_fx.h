@@ -420,9 +420,9 @@ void main() {
   // hemisphere light's colour x lerp(0.12, 0.9, day): the same white for every flake, whatever is behind it
   vec3 hemiC = uHemiSky.rgb / max(max(uHemiSky.r, uHemiSky.g), max(uHemiSky.b, 1e-4));
   vec3 col = hemiC * (mix(0.12, 0.9, uTrueSun.w) * 1.25) + uSunColor.rgb * (uSunColor.w * 0.55 / 3.4) + skyE * 0.0 * back;
-  uvec4 cell = slLamps(wp);
+  uvec4 lmp4 = slLamps(wp);
   for (int k = 0; k < SL_MAX_LIGHTS; k++) {
-    int i = slLamp(cell, k);
+    int i = slLamp(lmp4, k);
     if (i > 127) break;
     vec4 la = uLight[i * 3], lb = uLight[i * 3 + 1], lc = uLight[i * 3 + 2];
     vec3 dl = la.xyz - wp;

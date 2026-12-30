@@ -19,6 +19,8 @@
 #include <string>
 #include <vector>
 
+#include "game/race_course.h"
+
 namespace sl {
 class Renderer;
 struct Camera;
@@ -39,6 +41,8 @@ public:
   void update(double dt);
   bool active() const { return bool(s_); }
   bool mpRace() const;
+  /// the course being raced ("": none)
+  std::string courseId() const;
   /// (debug mplive "raceskip <m>") on down the course to <m> before the finish, the checkpoints and gates on the way passed
   void debugSkip(double toFinish);
   /// a floodlit night course is being raced (floodlights.js: it is night for the whole session, 21:30)
@@ -90,7 +94,9 @@ private:
   void botSeparation();
   void botContact();
   void drawBots(Renderer& r, const dvec3& cam);
-  void openCard(const Course& c, bool fromStand);
+  void openCard(const Course& c, bool fromStand, bool away = false);
+  void openOffice(const RaceCourses::Office& o);
+  const RaceCourses::Office* officeAt(const dvec3& p) const;
   void openStand();
   void respawn(const char* why);
   void finishPlayer();

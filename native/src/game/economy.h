@@ -55,7 +55,7 @@ constexpr int RESCUE_FEE_BASE = 300, RESCUE_FEE_STEP = 25, RESCUE_FEE_MAX = 1000
 
 /// economy.js DEVICE_PREFS: this machine's settings, not progress (besides every SETTINGS key): kept in the
 /// single-player save while multiplayer has swapped the save for the server profile (Phase 6)
-inline constexpr const char* kDevicePrefs[] = {"quality", "qualitySet", "qualityCap", "sensitivity", "volume", "binds"};
+inline constexpr const char* kDevicePrefs[] = {"quality", "qualitySet", "qualityCap", "dynRes", "sensitivity", "volume", "binds"};
 
 /// core/settings.js SETTING_DEFAULTS (+ the menu's volume / sensitivity)
 nlohmann::json settingDefaults();

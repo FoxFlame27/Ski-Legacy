@@ -35,6 +35,18 @@ struct OutfitZones;
 std::shared_ptr<OutfitZones> outfitZones(const RigModel& rig);
 /// The model `body` dressed in `look`: a copy of it wearing the baked albedo + roughness / metalness maps (null: none).
 std::shared_ptr<Model> dressModel(gfx::Device& dev, const RigModel& rig, const OutfitLook& look, std::vector<gfx::Texture>& owned);
+/// The same beside the game (putting on a jacket froze the picture for almost a second): dyed and compressed on other
+/// cores, finishDress hands the two pictures to the graphics chip once ready() (before that it waits).
+class DressJob {
+public:
+  bool ready() const;
+private:
+  friend std::shared_ptr<DressJob> startDress(gfx::Device& dev, std::shared_ptr<RigModel> rig, const OutfitLook& look);
+  friend std::shared_ptr<Model> finishDress(gfx::Device& dev, DressJob& job, std::vector<gfx::Texture>& owned);
+  std::shared_ptr<struct DressWork> w_;
+};
+std::shared_ptr<DressJob> startDress(gfx::Device& dev, std::shared_ptr<RigModel> rig, const OutfitLook& look);
+std::shared_ptr<Model> finishDress(gfx::Device& dev, DressJob& job, std::vector<gfx::Texture>& owned);
 /// zone summary for the log (has jacket / accent / trousers / accent / helmet / lens)
 std::string outfitZonesInfo(const RigModel& rig);
 

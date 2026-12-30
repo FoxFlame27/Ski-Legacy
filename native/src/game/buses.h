@@ -38,6 +38,7 @@ public:
   void update(double dt, const dvec3& player, Drive* you, Traffic* traffic, bool fast);
   void addDraw(VehicleDraw& draw, const dvec3& cam) const;
   void boxes(std::vector<Obb>& out) const;
+  std::vector<Collider> rideBox() const;   // (debug: the one you ride)
   void fillColliders(std::vector<Collider>& out) const;
 
   // ---- riding
@@ -52,6 +53,8 @@ public:
   /// stands there with its door open: board() then
   bool callIn(int from, int to);
   bool ready(int from) const;
+  /// beside the open front door of a bus standing at the stop, or right at the stop itself: the way in from p; 0, 0: not there
+  dvec2 wayIn(int stop, const dvec3& p) const;
   void dropCall() { if (call_.on) { if (call_.in) call_ = Call{}; else call_.gone = true; } }   // (still on its way: it drives on to the stop first)
   /// the bus you ride as your way in or out needs it (game/train_walk.h): its frame, your seat, the door; settled: you
   /// sit (the bus waits for it, its door stays open while you are on the steps)
@@ -142,7 +145,7 @@ private:
   struct Pose { dvec3 pos; double yaw, pitch; };
   struct Bus;
   /// everything a bus must not drive through (bus.js obstacles()), gathered once per update
-  struct Ob { double x, y, z, yaw, hw, hd, v; enum Kind : uint8_t { Car, You, Ped, BusK } kind; int fleet, car, park; bool hasY, drive; };
+  struct Ob { double x, y, z, yaw, hw, hd, v; enum Kind : uint8_t { Car, You, Ped, BusK } kind; int fleet, car, park; bool hasY, drive; bool uturn = false; };
   void gather(const dvec3& player, double dt, Drive* you, Traffic* traffic);
   Pose place(const Leg& t, double s, double shift = 0, double shiftV = 0, double v = 0) const;
   double clearAhead(const Leg& t, Bus& r, double dt, double want, int self, bool probe = false);
@@ -183,6 +186,7 @@ private:
     // round something standing, held up / slowed / blocked for how long, pushing through, the horn sounded
     double shift = 0, shiftV = 0, passV = 1e18, heldT = 0, slowT = 0, blockT = 0, ramFree = 0;
     bool passing = false, ram = false;
+    double rate = 1;   // (sped up while you hold the key, or everybody aboard: its seconds in one of ours)
     int horn = 0;
     double dOtherAhead = 0, dNeed = 0, dOwnV = 0, dLeft = 0; bool dOtherNear = false, dOwn = false;   // (debug bustest: why it does or does not pull out)
     // the timetable (bus.js b.st): its round (index into transport fleet, -1: bus 0), its two ways, the way it drives
@@ -219,8 +223,7 @@ private:
   std::map<std::string, Hold> holds_;
   struct Ride { bool on = false, mp = false, departed = false; int bus = 0, from = -1, to = -1, seat = -1; double wait = 0, arrive = 0, held = 0; bool done = false, exitSent = false; } ride_;
   vec3 seatLocal_{-0.9f, 1.4f, 0.5f};
-  std::string infoKey_;
-  gfx::Texture infoTex_{}, idleTex_{};
+  LivePicture info_, idle_;
 };
 
 } // namespace sl

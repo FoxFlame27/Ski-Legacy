@@ -123,6 +123,7 @@ public:
 
 private:
   void applyMoves(const std::string& pack, nlohmann::json& j, std::vector<uint8_t>& bin) const;
+  void newSkiShop(nlohmann::json& j, std::vector<uint8_t>& bin, World& world, const std::function<std::shared_ptr<Model>(const std::string&)>& model) const;
   std::vector<Move> moves_;
   mutable std::vector<Placed> placed_;
   bool loaded_ = false;

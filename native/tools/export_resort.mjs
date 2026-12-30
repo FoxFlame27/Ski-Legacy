@@ -34,7 +34,8 @@ import { makeKit } from './rail_station_kit.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../..');
 const SRC = path.join(ROOT, 'src');
-const OUT = path.resolve(HERE, '../data');
+const OUT = process.env.SL_OUT ? path.resolve(process.env.SL_OUT) : path.resolve(HERE, '../data');
+globalThis.SL_OWN_RACES = true;   // (the race courses' nets, gates, start, finish and crowd are the native game's own)
 const t0 = Date.now();
 const log = (...a) => console.log(`[resort ${((Date.now() - t0) / 1000).toFixed(1)}s]`, ...a);
 const _warn = console.warn, _info = console.info;

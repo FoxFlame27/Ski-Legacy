@@ -1,4 +1,5 @@
 // fans.js FanKit / FanCrowd (the dynamic crowd's posing): see fans_rig.h.
+#include "engine/vertex_pack.h"
 #include "player/fans_rig.h"
 #include "core/log.h"
 #include "gfx/gfx.h"
@@ -1069,18 +1070,17 @@ void FanKit::upload(gfx::Device& dev, const Model* textured) {
     for (int b = 0; b < NB; b++) { sk.joints.push_back(0); sk.inverseBind.push_back(mat4(1)); }
     M->skins.push_back(sk);
     Primitive p;
-    p.vbo = dev.createBuffer(gfx::BufferUsage::Vertex, vb.data(), vb.size() * sizeof(float));
-    p.ibo = dev.createBuffer(gfx::BufferUsage::Index, ib.data(), ib.size() * sizeof(uint32_t));
-    const uint32_t st = 20 * sizeof(float);
-    std::vector<gfx::VertexAttrib> at = {{0, 0, 3, gfx::AttribType::Float, false, 0, st},  {1, 0, 3, gfx::AttribType::Float, false, 12, st},
-                                         {2, 0, 2, gfx::AttribType::Float, false, 24, st}, {3, 0, 4, gfx::AttribType::Float, false, 32, st},
-                                         {4, 0, 4, gfx::AttribType::Float, false, 48, st}, {7, 0, 3, gfx::AttribType::Float, false, 64, st},
-                                         {8, 0, 1, gfx::AttribType::Float, false, 76, st}};
-    p.input = dev.createVertexInput(at, {p.vbo}, p.ibo);
+    VertexShape shape;
+    shape.floats = 20; shape.joints = 8; shape.colour = 16; shape.mask = 19;
+    PackedVerts pv = packVertices(vb.data(), vb.size() / 20, shape);
+    p.vbo = dev.createBuffer(gfx::BufferUsage::Vertex, pv.data.data(), pv.data.size());
+    p.ibo = dev.createIndices(ib.data(), ib.size());
+    p.layout = std::move(pv.layout);
+    p.input = dev.createVertexInput(p.layout, {p.vbo}, p.ibo);
     p.lods.push_back({0, uint32_t(ib.size())});
     p.material = 0;
     p.skinned = true;
-    p.stride = st;
+    p.stride = pv.stride;
     p.hasColor = color;
     for (size_t v = 0; v < vb.size() / 20; v++) { vec3 q(vb[v * 20], vb[v * 20 + 1], vb[v * 20 + 2]); p.bmin = glm::min(p.bmin, q); p.bmax = glm::max(p.bmax, q); }
     Mesh mesh;

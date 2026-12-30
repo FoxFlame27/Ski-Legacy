@@ -331,6 +331,9 @@ void Police::drive(Unit& u, size_t i, int rank, double dt) {
     // (never into you on foot: it stops short, and the officer gets out)
     o.stop = 9 + 4.0 * rank; o.speed = d < 30 ? 7 : d < 70 ? 14 : std::min(V_TOP, L.vRoad);
     if (d < 14 && rank == 0) { u.car.hold(dt, *c_.world); return; }
+    if (u.cutT > 0) u.cutT -= dt;
+    else if (u.jamT > 6 && u.cuts < 3 && d > 30 && d < 260) { u.cutT = 9; u.jamT = 0; u.cuts++; SL_INFO("police: unit %d has its way shut by the traffic at (%.0f, %.0f): over the snow", u.id, u.car.pos.x, u.car.pos.z); }
+    if (u.cutT > 0) { o.direct = true; o.speed = std::min(o.speed, 11.0); }
     to(u, o, dt, true);
     return;
   }
@@ -356,6 +359,11 @@ void Police::drive(Unit& u, size_t i, int rank, double dt) {
   o.speed = want;
   o.pass = std::max(1.0, v);
   o.direct = off && d < 130;
+  // (its way shut by standing traffic, a queue behind a bus right across the junction: they backed up and tried the same
+  // way again for two minutes. Off the road then and over the snow to you, for a while)
+  if (u.cutT > 0) u.cutT -= dt;
+  else if (u.jamT > 6 && u.cuts < 3 && d < 260) { u.cutT = 9; u.jamT = 0; u.cuts++; SL_INFO("police: unit %d has its way shut by the traffic at (%.0f, %.0f): over the snow", u.id, u.car.pos.x, u.car.pos.z); }
+  if (u.cutT > 0) { o.direct = true; o.speed = std::min(o.speed, V_OFF); }
   to(u, o, dt, false);
 }
 

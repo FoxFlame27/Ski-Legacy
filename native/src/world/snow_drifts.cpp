@@ -1,3 +1,4 @@
+#include "engine/vertex_pack.h"
 #include "world/snow_drifts.h"
 #include "engine/mesh_kit.h"
 #include "world/scenery.h"
@@ -83,6 +84,9 @@ void SnowDrifts::build(gfx::Device& dev, const std::vector<Collider>& cols, cons
         if (H[size_t(i)] < 0.02 && H[size_t(i + 1)] < 0.02) continue;
         for (int j = 0; j + 1 < R; j++) {
           const uint32_t p = base + uint32_t(i * R + j), q = p + uint32_t(R);
+          // (no snow up a step of metres: a bridge's deck over the wall counts as ground, and hung a sheet of snow down from it)
+          const float y0 = G.second.pos[p].y, y1 = G.second.pos[q].y, y2 = G.second.pos[p + 1].y, y3 = G.second.pos[q + 1].y;
+          if (std::max({y0, y1, y2, y3}) - std::min({y0, y1, y2, y3}) > 2.5f) continue;
           for (uint32_t v : {p, q, p + 1, q, q + 1, p + 1}) G.second.idx.push_back(v);
         }
       }
@@ -122,11 +126,10 @@ void SnowDrifts::build(gfx::Device& dev, const std::vector<Collider>& cols, cons
       o[3] = n.x; o[4] = n.y; o[5] = n.z;
       c.lo = glm::min(c.lo, p); c.hi = glm::max(c.hi, p);
     }
-    const uint32_t st = FLOATS * 4;
-    c.vbo = dev.createBuffer(gfx::BufferUsage::Vertex, v.data(), v.size() * sizeof(float));
-    c.ibo = dev.createBuffer(gfx::BufferUsage::Index, g.idx.data(), g.idx.size() * sizeof(uint32_t));
-    c.vi = dev.createVertexInput({{0, 0, 3, gfx::AttribType::Float, false, 0, st}, {1, 0, 3, gfx::AttribType::Float, false, 12, st},
-                                  {2, 0, 4, gfx::AttribType::Float, false, 24, st}, {3, 0, 1, gfx::AttribType::Float, false, 40, st}}, {c.vbo}, c.ibo);
+    const PackedVerts pv = packGround(v.data(), g.pos.size(), FLOATS);
+    c.vbo = dev.createBuffer(gfx::BufferUsage::Vertex, pv.data.data(), pv.data.size());
+    c.ibo = dev.createIndices(g.idx.data(), g.idx.size());
+    c.vi = dev.createVertexInput(pv.layout, {c.vbo}, c.ibo);
     c.count = uint32_t(g.idx.size());
     cells_.push_back(c);
   }

@@ -31,7 +31,7 @@ gfx::Texture canvasTexture(gfx::Device& dev, const Canvas2D& g) {
   std::vector<uint8_t> flip(px.size());
   for (int y = 0; y < H; y++) std::memcpy(&flip[size_t(y) * W * 4], &px[size_t(H - 1 - y) * W * 4], size_t(W) * 4);
   gfx::TextureDesc d;
-  d.width = W; d.height = H; d.format = gfx::TexFormat::SRGBA8; d.anisotropy = 4; d.wrap = gfx::Wrap::Clamp;
+  d.width = W; d.height = H; d.format = gfx::TexFormat::SRGBA8; d.pack = true; d.anisotropy = 4; d.wrap = gfx::Wrap::Clamp;
   return dev.createTexture(d, flip.data());
 }
 // a quad in x [x0, x1], y [y0, y1] facing +z with uv [u0, u1] x [0, 1]
@@ -356,9 +356,9 @@ void SceneFx::submit(Renderer& r, VehicleDraw& vd, Shapes& shapes, const Camera&
   // ---- the lamp posts' light pools
   if (night_ > 0.2f)
     for (const dvec3& p : lamps_)
-      if (glm::length(p - cp) < 260 * std::max(0.6f, lodScale_)) {
+      if (const double d = glm::length(p - cp), far = 260 * std::max(0.6f, lodScale_); d < far) {
         PointLight l;
-        l.pos = p; l.color = vec3(1.0f, 0.78f, 0.52f) * 55.f * night_; l.range = 17;
+        l.pos = p; l.color = vec3(1.0f, 0.78f, 0.52f) * 55.f * night_ * float(1 - smoothstep(far * 0.7, far, d)); l.range = 17;
         r.addLight(l);
         nLamps_++;
       }

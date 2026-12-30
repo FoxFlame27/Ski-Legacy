@@ -70,7 +70,7 @@ gfx::Texture upload(gfx::Device& dev, Canvas2D& g) {
   std::vector<uint8_t> f(px.size());
   for (int y = 0; y < H; y++) std::copy_n(&px[size_t(H - 1 - y) * size_t(W) * 4], size_t(W) * 4, &f[size_t(y) * size_t(W) * 4]);
   gfx::TextureDesc d;
-  d.width = W; d.height = H; d.format = gfx::TexFormat::SRGBA8; d.wrap = gfx::Wrap::Clamp; d.anisotropy = 8;
+  d.width = W; d.height = H; d.format = gfx::TexFormat::SRGBA8; d.pack = true; d.wrap = gfx::Wrap::Clamp; d.anisotropy = 8;
   return dev.createTexture(d, f.data());
 }
 void tri(Geo& g, const std::array<vec3, 3>& p, const std::array<vec2, 3>& t, const vec3& col) {

@@ -157,6 +157,16 @@ foreach(f massif_near.png massif_far.png)
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/massif/${f} VERBATIM)
   list(APPEND SL_MASSIF_OUTPUTS ${SL_DATA_DIR}/${f})
 endforeach()
+# ... and the races' lanes, gates and ways up from the stations (tools/races/*.py: PlayData::setLanes, RaceCourses)
+add_custom_command(OUTPUT ${SL_DATA_DIR}/races.json.zst
+  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/tools/races/races.json.zst ${SL_DATA_DIR}/races.json.zst
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/races/races.json.zst VERBATIM)
+list(APPEND SL_MASSIF_OUTPUTS ${SL_DATA_DIR}/races.json.zst)
+# ... and the runs levelled across where two of them pulled at each other's snow (tools/pistes/level.py: World::load)
+add_custom_command(OUTPUT ${SL_DATA_DIR}/levels.bin.zst
+  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/tools/pistes/levels.bin.zst ${SL_DATA_DIR}/levels.bin.zst
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/pistes/levels.bin.zst VERBATIM)
+list(APPEND SL_MASSIF_OUTPUTS ${SL_DATA_DIR}/levels.bin.zst)
 add_custom_target(sl_massif ALL DEPENDS ${SL_MASSIF_OUTPUTS})
 add_dependencies(ski_legacy sl_massif)
 

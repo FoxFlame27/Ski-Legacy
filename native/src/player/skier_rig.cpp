@@ -725,9 +725,9 @@ void SkierRig::update(double dt, const RigState& st) {
   bool hideGear = fp_ && st.mode == RigMode::Fall;
   if (hideGear != fpGearHidden_) { fpGearHidden_ = hideGear; gearVisible = !hideGear; bodyVisible = !hideGear; }
   bool benchSit = st.mode == RigMode::Sit && st.hasBench && st.hasSeat;
-  if (benchSit) gearVisible = false;
+  if (benchSit && !st.bench.hangs) gearVisible = false;
   else if (benchGearHidden_) gearVisible = !fpGearHidden_;
-  benchGearHidden_ = benchSit;
+  benchGearHidden_ = benchSit && !st.bench.hangs;
 
   V3 fwd(std::sin(st.heading), 0, std::cos(st.heading));
   V3 right = normalize(glm::cross(fwd, UP));
@@ -1194,7 +1194,7 @@ void SkierRig::poseBench(double dt, const RigState& st, const V3& fwd, const V3&
   double gy = std::isfinite(B.floorY) ? B.floorY : seat.y - 0.45;
   V3 probe = seat + fwd * (front + 0.12);
   double gh = ground(probe.x, probe.z, gy + 0.1);
-  if (std::isfinite(gh) && gh > gy - 0.5 && gh < seat.y - 0.2) gy = gh;
+  if (!B.hangs && std::isfinite(gh) && gh > gy - 0.5 && gh < seat.y - 0.2) gy = gh;
   const double footY = gy + R.ankleH;
   auto legAngles = [&](double dy, double& th, double& ph) {
     th = std::asin(clamp((dy - Ls * std::cos(0.12)) / Lt, -0.33, 0.45));

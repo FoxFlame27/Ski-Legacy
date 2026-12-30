@@ -324,6 +324,17 @@ bool World::load(platform::Platform& p, const AssetPaths& paths) {
       for (int cz = fl((pd.z - R) / 256); cz <= fl((pd.z + R) / 256); cz++) padGrid_[cellKey(cx, cz)].push_back(id);
   }
   for (auto& a : j["corridors"]) addCorridor({a[0], a[1], a[2], a[3], a[4], CorridorKind(a[5].get<int>())});
+  {   // (tools/races/lanes.py) the race courses' lanes as they are cut through the forest today: the exported band is 24 to 34 m wide all the way
+    std::vector<uint8_t> b;
+    size_t n = 0;
+    for (const CorridorSeg& c : corridors_) n += c.kind == CorridorKind::Race;
+    if (paths.readData(p, "races.json", b)) {
+      const auto r = nlohmann::json::parse(b.begin(), b.end(), nullptr, false);
+      if (!r.is_discarded() && r.contains("corridors") && r["corridors"].size() == n) for (auto& w : r["corridors"]) raceW_.push_back(w.get<double>() / 10);
+      else SL_WARN("races.json does not fit this world: %zu race pieces", n);
+    }
+    raceLanes(true);
+  }
   // crag mask
   {
     auto& c = j["crag"];
@@ -372,6 +383,31 @@ bool World::load(platform::Platform& p, const AssetPaths& paths) {
       }
     } else SL_WARN("terrain cuts missing");
   }
+  // the runs level across again where two of them, or the two legs of a bend, pulled at each other's snow
+  // (tools/pistes/level.py): added to the cuts, so that it costs nothing more
+  if (levelRuns) {
+    std::vector<uint8_t> b;
+    if (paths.readData(p, "levels.bin", b) && b.size() >= 16 && std::memcmp(b.data(), "SLL1", 4) == 0) {
+      auto i32 = [&](size_t o) { int32_t v; std::memcpy(&v, b.data() + o, 4); return v; };
+      const int n = i32(12), S1 = cutTile_ + 1;
+      const size_t N = size_t(S1) * size_t(S1), tileBytes = 12 + N * 2;
+      if (i32(4) == cutCell_ && i32(8) == cutTile_) {
+        std::vector<int16_t> v(N);
+        std::vector<float> h(N);
+        size_t o = 16;
+        for (int t = 0; t < n && o + tileBytes <= b.size(); t++, o += tileBytes) {
+          float scale = 0, most = 0;
+          std::memcpy(&scale, b.data() + o + 8, 4);
+          unfilterGrid(b.data() + o + 12, S1, v.data());
+          CutTile& ct = cuts_[cellKey(i32(o), i32(o + 4))];
+          if (ct.v.empty()) ct.v.assign(N, 0);
+          for (size_t k = 0; k < N; k++) { h[k] = float(ct.v[k]) * ct.scale + float(v[k]) * scale; most = std::max(most, std::fabs(h[k])); }
+          ct.scale = std::max(most / 32000.f, 1e-6f);
+          for (size_t k = 0; k < N; k++) ct.v[k] = int16_t(std::lround(h[k] / ct.scale));
+        }
+      } else SL_WARN("levels.bin is made for another grid");
+    } else SL_WARN("the levelled runs are missing (levels.bin)");
+  }
   // (Phase 3) the courses' regions: 8 m tiles of height deltas + forest density (export_world.mjs)
   if (j.contains("regions")) {
     std::vector<uint8_t> b;
@@ -394,9 +430,10 @@ bool World::load(platform::Platform& p, const AssetPaths& paths) {
     } else SL_WARN("course regions missing (regions.bin)");
   }
   // the gondola top station's shoulder height (lazy in world.js; computed once here, with the crag mask in place)
-  shoulderLock_ = true;
+  // (on the ground world.js lays everything out on: its station stands there)
+  shoulderLock_ = steppedRock_ = true;
   shoulderH_ = baseHeight(CROWN_X, CROWN_Z);
-  shoulderLock_ = false;
+  shoulderLock_ = steppedRock_ = false;
   if (!loadRange(p, paths, "massif_near.png", -RANGE_NEAR, 16, rangeNear_) || !loadRange(p, paths, "massif_far.png", -RANGE_FAR, 32, rangeFar_)) rangeNear_.n = rangeFar_.n = 0;
   village_.load(p, paths);   // (the village's own relief: world/village.h)
   planIslands();
@@ -415,6 +452,13 @@ void World::addCorridor(const CorridorSeg& s) {
   double minz = std::min(s.az, s.bz) - s.w - 40, maxz = std::max(s.az, s.bz) + s.w + 40;
   for (int cx = fl(minx / 64); cx <= fl(maxx / 64); cx++)
     for (int cz = fl(minz / 64); cz <= fl(maxz / 64); cz++) corridorGrid_[cellKey(cx, cz)].push_back(id);
+}
+
+void World::raceLanes(bool on) {
+  if (raceW_.empty() || on == lanes_) return;
+  size_t k = 0;
+  for (CorridorSeg& c : corridors_) if (c.kind == CorridorKind::Race && k < raceW_.size()) std::swap(c.w, raceW_[k++]);
+  lanes_ = on;
 }
 
 double World::cragAllow(double x, double z) const {
@@ -463,6 +507,16 @@ double pyramid(const Simplex& N, const Simplex& N2, double dx, double dz, double
 }
 }
 
+// How steep a height map's smooth surface is at this very point (per cell). By its cell's corners alone the broken rock on
+// the faces jumped from cell to cell, in square steps two to three metres high (world.js slopeAt, exactly).
+template <class Row> static double slopeAt(Row&& row, const double q[4], double f, double g) {
+  auto dr = [](double a, double b, double c, double d, double t) { return 0.5 * (c - a) + t * (2 * a - 5 * b + 4 * c - d) + 1.5 * t * t * (3 * (b - c) + d - a); };
+  double p[4];
+  for (int k = -1; k < 3; k++) { const auto* o = row(k); p[k + 1] = dr(o[-1], o[0], o[1], o[2], f); }
+  const double x = p[1] + 0.5 * g * (p[2] - p[0] + g * (2 * p[0] - 5 * p[1] + 4 * p[2] - p[3] + g * (3 * (p[1] - p[2]) + p[3] - p[0])));
+  return std::hypot(x, dr(q[0], q[1], q[2], q[3], g));
+}
+
 /// The real mountains' height map (world.js demHeight, exactly): smooth between its points, with broken rock on the high faces.
 double World::demHeight(double x, double z, double spacing) const {
   const Dem& D = dem_;
@@ -476,7 +530,8 @@ double World::demHeight(double x, double z, double spacing) const {
   for (int k = -1; k < 3; k++) { const uint16_t* o = &D.v[size_t(j + k) * D.nx + i]; q[k + 1] = cr(o[-1], o[0], o[1], o[2], f); }
   const double h = cr(q[0], q[1], q[2], q[3], g) * 0.1;
   if (h <= 0) return 0;
-  const double steep = std::hypot(q[2] - q[1], double(D.v[size_t(j) * D.nx + i + 1]) - double(D.v[size_t(j) * D.nx + i])) * 0.1 / D.cell;
+  const uint16_t* o = &D.v[size_t(j) * D.nx + i];
+  const double steep = (steppedRock_ ? std::hypot(q[2] - q[1], double(o[1]) - double(o[0])) : slopeAt([&](int k) { return &D.v[size_t(j + k) * D.nx + i]; }, q, f, g)) * 0.1 / D.cell;
   return h + (N_.ridged(x * 0.0052 + 1.7, z * 0.0052 - 8.3, std::max(1.0, oct(190, 4, spacing)), 2.1, 0.5, 4) - 0.55) * 26 * smoothstep(0.35, 0.95, steep) * smoothstep(80, 420, h);
 }
 
@@ -499,7 +554,7 @@ double World::reliefHeight(double x, double z, double spacing) const {
   for (int k = -1; k < 3; k++) { const int16_t* o = &R.v[size_t(j + k) * size_t(R.n) + size_t(i)]; q[k + 1] = cr(o[-1], o[0], o[1], o[2], f); }
   const double h = cr(q[0], q[1], q[2], q[3], g) * 0.1;
   const int16_t* o = &R.v[size_t(j) * size_t(R.n) + size_t(i)];
-  const double steep = std::hypot(q[2] - q[1], double(o[1]) - double(o[0])) * 0.1 / R.cell;
+  const double steep = (steppedRock_ ? std::hypot(q[2] - q[1], double(o[1]) - double(o[0])) : slopeAt([&](int k) { return &R.v[size_t(j + k) * size_t(R.n) + size_t(i)]; }, q, f, g)) * 0.1 / R.cell;
   return h + (N_.ridged(x * 0.0052 + 1.7, z * 0.0052 - 8.3, std::max(1.0, oct(190, 4, spacing)), 2.1, 0.5, 4) - 0.55) * 20 * smoothstep(0.55, 1.05, steep);
 }
 
@@ -536,14 +591,16 @@ double World::rangeHeight(double x, double z, double spacing) const {
     const int i = clamp(fl(u), 0, R.n - 2), j = clamp(fl(w), 0, R.n - 2);
     const double f = u - i, g = w - j;
     auto cr = [](double a, double b, double c, double d, double t) { return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a))); };
+    // (its slope at this very point: taken from the cell's corners it jumped from cell to cell, and the ribs with it)
+    auto dr = [](double a, double b, double c, double d, double t) { return 0.5 * (c - a) + t * (2 * a - 5 * b + 4 * c - d) + 1.5 * t * t * (3 * (b - c) + d - a); };
     const int i0 = std::max(i - 1, 0), i3 = std::min(i + 2, R.n - 1);
-    double q[4], e = 0;
+    double q[4], p[4];
     for (int k = -1; k < 3; k++) {
       const uint16_t* o = &R.v[size_t(clamp(j + k, 0, R.n - 1)) * size_t(R.n) * 2];
       q[k + 1] = cr(o[i0 * 2], o[i * 2], o[(i + 1) * 2], o[i3 * 2], f);
-      if (k == 0) e = double(o[(i + 1) * 2]) - double(o[i * 2]);
+      p[k + 1] = dr(o[i0 * 2], o[i * 2], o[(i + 1) * 2], o[i3 * 2], f);
     }
-    sx = e * 0.125 / R.cell; sz = (q[2] - q[1]) * 0.125 / R.cell;
+    sx = cr(p[0], p[1], p[2], p[3], g) * 0.125 / R.cell; sz = dr(q[0], q[1], q[2], q[3], g) * 0.125 / R.cell;
     return cr(q[0], q[1], q[2], q[3], g) * 0.125 - 3000;
   };
   double sx = 0, sz = 0;
@@ -555,8 +612,13 @@ double World::rangeHeight(double x, double z, double spacing) const {
   const double steep = std::hypot(sx, sz), k = smoothstep(0.55, 1.15, steep);
   double fine = 0.9 * N_.noise(x * 0.021 + 3, z * 0.021) * smoothstep(0.05, 0.3, steep);
   if (k > 0) {
-    const double l = 1 / std::max(steep, 1e-3), along = (x * sx + z * sz) * l, across = (z * sx - x * sz) * l;   // (stretched down the fall line)
-    fine += k * 3.4 * (std::fabs(N2_.noise(across * 0.045, along * 0.013)) - 0.32);
+    // (stretched down the fall line: the ribs of eight fixed directions, blended from one to the next as the slope turns, so
+    // that they run on unbroken. Turned with the slope itself they jumped at every cell of the grid, like courses of bricks)
+    static const auto DIR = [] { std::array<dvec2, 8> d; for (int a = 0; a < 8; a++) d[size_t(a)] = {std::cos(a * PI / 8), std::sin(a * PI / 8)}; return d; }();
+    const double turn = (std::atan2(sz, sx) / PI + 1) * 8, t0 = std::floor(turn), mix = smoothstep(0.18, 0.82, turn - t0);
+    auto rib = [&](int a) { const dvec2& d = DIR[size_t(a & 7)]; return std::fabs(N2_.noise((z * d.x - x * d.y) * 0.045, (x * d.x + z * d.y) * 0.013)); };
+    const double r = mix <= 0 ? rib(int(t0)) : mix >= 1 ? rib(int(t0) + 1) : lerp(rib(int(t0)), rib(int(t0) + 1), mix);
+    fine += k * 3.4 * (r - 0.32);
     if (spacing < 5) fine += k * 1.1 * N2_.noise(x * 0.11, z * 0.11);
   }
   return h + fine * (1 - smoothstep(7, 14, spacing));
@@ -801,8 +863,44 @@ double World::height(double x, double z, double spacing) const {
     if (w > 0) h += (y - 0.12 - h) * w;
   }
   if (ownLayers && railCut) h = railCut(x, z, h);
+  if (!waySegs_.empty() && spacing < 10) {
+    // (a trodden way: level across, the hillside cut back or filled up to it, a low bank of shovelled snow at its sides)
+    double gap = 0, wy = 0;
+    if (wayAt(x, z, gap, wy)) {
+      const double w = 1 - smoothstep(0.0, clamp(1.6 + std::fabs(h - wy) * 1.5, 1.8, 7), std::max(gap, 0.0)), q = (gap - 1.3) / 0.9;
+      h = lerp(h, wy, w) + 0.24 * std::exp(-q * q);
+    }
+  }
   if (!stationFloors_.empty()) h = stationGround(x, z, h);
   return village_.roadCut(x, z, h);
+}
+
+void World::addSnowWay(const std::vector<dvec3>& p, double half) {
+  for (size_t i = 1; i < p.size(); i++) {
+    const int id = int(waySegs_.size());
+    waySegs_.push_back({p[i - 1], p[i], half});
+    const double R = half + 8, x0 = std::min(p[i - 1].x, p[i].x) - R, x1 = std::max(p[i - 1].x, p[i].x) + R, z0 = std::min(p[i - 1].z, p[i].z) - R, z1 = std::max(p[i - 1].z, p[i].z) + R;
+    for (int64_t a = fl(x0 / 16); a <= fl(x1 / 16); a++) for (int64_t b = fl(z0 / 16); b <= fl(z1 / 16); b++) wayGrid_[cellKey(a, b)].push_back(id);
+  }
+  for (auto& v : vcache_) v.key = INT64_MIN;
+}
+
+bool World::wayAt(double x, double z, double& gap, double& y) const {
+  const auto it = wayGrid_.find(cellKey(fl(x / 16), fl(z / 16)));
+  if (it == wayGrid_.end()) return false;
+  gap = 1e9;
+  for (int id : it->second) {
+    const WaySeg& s = waySegs_[size_t(id)];
+    const double ex = s.b.x - s.a.x, ez = s.b.z - s.a.z, t = clamp(((x - s.a.x) * ex + (z - s.a.z) * ez) / std::max(1e-9, ex * ex + ez * ez), 0, 1);
+    const double d = std::hypot(s.a.x + ex * t - x, s.a.z + ez * t - z) - s.half;
+    if (d < gap) { gap = d; y = s.a.y + (s.b.y - s.a.y) * t; }
+  }
+  return gap < 8;
+}
+
+double World::snowWayGap(double x, double z) const {
+  double gap = 0, y = 0;
+  return !waySegs_.empty() && wayAt(x, z, gap, y) ? gap : 1e9;
 }
 
 void World::addStationFloor(double x, double z, double yaw, double y, const glm::dvec4& pad) {
@@ -1092,6 +1190,9 @@ bool World::nearPad(double x, double z) const {
 
 double World::forest(double x, double z, double h, double slope) const {
   // a course's region: its own forest (exported on the region tiles' 8 m grid)
+  // (the native game's race courses lie in the same closed woods as every other run, groves() below: the regions' own
+  // forest was an even sprinkle of single trees with grey holes, on every hillside round a race)
+  if (ownLayers && inRegion(x, z)) return 0;
   if (!regs_.empty()) {
     double tw = double(regCell_ * regTile_);
     int tx = fl(x / tw), tz = fl(z / tw);
@@ -1152,7 +1253,7 @@ double World::groves(double x, double z, double h, double slope, const CorridorH
     const double n = N2_.fbm(x * 0.009 + 11, z * 0.009 + 5, 2) * 0.5 + 0.5, w = 45 + 60 * n;
     g = std::max(g, (1 - smoothstep(w * 0.55, w, c.d)) * smoothstep(0.20, 0.38, n) * 0.96);
     // (the user: "the trees act like barriers") along a lane they stand close on both sides, whatever grows further off
-    if (c.kind == CorridorKind::Piste && c.w > 8 && c.w < 16) g = std::max(g, (1 - smoothstep(12, 16, c.w)) * (1 - smoothstep(24, 46, c.d)));
+    if ((c.kind == CorridorKind::Piste && c.w > 8 && c.w < 16) || (c.kind == CorridorKind::Race && c.w < 16)) g = std::max(g, (1 - smoothstep(12, 16, c.w)) * (1 - smoothstep(24, 46, c.d)));
   }
   return thinned(x, z, g * alt * steep * village);
 }

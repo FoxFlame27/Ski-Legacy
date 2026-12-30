@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <functional>
+#include "engine/live_picture.h"
 #include "game/vehicles.h"
 
 namespace sl {
@@ -58,6 +59,10 @@ public:
   void byDoor(const dvec3& p, const std::vector<dvec3>& with = {});
   /// which doorway of the train you ride is nearest to p (its number on the whole train), how far off it is
   int doorNear(const dvec3& p, double* dist = nullptr) const;
+  /// you stand at an open door of a train at station `st`: the way in from p (level); 0, 0: at none
+  dvec2 openDoor(int st, const dvec3& p, double r = 1.5) const;
+  /// (no train there) you stand at the platform's edge, where they open: the way to the track
+  dvec2 edge(int st, const dvec3& p) const;
   /// single player: the timetable moves on so that a train for you pulls in within `in` seconds (one that stands there stays)
   void bringIn(int st, bool up, double in);
   /// a train going your way stands at the platform with its doors open
@@ -124,8 +129,7 @@ private:
   std::vector<Train> trains_;
   int ncars_ = 4;
   struct Ride { bool on = false; int train = 0, car = 0, from = -1, dest = -1; bool up = true, departed = false, exitSent = false; int seat = -1; double door = 1e9; } ride_;
-  std::string infoKey_;
-  gfx::Texture infoTex_{};
+  LivePicture info_;
   mutable std::vector<std::array<double, 4>> windows_;   // (nextTrain) station, up, start and length of the stop
   TrainChase chase_;
 };
@@ -145,6 +149,8 @@ public:
   bool board(int from, int to);
   void byDoor(const dvec3& p, const std::vector<dvec3>& with = {});   // (as Railway's)
   int doorNear(const dvec3& p, double* dist = nullptr) const;
+  dvec2 openDoor(int st, const dvec3& p, double r = 1.5) const;   // (as Railway's)
+  dvec2 edge(int st, const dvec3& p) const;
   void bringIn(int from, int to, double in);
   bool doorsOpen(int from, int to) const;
   bool settled = false;
@@ -216,7 +222,7 @@ public:
   /// LEGACY EXPRESS -> the destination, the speed, NEXT STOP / NOW / DEPARTING, the line with its stops (the part
   /// behind you red). A 512 x 128 canvas redrawn when the next stop, the speed (5 km/h steps) or the stop changes.
   void drawInfo(gfx::Device& dev, const FontSet& fonts);
-  const std::string& infoKey() const { return infoKey_; }
+  const std::string& infoKey() const { return info_.key(); }
   /// (express.js copyPassengers) the Wolkenspitzbahn's seated skiers, in the cabin you ride in
   void addPeople(People& people, const dvec3& cam) const;
 
@@ -241,8 +247,7 @@ private:
   struct Train { int dir; double phase; State st; double doors = 0; int stop = -1; double seen = -1; };
   std::vector<Train> trains_;
   struct Ride { bool on = false; int train = 0, car = 0, from = -1, to = -1; bool departed = false, exitSent = false; double door = 1e9; } ride_;
-  std::string infoKey_;
-  gfx::Texture infoTex_{};
+  LivePicture info_;
   TrainChase chase_{0, 0.16, 46};
   struct Spot { bool on = false; double x = 0, y = 0, z = 0, s = 0, blocked = 0; bool fresh = false; } spot_;
   int spotN_ = 0, seat_ = -1;       // seat_: the seat you sat down on after a walk (-1: the one you boarded into)

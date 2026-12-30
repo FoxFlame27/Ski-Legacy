@@ -217,7 +217,7 @@ const Uploaded& uploaded(gfx::Device& dev) {
     const Map &b = M->base[size_t(i)], &n = M->nrm[size_t(i)];
     if (!b.w) continue;
     gfx::TextureDesc d;
-    d.width = b.w; d.height = b.h; d.format = gfx::TexFormat::SRGBA8; d.anisotropy = 8;
+    d.width = b.w; d.height = b.h; d.format = gfx::TexFormat::SRGBA8; d.pack = true; d.anisotropy = 8;
     U.base[size_t(i)] = dev.createTexture(d, b.px.data());
     d.format = gfx::TexFormat::RGBA8;
     U.nrm[size_t(i)] = dev.createTexture(d, n.px.data());
@@ -313,7 +313,7 @@ std::shared_ptr<Model> RoomKit::merge(const std::string& name, size_t from) {
     std::vector<uint8_t> flip(px.size());
     for (int y = 0; y < H; y++) std::memcpy(&flip[size_t(y) * size_t(W) * 4], &px[size_t(H - 1 - y) * size_t(W) * 4], size_t(W) * 4);
     gfx::TextureDesc d;
-    d.width = W; d.height = H; d.format = gfx::TexFormat::SRGBA8; d.anisotropy = 8; d.wrap = gfx::Wrap::Clamp;
+    d.width = W; d.height = H; d.format = gfx::TexFormat::SRGBA8; d.pack = true; d.anisotropy = 8; d.wrap = gfx::Wrap::Clamp;
     art = dev_.createTexture(d, flip.data());
   }
   std::vector<std::pair<Geo, Material>> parts;

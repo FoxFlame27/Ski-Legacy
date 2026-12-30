@@ -117,6 +117,10 @@ Course parseCourse(const nlohmann::json& c, const std::vector<uint8_t>& bin) {
       q.R = r[8]; q.upLen = r[9]; q.deckLen = r[10]; q.shaped = r[11].get<double>() != 0; q.minx = r[12]; q.maxx = r[13]; q.minz = r[14]; q.maxz = r[15];
       o.ramps.push_back(q);
     }
+  for (int k = 0; k < 2; k++) {
+    if (c.contains("bar") && c["bar"].is_array() && c["bar"].size() == 2) o.bar[k] = c["bar"][size_t(k)].get<std::string>();
+    if (c.contains("high") && c["high"].is_array() && c["high"].size() == 2 && c["high"][size_t(k)].is_object()) o.high[k] = f32(c["high"][size_t(k)], bin);
+  }
   if (c.contains("board") && c["board"].is_object()) { o.hasBoard = true; o.boardX = num(c["board"], "x"); o.boardZ = num(c["board"], "z"); o.boardYaw = num(c["board"], "yaw"); }
   return o;
 }
@@ -324,6 +328,28 @@ WerkstattDef parseWerkstatt(const nlohmann::json& r) {
   return o;
 }
 } // namespace
+
+void PlayData::setLanes(const nlohmann::json& R) {
+  auto one = [&](Course& c) {
+    if (!R.contains(c.id) || !R[c.id].is_object()) return;
+    const nlohmann::json& q = R[c.id];
+    c.kind = q.value("kind", c.kind);
+    const nlohmann::json& w = q["w"];
+    for (size_t i = 0; i < c.line.W.size() && !w.empty(); i++) c.line.W[i] = float(w[std::min(i, w.size() - 1)].get<double>() / 10);
+    c.houseS = -1e9;
+    c.gates.clear();
+    for (const auto& g : q["gates"]) {   // [s, its middle off the lane's, width, 1 blue, the side of its outer pole]
+      const double s = g[0].get<double>(), wd = g[2].get<double>(), h = c.line.heading(s);
+      const int side = g[4].get<int>() < 0 ? -1 : 1;
+      const dvec3 p = c.line.point(s, g[1].get<double>() - side * wd / 2);
+      c.gates.push_back({s, p.x, p.y, p.z, -std::cos(h), std::sin(h), wd, side, g[3].get<int>() == 1});
+    }
+  };
+  for (Course& c : courses) one(c);
+  for (Course& c : busRaces) one(c);
+  if (R.contains("ways")) for (auto& [id, w] : R["ways"].items()) for (Course& c : courses)
+    if (c.id == id && w.contains("office") && w["office"].size() >= 2) { c.hasOffice = true; c.officeX = w["office"][0].get<double>(); c.officeZ = w["office"][1].get<double>(); }
+}
 
 bool PlayData::load(const nlohmann::json& j, const std::vector<uint8_t>& bin) {
   if (j.contains("rooms") && j["rooms"].is_object() && j["rooms"].contains("werkstatt")) werkstatt = parseWerkstatt(j["rooms"]["werkstatt"]);

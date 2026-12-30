@@ -142,7 +142,7 @@ bool Traffic::recycle(Car& c, const dvec3& player) {
 void Traffic::putOnRoad(Car& c, int ri, double s, int dir, double v) {
   const Road& r = t_.roads[size_t(ri)];
   c.mode = Car::Mode::Road; c.road = ri; c.s = clamp(s, 2, r.length - 2); c.dir = dir; c.v = v; c.nextJ = -2; c.lot = c.bay = -1;
-  c.legs.clear(); c.fixT = 0; c.yield = 0;
+  c.legs.clear(); c.uturn = false; c.fixT = 0; c.yield = 0;
   c.off = c.offT = c.offQ = 0; c.pass = 0; c.trip = 120 + rnd() * 180; c.wdT = 0; c.wdX = c.wdZ = 1e18; c.crew = c.crew * 1664525u + 1013904223u;
   placeOnRoad(c);
 }
@@ -153,7 +153,7 @@ void Traffic::clearNear(const dvec3& p, double r, double wait) {
 }
 
 void Traffic::despawn(Car& c, double wait) {
-  c.mode = Car::Mode::Gone; c.legs.clear(); c.wait = wait; c.lot = c.bay = -1; c.v = 0; c.kvx = c.kvz = c.kw = 0; c.wdT = 0; c.wdX = c.wdZ = 1e18;
+  c.mode = Car::Mode::Gone; c.legs.clear(); c.uturn = false; c.wait = wait; c.lot = c.bay = -1; c.v = 0; c.kvx = c.kvz = c.kw = 0; c.wdT = 0; c.wdX = c.wdZ = 1e18;
 }
 // stuck: taken off and parked in a free bay of a car park out of your sight (it drives off from there later)
 bool Traffic::toLot(Car& c) {
@@ -225,9 +225,10 @@ void Traffic::update(double dt, const dvec3& player, const Drive* you, const std
   if (list.empty() || dt <= 0) return;
   cam_ = cam.pos;
   camFwd_ = dvec3(cam.forward());   // (the way the camera looks: what you see is never popped in or out)
+  dt_ = dt;
   busV_.assign(buses.size(), dvec2(0));
   for (size_t i = 0; i < buses.size(); i++)
-    if (busWas_.size() == buses.size() && glm::length(dvec2(buses[i].x, buses[i].z) - busWas_[i]) < 20 * std::max(dt, 0.02) * 2.5) busV_[i] = (dvec2(buses[i].x, buses[i].z) - busWas_[i]) / dt;
+    if (busWas_.size() == buses.size() && glm::length(dvec2(buses[i].x, buses[i].z) - busWas_[i]) < 200 * std::max(dt, 0.02)) busV_[i] = (dvec2(buses[i].x, buses[i].z) - busWas_[i]) / dt;
   busWas_.resize(buses.size());
   for (size_t i = 0; i < buses.size(); i++) busWas_[i] = dvec2(buses[i].x, buses[i].z);
   dvec3 me = you && you->active() ? you->pos() : player;
@@ -445,8 +446,27 @@ void Traffic::drive(Car& c, double dt, const dvec3& player, const Drive* you, co
 
 // turning round before a dead end (a bus stop): out of sight it leaves; in sight a three-point turn across the road:
 // forward to the far edge, back, and off in the other lane
+bool Traffic::busComing(const Car& c) const {
+  for (size_t i = 0; i < busWas_.size(); i++) {
+    const dvec2 to = dvec2(c.x, c.z) - busWas_[i];
+    const double d = glm::length(to), v = glm::length(busV_[i]);
+    if (d < 13) return true;                                  // (right beside it: its turn takes the whole road)
+    if (v < 0.3 || glm::dot(busV_[i], to) < 0) continue;      // (at its stop, or driving away)
+    if (d < 30 + std::min(v, 22.0) * std::min(v, 22.0) / 3.6) return true;   // (as far as a bus needs to stop)
+  }
+  return false;
+}
+
 void Traffic::deadEnd(Car& c, const dvec3&) {
   if (!inSight(c.x, c.z)) { despawn(c, 1 + rnd() * 4); return; }
+  if (c.turnT < 25 && busComing(c)) {   // (it waits in its lane until the bus is past: it used to swing out right in front of one)
+    c.turnT += dt_;
+    c.v = std::max(0.0, c.v - 5 * dt_); c.brake = 0.5;
+    c.s = clamp(c.s + c.dir * c.v * dt_, 0.1, t_.roads[size_t(c.road)].length - 0.1);
+    placeOnRoad(c);
+    return;
+  }
+  c.turnT = 0;
   placeOnRoad(c);
   const double R = 5.0, A = 70 * PI / 180, B = 40 * PI / 180;
   // (its frame: f ahead, l to its left; a point and heading after each leg)
@@ -470,7 +490,7 @@ void Traffic::deadEnd(Car& c, const dvec3&) {
   t.s = s;
   placeOnRoad(t);
   addLeg(c, p2, y2, {t.x, t.z}, t.yaw, false);
-  c.dir = dir; c.s = s; c.nextJ = -2; c.off = c.offT = c.offQ = 0; c.pass = 0; c.fixT = 0; c.legPark = false;
+  c.dir = dir; c.s = s; c.nextJ = -2; c.off = c.offT = c.offQ = 0; c.pass = 0; c.fixT = 0; c.legPark = false; c.uturn = true;
 }
 
 // a cubic curve from one pose to another; its handles as for a round arc where the two directions meet ahead
@@ -502,14 +522,14 @@ void Traffic::turnOnto(Car& c, int ri, double s, int dir) {
   placeOnRoad(t);
   c.legs.clear();
   addLeg(c, {c.x, c.z}, c.yaw, {t.x, t.z}, t.yaw, false);
-  c.road = ri; c.s = s; c.dir = dir; c.nextJ = -2; c.off = c.offT = c.offQ = 0; c.pass = 0; c.fixT = 0; c.yield = 0; c.legPark = false;
+  c.road = ri; c.s = s; c.dir = dir; c.nextJ = -2; c.off = c.offT = c.offQ = 0; c.pass = 0; c.fixT = 0; c.yield = 0; c.legPark = false; c.uturn = false;
 }
 
 // out of a parking bay: nose in, it backs out turning its tail away from the way out; then round onto the access road
 void Traffic::leaveBay(Car& c, int access) {
   const Road& r = t_.roads[size_t(access)];
   c.trip = 120 + rnd() * 180; c.crew = c.crew * 1664525u + 1013904223u;
-  c.lot = c.bay = -1;
+  c.lot = c.bay = -1; c.uturn = false;
   if (!inSight(c.x, c.z)) { toRoad(c, access, 6, 1, 0); return; }
   c.mode = Car::Mode::Road; c.v = 0; c.legs.clear();
   Car t = c;
@@ -570,6 +590,11 @@ void Traffic::driveLegs(Car& c, double dt, const dvec3& player, const Drive* you
   if (stops) vt = std::min(vt, std::sqrt(2 * 1.4 * rem) + 0.15);
   if (!L.rev) vt = std::min(vt, std::max(0.0, clearance(c, player, you, buses)));
   else if (std::hypot(player.x - c.x + std::sin(c.yaw) * 3, player.z - c.z + std::cos(c.yaw) * 3) < 2.4) vt = 0;   // (somebody behind it)
+  if (L.rev)   // (nor back into a bus that has pulled up behind it)
+    for (const Obb& b : buses) {
+      const double back = c.l / 2 + 1.4, dx = c.x - std::sin(c.yaw) * back - b.x, dz = c.z - std::cos(c.yaw) * back - b.z, sy = std::sin(b.yaw), cy = std::cos(b.yaw);
+      if (std::fabs(dx * sy + dz * cy) < b.hd + c.w / 2 + 0.3 && std::fabs(dx * cy - dz * sy) < b.hw + c.w / 2 + 0.3) vt = 0;
+    }
   const double dv = vt - c.v;
   c.brake = dv < -0.5 ? clamp(-dv / 4, 0, 1) : 0;
   c.v = std::max(0.0, c.v + clamp(dv, -5 * dt, 1.9 * dt));
@@ -586,7 +611,7 @@ void Traffic::driveLegs(Car& c, double dt, const dvec3& player, const Drive* you
   if (c.legU < 0.9995 && rem > 0.02) return;
   if (!last) { c.legI++; c.legU = c.legD = 0; return; }
   const bool park = c.legPark;
-  c.legs.clear(); c.legPark = false;
+  c.legs.clear(); c.legPark = false; c.uturn = false;
   if (park) { c.mode = Car::Mode::Parked; c.wait = 20 + rnd() * 40; c.v = 0; c.brake = 0; c.steer = 0; return; }
   placeOnRoad(c);
 }
@@ -596,7 +621,7 @@ void Traffic::driveLegs(Car& c, double dt, const dvec3& player, const Drive* you
 void Traffic::toRoad(Car& c, int ri, double s, int dir, double v) {
   const Road& r = t_.roads[size_t(ri)];
   c.mode = Car::Mode::Road; c.road = ri; c.dir = dir; c.v = v; c.nextJ = -2; c.offT = 0; c.pass = 0;
-  c.legs.clear(); c.fixT = 0; c.yield = 0;
+  c.legs.clear(); c.uturn = false; c.fixT = 0; c.yield = 0;
   RoadPoint p = roadAt(r, clamp(s, 1, r.length - 1));
   double tx = p.dx * dir, tz = p.dz * dir, dx = c.x - p.x, dz = c.z - p.z;
   if (c.x != 0 || c.z != 0) {

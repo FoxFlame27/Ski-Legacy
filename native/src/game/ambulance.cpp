@@ -213,7 +213,7 @@ void Ambulance::drive(double dt) {
   vx = (x - px) / dt; vz = (z - pz) / dt;
   double want = std::atan2(a.tx - a.tz * q_, a.tz + a.tx * q_);
   yaw += heli::wrapPi(want - yaw) * std::min(1.0, dt * 6);
-  place();
+  place(y + 2.5);   // (the road it is on, not a bridge above it)
   flash(0, 0);
 }
 
@@ -228,11 +228,11 @@ void Ambulance::flash(double dt, double night) {
 }
 
 // on the snow, tilted with it
-void Ambulance::place() {
+void Ambulance::place(double yHint) {
   World& W = *c_.world;
   double fx = std::sin(yaw), fz = std::cos(yaw);
-  double f = W.groundHeight(x + fx * 2, z + fz * 2), b = W.groundHeight(x - fx * 2, z - fz * 2);
-  double l = W.groundHeight(x + fz * 0.9, z - fx * 0.9), r = W.groundHeight(x - fz * 0.9, z + fx * 0.9);
+  double f = W.groundHeight(x + fx * 2, z + fz * 2, yHint), b = W.groundHeight(x - fx * 2, z - fz * 2, yHint);
+  double l = W.groundHeight(x + fz * 0.9, z - fx * 0.9, yHint), r = W.groundHeight(x - fz * 0.9, z + fx * 0.9, yHint);
   y = std::max(std::max(f, b), std::max(l, r)) - 0.03;
   pitch_ = std::atan2(b - f, 4.0); roll_ = std::atan2(l - r, 1.8);
   // (the steering wheel: from how the van has turned over the last bit of road)

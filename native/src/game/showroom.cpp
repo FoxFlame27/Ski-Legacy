@@ -226,7 +226,7 @@ std::shared_ptr<Model> Showroom::stands(gfx::Device& dev, const RoomDef& d) {
   std::vector<uint8_t> flip(src.size());
   for (int y = 0; y < g.height(); y++) std::copy_n(&src[size_t(g.height() - 1 - y) * row], row, &flip[size_t(y) * row]);
   gfx::TextureDesc t;
-  t.width = g.width(); t.height = g.height(); t.format = gfx::TexFormat::SRGBA8; t.wrap = gfx::Wrap::Clamp; t.anisotropy = 8;
+  t.width = g.width(); t.height = g.height(); t.format = gfx::TexFormat::SRGBA8; t.pack = true; t.wrap = gfx::Wrap::Clamp; t.anisotropy = 8;
   Material m;
   m.name = "screen_text"; m.baseColor = vec4(1); m.roughness = 0.22f; m.metallic = 0; m.shading = 7;
   m.baseTex = dev.createTexture(t, flip.data()); m.emissiveTex = m.baseTex; m.emissive = vec3(0.75f);

@@ -63,11 +63,31 @@ void ShopRoom::enter() {
     WindowView::Place P;
     P.frame = frame;
     P.nearZ = float(std::max(0.1, std::max(0.0, D / 2 - eye.z) * 0.45));
-    P.boxC = dvec3(0, 5.025, 0.325); P.boxH = vec3(float(W / 2 + 1.0), 4.975f, float(D / 2 + 1.325));   // (from just over the floor: the snow in front of the glass stays)
+    (void)W; P.boxC = dvec3(0, 5.70, -0.25); P.boxH = vec3(10.1f, 5.65f, 7.20f);   // (the house of tools/buildings/skishop with its eaves and balcony; from just over the floor: the snow in front of the glass stays)
     return P;
   }, vec3(0.93f, 0.94f, 0.92f));
   win_.rate = 2;   // (its shop window: the web game draws it every frame)
   enterNow();
+}
+
+// (Dec 30 2026, the user: the ski shop "doesnt look teh same as inside") the windows show the room itself, where it stands
+// behind the door: the same frame as the way out (enter)
+void ShopRoom::drawOutside(Renderer& r, const dvec3& cam) {
+  if (!available() || inside()) return;
+  const RoomDef& d = c_.data->shop;
+  if (std::hypot(cam.x - d.doorX, cam.z - d.doorZ) > 150) return;
+  const auto made = rooms_.made(true);
+  if (!made) return;
+  if (litRoom_.empty()) {
+    for (const auto& m : made->parts) litRoom_.push_back(ShopModels::lit(m, 0.42f));
+    if (c_.roomModel) if (auto skis = c_.roomModel("shop_skis:noshadow")) litRoom_.push_back(ShopModels::lit(skis, 0.42f));
+    if (c_.roomModel) if (auto skis = c_.roomModel("shop_skis")) litRoom_.push_back(ShopModels::lit(skis, 0.42f));
+  }
+  const dvec3 f = glm::normalize(dvec3(d.frontX, 0, d.frontZ));
+  const dvec3 mid = dvec3(d.doorX, 0, d.doorZ) - f * (1.4 + d.D / 2);
+  const dvec3 at(mid.x, c_.world->height(d.doorX, d.doorZ) + 0.02, mid.z);
+  const mat4 M = glm::rotate(mat4(1), float(std::atan2(f.x, f.z)), vec3(0, 1, 0));
+  for (const auto& m : litRoom_) if (m) r.submitModel(*m, at, M, nullptr, false);
 }
 
 void ShopRoom::enterNow() {

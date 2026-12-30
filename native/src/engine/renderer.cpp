@@ -1,5 +1,8 @@
+#include "engine/shadow_shell.h"
 #include "engine/renderer.h"
+#include "engine/tex_stream.h"
 #include "engine/shaders.h"
+#include "engine/warm_list.h"
 #include "engine/shaders_clouds.h"
 #include "core/log.h"
 #include <algorithm>
@@ -34,7 +37,8 @@ mat4 Camera::view() const { return mat4(glm::transpose(basis)); }
 mat4 Camera::proj() const { return glm::perspective(glm::radians(fovY), aspect, nearZ, farZ); }
 
 // ---------------------------------------------------------------- instances
-static std::vector<gfx::VertexAttrib> baseAttribs(const Primitive& p) {
+std::vector<gfx::VertexAttrib> vertexLayout(const Primitive& p) {
+  if (!p.layout.empty()) return p.layout;
   const uint32_t st = p.stride;
   // the packed 28-byte layout (resort.bin's meshes, mesh_kit models)
   if (p.packed)
@@ -52,7 +56,7 @@ void InstanceBatch::init(gfx::Device& d, const Model& m, uint32_t capacity) {
   for (auto& mesh : m.meshes)
     for (auto& p : mesh.primitives) {
       const uint32_t is = sizeof(Inst);
-      auto a = baseAttribs(p);
+      auto a = vertexLayout(p);
       a.push_back({5, 1, 4, gfx::AttribType::Float, false, 0, is, true});
       a.push_back({6, 1, 4, gfx::AttribType::Float, false, 16, is, true});
       inputs_.push_back(d.createVertexInput(a, {p.vbo, buf_}, p.ibo));
@@ -63,28 +67,58 @@ void MatrixInstanceBatch::init(gfx::Device& d, const Model& m, uint32_t capacity
   capacity_ = std::max(1u, capacity);
   buf_ = d.createBuffer(gfx::BufferUsage::Vertex, nullptr, sizeof(Inst) * capacity_, true);
   // (one vertex input per primitive in NODE order, as submitInstances walks them)
-  for (auto& node : m.nodes) {
-    if (node.mesh < 0) continue;
-    const Mesh& mesh = m.meshes[size_t(node.mesh)];
-    for (auto& p : mesh.primitives) {
-      const uint32_t is = sizeof(Inst);
-      auto a = baseAttribs(p);
-      a.push_back({9, 1, 4, gfx::AttribType::Float, false, 0, is, true});
-      a.push_back({10, 1, 4, gfx::AttribType::Float, false, 16, is, true});
-      a.push_back({11, 1, 4, gfx::AttribType::Float, false, 32, is, true});
-      a.push_back({12, 1, 4, gfx::AttribType::Float, false, 48, is, true});
-      inputs_.push_back(d.createVertexInput(a, {p.vbo, buf_}, p.ibo));
-    }
+  size_t n = 0;
+  for (auto& node : m.nodes) if (node.mesh >= 0) n += m.meshes[size_t(node.mesh)].primitives.size();
+  inputs_.assign(n, gfx::VertexInput{});
+}
+gfx::VertexInput MatrixInstanceBatch::input(gfx::Device& d, size_t k, const Primitive& p) const {
+  gfx::VertexInput& v = inputs_[k];
+  if (!v) {
+    const uint32_t is = sizeof(Inst);
+    auto a = vertexLayout(p);
+    a.push_back({9, 1, 4, gfx::AttribType::Float, false, 0, is, true});
+    a.push_back({10, 1, 4, gfx::AttribType::Float, false, 16, is, true});
+    a.push_back({11, 1, 4, gfx::AttribType::Float, false, 32, is, true});
+    a.push_back({12, 1, 4, gfx::AttribType::Float, false, 48, is, true});
+    v = d.createVertexInput(a, {p.vbo, buf_}, p.ibo);
   }
+  return v;
+}
+static bool anyStreamed(const Model& m) { for (const Material& q : m.materials) if (q.streamed) return true; return false; }
+float MatrixInstanceBatch::nearness(const vec3& o) const {
+  if (at_.empty()) return -1;
+  float best = 0;
+  for (const vec4& a : at_) best = std::max(best, a.w / std::max(0.5f, glm::length(o + vec3(a)) - reach_ * a.w));
+  return best;
 }
 void MatrixInstanceBatch::release(gfx::Device& d) {
-  for (gfx::VertexInput v : inputs_) d.destroy(v);
+  for (gfx::VertexInput v : inputs_) if (v) d.destroy(v);
+  if (shell_) d.destroy(shell_);
   if (buf_) d.destroy(buf_);
-  inputs_.clear(); buf_ = {}; count_ = capacity_ = 0; model_ = nullptr;
+  inputs_.clear(); buf_ = {}; shell_ = {}; count_ = capacity_ = 0; model_ = nullptr;
+}
+gfx::VertexInput MatrixInstanceBatch::shellInput(gfx::Device& d, const ShadowShell& s) const {
+  if (!shell_ && buf_) {
+    const uint32_t is = sizeof(Inst);
+    shell_ = d.createVertexInput({{0, 0, 3, gfx::AttribType::Float, false, 0, uint32_t(sizeof(vec3))},
+                                  {9, 1, 4, gfx::AttribType::Float, false, 0, is, true}, {10, 1, 4, gfx::AttribType::Float, false, 16, is, true},
+                                  {11, 1, 4, gfx::AttribType::Float, false, 32, is, true}}, {s.vbo, buf_}, s.ibo);
+  }
+  return shell_;
 }
 void MatrixInstanceBatch::upload(gfx::Device& d, const std::vector<Inst>& inst) {
   count_ = uint32_t(std::min<size_t>(inst.size(), capacity_));
   if (count_) d.replaceBuffer(buf_, inst.data(), count_ * sizeof(Inst));
+  at_.clear();
+  if (model_ && anyStreamed(*model_)) {
+    reach_ = glm::length(glm::max(glm::abs(model_->bmin), glm::abs(model_->bmax)));
+    at_.reserve(count_);
+    for (uint32_t i = 0; i < count_; i++) {
+      const Inst& q = inst[i];
+      const float s2 = std::max({q.r0.x * q.r0.x + q.r1.x * q.r1.x + q.r2.x * q.r2.x, q.r0.y * q.r0.y + q.r1.y * q.r1.y + q.r2.y * q.r2.y, q.r0.z * q.r0.z + q.r1.z * q.r1.z + q.r2.z * q.r2.z});
+      at_.push_back(vec4(q.r0.w, q.r1.w, q.r2.w, std::sqrt(s2)));
+    }
+  }
 }
 MatrixInstanceBatch::Inst MatrixInstanceBatch::pack(const glm::dmat4& w, const dvec3& o, const vec4& tint) {
   return {vec4(float(w[0][0]), float(w[1][0]), float(w[2][0]), float(w[3][0] - o.x)),
@@ -114,17 +148,17 @@ void ImpostorBatch::upload(gfx::Device& d, const std::vector<Inst>& inst) {
 gfx::Program Renderer::build(const char* name, const char* defines, const char* vs, const char* fs, bool lit, const char* extra) {
   char head[512];
   std::snprintf(head, sizeof head, "#version 410 core\n%s\n%s%s%s%s#define SL_MAX_LIGHTS %d\n#define SL_FX %d\n#define SL_CASCADES %d\n#define TERRAIN_DETAIL %d\n",
-                defines, set_.lowShaders ? "#define SL_LOW 1\n" : "", set_.msaa > 1 ? "#define SL_A2C 1\n" : "", set_.pcss ? "" : "#define SL_NO_PCSS 1\n", snowScan_ ? "#define SL_SCANS 1\n" : "", set_.lowShaders ? 4 : 16, set_.fx, std::max(1, nCasc_), set_.terrainDetail);
+                defines, set_.lowShaders ? "#define SL_LOW 1\n" : "", set_.msaa > 1 ? "#define SL_A2C 1\n" : "", set_.pcss ? "" : "#define SL_NO_PCSS 1\n", snowScan_ ? "#define SL_SCANS 1\n" : "", set_.lowShaders ? 8 : 16, set_.fx, std::max(1, nCasc_), set_.terrainDetail);
   std::string h = std::string(head) + shaders::kCommon;
   std::string fsrc = h + (lit ? shaders::kLighting : "") + (extra ? extra : "") + fs;
   gfx::Program p = dev_->createProgram(name, h + vs, fsrc);
   if (p) {
     dev_->useProgram(p);
     dev_->setUniformBlock("Frame", 0);
-    dev_->setUniformBlock("Lights", 1);
+    dev_->setUniformBlock("Lights", 1); dev_->setUniformBlock("LightCells", 2);
     dev_->setInt("uBase", U_BASE); dev_->setInt("uMR", U_MR); dev_->setInt("uNormalMap", U_NORMAL); dev_->setInt("uNoise", U_NOISE);
     dev_->setInt("uEmissiveMap", U_EMISSIVE); dev_->setInt("uShadowMap", U_SHADOW); dev_->setInt("uEnvMap", U_ENV);
-    dev_->setInt("uTrailMap", U_TRAIL); dev_->setInt("uDetail", U_DETAIL); dev_->setInt("uTracks", U_MR); dev_->setInt("uSnowTex", U_SNOW); dev_->setInt("uRockTex", U_ROCK);
+    dev_->setInt("uTrailMap", U_TRAIL); dev_->setInt("uDetail", U_DETAIL); dev_->setInt("uTracks", U_MR); dev_->setInt("uRaceMap", U_EMISSIVE); dev_->setInt("uSnowTex", U_SNOW); dev_->setInt("uRockTex", U_ROCK);
     dev_->setInt("uSkyNoise", U_SKYNOISE); dev_->setInt("uDepth", U_DEPTH); dev_->setInt("uBloom", U_BLOOM); dev_->setInt("uAO", U_AO);
     dev_->setInt("uHdr", 0); dev_->setInt("uSrc", 0);
     dev_->setInt("uGround", U_GROUND); dev_->setInt("uTrailFine", U_BLOOM);
@@ -405,6 +439,7 @@ bool Renderer::init(gfx::Device& dev, const RenderSettings& s) {
     if (has("noao")) set_.ao = 0;
     if (has("noshafts")) set_.shafts = false;
     if (has("nomsaa")) set_.msaa = 1;
+    oldUp_ = has("oldup");
     if (has("nofxaa")) { set_.fxaa = false; set_.sharpen = 0; }
     else if (has("fxaa")) set_.fxaa = true;
     if (has("notrails")) set_.trailSize = 0;
@@ -471,7 +506,12 @@ bool Renderer::init(gfx::Device& dev, const RenderSettings& s) {
     if (!meshInstEq_ || !preInst_) prez_ = false;
   }
   meshInstM_ = build("mesh_instmat", "#define INSTMAT 1", shaders::kMeshVS, shaders::kMeshFS, true);
+  meshHouse_ = build("mesh_house", "#define INSTMAT 1", shaders::kMeshVS, shaders::kHouseFS, true);   // (the houses' windows)
   depthInstM_ = build("depth_instmat", "#define INSTMAT 1", shaders::kMeshVS, shaders::kDepthFS, false);
+  // (what is solid all over casts by its places alone: nothing to look up, nothing that could be left out)
+  depthSolid_ = build("depth_solid", "", shaders::kDepthSolidVS, shaders::kDepthSolidFS, false);
+  depthSolidM_ = build("depth_solid_instmat", "#define INSTMAT 1", shaders::kDepthSolidVS, shaders::kDepthSolidFS, false);
+  depthPineOpq_ = build("depth_pine_solid", "#define INSTANCED 1\n#define SL_PINE 1", shaders::kMeshVS, shaders::kDepthSolidFS, false);
   terrain_ = build("terrain", dbgTerrainDefs_.c_str(), shaders::kTerrainVS, shaders::kTerrainFS, true);
   if (abOn_ && !abDefs_.empty()) terrainB_ = build("terrain_b", (dbgTerrainDefs_ + abDefs_).c_str(), shaders::kTerrainVS, shaders::kTerrainFS, true);
   depthMesh_ = build("depth_mesh", "", shaders::kMeshVS, shaders::kDepthFS, false);
@@ -489,6 +529,8 @@ bool Renderer::init(gfx::Device& dev, const RenderSettings& s) {
   aoBlur_ = build("gtao_blur", "", shaders::kFullscreenVS, shaders::kAoBlurFS, false);
   final_ = build("final", "", shaders::kFullscreenVS, shaders::kFinalFS, false);
   fxaa_ = build("fxaa", "", shaders::kFullscreenVS, shaders::kFxaaFS, false);
+  upscale_ = build("upscale", "", shaders::kFullscreenVS, shaders::kUpscaleFS, false);
+  crisp_ = build("crisp", "", shaders::kFullscreenVS, shaders::kCrispFS, false);
   stamp_ = build("trail_stamp", "", shaders::kStampVS, shaders::kStampFS, false);
   trailFade_ = build("trail_fade", "", shaders::kFullscreenVS, shaders::kTrailFadeFS, false);
   particle_ = build("particles", "", shaders::kParticleVS, shaders::kParticleFS, true);
@@ -535,10 +577,12 @@ bool Renderer::init(gfx::Device& dev, const RenderSettings& s) {
       rayI_[i] = INT[t][0] + rnd() * (INT[t][1] - INT[t][0]);
     }
   }
+  if (!depthSolid_ || !depthSolidM_ || !depthPineOpq_) return false;
   if (!mesh_ || !meshSkin_ || !meshInst_ || !meshInstM_ || !depthInstM_ || !terrain_ || !depthMesh_ || !depthSkin_ || !depthInst_ ||
-      !depthTerrain_ || !sky_ || !env_p_ || !hud_ || !bloomDown_ || !bloomUp_ || !ao_ || !aoBlur_ || !final_ || !fxaa_ || !stamp_ ||
+      !depthTerrain_ || !sky_ || !env_p_ || !hud_ || !bloomDown_ || !bloomUp_ || !ao_ || !aoBlur_ || !final_ || !fxaa_ || !upscale_ || !crisp_ || !stamp_ ||
       !trailFade_ || !particle_ || !impostor_) return false;
-  lightsUbo_ = dev.createBuffer(gfx::BufferUsage::Uniform, nullptr, 16 + 48 * 16, true);
+  lightsUbo_ = dev.createBuffer(gfx::BufferUsage::Uniform, nullptr, 16 + 384 * 16, true);
+  cellsUbo_ = dev.createBuffer(gfx::BufferUsage::Uniform, nullptr, 1024 * 16, true);
   frameUbo_ = dev.createBuffer(gfx::BufferUsage::Uniform, nullptr, 4096, true);
   for (auto& b : shadowUbo_) b = dev.createBuffer(gfx::BufferUsage::Uniform, nullptr, 4096, true);
   hudVbo_ = dev.createBuffer(gfx::BufferUsage::Vertex, nullptr, 1 << 16, true);
@@ -625,6 +669,8 @@ void Renderer::resize(int w, int h) {
   if (msaa_) dev_->destroy(msaa_);
   if (depthCopy_) dev_->destroy(depthCopy_);
   if (ldr_) dev_->destroy(ldr_);
+  if (small_) dev_->destroy(small_);
+  small_ = {};
   rw_ = rw; rh_ = rh;
   hdr_ = dev_->createRenderTarget(rw_, rh_, true, gfx::TexFormat::RGBA16F, true, gfx::TexFormat::Depth24);
   depthCopy_ = dev_->createRenderTarget(rw_, rh_, false, gfx::TexFormat::RGBA8, true, gfx::TexFormat::Depth24);
@@ -633,6 +679,7 @@ void Renderer::resize(int w, int h) {
   int samples = set_.msaa > 4 && double(rw_) * rh_ > 6.2e6 ? 4 : set_.msaa;
   msaa_ = samples > 1 ? dev_->createRenderTargetMS(rw_, rh_, samples, gfx::TexFormat::RGBA16F, gfx::TexFormat::Depth24) : gfx::RenderTarget{};
   ldr_ = dev_->createRenderTarget(w_, h_, true, gfx::TexFormat::RGBA8, false, gfx::TexFormat::Depth24);
+  if (rw_ < w_ || rh_ < h_) small_ = dev_->createRenderTarget(rw_, rh_, true, gfx::TexFormat::RGBA8, false, gfx::TexFormat::Depth24);   // (tone-mapped at the 3D's own size, before it is brought up to the screen's)
   // the bloom chain from half resolution down to ~8 px
   for (auto& b : bloom_) dev_->destroy(b);
   bloom_.clear(); bloomSize_.clear();
@@ -665,7 +712,8 @@ void Renderer::ensureAo() {
   }
 }
 
-// the frame's lights: the strongest near the camera (and in view) first, up to maxLights
+// the frame's lights: up to 128 of those in view, the strongest near the camera first, and the grid that says which of them
+// reach a place (shaders.h slLamps): a surface goes through the few lamps round it, however many stand in the village
 void Renderer::uploadLights() {
   struct Cand { float score; const PointLight* l; };
   std::vector<Cand> c;
@@ -679,8 +727,8 @@ void Renderer::uploadLights() {
     c.push_back({l.first * lum * l.range / (d + l.range * 0.5f + 1), &l});
   }
   std::sort(c.begin(), c.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
-  int n = std::min<int>(int(c.size()), set_.maxLights);
-  std::vector<vec4> buf(1 + 48, vec4(0));
+  const int n = std::min<int>(int(c.size()), 128);
+  std::vector<vec4> buf(1 + size_t(n) * 3, vec4(0));
   buf[0] = vec4(float(n), 0, 0, 0);
   for (int i = 0; i < n; i++) {
     const PointLight& l = *c[size_t(i)].l;
@@ -690,6 +738,36 @@ void Renderer::uploadLights() {
   }
   dev_->updateBuffer(lightsUbo_, buf.data(), buf.size() * sizeof(vec4));
   lightsUsed_ = n;
+  if (n == 0) return;
+  constexpr int N = 32;
+  constexpr float A = 110.f;
+  const size_t most = size_t(std::clamp(set_.maxLights, 1, 16));
+  struct Near { float e; uint8_t i; };
+  static std::vector<Near> cell;       // (16 a cell, the strongest there first)
+  static std::vector<uint8_t> held;
+  cell.resize(size_t(N * N * 16)); held.assign(size_t(N * N), 0);
+  auto at = [](float x) { return std::clamp(int(x / (std::fabs(x) + A) * 16.f + 16.f), 0, N - 1); };
+  auto edge = [](int k) { const float g = std::clamp((float(k) - 16.f) / 16.f, -0.999f, 0.999f); return g * A / (1.f - std::fabs(g)); };   // (where cell k begins)
+  for (int i = 0; i < n; i++) {
+    const PointLight& l = *c[size_t(i)].l;
+    const vec3 p(l.pos - cam_.pos);
+    const float lum = l.color.x * 0.3f + l.color.y * 0.6f + l.color.z * 0.1f, r2 = l.range * l.range;
+    const int x0 = at(p.x - l.range), x1 = at(p.x + l.range), z0 = at(p.z - l.range), z1 = at(p.z + l.range);
+    for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++) {
+      const float dx = std::max({edge(x) - p.x, p.x - edge(x + 1), 0.f}), dz = std::max({edge(z) - p.z, p.z - edge(z + 1), 0.f}), d2 = dx * dx + dz * dz;
+      if (d2 >= r2) continue;
+      const float win = 1.f - d2 * d2 / (r2 * r2), e = l.first * lum * win * win / (d2 + 9.f);
+      Near* q = &cell[size_t((z * N + x) * 16)];
+      uint8_t& h = held[size_t(z * N + x)];
+      size_t k = h;
+      if (k == most) { if (e <= q[k - 1].e) continue; k--; } else h++;
+      for (; k > 0 && q[k - 1].e < e; k--) q[k] = q[k - 1];
+      q[k] = {e, uint8_t(i)};
+    }
+  }
+  std::vector<uint8_t> grid(size_t(N * N * 16), 255);
+  for (size_t k = 0; k < held.size(); k++) for (size_t j = 0; j < held[k]; j++) grid[k * 16 + j] = cell[k * 16 + j].i;
+  dev_->updateBuffer(cellsUbo_, grid.data(), grid.size());
 }
 
 // ---------------------------------------------------------------- the sky model (sky.js Environment.update)
@@ -705,6 +783,7 @@ struct FrameBlock {
   vec4 portalEye;
   mat4 mirrorVP;
   vec4 mirrorEye;
+  vec4 misc3;
 };
 
 namespace {
@@ -960,8 +1039,9 @@ void Renderer::beginFrame(const Camera& cam, const Lighting& L, const dvec3& foc
   }
   cam_ = cam;
   cam_.aspect = float(w_) / float(h_);
+  pxPerRad_ = 0.5f * float(h_) / std::tan(glm::radians(std::clamp(cam.fovY, 1.f, 170.f)) * 0.5f);
   light_ = L;
-  items_.clear();
+  items_.clear(); multi_.clear();
   lights_.clear();
   hudVerts_.clear();
   if (stamps_.size() > 60000) stamps_.clear();   // (else kept till a trail pass took them: a held frame draws none)
@@ -1023,6 +1103,8 @@ void Renderer::beginFrame(const Camera& cam, const Lighting& L, const dvec3& foc
   fb.fogParams = vec4(fogD, L.fogFalloff, 1.0f / float(atlasW_), L.exposure);
   computeSky(L, fb);
   fb.misc = vec4(L.night, L.snowCover, float(set_.fx), L.icy);
+  // (a 3D drawn below the screen's size: its pictures' finer mip levels, as they'd be seen at the full size)
+  fb.misc3 = vec4(rw_ < w_ ? std::max(-1.f, std::log2(float(rw_) / float(w_))) : 0.f, 0, 0, 0);
   fb.misc2 = vec4(1.f, float(windPhase_), L.snow, set_.trailSize > 0 && !L.interior ? 1.f : 0.f);
   // the trail map's window: its centre moves in steps of 1/16 of the map (the strips it leaves are cleared)
   if (set_.trailSize > 0) {
@@ -1106,12 +1188,43 @@ static vec4 boundsSphere(const mat4& M, const vec3& bmin, const vec3& bmax) {
   return vec4(c, glm::length(bmax - bmin) * 0.5f * s);
 }
 
+// (a matrix's biggest stretch)
+static float sizeOf(const mat4& m) { return std::sqrt(std::max({glm::dot(vec3(m[0]), vec3(m[0])), glm::dot(vec3(m[1]), vec3(m[1])), glm::dot(vec3(m[2]), vec3(m[2]))})); }
+
+// its pictures at the size the screen shows them, and a little finer: walking up to it they are there in time
+void Renderer::wantPictures(const Item& it, float share) {
+  const float px = it.span >= 0 ? std::min(16384.f, pxPerRad_ * it.span * 1.4f * share) : 16384.f;
+  const Material& m = *it.mat;
+  if (m.baseTex) stream->want(m.baseTex, px);
+  if (m.mrTex) stream->want(m.mrTex, px);
+  if (m.normalTex) stream->want(m.normalTex, px);
+  if (m.emissiveTex) stream->want(m.emissiveTex, px);
+}
+
+// what the frame shows, at its size; what lies beside or behind you (it only casts its shadow) half as fine: turning
+// round, you find it nearly sharp already
+void Renderer::askPictures() {
+  if (!stream || !stream->on()) return;
+  for (const Item& it : items_) {
+    if (!it.mat || !it.mat->streamed) continue;
+    if (it.main) wantPictures(it, 1.f);
+    else if (it.span >= 0) wantPictures(it, 0.5f);
+  }
+  if (stream->waits()) stream->frame(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());   // (tests: there in this very picture)
+}
+
 void Renderer::submitModel(const Model& m, const dvec3& origin, const mat4& local, const Pose* pose, bool castShadow, int lod, bool visible) {
   mat4 rel = glm::translate(mat4(1), vec3(origin - cam_.pos)) * local;
+  // (its shadow as one piece, once that is made: the parts in it then cast nothing by themselves)
+  const ShadowShell* sh = castShadow && !pose ? m.castShell() : nullptr;
+  size_t k0 = 0;
   for (size_t i = 0; i < m.nodes.size(); i++) {
     const Node& n = m.nodes[i];
     if (n.mesh < 0) continue;
     for (const Primitive& p : m.meshes[size_t(n.mesh)].primitives) {
+      const bool inShell = sh && k0 < sh->has.size() && sh->has[k0];
+      k0++;
+      if (inShell && !visible && !m.materialFor(p.material, std::min<int>(lod, int(p.lods.size()) - 1)).streamed) continue;
       Item it{};
       it.kind = Item::Kind::Mesh;
       it.src = &m;
@@ -1133,12 +1246,29 @@ void Renderer::submitModel(const Model& m, const dvec3& origin, const mat4& loca
         it.model = rel * g;
       }
       it.sphere = it.skinned ? vec4(vec3(rel[3]), 2.5f) : boundsSphere(it.model, p.bmin, p.bmax);
-      it.shadow = castShadow;
+      const float far = std::max(0.f, glm::length(vec3(it.sphere)) - it.sphere.w);
+      if (it.mat->streamed && p.uvSpan > 0) it.span = p.uvSpan * sizeOf(it.model) / std::max(0.5f, far);
+      it.dist = far;
+      it.shadow = castShadow && !inShell;
       it.main = visible;
       it.occl = occlusionTag;
       it.layer = int8_t(it.mat && it.mat->roadSnow == 3 ? -2 : blendLayer);   // (a road junction's sheet: under the paving that runs on to it)
       items_.push_back(it);
     }
+  }
+  if (sh) {
+    Item it{};
+    it.kind = Item::Kind::Mesh;
+    it.src = &m;
+    it.vi = sh->input;
+    const auto& L = sh->lods[size_t(std::min<int>(lod + 1, int(sh->lods.size()) - 1))];
+    it.first = it.sFirst = L.first; it.count = it.sCount = L.count;
+    it.mat = &solidMat_;
+    it.model = rel;
+    it.sphere = boundsSphere(rel, m.bmin, m.bmax);
+    it.shadow = true;
+    it.main = false;
+    if (L.count) items_.push_back(it);
   }
 }
 
@@ -1189,6 +1319,9 @@ void Renderer::submitInstances(const MatrixInstanceBatch& b, const dvec3& origin
   const Model& m = *b.model();
   size_t k = 0;
   vec3 o = vec3(origin - cam_.pos);
+  const float near = (visible || castShadow) && stream ? b.nearness(o) : -1.f;
+  const ShadowShell* sh = castShadow && !matOverride ? m.castShell() : nullptr;
+  size_t k0 = 0;
   for (size_t i = 0; i < m.nodes.size(); i++) {
     if (m.nodes[i].mesh < 0) continue;
     mat4 g(1);
@@ -1197,24 +1330,43 @@ void Renderer::submitInstances(const MatrixInstanceBatch& b, const dvec3& origin
       g = glm::translate(mat4(1), nd.t) * glm::mat4_cast(nd.r) * glm::scale(mat4(1), nd.s) * g;
     }
     for (const Primitive& p : m.meshes[size_t(m.nodes[i].mesh)].primitives) {
-      if (k >= b.inputs().size()) break;
+      if (k >= b.parts()) break;
+      const bool inShell = sh && k0 < sh->has.size() && sh->has[k0];
+      k0++;
+      if (inShell && !visible && !(near >= 0 && p.uvSpan > 0)) { k++; continue; }
       Item it{};
       it.kind = Item::Kind::InstMat;
       it.src = &m;
-      it.vi = b.inputs()[k++];
+      it.vi = b.input(*dev_, k++, p);
       const auto& L = p.lods[size_t(std::min<int>(lod, int(p.lods.size()) - 1))];
       it.first = L.first; it.count = L.count; it.instances = b.count();
       const auto& SL = p.lods[size_t(std::min<int>(cascade == -2 ? lod + 1 : lod, int(p.lods.size()) - 1))];   // (buildings: the light copy casts, as submitModel)
       it.sFirst = SL.first; it.sCount = SL.count;
       it.mat = matOverride ? matOverride : &m.materialFor(p.material, std::min<int>(lod, int(p.lods.size()) - 1));
       it.model = g;
+      if (near >= 0 && p.uvSpan > 0) it.span = p.uvSpan * sizeOf(g) * near;
       it.origin = o;
-      it.shadow = castShadow && it.mat->alpha != Material::Alpha::Blend;
+      it.shadow = castShadow && !inShell && it.mat->alpha != Material::Alpha::Blend;
       it.main = visible;
+      it.dist = b.off >= 0 ? b.off : float(lod) * 60.f;
       it.cascade = int8_t(cascade);
       it.layer = int8_t(it.mat && it.mat->roadSnow == 3 ? -2 : blendLayer);   // (a road junction's sheet: under the paving that runs on to it)
       items_.push_back(it);
     }
+  }
+  if (sh) {
+    Item it{};
+    it.kind = Item::Kind::InstMat;
+    it.src = &m;
+    it.vi = b.shellInput(*dev_, *sh);
+    const auto& L = sh->lods[size_t(std::min<int>(cascade == -2 ? lod + 1 : lod, int(sh->lods.size()) - 1))];
+    it.first = it.sFirst = L.first; it.count = it.sCount = L.count; it.instances = b.count();
+    it.mat = &solidMat_;
+    it.origin = o;
+    it.shadow = true;
+    it.main = false;
+    it.cascade = int8_t(cascade);
+    if (L.count) items_.push_back(it);
   }
 }
 
@@ -1230,6 +1382,20 @@ void Renderer::submitTerrain(gfx::VertexInput vi, uint32_t indexCount, const dve
     vec3 c = vec3((bmin + bmax) * 0.5 - cam_.pos);
     it.sphere = vec4(c, float(glm::length(bmax - bmin) * 0.5));
   }
+  items_.push_back(it);
+}
+
+void Renderer::submitLand(gfx::VertexInput vi, const gfx::Device::MultiDraw* d, uint32_t n, const dvec3& hi, int cascade) {
+  if (!n) return;
+  Item it{};
+  it.kind = Item::Kind::Terrain;
+  it.vi = vi;
+  it.origin = vec3(hi - cam_.pos); it.hi = vec3(hi);
+  it.shadow = cascade >= 0; it.main = cascade < 0;
+  it.cascade = int8_t(cascade);
+  it.multi = uint32_t(multi_.size()); it.multiN = n;
+  for (uint32_t i = 0; i < n; i++) it.count += d[i].count;
+  multi_.insert(multi_.end(), d, d + n);
   items_.push_back(it);
 }
 
@@ -1273,6 +1439,7 @@ void Renderer::setMaterial(const Material& m, bool pine, float height) {
   else if (m.shading == 15) kind = 15;   // (icicles)
   else if (m.shading == 17) kind = 17;   // (the stations' paving and the snow on it: world/platforms)
   else if (m.shading == 16) kind = 16;   // (the railways' ballast and the snow in it: world/track_near)
+  else if (m.shading == 18) kind = 18;   // (the houses' windows: their own program, kHouseFS)
   else if (m.shading == 12) kind = 12;   // (a house's window panes: lit from inside at night, some of them)
   else if (m.shading == 13) kind = 13;   // (the village's streets, their setts and the snow on them: world/village_paving)
   else if (m.shading == 11) kind = 11;   // (the streets' setts: the snow on them by the place in the world)
@@ -1293,8 +1460,12 @@ void Renderer::setMaterial(const Material& m, bool pine, float height) {
 
 // (dev: SKI_LEGACY_TRILOG=1: what the frame's triangles are spent on, by model, the main pass and the shadows apart)
 static const bool TRILOG = std::getenv("SKI_LEGACY_TRILOG") != nullptr;
-static std::map<std::string, std::array<uint64_t, 3>> triLog;
-static void triCount(const Model* m, const char* kind, int pass, uint64_t n) { triLog[m && !m->name.empty() ? m->name : std::string(kind)][size_t(pass)] += n / 3; }
+static std::map<std::string, std::array<uint64_t, 3>> triLog, drawLog;
+static uint64_t progLog = 0, matLog = 0;
+static void triCount(const Model* m, const char* kind, int pass, uint64_t n) {
+  const std::string k = m && !m->name.empty() ? m->name : std::string(kind);
+  triLog[k][size_t(pass)] += n / 3; drawLog[k][size_t(pass)]++;
+}
 static void triReport() {
   std::vector<std::pair<std::string, std::array<uint64_t, 3>>> v(triLog.begin(), triLog.end());
   auto sum = [](const std::array<uint64_t, 3>& a) { return a[0] + a[1] + a[2]; };
@@ -1306,24 +1477,59 @@ static void triReport() {
   for (size_t i = 0; i < v.size() && i < 24; i++) { std::snprintf(b, sizeof b, "  %s %llu+%llu+%llu", v[i].first.c_str(), (unsigned long long)v[i].second[0] / 1000, (unsigned long long)v[i].second[1] / 1000, (unsigned long long)v[i].second[2] / 1000); o += b; }
   SL_INFO("[tris] %lluk (model main+shadows+depth, thousands):%s", (unsigned long long)all / 1000, o.c_str());
   triLog.clear();
+  v.assign(drawLog.begin(), drawLog.end());
+  std::sort(v.begin(), v.end(), [&](const auto& a, const auto& b) { return sum(a.second) > sum(b.second); });
+  std::array<uint64_t, 3> t{};
+  for (auto& e : v) for (size_t k = 0; k < 3; k++) t[k] += e.second[k];
+  o.clear();
+  for (size_t i = 0; i < v.size() && i < 60; i++) { std::snprintf(b, sizeof b, "  %s %llu+%llu+%llu", v[i].first.c_str(), (unsigned long long)v[i].second[0], (unsigned long long)v[i].second[1], (unsigned long long)v[i].second[2]); o += b; }
+  SL_INFO("[draws] %llu main + %llu shadows + %llu depth, %zu models, %llu changes of program, %llu of material:%s", (unsigned long long)t[0], (unsigned long long)t[1], (unsigned long long)t[2], v.size(),
+          (unsigned long long)progLog, (unsigned long long)matLog, o.c_str());
+  drawLog.clear(); progLog = matLog = 0;
 }
 
-void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps, gfx::Program& cur) {
-  auto use = [&](gfx::Program p) { if (p.id != cur.id) { dev_->useProgram(p); cur = p; lastMat_ = nullptr; } };
+// what an item is drawn with
+gfx::Program Renderer::programOf(const Item& it, bool shadowPass) const {
+  if (it.kind == Item::Kind::Terrain) return shadowPass ? depthTerrain_ : abB_ && terrainB_ ? terrainB_ : terrain_;
+  if (it.kind == Item::Kind::Impostor) return impostor_;
+  const bool opaque = it.mat->alpha == Material::Alpha::Opaque;
+  if (it.hurt) return shadowPass ? depthHurt_ : pineHurt_;
+  if (it.kind == Item::Kind::Instanced) {
+    const bool pine = it.mat->shading == 1;
+    if (shadowPass) return pine && opaque ? depthPineOpq_ : depthInst_;
+    // (a forest LOD whose instances are all past their fade bands, opaque (the clustered LODs: vertex colours, no alpha
+    // map): the pine shading without any discard; the GPU removes the hidden pixels before shading them)
+    if (prezItem(it) || (pine && it.solid && !inPortal_ && meshInstEq_ && opaque && !dbgNoSolid_ && !(abB_ && abNoSolid_))) return meshInstEq_;
+    return pine ? meshPine_ : meshInst_;
+  }
+  const bool opq = !shadowPass && !inPortal_ && meshOpq_ && meshInstMOpq_ && opaque && it.mat->fanCol.w >= 1.f && it.mat->fanBase.w >= -0.5f;
+  if (it.kind == Item::Kind::InstMat) return shadowPass ? (opaque ? depthSolidM_ : depthInstM_) : it.mat->shading == 18 && meshHouse_ ? meshHouse_ : opq ? meshInstMOpq_ : meshInstM_;
+  if (it.skinned) return shadowPass ? depthSkin_ : meshSkin_;
+  return shadowPass ? (opaque ? depthSolid_ : depthMesh_) : opq ? meshOpq_ : mesh_;
+}
+
+void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps, gfx::Program& cur, const Item* const* run, int n) {
+  auto use = [&](gfx::Program p) { if (p.id != cur.id) { dev_->useProgram(p); cur = p; lastMat_ = nullptr; progLog++; } };
   if (it.kind == Item::Kind::Terrain) {
     const uint32_t was = cur.id;
     use(shadowPass ? depthTerrain_ : abB_ && terrainB_ ? terrainB_ : terrain_);
     if (!shadowPass && was != cur.id) {
       const vec4 tf(float(fineCenter_.x), float(fineCenter_.y), fine_ && !inPortal_ && fineCenter_.x < 1e17 ? float(1.0 / fineRange_) : 0.f, float(fineRange_ / std::max(1, fineN_)));
       dev_->setVec4("uTrailF", glm::value_ptr(tf));
+      const bool race = raceMap.on && raceMap.tex;
+      const vec4 rm(float(raceMap.at.x), float(raceMap.at.y), race ? 1.f : 0.f, 0.f);
+      dev_->setVec4("uRace", glm::value_ptr(rm));
+      dev_->bindTexture(U_EMISSIVE, race ? raceMap.tex : blackTex_);
     }
     if (!shadowPass && was != cur.id) dev_->bindTexture(U_MR, tracksTex_);   // (the meshes' slot: they bind their own again after a change of program)
     ps.cull = shadowPass ? gfx::Cull::None : gfx::Cull::Back;
     ps.alphaToCoverage = false;
     dev_->setPipeline(ps);
     dev_->setVec3("uOrigin", glm::value_ptr(it.origin));
-    if (TRILOG) triCount(nullptr, "terrain/ground", shadowPass ? 1 : 0, it.count);
-    dev_->drawIndexed(it.vi, gfx::IndexType::U32, it.count, it.first);
+    dev_->setVec3("uHi", glm::value_ptr(it.hi));
+    if (TRILOG) triCount(nullptr, it.multiN ? "ground" : "snow laid on it", shadowPass ? 1 : 0, it.count);
+    if (it.multiN) dev_->drawIndexedMulti(it.vi, &multi_[it.multi], it.multiN);
+    else dev_->drawIndexed(it.vi, gfx::IndexType::U32, it.count, it.first);
     return;
   }
   if (it.kind == Item::Kind::Impostor) {
@@ -1338,25 +1544,20 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
   }
   const bool eq = !shadowPass && prezItem(it);
   bool pine = it.kind == Item::Kind::Instanced && it.mat->shading == 1;
-  const bool opq = !shadowPass && !inPortal_ && meshOpq_ && meshInstMOpq_ && it.mat->alpha == Material::Alpha::Opaque && it.mat->fanCol.w >= 1.f &&
-                   it.mat->fanBase.w >= -0.5f;
-  // (a forest LOD whose instances are all past their fade bands, opaque (the clustered LODs: vertex colours, no alpha
-  // map): the pine shading without any discard; the GPU removes the hidden pixels before shading them)
-  const bool pineOpq = pine && !it.hurt && !shadowPass && !eq && it.solid && !inPortal_ && meshInstEq_ && it.mat->alpha == Material::Alpha::Opaque && !dbgNoSolid_ && !(abB_ && abNoSolid_);
-  gfx::Program p = it.hurt ? (shadowPass ? depthHurt_ : pineHurt_) : it.kind == Item::Kind::Instanced ? (shadowPass ? depthInst_ : eq || pineOpq ? meshInstEq_ : pine ? meshPine_ : meshInst_)
-                 : it.kind == Item::Kind::InstMat ? (shadowPass ? depthInstM_ : opq ? meshInstMOpq_ : meshInstM_)
-                 : it.skinned ? (shadowPass ? depthSkin_ : meshSkin_) : (shadowPass ? depthMesh_ : opq ? meshOpq_ : mesh_);
+  const gfx::Program p = programOf(it, shadowPass);
   use(p);
+  const bool solid = shadowPass && (p.id == depthSolid_.id || p.id == depthSolidM_.id);   // (its places alone)
   if (it.hurt) dev_->setMat4("uHurt[0]", glm::value_ptr(hurt_[0]), 24);
   // (the same material as the draw before, in the same program: its uniforms and textures are still set. A prop's
   // cells, a car's instances, a model's primitives sharing a material follow each other)
   const bool sameMat = it.mat == lastMat_ && pine == lastPine_ && it.height == lastHeight_;
   lastMat_ = it.mat; lastPine_ = pine; lastHeight_ = it.height;
+  if (!sameMat) matLog++;
   if (!shadowPass) {
     if (!sameMat) setMaterial(*it.mat, pine, it.height);
     ps.cull = it.mat->doubleSided ? gfx::Cull::None : gfx::Cull::Back;
     ps.alphaToCoverage = set_.msaa > 1 && it.mat->alpha == Material::Alpha::Mask;
-  } else if (sameMat) {
+  } else if (sameMat || solid) {
     ps.cull = gfx::Cull::None;
   } else {
     // alpha-tested foliage casts its shape
@@ -1368,7 +1569,7 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
     dev_->setVec4("uBaseColor", glm::value_ptr(it.mat->baseColor));
     ps.cull = gfx::Cull::None;
   }
-  if (shadowPass && !sameMat) {
+  if (shadowPass && !sameMat && !solid) {
     vec4 f3(0, pine ? 1.f : 0.f, it.height, 1.f);
     dev_->setVec4("uFlags3", glm::value_ptr(f3));
   }
@@ -1377,12 +1578,20 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
   if (eq) { ps.depth = gfx::DepthTest::Equal; ps.depthWrite = false; ps.alphaToCoverage = false; }
   dev_->setPipeline(ps);
   if (eq) { ps.depth = d0; ps.depthWrite = w0; ps.alphaToCoverage = c0; }
-  dev_->setMat4("uModel", glm::value_ptr(it.model));
+  if (it.kind != Item::Kind::Mesh || it.skinned) dev_->setMat4("uModel", glm::value_ptr(it.model));
+  else if (n <= 1) { n = 1; dev_->setMat4("uModels[0]", glm::value_ptr(it.model)); }
+  else {
+    mat4 M[DRAW_RUN];
+    n = std::min(n, DRAW_RUN);
+    for (int i = 0; i < n; i++) M[i] = run[i]->model;
+    dev_->setMat4("uModels[0]", glm::value_ptr(M[0]), n);
+  }
+  const uint32_t inst = it.instances * uint32_t(std::max(1, n));
   if (it.kind == Item::Kind::InstMat) dev_->setVec3("uInstOrigin", glm::value_ptr(it.origin));
   if (it.skinned && it.joints) dev_->setMat4("uJoints[0]", glm::value_ptr((*it.joints)[0]), int(std::min<size_t>(64, it.joints->size())));
-  if (TRILOG) triCount(it.src, "mesh", shadowPass ? 1 : 0, uint64_t(shadowPass && it.sCount ? it.sCount : it.count) * it.instances);
-  if (shadowPass && it.sCount) dev_->drawIndexed(it.vi, gfx::IndexType::U32, it.sCount, it.sFirst, it.instances);
-  else dev_->drawIndexed(it.vi, gfx::IndexType::U32, it.count, it.first, it.instances);
+  if (TRILOG) triCount(it.src, "mesh", shadowPass ? 1 : 0, uint64_t(shadowPass && it.sCount ? it.sCount : it.count) * inst);
+  if (shadowPass && it.sCount) dev_->drawIndexed(it.vi, gfx::IndexType::U32, it.sCount, it.sFirst, inst);
+  else dev_->drawIndexed(it.vi, gfx::IndexType::U32, it.count, it.first, inst);
 }
 
 bool Renderer::prezItem(const Item& it) const {
@@ -1416,29 +1625,95 @@ void Renderer::drawPrepass(const Item& it, gfx::PipelineState& ps, gfx::Program&
   dev_->drawIndexed(it.vi, gfx::IndexType::U32, it.count, it.first, it.instances);
 }
 
-void Renderer::drawItems(bool shadowPass, int cascade) {
+void Renderer::drawShadows(int cascade) {
   gfx::PipelineState ps;
-  if (shadowPass) { ps.colorWrite = false; ps.cull = gfx::Cull::None; ps.depthBiasFactor = 1.4f; ps.depthBiasUnits = 2.f; }
+  ps.colorWrite = false; ps.cull = gfx::Cull::None; ps.depthBiasFactor = 1.4f; ps.depthBiasUnits = 2.f;
   gfx::Program cur{};
   lastMat_ = nullptr;
-  bool occl = false, prezDone = false;
-  // terrain first (largest occluder), then opaque meshes, impostors, then (main pass) the transparent ones back to front
-  blend_.clear();
-  for (int pass = 0; pass < 3; pass++)
-    for (const Item& it : items_) {
-      if (shadowPass ? !it.shadow : !it.main) continue;
-      int want = it.kind == Item::Kind::Terrain ? 0 : it.kind == Item::Kind::Impostor ? 2 : 1;
-      if ((terrainLast_ != (abB_ && abTlast_)) && !shadowPass && want < 2) want = 1 - want;
-      if (pass != want) continue;
-      if (shadowPass && !inCascade(it, cascade)) continue;
-      if (!shadowPass && prezItem(it) && !prezDone) {   // (the forests' depth first, then everything lit)
-        prezDone = true;
-        for (const Item& f : items_) if (prezItem(f)) drawPrepass(f, ps, cur);
+  // the ground, then what casts by its places alone, then the rest (what has holes, the people, the trees)
+  order_.clear();
+  for (const Item& it : items_) {
+    if (!it.shadow || it.kind == Item::Kind::Impostor || (it.mat && it.mat->alpha == Material::Alpha::Blend) || !inCascade(it, cascade)) continue;
+    const gfx::Program p = programOf(it, true);
+    const uint64_t rank = it.kind == Item::Kind::Terrain ? 0 : p.id == depthSolid_.id ? 1 : p.id == depthSolidM_.id ? 2 : 3 + (p.id & 63);
+    order_.push_back({rank << 32 | it.vi.id, it.sCount ? it.sFirst : it.first, &it});
+  }
+  std::sort(order_.begin(), order_.end(), [](const Order& a, const Order& b) { return a.a != b.a ? a.a < b.a : a.b != b.b ? a.b < b.b : a.it < b.it; });
+  drawOrder(true, ps, cur);
+}
+
+// the list as it was sorted: a run of the same part and material is one draw
+void Renderer::drawOrder(bool shadowPass, gfx::PipelineState& ps, gfx::Program& cur) {
+  const Item* run[DRAW_RUN];
+  for (size_t i = 0; i < order_.size();) {
+    const Item& it = *order_[i].it;
+    int n = 1;
+    run[0] = &it;
+    if (it.kind == Item::Kind::Mesh && !it.skinned)
+      for (size_t j = i + 1; j < order_.size() && n < DRAW_RUN; j++) {
+        const Item& q = *order_[j].it;
+        if (q.kind != Item::Kind::Mesh || q.skinned || q.vi.id != it.vi.id || order_[j].b != order_[i].b || q.count != it.count || q.sCount != it.sCount || (q.mat != it.mat && !(shadowPass && q.mat->alpha == Material::Alpha::Opaque && it.mat->alpha == Material::Alpha::Opaque)) || q.height != it.height) break;
+        run[n++] = &q;
       }
-      if (it.mat && it.mat->alpha == Material::Alpha::Blend) { if (!shadowPass) blend_.push_back(&it); continue; }
-      if (it.occl && !shadowPass) { occl = true; continue; }
-      drawItem(it, shadowPass, ps, cur);
+    drawItem(it, shadowPass, ps, cur, run, n);
+    i += size_t(n);
+  }
+}
+
+void Renderer::drawItems(bool shadowPass, int cascade) {
+  if (shadowPass) { drawShadows(cascade); return; }
+  gfx::PipelineState ps;
+  gfx::Program cur{};
+  lastMat_ = nullptr;
+  bool occl = false, prez = false;
+  // the ground (the largest occluder, or last), the parts, the far forest, then the transparent ones back to front
+  blend_.clear();
+  order_.clear();
+  // (what each material is nearest at: a small table, by its address)
+  if (matSlots_.empty()) matSlots_.resize(4096);
+  matSeen_++;
+  uint32_t nMat = 0;
+  auto slotOf = [&](const Material* m) -> MatSlot& {
+    const size_t mask = matSlots_.size() - 1;
+    for (size_t h = size_t((uintptr_t(m) >> 4) * 0x9E3779B97F4A7C15ull >> 40) & mask;; h = (h + 1) & mask) {
+      MatSlot& s = matSlots_[h];
+      if (s.seen != matSeen_) { s = {m, matSeen_, nMat++, 1e30f}; return s; }
+      if (s.m == m) return s;
     }
+  };
+  for (const Item& it : items_) {
+    if (!it.main || it.kind == Item::Kind::Terrain || it.kind == Item::Kind::Impostor) continue;
+    if (it.mat->alpha == Material::Alpha::Blend) { blend_.push_back(&it); continue; }
+    if (it.occl) { occl = true; continue; }
+    if (nMat * 2 > matSlots_.size()) {   // (more materials in one picture than ever: a bigger table, from the start again)
+      matSlots_.assign(matSlots_.size() * 2, MatSlot{});
+      nMat = 0;
+      for (const Order& o : order_) { MatSlot& s = slotOf(o.it->mat); s.dist = std::min(s.dist, o.it->dist); }
+    }
+    MatSlot& s = slotOf(it.mat);
+    s.dist = std::min(s.dist, it.dist);
+    order_.push_back({0, 0, &it});
+    prez = prez || prezItem(it);
+  }
+  for (Order& o : order_) {
+    const Item& it = *o.it;
+    const gfx::Program p = programOf(it, false);
+    // (the solid ones first, they hide the most; then the windows, what has holes, the people; the forest last)
+    const uint64_t rank = p.id == meshInstMOpq_.id ? 0 : p.id == meshOpq_.id ? 1 : p.id == meshHouse_.id ? 2 : p.id == meshInstM_.id ? 3 : p.id == mesh_.id ? 4 : p.id == meshSkin_.id ? 5 : 6;
+    if (rank == 6) { o.a = rank << 60; o.b = 0; continue; }   // (in the order they came)
+    const MatSlot& s = slotOf(it.mat);
+    const uint64_t far = uint64_t(std::clamp(s.dist * 4.f, 0.f, 65535.f));
+    o.a = rank << 60 | far << 40 | uint64_t(s.no & 0xffffff) << 8;
+    o.b = uint64_t(it.vi.id) << 32 | it.first;
+  }
+  std::sort(order_.begin(), order_.end(), [](const Order& a, const Order& b) { return a.a != b.a ? a.a < b.a : a.b != b.b ? a.b < b.b : a.it < b.it; });
+  auto land = [&] { for (const Item& it : items_) if (it.kind == Item::Kind::Terrain && it.main) drawItem(it, false, ps, cur); };
+  const bool last = terrainLast_ != (abB_ && abTlast_);
+  if (!last) land();
+  if (prez) for (const Item& f : items_) if (prezItem(f)) drawPrepass(f, ps, cur);   // (the forests' depth first, then everything lit)
+  drawOrder(false, ps, cur);
+  if (last) land();
+  for (const Item& it : items_) if (it.kind == Item::Kind::Impostor && it.main) drawItem(it, false, ps, cur);
   // (the windows, last, under an occlusion query: is the view out worth drawing next time)
   if (occl) {
     const int slot = occFrame_ & 3;
@@ -2063,8 +2338,9 @@ void Renderer::bloomPass() {
 // the scene into the HDR target: the trail map, the environment, the shadow cascades, the main pass, the sky, the
 // transparent meshes, mist, clouds, particles, snowfall (portal: a window's view of the world, without the lens glare)
 void Renderer::scenePasses(bool portal) {
+  askPictures();
   uploadLights();
-  dev_->bindUniformBuffer(1, lightsUbo_);
+  dev_->bindUniformBuffer(1, lightsUbo_); dev_->bindUniformBuffer(2, cellsUbo_);
   if (!portal) {   // (a window's view: the frame's own trail map and sky light, drawn for the room's pass)
     dev_->gpuPass("trail map");
     trailPass();
@@ -2187,11 +2463,20 @@ void Renderer::readOcclusion() {
   } else occSeen_ = -1;   // (no windows drawn then: no answer)
 }
 
+void Renderer::warmUp(double seconds) {
+  const auto t0 = std::chrono::steady_clock::now();
+  const bool through = dev_->warm(shaders::kWarmList, warmAt_, seconds);
+  warmMs_ += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  if (through) { warmDue_ = false; SL_INFO("[warm] the programs are ready: %.0f ms", warmMs_); }
+}
 void Renderer::endFrame() {
   // (holdFrame: a screen transition is covering a move: the scene passes are skipped, the HDR / bloom / AO targets
   // still hold the last frame and the final pass shows it again)
   const bool held = holdFrame && frameDrawn_;
   if (!held) { scenePasses(false); frameDrawn_ = true; }
+  dev_->frame++;
+  shells::frame(*dev_);   // (the shadows' shapes that were made meanwhile)
+  if (stream && !held && !stream->waits()) stream->frame(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
   readOcclusion();
   // (the windows' picture let go of a few seconds after the last room with a view)
   if (portal_ && ++portalIdle_ > 240) freePortal();
@@ -2205,8 +2490,9 @@ void Renderer::endFrame() {
   if (bloom && !held) bloomPass();
   dev_->gpuPass("tone map + sharpen + HUD");
   // final: tone map + grade (into the LDR target when FXAA / sharpening follow)
-  bool aa = set_.fxaa || set_.sharpen > 0;
-  if (aa) dev_->bindRenderTarget(ldr_, w_, h_); else dev_->bindRenderTarget({}, w_, h_);
+  const bool up = small_ && !oldUp_;   // (the 3D is smaller than the screen: tone-mapped at its size, then brought up and sharpened)
+  bool aa = !up && (set_.fxaa || set_.sharpen > 0);
+  if (up) dev_->bindRenderTarget(small_, rw_, rh_); else if (aa) dev_->bindRenderTarget(ldr_, w_, h_); else dev_->bindRenderTarget({}, w_, h_);
   {
     gfx::PipelineState ps;
     ps.depth = gfx::DepthTest::Off; ps.depthWrite = false; ps.cull = gfx::Cull::None;
@@ -2219,14 +2505,29 @@ void Renderer::endFrame() {
     dev_->setInt("uToneMap", light_.toneMap >= 0 ? light_.toneMap : set_.toneMap);
     vec4 p1(bloom ? bloomStrength * 0.42f : 0.f, fx.vignette, fx.streaks, fx.flash);
     vec4 p2(fx.hit, float(time_), ao && aoLevel() > 0 ? (dbgAoView_ ? 2.f : 0.85f) : 0.f, ao ? shaftsK_ * 0.07f : 0.f);
-    vec4 p3(float(set_.grade), float(w_) / float(h_), set_.fx >= 1 ? 1.f : 0.f, aa ? 1.f : 0.f);
+    vec4 p3(float(set_.grade), float(w_) / float(h_), set_.fx >= 1 && !up ? 1.f : 0.f, aa ? 1.f : 0.f);
     dev_->setVec4("uPost", glm::value_ptr(p1));
     dev_->setVec4("uPost2", glm::value_ptr(p2));
     dev_->setVec4("uPost3", glm::value_ptr(p3));
     dev_->setVec3("uSunCol", glm::value_ptr(sunCol_));
-    bool up = rw_ < w_ || rh_ < h_;
-    dev_->setFloat("uUpscale", up ? 1.f : 0.f);
+    dev_->setFloat("uUpscale", !up && (rw_ < w_ || rh_ < h_) ? 1.f : 0.f);
     dev_->draw(emptyVi_, 3);
+    if (up) {
+      dev_->bindRenderTarget(ldr_, w_, h_);
+      dev_->setPipeline(ps);
+      dev_->useProgram(upscale_);
+      dev_->bindTexture(0, dev_->renderTargetColor(small_));
+      vec2 ratio(float(rw_) / float(w_), float(rh_) / float(h_));
+      dev_->setVec2("uRatio", glm::value_ptr(ratio));
+      dev_->draw(emptyVi_, 3);
+      dev_->bindRenderTarget({}, w_, h_);
+      dev_->setPipeline(ps);
+      dev_->useProgram(crisp_);
+      dev_->bindTexture(0, dev_->renderTargetColor(ldr_));
+      dev_->setFloat("uSharpen", 0.87f);
+      dev_->setFloat("uDither", set_.fx >= 1 ? 1.f : 0.f);
+      dev_->draw(emptyVi_, 3);
+    }
     if (aa) {
       dev_->bindRenderTarget({}, w_, h_);
       dev_->setPipeline(ps);
@@ -2235,7 +2536,7 @@ void Renderer::endFrame() {
       vec2 t(1.f / float(w_), 1.f / float(h_));
       dev_->setVec2("uTexel", glm::value_ptr(t));
       // (a reduced 3D resolution gets a firmer contrast-adaptive sharpen after its upscale, RCAS-style)
-      dev_->setFloat("uSharpen", std::min(1.f, set_.sharpen + (up ? 0.25f * (1.f - float(rw_) / float(w_)) / 0.4f : 0.f)));
+      dev_->setFloat("uSharpen", std::min(1.f, set_.sharpen + (rw_ < w_ ? 0.25f * (1.f - float(rw_) / float(w_)) / 0.4f : 0.f)));
       dev_->setFloat("uAA", set_.fxaa ? 1.f : 0.f);
       dev_->draw(emptyVi_, 3);
     }

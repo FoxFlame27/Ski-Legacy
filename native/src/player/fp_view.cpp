@@ -5,7 +5,8 @@
 //  - a pole plant (the rig's own timer): the arm reaches forward, the pole swings to the snow, and falls back past you;
 //  - a jump: loaded low while it charges, thrown up with the pop, wide in the air, giving with the landing;
 //  - bumps, the wind's buzz at speed, breathing when you stand;
-//  - on foot at a run: the fists pump through the bottom corners of the view, without poles.
+//  - on foot: walking, the hands swing up into the bottom corners of the view, at a run the fists pump through them,
+//    in step with your legs, without poles; also up the steps of a train or bus and along its aisle.
 // The meshes: player/fp_hands.cpp.
 #include "player/skier_rig.h"
 
@@ -35,12 +36,16 @@ glm::dmat3 frame(const V3& a, const V3& b) {
 
 void SkierRig::updateFpView(double dt, const V3& camPos, const Q& camQ, const FpViewState& st, bool armsLoaded) {
   FpView& S = fpView;
-  double run = 0;
-  if (st.foot && fp_ && mode_ == Mode::Move && !st.air) { double sum = 0; for (double c : clipW_) sum += c; run = sum > 0 ? clipW_[2] / sum : 0; }
+  // (Dec 30 2026, the user: "in 1st person mode you should see your hands when you run": they waited for the models' own run
+  // clip, which nobody has walked with since the gait of our own, poseFootClassic. Now they go with that)
+  double going = 0, run = 0, turn = 0;
+  const bool aisle = st.aisle > 0;
+  if (aisle) { going = st.aisle; turn = st.step; }
+  else if (st.foot && fp_ && (mode_ == Mode::Foot || mode_ == Mode::Move)) { going = st.air ? S.foot : gait_.move; run = gait_.run; turn = gait_.phase; }
   const bool ski = fp_ && hasPoles_ && st.skiing && !fpGearHidden_ && (!hasSkis_ || skis[0].visible);
   const double h = clamp(dt, 0, 0.05);
-  S.foot += ((ski ? 0 : run) - S.foot) * ek(h, 7);
-  const bool foot = !ski && st.foot && fp_ && armsLoaded && S.foot > 0.01;
+  S.foot += ((ski ? 0 : going) - S.foot) * ek(h, 7);
+  const bool foot = !ski && (aisle || (st.foot && fp_)) && armsLoaded && S.foot > 0.01;
   if (!ski && !foot) { if (S.built) { S.visible = false; S.raise = 0; S.init = false; } return; }
   if (!S.built) { S.built = true; S.t = 0; }
   if (S.poles != ski) { S.poles = ski; S.init = false; S.raise = 0; }
@@ -87,9 +92,10 @@ void SkierRig::updateFpView(double dt, const V3& camPos, const Q& camQ, const Fp
     FpHand& H = S.hands[i];
     V3 p, e, d;   // the hand, the elbow, the pole's way down: a right arm's
     if (foot) {
-      const double duty = 0.28, sw = std::cos(2 * PI * (runPh_ - (duty + 0.68 * (1 - duty)))), k = 0.5 + 0.5 * s * sw;
-      p = vlerp(V3(0.30, -0.47, -0.20), V3(0.165, -0.235, -0.43), k);
-      e = vlerp(V3(0.36, -0.42, 0.16), V3(0.34, -0.50, -0.09), k);
+      // (poseFootClassic's swing: against the leg of its own side)
+      const double k0 = 0.5 + 0.5 * s * std::cos(2 * PI * turn - 0.15), k = 1 - (1 - k0) * (1 - k0 * 0.55);   // (a moment longer in front of you than behind)
+      p = vlerp(vlerp(V3(0.31, -0.50, -0.16), V3(0.200, -0.222, -0.46), k), vlerp(V3(0.30, -0.47, -0.20), V3(0.165, -0.190, -0.44), k), run);
+      e = vlerp(vlerp(V3(0.35, -0.36, 0.10), V3(0.330, -0.475, -0.14), k), vlerp(V3(0.36, -0.42, 0.16), V3(0.34, -0.50, -0.09), k), run);
       d = V3(-0.25, -0.9, -0.25);
     } else {
       p = FP_HAND; e = FP_ELBOW; d = FP_POLE;

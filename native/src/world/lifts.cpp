@@ -162,14 +162,13 @@ Seat LiftLine::seatInto(size_t idx, int n) const {
   Seat st;
   const int sd = side[idx] != 0 ? side[idx] : 1;
   const double fx = fwd[idx].x, fz = fwd[idx].y;
-  const dvec2 lv = dvec2(-fz, fx) * double(sd);   // (seat numbers run the same way across on both sides of the line)
-  st.pos = pos[idx];
-  st.pos.y -= cfg.seatDrop;
   double lat, along, face = 1;
   if (!gondola) { const int m = seatCount(); lat = (std::min(n, m - 1) - (m - 1) / 2.0) * 0.62; along = 0.1; }
   else { const int b = n >= 3 ? 1 : 0; lat = ((n % 3) - 1) * 0.62; along = b ? 0.95 : -0.95; face = b ? -1 : 1; }
   if (!gondola) along = -0.02;
-  st.pos.x += fx * along + lv.x * lat; st.pos.z += fz * along + lv.y * lat;
+  // (seat numbers run the same way across on both sides of the line; Dec 30 2026, the user: "they kinda float above it, so when
+  // the gondola kinda shakes it doesn't align with their seat": the seat hangs with the car, it was worked out as if it hung still)
+  st.pos = hung(idx, -double(sd) * lat, -cfg.seatDrop, along);
   st.fwd = dvec3(fx * face, 0, fz * face);
   return st;
 }
@@ -210,11 +209,8 @@ LiftLine::Pick LiftLine::pickCar(double target) const {
 Seat LiftLine::seatFor(size_t idx) const {
   Seat st;
   if (!gondola) return seatInto(idx, preferredSeat());
-  const dvec3 fwd(this->fwd[idx].x, 0, this->fwd[idx].y);
-  st.fwd = fwd;
-  st.pos = pos[idx];
-  st.pos.y -= cfg.seatDrop;
-  st.pos += fwd * -0.95;
+  st.fwd = dvec3(this->fwd[idx].x, 0, this->fwd[idx].y);
+  st.pos = hung(idx, 0, -cfg.seatDrop, -0.95);
   return st;
 }
 
@@ -268,7 +264,7 @@ bool Lifts::load(gfx::Device& dev, const nlohmann::json& J, const FontSet* fonts
     if (l.supports.size() < 2) continue;
     if (j.contains("towers")) for (auto& t : j["towers"]) l.towers.push_back({t[0].get<double>(), t[1].get<double>(), t[2].get<double>(), t[3].get<double>(), t.size() > 4 && t[4].get<int>() != 0});
     // (our own cars, chair_station.h: the chair's seats at knee height over the loading mat, four across)
-    if (l.gondola) { l.carSize = dvec2(2.72, 2.24); l.cfg.seatDrop = 2.31; }   // (the benches' cushions)
+    if (l.gondola) { l.carSize = dvec2(2.72, 2.24); l.cfg.seatDrop = LiftLine::CABIN_SEAT; }   // (the benches' cushions)
     else { l.carSize = dvec2(2.95, 1.2); l.cfg.seatDrop = liftgeo::SEAT_DROP; l.cfg.carH = liftgeo::SEAT_DROP + 0.7; }
     if (l.gondola) {
       // the end stations at ground level (gondola_station.h): the rope low over the platform and level through the hall,
@@ -469,6 +465,7 @@ std::shared_ptr<Model> drape(gfx::Device& dev, const std::shared_ptr<Model>& m, 
     o->bmin = glm::min(o->bmin, p.bmin); o->bmax = glm::max(o->bmax, p.bmax);
     p.cpuVerts.reset(); p.cpuIdx.reset();
     p.vbo = dev.createBuffer(gfx::BufferUsage::Vertex, v.data(), v.size() * sizeof(float));
+    p.layout.clear();
     p.input = dev.createVertexInput({{0, 0, 3, gfx::AttribType::Float, false, 0, 32}, {1, 0, 3, gfx::AttribType::Float, false, 12, 32}, {2, 0, 2, gfx::AttribType::Float, false, 24, 32}}, {p.vbo}, p.ibo);
   }
   return o;
@@ -480,6 +477,7 @@ std::shared_ptr<Model> boardingPart(AssetManager& assets, const char* n, bool cp
   mo.lodRatios = {0.3f, 0.08f}; mo.maxTextureSize = mo.colorTextureSize = 2048; mo.keepCpu = cpu;
   auto m = assets.model(std::string("lift/") + n, mo);
   if (!m) { SL_WARN("lift/%s missing", n); return m; }
+  m->images.clear();
   for (Material& q : m->materials) {
     const std::string n0 = q.name.rfind("own_", 0) == 0 ? q.name.substr(4) : q.name;
     if (n0.rfind("glass", 0) == 0) { pane(q, false); q.baseColor = vec4(0.50f, 0.60f, 0.65f, 0.16f); }

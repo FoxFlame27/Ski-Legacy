@@ -39,7 +39,17 @@ private:
   struct Key { int64_t x, z, size; bool operator==(const Key& o) const { return x == o.x && z == o.z && size == o.size; } };
   struct KeyHash { size_t operator()(const Key& k) const { return size_t(k.x * 73856093 ^ k.z * 19349663 ^ k.size * 83492791); } };
   struct CpuNode { Key key; std::vector<float> verts; float minY, maxY; };
-  struct GpuNode { gfx::Buffer vbo; gfx::VertexInput vi; float minY = 0, maxY = 0; std::vector<float> h; };
+  struct GpuNode { int page = 0, slot = 0; float minY = 0, maxY = 0; std::vector<float> h; };
+  // the tiles' corners lie in a few big buffers, each tile in a place of its own, and all that is in view is one order to
+  // the graphics card a buffer (it used to be one a tile: three hundred, and sixty more for the shadows)
+  static constexpr int SLOTS = 128;
+  struct Page { gfx::Buffer vbo; gfx::VertexInput vi; std::vector<int> free; int idle = 0; std::vector<gfx::Device::MultiDraw> list[5]; };   // list: the lit picture's, then one a shadow area
+  struct Given { int page, slot; uint64_t frame; };
+  std::vector<Page> pages_;
+  std::vector<Given> given_;   // (places given back: free again once no picture in the making reads them)
+  struct Seen { double d; int page, slot; uint32_t first, count; int mask; };
+  std::vector<Seen> seen_;
+  void giveBack(const GpuNode& n) { given_.push_back({n.page, n.slot, dev_.frame}); }
 
   struct Piece { int i, j, m; };
   std::vector<Piece> pieces(const Key& k) const;

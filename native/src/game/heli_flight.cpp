@@ -54,6 +54,7 @@ void HeliFlight::step(double dt, const HeliCtl& ctl, const GroundFn& ground, dou
 void HeliFlight::sub(double dt, const HeliCtl& ctl, const GroundFn& ground, double power) {
   t += dt;
   dvec3& p = pos; dvec3& v = vel;
+  const dvec3 was = pos; const double wasYaw = yaw;
   double sp = std::hypot(v.x, v.z);
   double lift = power >= POWER ? ctl.lift : std::min(0.0, ctl.lift);
 
@@ -140,6 +141,15 @@ void HeliFlight::sub(double dt, const HeliCtl& ctl, const GroundFn& ground, doub
   // ---- contact: no part of the airframe (skids, nose, tail, rotor tips) goes into the snow, at any height and speed
   double g1 = ground(p.x, p.z), skids = g1 + fr.cgH;
   double floor = std::max(skids, hullFloor(ground));
+  // (the side of a bridge: its deck counts as ground here, and it went up onto it in one jump. Like a wall: it stops
+  // beside it and can climb over)
+  if (floor - p.y > 3) {
+    const double x1 = p.x, z1 = p.z, yaw1 = yaw;
+    p.x = was.x; p.z = was.z; yaw = wasYaw;
+    const double g2 = ground(p.x, p.z), f2 = std::max(g2 + fr.cgH, hullFloor(ground));
+    if (f2 - p.y > 3) { p.x = x1; p.z = z1; yaw = yaw1; }
+    else { g1 = g2; skids = g1 + fr.cgH; floor = f2; u = 0; yawRate = 0; v.x = v.z = 0; }
+  }
   if (p.y <= floor) {
     // ran into a face (not a touchdown): the speed into it goes, so it stops against the slope and climbs
     if (floor - p.y > 0.25 && sp > 3) {

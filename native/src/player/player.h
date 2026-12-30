@@ -59,7 +59,8 @@ public:
   Player(World& world, Scenery* scenery);
   bool steadyStraight = false;   // (the autotest's scripted skier runs straight: no flutter, no fall for it)
 
-  void teleport(double x, double z, double heading);
+  /// yHint: only floors up to about here count (a bridge overhead is not the ground); none given: the highest there is
+  void teleport(double x, double z, double heading, double yHint = 1e30);
   /// Riding: seated in a cabin / chair (player.js sitOn / updateSit / standUp). The seat moves with the car: the game
   /// sets it every frame after the lifts moved.
   void sitOn(const dvec3& seat, const dvec3& fwd);
@@ -95,7 +96,7 @@ public:
   /// 1 tumble, 2 roll; `strike`: a Crash event (counts toward the rescue), else a Bump (you just get up)
   void knockDown(int side, const dvec3& v, int kind, bool strike);
   /// somebody skied into you: pushed, knocked over by a hard one
-  void bumped(const dvec3& push, bool hard) { vel += dvec3(push.x, 0, push.z); if (hard && mode == PlayerMode::Ski && !air) crash(push.x * std::cos(heading) - push.z * std::sin(heading) > 0 ? 1 : -1, FallState::Kind::Slam, true); }
+  void bumped(const dvec3& push, double speed);
   void debugCrash(int kind) { crash(rnd() < 0.5 ? -1 : 1, FallState::Kind(kind), true); }
   void debugWipeout() { crash(1, FallState::Kind::Tumble, true); }   // (debug: a ski wipeout at whatever speed it is going)
   /// (heli.js jumpOut) dropped from the helicopter's skid: in the air at height y over where you stand, falling
@@ -250,7 +251,7 @@ private:
   double camFocusY_ = 0;
   bool camFocusInit_ = false, camShake_ = true;
   dvec3 treeDodge_{0}, treeCam_{0}; double treeDodgeT_ = 0;   // (through a tree's boughs: the camera swings out to the open side)
-  double camDip_ = 0, camDipV_ = 0, fovKick_ = 0, airBlend_ = 0, travelYaw_ = PI, shake_ = 0, rattle_ = 0, thick_ = 0, camFov_ = 65;
+  double camDip_ = 0, camDipV_ = 0, fovKick_ = 0, airBlend_ = 0, travelYaw_ = PI, shake_ = 0, rattle_ = 0, hitCool_ = 0, thick_ = 0, camFov_ = 65;
   // first person (player.js fpCam / fpBase / fpSlope / fpCrash)
   struct FpCam {
     dvec3 off{0}, offV{0}; bool init = false;

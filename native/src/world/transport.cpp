@@ -380,6 +380,78 @@ const CarSpec* Transport::car(const std::string& name) const {
 }
 
 // ---------------------------------------------------------------- road queries
+int Transport::openRails(const std::function<bool(double x, double z)>& run) {
+  int n = 0;
+  std::vector<dvec2> ends;
+  for (Guardrail& g : rails) {
+    if (g.tunnel || !(run((g.ax + g.bx) / 2, (g.az + g.bz) / 2) || run(g.ax, g.az) || run(g.bx, g.bz))) continue;
+    g.offUntil = 1e18; n++;
+    ends.push_back({g.ax, g.az}); ends.push_back({g.bx, g.bz});
+  }
+  for (size_t k = 0; k + 12 <= railSegs.size(); k += 12) for (size_t e = 0; e < 2; e++)
+    for (const dvec2& o : ends) if (std::hypot(railSegs[k + e * 4] - o.x, railSegs[k + e * 4 + 2] - o.y) < 0.4) railSegs[k + e * 4 + 3] = std::max(railSegs[k + e * 4 + 3], 0.66f);
+  flareRails(ends);
+  return n;
+}
+
+// The ends left standing beside an opened stretch lead away from the road over their last 8 m, as real ones do: a car
+// that drifts through the gap slides along the rail again instead of standing dead at its end
+void Transport::flareRails(const std::vector<dvec2>& ends) {
+  const size_t n = railSegs.size() / 12;
+  std::vector<uint8_t> open(n, 0);
+  for (const Guardrail& g : rails) if (g.seg >= 0 && size_t(g.seg) < n && g.offUntil > 1e17) open[size_t(g.seg)] = 1;
+  std::unordered_map<int64_t, std::vector<int>> grid;   // (a section by both its ends, 4 m cells)
+  auto endAt = [&](size_t k, int e) { return dvec2(railSegs[k * 12 + size_t(e) * 4], railSegs[k * 12 + size_t(e) * 4 + 2]); };
+  auto cell = [](const dvec2& p, int dx, int dz) { return gkey(int64_t(std::floor(p.x / 4)) + dx, int64_t(std::floor(p.y / 4)) + dz); };
+  for (size_t k = 0; k < n; k++) if (!open[k]) for (int e = 0; e < 2; e++) grid[cell(endAt(k, e), 0, 0)].push_back(int(k) * 2 + e);
+  auto find = [&](const dvec2& p, int not_) {   // the standing section that ends at p
+    for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+      auto it = grid.find(cell(p, dx, dz));
+      if (it == grid.end()) continue;
+      for (int q : it->second) if (q / 2 != not_ && glm::length(endAt(size_t(q / 2), q & 1) - p) < 0.4) return q;
+    }
+    return -1;
+  };
+  constexpr double OUT = 1.6, LEN = 8;   // m
+  std::vector<uint8_t> done(n * 2, 0);
+  std::vector<std::vector<int>> linesOf(n);
+  for (size_t i = 0; i < rails.size(); i++) if (rails[i].seg >= 0 && size_t(rails[i].seg) < n) linesOf[size_t(rails[i].seg)].push_back(int(i));
+  // one end of a section: `off` m out from the road, turned by `slope` (m out a metre toward the gap)
+  auto turn = [&](size_t k, int e, bool gapAtB, double off, double slope) {
+    float* s = &railSegs[k * 12];
+    dvec2 T(s[8 + e * 2], s[9 + e * 2]);
+    const double l = glm::length(T);
+    if (l < 1e-6 || done[k * 2 + size_t(e)]) return;
+    done[k * 2 + size_t(e)] = 1;
+    const dvec2 out(-T.y / l, T.x / l), was = endAt(k, e);
+    s[e * 4] += float(out.x * off); s[e * 4 + 2] += float(out.y * off);
+    T += out * (l * slope * (gapAtB ? 1.0 : -1.0));
+    s[8 + e * 2] = float(T.x); s[9 + e * 2] = float(T.y);
+    for (int i : linesOf[k]) {
+      Guardrail& g = rails[size_t(i)];
+      const bool a = std::hypot(g.ax - was.x, g.az - was.y) < std::hypot(g.bx - was.x, g.bz - was.y);
+      (a ? g.ax : g.bx) += out.x * off; (a ? g.az : g.bz) += out.y * off;
+      const dvec2 at = a ? dvec2(g.ax, g.az) : dvec2(g.bx, g.bz);
+      auto& cellOf = railGrid_[gkey(int64_t(std::floor(at.x / 16)), int64_t(std::floor(at.y / 16)))];
+      if (std::find(cellOf.begin(), cellOf.end(), i) == cellOf.end()) cellOf.push_back(i);
+    }
+  };
+  for (const dvec2& p : ends) {
+    const int q = find(p, -1);
+    if (q < 0) continue;
+    const size_t k = size_t(q / 2);
+    const int e = q & 1;
+    if (done[k * 2 + size_t(e)]) continue;
+    const dvec2 inner = endAt(k, 1 - e);
+    const int q2 = find(inner, int(k));
+    const double in = q2 < 0 ? 0 : 0.5;   // (a section on its own: over its own 4 m)
+    turn(k, e, e == 1, q2 < 0 ? OUT * 0.5 : OUT, 2 * OUT / LEN);
+    if (q2 < 0) continue;
+    turn(k, 1 - e, e == 1, OUT * in * in, 2 * OUT / LEN * in);
+    turn(size_t(q2 / 2), q2 & 1, (q2 & 1) == 1, OUT * in * in, 2 * OUT / LEN * in);
+  }
+}
+
 double Transport::laneDistance(double x, double z) const {
   auto it = laneGrid_.find(gkey(int64_t(std::floor(x / 16)), int64_t(std::floor(z / 16))));
   double d = 1e18;
@@ -840,6 +912,15 @@ void Transport::readRailLine(const nlohmann::json& net, const std::vector<uint8_
   line.X.assign(X.begin(), X.end()); line.Y.assign(Y.begin(), Y.end()); line.Z.assign(Z.begin(), Z.end());
   line.index();
   for (auto& s : r["stations"]) { const Station st = readStation(s); stops.push_back({st.s0, st.s1, st.side}); }
+}
+std::vector<Span> Transport::readExpressLine(const nlohmann::json& net, const std::vector<uint8_t>& bin, Line& line) {
+  if (!net.contains("express") || !net["express"].is_object()) return {};
+  const auto& e = net["express"];
+  line.ring = true; line.step = e["step"]; line.n = e["n"]; line.length = e["length"];
+  auto X = arr<float>(e["X"], bin), Y = arr<float>(e["Y"], bin), Z = arr<float>(e["Z"], bin);
+  line.X.assign(X.begin(), X.end()); line.Y.assign(Y.begin(), Y.end()); line.Z.assign(Z.begin(), Z.end());
+  line.index();
+  return spans(e["bridges"]);
 }
 // where the ground, as it is with everything on it, lies over the open line: short pieces to cut free (railCut)
 void Transport::clearExpress(const std::function<double(double, double)>& ground) {

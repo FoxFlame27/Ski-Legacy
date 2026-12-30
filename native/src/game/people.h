@@ -48,7 +48,9 @@ struct Person {
   bool poles = false;    // carries poles (race bots)
   float rack = 0; int rackHand = 1; dvec3 rackAt{0}, rackUp{0, 1, 0}, rackOut{1, 0, 0};   // (with pack: the skis in a tube on a cabin's door, RigState::rack)
   double speed = -1;     // m/s (-1: from the motion)
+  float cabin = 0;       // sat on the bench of a lift's cabin: its cushion over its floor, m
   StepPose step;         // (into a cabin, out of it: game/cabin_step.h)
+  std::shared_ptr<Model> worn;   // (you yourself: your body in the clothes you put on)
   /// in a car (player/car_seat.h): Figure, one of the traffic's seated people (posed as carpeople.js bakes them, placed
   /// on its seat; pos: about there); Seated, sat at the seat point pos, the legs into the footwell (taxi.js / remote.js)
   CarSeatRef car;
@@ -82,6 +84,9 @@ class People {
 public:
   bool load(AssetManager& assets, World& world);
   int kind(const std::string& name) const;     // skier_red ... fan_man ... police_officer (-1 if missing)
+  /// the body of a player's own man or woman (skier_red, skier_blue), as they see themselves: the skiers on the slopes go
+  /// by the same names, but are somebody else
+  int own(const std::string& character);
   int kindCount() const { return int(kinds_.size()); }
   const std::string& kindName(int k) const { return kinds_[size_t(k)].name; }
   const PeopleKind& kindOf(int k) const { return kinds_[size_t(k)]; }
@@ -102,6 +107,7 @@ public:
   size_t drawnExtra = 0;      // (Npcs / PeopleSim add theirs: the autotest's count)
 private:
   struct Slot { RigInst R; dvec3 last{0}, move{0}; int seen = -100, gear = 0; double speed = 0; bool used = false; PAnim anim = PAnim::Idle; };
+  AssetManager* assets_ = nullptr;
   std::vector<PeopleKind> kinds_;
   std::vector<std::shared_ptr<RigGear>> gears_;   // rental / sport / pro skis with their poles (the fourth: rental again)
   std::vector<Person> list_;
@@ -219,6 +225,7 @@ private:
   struct Far { int path = -1; double u = 0, v = 4, amp = 3, wave = 22, phase = 0, heading = 0; int colour = 0; };
   std::vector<Far> far_;
   std::vector<std::vector<dvec2>> farPaths_;
+  std::vector<std::vector<vec3>> farY_;   // (the ground at each point: left edge, middle, right edge, asked for once)
   std::vector<std::shared_ptr<Model>> farModels_;
   std::vector<MatrixInstanceBatch> farBatches_;
   std::vector<std::vector<MatrixInstanceBatch::Inst>> farInst_;

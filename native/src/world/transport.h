@@ -141,6 +141,8 @@ public:
   static constexpr double PLATFORM_TOP = 0.15;
   /// (Resort::loadPack) the packed net's Wolkenspitzbahn alone: its line and stations
   static void readRailLine(const nlohmann::json& net, const std::vector<uint8_t>& bin, Line& line, std::vector<RailStop>& stops);
+  /// ... and the Legacy Express's line; its viaducts
+  static std::vector<Span> readExpressLine(const nlohmann::json& net, const std::vector<uint8_t>& bin, Line& line);
   double expressDeckHeight(double x, double z) const;
   bool inRailTunnel(double s) const;
   bool inExpressTunnel(double s) const;
@@ -152,6 +154,10 @@ public:
   std::vector<dvec2> junctions;
   std::vector<dvec3> laybys;       // x, z, yaw
   std::vector<Guardrail> rails;
+  /// no guard rail where a run crosses the road (run: on its groomed snow there); the ends beside the gap come down into
+  /// the snow. How many sections went.
+  int openRails(const std::function<bool(double x, double z)>& run);
+  void flareRails(const std::vector<dvec2>& ends);
   /// (bus.js Guardrails) the drawn 4 m sections: 12 floats each (a: x, y, z, sink; b: x, y, z, sink; tangents ta, tb in xz)
   std::vector<float> railSegs;
   std::vector<RoadTunnel> tunnels;

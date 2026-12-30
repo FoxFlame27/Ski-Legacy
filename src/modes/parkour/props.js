@@ -54,7 +54,11 @@ export function buildCourseMeshes(course, models = {}) {
   const group = new THREE.Group();
   group.name = 'course-' + course.id;
   const barriers = buildBarriers(course, models);
-  group.add(barriers);
+  // (SL_OWN_RACES, the native game: it sets its race courses itself, native/src/world/race_course.cpp: nets, gates, start
+  // house, finish, crowd; of the old ones only the tunnels, bridges and lakes stay, and what is solid about them)
+  const own = !!globalThis.SL_OWN_RACES;
+  if (own) course.solids.length = 0;
+  else group.add(barriers);
   const mats = barriers.userData.materials;
   const structures = new THREE.Group();
   structures.name = 'structures';
@@ -63,6 +67,7 @@ export function buildCourseMeshes(course, models = {}) {
   buildLake(course, structures);
   buildWaterfall(course, structures, mats.ice);
   group.add(structures);
+  if (own) { group.userData.layout = barriers.userData.layout; clearMeshGround(); return group; }
   const props = new THREE.Group();
   props.name = 'props';
   const dye = new DyeBuilder();
@@ -94,6 +99,7 @@ export function buildPisteRaceMeshes(course, models = {}) {
   pisteRaceCourses.add(course); // (freeworld.js syncMasts: these solids enter the shared colliders while the course stands)
   const group = new THREE.Group();
   group.name = 'course-' + course.id;
+  if (globalThis.SL_OWN_RACES) { clearMeshGround(); return group; }   // (the native game's own: buildCourseMeshes)
   const props = new THREE.Group();
   props.name = 'props';
   const dye = new DyeBuilder();

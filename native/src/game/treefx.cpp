@@ -13,7 +13,9 @@ namespace sl {
 
 namespace {
 constexpr size_t MAX_PIECES = 900;
-const vec3 BARK = hexColor("#4d3b2f"), WOOD = hexColor("#dcb986"), WOOD2 = hexColor("#c79a63"), HEART = hexColor("#e8cfa3");
+// (Dec 30 2026, the user: "why are the leaves like gold / yellow when you break through them": the splinters were honey
+// coloured and the needles torn off far lighter than those on the tree. Spruce breaks a dull greyish cream)
+const vec3 BARK = hexColor("#43362c"), WOOD = hexColor("#b3a58d"), WOOD2 = hexColor("#8d7c66"), HEART = hexColor("#c4b9a5");
 // a pointed splinter from a to b, w wide and d thick at its foot, a little bent
 void splinter(Geo& g, vec3 a, vec3 b, float w, float d, vec3 side, const vec3& c0, const vec3& c1) {
   const vec3 ax = glm::normalize(b - a), s = glm::normalize(side - ax * glm::dot(side, ax)), t = glm::cross(ax, s);
@@ -80,13 +82,13 @@ void TreeFx::load(gfx::Device& dev, AssetManager& assets, Scenery& scenery) {
   Geo nd;
   uint32_t sd = 31;
   auto nr = [&sd] { sd = sd * 1664525u + 1013904223u; return float(sd >> 8) / 16777216.f; };
-  for (int i = 0; i < 46; i++) {
+  for (int i = 0; i < 58; i++) {
     const float a = float(TAU) * nr(), z = 2 * nr() - 1, rr = std::sqrt(std::max(0.f, 1 - z * z)), r = 0.5f * std::cbrt(nr());
     const vec3 p = vec3(std::cos(a) * rr, z, std::sin(a) * rr) * r;
     const float b = float(TAU) * nr(), y = 2 * nr() - 1, br = std::sqrt(std::max(0.f, 1 - y * y));
     const vec3 ax(std::cos(b) * br, y, std::sin(b) * br), s = glm::normalize(glm::cross(ax, std::fabs(ax.y) < 0.9f ? vec3(0, 1, 0) : vec3(1, 0, 0))), n = glm::normalize(glm::cross(s, ax));
-    const float l = 0.026f + 0.022f * nr(), wd = 0.0036f + 0.0020f * nr();
-    const vec3 g = glm::mix(hexColor("#3f5f34"), hexColor("#76904c"), nr() * nr()), gt = g * 1.25f;
+    const float l = 0.011f + 0.014f * nr() * nr(), wd = 0.0019f + 0.0010f * nr();   // (a spruce's needle is short: any longer and they read as a swarm of sticks)
+    const vec3 g = glm::mix(hexColor("#24382a"), hexColor("#3e5636"), nr() * nr()), gt = g * 1.12f;
     const uint32_t o0 = uint32_t(nd.pos.size());
     const vec3 q[5] = {p - ax * l - s * wd, p - ax * l + s * wd, p + ax * l * 0.4f + s * wd, p + ax * l, p + ax * l * 0.4f - s * wd};
     for (int k = 0; k < 5; k++) { nd.pos.push_back(q[k]); nd.nor.push_back(n); nd.uv.push_back(vec2(0)); nd.col.push_back(k < 2 ? g : gt); }
@@ -171,7 +173,7 @@ void TreeFx::hit(const Tree& t, const dvec3& at, const dvec3& v, bool trunk, dou
   // (the user, Dec 29 2026: "make all the leaves on all the trees break super realistic". A dozen whole boughs flew along
   // with you in one clump and hid you. What a body really tears off: mostly the thin ends and the needles, a few boughs,
   // and those fall behind at once; two or three hang on by their bark)
-  const int nb = int(((trunk ? 4 : 3) + hard * (trunk ? 5 : 4)) * some + 0.5), nt = int(((trunk ? 16 : 26) + hard * (trunk ? 24 : 44)) * some), nc = int((10 + hard * 20) * some * (snap ? 1.7 : 1)), nn = int(((trunk ? 26 : 40) + hard * (trunk ? 30 : 64)) * std::sqrt(much));
+  const int nb = int(((trunk ? 4 : 3) + hard * (trunk ? 5 : 4)) * some + 0.5), nt = int(((trunk ? 16 : 26) + hard * (trunk ? 24 : 44)) * some), nc = trunk ? int((8 + hard * 14) * some * (snap ? 1.7 : 1)) : int((1 + hard * 4) * some), nn = int(((trunk ? 26 : 40) + hard * (trunk ? 30 : 64)) * std::sqrt(much));
   const double along0 = (at.x - C.x) * dir.x + (at.z - C.z) * dir.z;
   if (P_.size() + size_t(nb + nt + nc + nn) > MAX_PIECES) P_.erase(P_.begin(), P_.begin() + std::ptrdiff_t(std::min(P_.size(), P_.size() + size_t(nb + nt + nc + nn) - MAX_PIECES)));
   for (int i = 0; i < nb + nt + nc + nn; i++) {

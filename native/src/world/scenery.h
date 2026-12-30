@@ -8,6 +8,7 @@
 #pragma once
 #include "core/math.h"
 #include "engine/renderer.h"
+#include <future>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -135,8 +136,10 @@ private:
   struct FarTree { float x, y, z, s; uint8_t type; float seed; };
   struct FarCell { std::vector<FarTree> trees; };
   void updateFar(const dvec3& cam);
-  void rebuildImpostors(const dvec3& cam);
-  std::unordered_map<int64_t, FarCell> far_;
+  void rebuildImpostors(const dvec3& cam, bool now = false);
+  static std::vector<ImpostorBatch::Inst> layImpostors(const std::vector<std::shared_ptr<const FarCell>>& cells, const dvec3& cam, double farR, double impostorR, int most);
+  std::unordered_map<int64_t, std::shared_ptr<const FarCell>> far_;   // (shared: the far forest is laid out again beside the game)
+  std::future<std::vector<ImpostorBatch::Inst>> farWork_;
   std::unordered_set<int64_t> farQueued_;
   std::vector<std::pair<int64_t, std::unique_ptr<FarCell>>> farDone_;
   ImpostorBatch impostors_;

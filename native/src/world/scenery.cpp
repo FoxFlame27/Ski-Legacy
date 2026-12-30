@@ -354,7 +354,7 @@ void Scenery::updateFar(const dvec3& cam) {
   }
   {
     std::lock_guard<std::mutex> l(m_);
-    for (auto& [k, c] : farDone_) { far_[k] = std::move(*c); farQueued_.erase(k); farDirty_ = true; }
+    for (auto& [k, c] : farDone_) { far_[k] = std::shared_ptr<const FarCell>(std::move(c)); farQueued_.erase(k); farDirty_ = true; }
     farDone_.clear();
   }
   if (moved) for (auto it = far_.begin(); it != far_.end();) {
@@ -364,29 +364,44 @@ void Scenery::updateFar(const dvec3& cam) {
     else ++it;
   }
   const auto now = std::chrono::steady_clock::now();
-  if ((farDirty_ && (farQueued_.empty() || std::chrono::duration<double>(now - farBuiltAt_).count() > 0.4)) || std::hypot(cam.x - lastImp_.x, cam.z - lastImp_.z) > 24) { farBuiltAt_ = now; rebuildImpostors(cam); }
+  if ((farDirty_ && (farQueued_.empty() || std::chrono::duration<double>(now - farBuiltAt_).count() > 0.4)) || std::hypot(cam.x - lastImp_.x, cam.z - lastImp_.z) > 24) {
+    // (one at a time; what comes in meanwhile waits for the next)
+    if (!farWork_.valid()) { farBuiltAt_ = now; rebuildImpostors(cam); }
+  }
+  if (farWork_.valid() && farWork_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) impostors_.upload(dev_, farWork_.get());
 }
 
-void Scenery::rebuildImpostors(const dvec3& cam) {
+/// Lays the far forest out round `cam`: beside the game (15-23 ms of work several times a minute held up the picture), or at once
+void Scenery::rebuildImpostors(const dvec3& cam, bool now) {
   lastImp_ = cam;
   farDirty_ = false;
-  const float f0 = vs_.farR * 0.86f, fl = vs_.farR * 0.14f;
-  const double r0 = double(f0) * f0, R2 = double(vs_.impostorR) * vs_.impostorR;
+  std::vector<std::shared_ptr<const FarCell>> cells;
+  cells.reserve(far_.size());
+  for (const auto& kv : far_) cells.push_back(kv.second);
+  const double farR = vs_.farR, impR = vs_.impostorR;
+  const int most = vs_.maxImpostors;
+  if (now) { if (farWork_.valid()) farWork_.get(); impostors_.upload(dev_, layImpostors(cells, cam, farR, impR, most)); return; }
+  farWork_ = std::async(std::launch::async, [cells = std::move(cells), cam, farR, impR, most] { return layImpostors(cells, cam, farR, impR, most); });
+}
+
+std::vector<ImpostorBatch::Inst> Scenery::layImpostors(const std::vector<std::shared_ptr<const FarCell>>& cells, const dvec3& cam, double farR, double impostorR, int most) {
+  const float f0 = float(farR) * 0.86f, fl = float(farR) * 0.14f;
+  const double r0 = double(f0) * f0, R2 = impostorR * impostorR;
   // The whole forest out to impostorR within the budget: every tree up to some distance d1, past it ever fewer (d1 / d)^2,
   // each standing for its neighbours (wider, a little taller), so the slopes look as dense all the way to the horizon
   // (cut off at the nearest maxImpostors, the woods ended about 1 km away and the mountains behind stood bare).
   struct C { float d2, u; const FarTree* t; };
   std::vector<C> list;
-  list.reserve(size_t(vs_.maxImpostors) * 3);
-  for (auto& [k, c] : far_)
-    for (const FarTree& t : c.trees) {
+  list.reserve(size_t(most) * 3);
+  for (const auto& c : cells)
+    for (const FarTree& t : c->trees) {
       double dx = t.x - cam.x, dz = t.z - cam.z, d2 = dx * dx + dz * dz;
       if (d2 < r0 || d2 > R2) continue;
       const double u = t.seed * 977.0;
       list.push_back({float(d2), float(u - std::floor(u)), &t});
     }
   double d1 = R2;   // (squared)
-  if (list.size() > size_t(vs_.maxImpostors)) {
+  if (list.size() > size_t(most)) {
     // (counted in rings: a quarter of a million trees, a few times a second at full speed)
     constexpr int BINS = 256;
     double n[BINS] = {}, sum[BINS] = {};
@@ -396,19 +411,19 @@ void Scenery::rebuildImpostors(const dvec3& cam) {
       const double m = (lo + hi) / 2;
       double all = 0;
       for (int b = 0; b < BINS; b++) all += std::min(n[b], m * sum[b]);
-      (all > vs_.maxImpostors * 0.985 ? hi : lo) = m;
+      (all > most * 0.985 ? hi : lo) = m;
     }
     d1 = lo;
   }
   std::vector<ImpostorBatch::Inst> inst;
-  inst.reserve(size_t(vs_.maxImpostors));
+  inst.reserve(size_t(most));
   for (const C& c : list) {
     const float p = float(std::min(1.0, d1 / double(c.d2)));
-    if (c.u >= p || inst.size() >= size_t(vs_.maxImpostors)) continue;
+    if (c.u >= p || inst.size() >= size_t(most)) continue;
     const float wide = std::min(2.3f, 1 / std::sqrt(p)), tall = std::min(1.3f, std::sqrt(std::sqrt(1 / p)));
     inst.push_back({vec4(c.t->x, c.t->y, c.t->z, c.t->s * tall), vec4(c.t->seed, float(TREES[c.t->type].r * 1.15) * wide / tall, f0, fl)});
   }
-  impostors_.upload(dev_, inst);
+  return inst;
 }
 
 void Scenery::finish(const dvec3& cam, double farWait) {
@@ -423,6 +438,7 @@ void Scenery::finish(const dvec3& cam, double farWait) {
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
   }
   update(cam, true);
+  if (vs_.impostorR > vs_.farR) rebuildImpostors(cam, true);
   SL_INFO("scenery: %zu far forest cells, %u impostors", far_.size(), impostors_.count());
 }
 

@@ -10,6 +10,7 @@
 #include "world/rail_sweep.h"
 #include "world/transport.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 namespace sl {
@@ -64,7 +65,7 @@ void RailSweep::initNear(gfx::Device& dev, const Transport& t, AssetManager& ass
       SL_WARN("track: public/textures/ground/ballast%s.webp missing (tools/ground/make_ballast.py)", k ? "_n" : "");
       continue;
     }
-    td.format = k ? gfx::TexFormat::RGBA8 : gfx::TexFormat::SRGBA8;
+    td.format = k ? gfx::TexFormat::RGBA8 : gfx::TexFormat::SRGBA8; td.pack = !k;
     td.anisotropy = float(dev.info().maxAnisotropy);
     (k ? bedMat_.mrTex : bedMat_.baseTex) = dev.createTexture(td, px.data());
   }
@@ -102,17 +103,19 @@ const std::vector<RailPt>& railHalf() {
 }
 } // namespace
 
-std::shared_ptr<Model> RailSweep::nearPiece(const Way& w, int k, dvec3& origin) const {
+RailSweep::NearShape RailSweep::nearShape(const Way& w, int k) const {
+  NearShape out;
+  dvec3& origin = out.origin;
   const Line& L = *w.line;
   const double s0 = k * PIECE, s1 = std::min(L.length, s0 + PIECE);
-  if (s1 - s0 < 0.4) return nullptr;
+  if (s1 - s0 < 0.4) return out;
   const Line::P m = L.at((s0 + s1) / 2);
   origin = dvec3(m.x, m.y, m.z);
   const double uv0 = std::floor(s0 / 64) * 64;
   auto shift = [&](double s) { return w.loop ? w.t->loopOffset(s) : 0.0; };
   auto at = [&](double s, double lat, double y) { const Line::P q = L.at(s); const double l = lat + shift(s); return vec3(dvec3(q.x - q.dz * l, q.y + y, q.z + q.dx * l) - origin); };
   auto open = [&](double s) { return !inside(*w.tunnels, s, L.length, L.ring) && (!w.loop || shift(s) > 0.35); };
-  Geo bed, top, body;
+  Geo &bed = out.bed, &top = out.top, &body = out.body;
   // ---- the bed
   std::vector<double> U = {0, 0.14, 0.27, 0.37, 0.44, 0.50, 0.56, 0.63, 0.72, 0.86, 1.02, 1.20, 1.38, 1.56, 1.76, 2.0, 2.3, 2.65, 3.1};
   std::vector<double> cols;
@@ -200,12 +203,7 @@ std::shared_ptr<Model> RailSweep::nearPiece(const Way& w, int k, dvec3& origin) 
       put(boxGeo(0.069f, 0.002f, 0.009f), 0, 0.0002, 0, hexColor("#120d0b"));
     }
   }
-  std::vector<std::pair<Geo, Material>> parts;
-  if (!bed.idx.empty()) parts.push_back({std::move(bed), bedMat_});
-  if (!top.idx.empty()) parts.push_back({std::move(top), steel_});
-  if (!body.idx.empty()) parts.push_back({std::move(body), rust_});
-  if (parts.empty()) return nullptr;
-  return buildModel(*dev_, parts, "track near");
+  return out;
 }
 
 /// The far view's bed over [a, b] (all in the open), a little under the near one's: rows of 4 m, the same snow and stone
@@ -242,7 +240,8 @@ void RailSweep::farBed(Geo& g, const Way& w, double a, double b, const dvec3& o)
 void RailSweep::submitNear(Renderer& r, const dvec3& cam) {
   if (!dev_) return;
   frame_++;
-  int built = 0;
+  int built = 0, working = 0;
+  for (const auto& kv : near_) working += kv.second.work.valid();
   for (size_t wi = 0; wi < ways_.size(); wi++) {
     const Way& w = ways_[wi];
     const Line& L = *w.line;
@@ -262,9 +261,22 @@ void RailSweep::submitNear(Renderer& r, const dvec3& cam) {
       if (w.loop && ((k + 1) * PIECE < w.t->rail.loop.s0 || k * PIECE > w.t->rail.loop.s1)) continue;
       NearPiece& p = near_[int64_t(wi) << 32 | int64_t(k)];
       if (!p.made) {
-        if (built >= 2) continue;
+        // (worked out beside the game, at most two at a time and the nearest first; until then the far bed under it shows)
+        if (!p.work.valid()) {
+          if (working < 2) { working++; p.work = std::async(std::launch::async, [this, wi, k] { return nearShape(ways_[wi], k); }); }
+          p.used = frame_;
+          continue;
+        }
+        p.used = frame_;
+        if (built >= 1 || p.work.wait_for(std::chrono::seconds(0)) != std::future_status::ready) continue;
         built++; p.made = true;
-        p.model = nearPiece(w, k, p.origin);
+        NearShape sh = p.work.get();
+        p.origin = sh.origin;
+        std::vector<std::pair<Geo, Material>> parts;
+        if (!sh.bed.idx.empty()) parts.push_back({std::move(sh.bed), bedMat_});
+        if (!sh.top.idx.empty()) parts.push_back({std::move(sh.top), steel_});
+        if (!sh.body.idx.empty()) parts.push_back({std::move(sh.body), rust_});
+        if (!parts.empty()) p.model = buildModel(*dev_, parts, "track near");
         if (p.model) { p.bmin = p.origin + dvec3(p.model->bmin); p.bmax = p.origin + dvec3(p.model->bmax); }
       }
       p.used = frame_;
@@ -274,7 +286,7 @@ void RailSweep::submitNear(Renderer& r, const dvec3& cam) {
       if (vis || cast) r.submitModel(*p.model, p.origin, mat4(1), nullptr, cast, 0, vis);
     }
   }
-  if (frame_ % 120 == 0) for (auto it = near_.begin(); it != near_.end();) it = frame_ - it->second.used > 600 ? near_.erase(it) : std::next(it);
+  if (frame_ % 120 == 0) for (auto it = near_.begin(); it != near_.end();) it = frame_ - it->second.used > 600 && !(it->second.work.valid() && it->second.work.wait_for(std::chrono::seconds(0)) != std::future_status::ready) ? near_.erase(it) : std::next(it);
 
   // ---- the sleepers, in four rings of detail
   static const double RING[5] = {0, 9.5, 28, 90, SLEEPER_R};

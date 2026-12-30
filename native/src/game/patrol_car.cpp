@@ -25,9 +25,8 @@ std::shared_ptr<Model> part(gfx::Device& dev, const Model& m, const std::vector<
       Primitive p = out->meshes[mi].primitives[pi];
       const std::vector<uint32_t>& I = idx[mi][pi];
       if (I.empty()) continue;
-      p.ibo = dev.createBuffer(gfx::BufferUsage::Index, I.data(), I.size() * sizeof(uint32_t));
-      const uint32_t st = 32;
-      p.input = dev.createVertexInput({{0, 0, 3, gfx::AttribType::Float, false, 0, st}, {1, 0, 3, gfx::AttribType::Float, false, 12, st}, {2, 0, 2, gfx::AttribType::Float, false, 24, st}}, {p.vbo}, p.ibo);
+      p.ibo = dev.createIndices(I.data(), I.size());
+      p.input = dev.createVertexInput(vertexLayout(p), {p.vbo}, p.ibo);
       p.lods = {{0, uint32_t(I.size())}};
       p.cpuVerts.reset(); p.cpuIdx.reset();
       keep.push_back(p);

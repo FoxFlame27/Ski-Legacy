@@ -45,8 +45,9 @@ bool fpRigColour(const RigModel& rig, int bone, vec3& out) {
   const Primitive& P = md.meshes[size_t(rig.skinMesh)].primitives[size_t(rig.skinPrim)];
   if (P.material < 0 || !P.cpuVerts) return false;
   const Material& mat = md.materials[size_t(P.material)];
-  if (mat.baseImage < 0 || size_t(mat.baseImage) >= md.images.size() || !md.images[size_t(mat.baseImage)]) return false;
-  const std::vector<uint8_t> px = canvas256(*md.images[size_t(mat.baseImage)]);
+  const auto opened = md.pixels(mat.baseImage);
+  if (!opened) return false;
+  const std::vector<uint8_t> px = canvas256(*opened);
   const Skin& sk = md.skins[0];
   int bi = -1;
   for (size_t j = 0; j < sk.joints.size(); j++) if (sk.joints[j] == bone) bi = int(j);

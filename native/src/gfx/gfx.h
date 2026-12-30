@@ -21,7 +21,7 @@ struct VertexInput { uint32_t id = 0; explicit operator bool() const { return id
 struct RenderTarget { uint32_t id = 0; explicit operator bool() const { return id != 0; } }; // 0 = the window
 
 enum class BufferUsage : uint8_t { Vertex, Index, Uniform };
-enum class AttribType : uint8_t { Float, UByte, UShort, Short, Byte };
+enum class AttribType : uint8_t { Float, UByte, UShort, Short, Byte, Int1010102 };   // (Int1010102: 4 components in 4 bytes, 10 10 10 2 bits)
 enum class IndexType : uint8_t { U16, U32 };
 enum class TexFormat : uint8_t { RGBA8, SRGBA8, RGBA16F, R8, Depth24, Depth32F, R16F, RG16F, R11G11B10F, RG8 };
 enum class Filter : uint8_t { Nearest, Linear, Trilinear };
@@ -49,6 +49,7 @@ struct TextureDesc {
   bool mipmaps = true;
   float anisotropy = 4;
   bool depthCompare = false;  // shadow map sampler (sampler2DShadow)
+  bool pack = false;          // a picture that stays as it is (a sign, a board, a ground texture): block-compressed if packPictures() is on
 };
 
 struct PipelineState {
@@ -70,7 +71,21 @@ public:
 
   // resources
   virtual Buffer createBuffer(BufferUsage usage, const void* data, size_t bytes, bool dynamic = false) = 0;
+  /// an index buffer: kept in 16 bits where the indices fit (draw it as U32 all the same: the device knows)
+  virtual Buffer createIndices(const uint32_t* idx, size_t n) = 0;
   virtual void updateBuffer(Buffer b, const void* data, size_t bytes, size_t offset = 0) = 0;
+  /// the same for a stretch no picture still in the making reads (its last one is some frames old): without waiting for them
+  virtual void writeFresh(Buffer b, const void* data, size_t bytes, size_t offset) { updateBuffer(b, data, bytes, offset); }
+  /// pictures finished so far (Renderer::endFrame)
+  uint64_t frame = 0;
+  /// The graphics driver makes the machine code for a program only when something is first drawn with it, once more for
+  /// every way of blending, kind of picture drawn into and layout of the points: 20 to 200 ms in the middle of a run, each
+  /// time something new comes into view. warm(): the ways in `list` (engine/warm_list.h) drawn once, nothing of it to be
+  /// seen, for `seconds` at a time, from the `at`-th on; true once all are through. noteWays / ways: what has been drawn with
+  /// so far, as such a list
+  virtual bool warm(const char* list, size_t& at, double seconds) { (void)list; (void)at; (void)seconds; return true; }
+  virtual void noteWays(bool on) { (void)on; }
+  virtual std::string ways() const { return {}; }
   /// Replace the whole contents (orphans the old storage: safe while the GPU still reads it).
   virtual void replaceBuffer(Buffer b, const void* data, size_t bytes) = 0;
   virtual void destroy(Buffer b) = 0;
@@ -78,6 +93,9 @@ public:
   virtual bool readBuffer(Buffer b, std::vector<uint8_t>& out) { (void)b; out.clear(); return false; }
 
   virtual Texture createTexture(const TextureDesc& d, const void* pixels) = 0;
+  /// TextureDesc::pack pictures go to the graphics card block-compressed (BC1 / BC3 with their mips)
+  virtual void packPictures(bool on) { (void)on; }
+  virtual bool packing() const { return false; }
   /// (Phase 7) a block-compressed texture: BC1 (8 bytes a 4x4 block) or BC3 (16), sRGB or linear, every mip level given
   /// (d.format / d.mipmaps are ignored). supportsBC(srgb): whether the device takes them (else upload RGBA8).
   virtual bool supportsBC(bool srgb) const = 0;
@@ -86,6 +104,9 @@ public:
   /// shader rebuilds z), every mip level given. supportsRG(): whether the device takes it
   virtual bool supportsRG() const { return false; }
   virtual Texture createCompressedTextureRG(const TextureDesc& d, const std::vector<std::vector<uint8_t>>& levels) { (void)d; (void)levels; return Texture{}; }
+  /// a block-compressed texture's levels exchanged for others (w x h the first one's size; kind 0 BC1, 1 BC3, 2 BC5), its handle and
+  /// its sampling kept: engine/tex_stream
+  virtual void replaceCompressed(Texture t, int w, int h, int kind, bool srgb, const std::vector<std::vector<uint8_t>>& levels) { (void)t; (void)w; (void)h; (void)kind; (void)srgb; (void)levels; }
   virtual void destroy(Texture t) = 0;
 
   /// GLSL 410 sources; returns 0 (and logs) on a compile / link error.
@@ -105,6 +126,8 @@ public:
   virtual void resolve(RenderTarget src, RenderTarget dst, int w, int h, bool color, bool depth) = 0;
   /// Mip chain of a texture from its level 0 (render targets: after drawing).
   virtual void generateMipmaps(Texture t) = 0;
+  /// New pixels for a whole RGBA8 texture without mips, in place (its size as it was created).
+  virtual void updateTexture(Texture t, int w, int h, const void* rgba8) = 0;
   /// Change a texture's sampling (filter, wrap, anisotropy); Trilinear needs mips (generateMipmaps).
   virtual void setSampling(Texture t, Filter f, Wrap w, float anisotropy) = 0;
   virtual Texture renderTargetColor(RenderTarget rt) const = 0;
@@ -140,6 +163,10 @@ public:
                            uint32_t instances = 1) = 0;
 
   /// Read back the window's pixels (RGBA8, bottom-up). For tests / screenshots.
+  /// several runs of one vertex input's indices in one call, each with the vertex its indices count from (the ground's
+  /// tiles, which all lie in one buffer: world/terrain)
+  struct MultiDraw { uint32_t first = 0, count = 0, base = 0; };
+  virtual void drawIndexedMulti(VertexInput v, const MultiDraw* d, uint32_t n) = 0;
   virtual void readPixels(int w, int h, std::vector<uint8_t>& rgba) = 0;
   virtual uint32_t drawCallsThisFrame() const = 0;
   virtual void resetFrameStats() = 0;

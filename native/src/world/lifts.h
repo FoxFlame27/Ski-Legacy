@@ -53,14 +53,20 @@ struct LiftLine {
   static constexpr double TURN_W = 16;
   double loopAt(double z) const { return turnA() + z * TURN_W / (turnA() + TURN_W); }
   // ---- a gondola's cabin in its own frame (x across: its doors at -1.1; z the way it runs)
-  static constexpr double CABIN_FLOOR = 2.81;   // (under the rope)
+  static constexpr double CABIN_FLOOR = 2.81, CABIN_SEAT = 2.29;   // (under the rope)
   dvec3 cabinAt(size_t car, double x, double z) const {
-    const double a = std::atan2(fwd[car].x, fwd[car].y), c = std::cos(a), s = std::sin(a);
-    return pos[car] + dvec3(x * c + z * s, -CABIN_FLOOR, -x * s + z * c);
+    return hung(car, x, -CABIN_FLOOR, z);
+  }
+  /// a spot of a car in its own frame (y from the rope), as the car hangs there just now: it sways about the rope
+  dvec3 hung(size_t car, double x, double y, double z) const {
+    const double a = std::atan2(fwd[car].x, fwd[car].y), c = std::cos(a), s = std::sin(a), r = swayOf(car), cr = std::cos(r), sr = std::sin(r);
+    const double X = x * cr - y * sr, Y = x * sr + y * cr;
+    return pos[car] + dvec3(X * c + z * s, Y, -X * s + z * c);
   }
   dvec2 inCabin(size_t car, const dvec3& p) const {
     const double a = std::atan2(fwd[car].x, fwd[car].y), c = std::cos(a), s = std::sin(a), dx = p.x - pos[car].x, dz = p.z - pos[car].z;
-    return {dx * c - dz * s, dx * s + dz * c};
+    const double r = swayOf(car);
+    return {(dx * c - dz * s - CABIN_FLOOR * std::sin(r)) / std::cos(r), dx * s + dz * c};
   }
   /// in through the middle of its open doors as it creeps on, k 0 (from, on the platform) .. 1 (stood inside at z)
   dvec3 stepIn(size_t car, const dvec3& from, double k, double z = 0) const;

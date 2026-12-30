@@ -33,6 +33,8 @@ const FREE = await imp('modes/parkour/freeworld.js');
 try { await FREE.registerFreeWorldCourses(); } catch (e) { log('courses skipped:', e.message); }
 try { (await imp('world/expressscenery.js')).planExpressScenery(FREE.freeCourses()); } catch (e) { log('express scenery skipped:', e.message); }
 try { (await imp('world/expressground.js')).buildExpressGround(FREE.freeCourses()); } catch (e) { log('express ground skipped:', e.message); }
+globalThis.SL_SMOOTH_ROCK = true;   // (from here on the C++ version's smoother rock: export_world.mjs)
+world.clearMeshCache();
 const { Vegetation } = await imp('world/vegetation.js');
 const { EXPRESS, expressNearest } = await imp('world/expressroute.js');
 const { railNearest } = await imp('world/railroute.js');

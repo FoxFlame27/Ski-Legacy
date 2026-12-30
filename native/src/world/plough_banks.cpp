@@ -1,3 +1,4 @@
+#include "engine/vertex_pack.h"
 #include "world/plough_banks.h"
 #include "core/log.h"
 #include "engine/mesh_kit.h"
@@ -273,10 +274,9 @@ void PloughBanks::build(gfx::Device& dev, const std::vector<Line>& lines, const 
       o[6] = 0.62f * g.uv[k].x;     // (terrain.cpp's forest: close by it only greys the snow, as under trees)
       c.lo = glm::min(c.lo, p); c.hi = glm::max(c.hi, p);
     }
-    const uint32_t st = FLOATS * 4;
-    const gfx::Buffer vb = dev.createBuffer(gfx::BufferUsage::Vertex, v.data(), v.size() * sizeof(float)), ib = dev.createBuffer(gfx::BufferUsage::Index, g.idx.data(), g.idx.size() * sizeof(uint32_t));
-    c.vi = dev.createVertexInput({{0, 0, 3, gfx::AttribType::Float, false, 0, st}, {1, 0, 3, gfx::AttribType::Float, false, 12, st},
-                                  {2, 0, 4, gfx::AttribType::Float, false, 24, st}, {3, 0, 1, gfx::AttribType::Float, false, 40, st}}, {vb}, ib);
+    const PackedVerts pv = packGround(v.data(), g.pos.size(), FLOATS);
+    const gfx::Buffer vb = dev.createBuffer(gfx::BufferUsage::Vertex, pv.data.data(), pv.data.size()), ib = dev.createIndices(g.idx.data(), g.idx.size());
+    c.vi = dev.createVertexInput(pv.layout, {vb}, ib);
     c.count = uint32_t(g.idx.size());
     tris += g.idx.size() / 3;
     cells_.push_back(c);

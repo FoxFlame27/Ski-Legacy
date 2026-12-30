@@ -1,3 +1,4 @@
+#include "engine/shadow_shell.h"
 #include "engine/mesh_kit.h"
 #include <cstring>
 #include "gfx/gfx.h"
@@ -291,7 +292,7 @@ Geo MeshKit::merge(int kind, bool mirror) const {
 
 // ---------------------------------------------------------------- upload
 bool keepSolid = false;
-std::shared_ptr<Model> buildModel(gfx::Device& dev, const std::vector<std::pair<Geo, Material>>& parts, const std::string& name) {
+std::shared_ptr<Model> buildModel(gfx::Device& dev, const std::vector<std::pair<Geo, Material>>& parts, const std::string& name, bool cast) {
   auto m = std::make_shared<Model>();
   m->name = name;
   Mesh mesh;
@@ -318,7 +319,7 @@ std::shared_ptr<Model> buildModel(gfx::Device& dev, const std::vector<std::pair<
     }
     p.stride = st; p.hasColor = true; p.packed = true;
     p.vbo = dev.createBuffer(gfx::BufferUsage::Vertex, vb.data(), vb.size());
-    p.ibo = dev.createBuffer(gfx::BufferUsage::Index, g.idx.data(), g.idx.size() * sizeof(uint32_t));
+    p.ibo = dev.createIndices(g.idx.data(), g.idx.size());
     if (g.lods.empty()) p.lods.push_back({0, uint32_t(g.idx.size())});
     else { uint32_t at = 0; for (uint32_t c : g.lods) { p.lods.push_back({at, c}); at += c; } }
     p.input = dev.createVertexInput({{0, 0, 3, gfx::AttribType::Float, false, 0, st}, {1, 0, 3, gfx::AttribType::Byte, true, 12, st},
@@ -330,6 +331,8 @@ std::shared_ptr<Model> buildModel(gfx::Device& dev, const std::vector<std::pair<
       so->i.assign(g.idx.begin(), g.idx.begin() + (g.lods.empty() ? g.idx.size() : size_t(g.lods[0])));
       p.solid = std::move(so);
     }
+    if (mat.streamed && !g.uv.empty())
+      p.uvSpan = uvSpanOf(g.idx.data(), g.lods.empty() ? g.idx.size() : size_t(g.lods[0]), [&g = g](uint32_t i) { return g.pos[i]; }, [&g = g](uint32_t i) { return i < g.uv.size() ? g.uv[i] : vec2(0); });
     p.material = int(m->materials.size());
     m->materials.push_back(mat);
     m->materials.back().colorSqrt = true;
@@ -342,6 +345,23 @@ std::shared_ptr<Model> buildModel(gfx::Device& dev, const std::vector<std::pair<
   n.mesh = 0;
   m->nodes.push_back(n);
   m->roots.push_back(0);
+  // (its shadow as one piece: engine/shadow_shell. The parts' places are metres here: within a centimetre)
+  size_t solid = 0, tris = 0;
+  for (auto& [g, mat] : parts) if (!g.empty() && mat.alpha == Material::Alpha::Opaque) { solid++; tris += (g.lods.empty() ? g.idx.size() : size_t(g.lods[0])) / 3; }
+  if (cast && (solid >= 2 || tris >= 3000)) {
+    std::vector<ShellPart> shell;
+    for (auto& [g, mat] : parts) {
+      if (g.empty()) continue;
+      ShellPart sp;
+      if (mat.alpha == Material::Alpha::Opaque) {
+        sp.pos = g.pos;
+        if (g.lods.empty()) sp.lods.emplace_back(g.idx.begin(), g.idx.end());
+        else { size_t at = 0; for (uint32_t c : g.lods) { sp.lods.emplace_back(g.idx.begin() + long(at), g.idx.begin() + long(at + c)); at += c; } }
+      }
+      shell.push_back(std::move(sp));
+    }
+    shells::want(m, std::move(shell), 0.01f);
+  }
   return m;
 }
 

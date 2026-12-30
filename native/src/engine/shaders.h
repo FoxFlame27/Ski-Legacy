@@ -56,6 +56,7 @@ layout(std140) uniform Frame {
   vec4 uPortalEye;      // xyz: how far the eye moved since
   mat4 uMirrorVP;       // (a wall mirror) the camera its picture was drawn from, behind the glass
   vec4 uMirrorEye;      // xyz: from that camera to this one
+  vec4 uMisc3;          // x: the pictures' mip bias (a 3D drawn below the screen's size: finer ones)
 };
 // inside the box a window's view leaves out (the house you look out of)?
 bool slClipped(vec3 rel) {
@@ -81,8 +82,20 @@ bool slClipped(vec3 rel) {
 // colour x intensity + cos of the outer cone (< -1.5: a point light), direction + cos of the inner cone
 layout(std140) uniform Lights {
   vec4 uLightCount;
-  vec4 uLight[48];
+  vec4 uLight[384];
 };
+// which of them shine into a place: a grid round the camera, 7 m fine beside you and coarse far off, each cell with the up
+// to 16 lamps that reach it (a byte each, 255 = no more). Before, the 16 strongest of the whole view were all there was:
+// the floodlit run and the cars took them, and the village's lamps stood dark
+layout(std140) uniform LightCells {
+  uvec4 uLightCell[1024];
+};
+uvec4 slLamps(vec3 rel) {
+  if (uLightCount.x < 0.5) return uvec4(0xffffffffu);
+  ivec2 c = clamp(ivec2(rel.xz / (abs(rel.xz) + 110.0) * 16.0 + 16.0), ivec2(0), ivec2(31));
+  return uLightCell[c.y * 32 + c.x];
+}
+int slLamp(uvec4 cell, int k) { return int((cell[k >> 2] >> uint((k & 3) * 8)) & 255u); }
 const float PI = 3.14159265;
 const float RECIPROCAL_PI = 0.31830989;
 float saturate(float x) { return clamp(x, 0.0, 1.0); }
@@ -300,9 +313,10 @@ vec3 sumLit(Lit o, float ao) { return o.dDiff + o.dSpec + (o.iDiff + o.iSpec) * 
 // lamps' and headlights' light pools: diffuse + a GGX highlight, smooth range falloff (inverse square, windowed)
 vec3 localLights(vec3 albedo, vec3 n, vec3 rel, vec3 v, float rough, vec3 f0) {
   vec3 sum = vec3(0.0);
-  int cnt = int(uLightCount.x);
-  for (int i = 0; i < SL_MAX_LIGHTS; i++) {
-    if (i >= cnt) break;
+  uvec4 cell = slLamps(rel);
+  for (int k = 0; k < SL_MAX_LIGHTS; k++) {
+    int i = slLamp(cell, k);
+    if (i > 127) break;
     vec4 a = uLight[i * 3], b = uLight[i * 3 + 1], c = uLight[i * 3 + 2];
     vec3 d = a.xyz - rel;
     float dist = length(d);
@@ -397,7 +411,12 @@ layout(location = 12) in vec4 aTint;   // per instance: paint colour / livery (a
 uniform vec3 uInstOrigin;              // the batch's origin relative to the camera
 #endif
 layout(location = 7) in vec3 aColor;
+#if defined(SKINNED) || defined(INSTANCED) || defined(INSTMAT)
 uniform mat4 uModel;                   // camera-relative (or the per-model fit transform when instanced)
+#else
+uniform mat4 uModels[16];              // (camera-relative; the same part several times over in one draw: Renderer::drawOrder)
+#define uModel uModels[gl_InstanceID]
+#endif
 uniform vec4 uFlags3;                  // x paint mode, y shading kind (1 pine), z model height (pine sway), w -
 out vec3 vRel;
 out vec3 vNormal;
@@ -725,8 +744,9 @@ vec3 pineBare(vec2 uv, float nh) {
   for (int i = 0; i < 4; i++) {
     vec4 t = texture(uBase, uv + o[i]);
     float w = (1.0 - got) * step(0.55, t.a) * step(pineTexSnow(t.rgb), 0.25) * step(t.r, t.g * 1.04);
-    nd = mix(nd, pineNeedle(t.rgb) * 1.7, w); got = max(got, w);
+    nd = mix(nd, pineNeedle(t.rgb) * 1.4, w); got = max(got, w);
   }
+  nd.r = min(nd.r, nd.g * 0.74);   // (Dec 30 2026, the user: broken boughs looked gold: spruce green, also in a low sun)
   return nd * (0.72 + 0.56 * nh);
 }
 vec3 pineNeedle(vec3 tex) {
@@ -879,7 +899,7 @@ void main() {
   vec4 base = uBaseColor;
   if (vTint.a > 0.0 && uFlags3.x > 0.5 && uFlags3.x < 1.5) base.rgb = vTint.rgb;
   vec3 texel = vec3(1.0);
-  if (uFlags.x > 0.5) { vec4 t = texture(uBase, vUV); texel = t.rgb; base *= t; }
+  if (uFlags.x > 0.5) { vec4 t = texture(uBase, vUV, uMisc3.x); texel = t.rgb; base *= t; }
   if (vTint.a > 0.0 && uFlags3.x > 2.5) base.rgb *= vTint.rgb;   // (3: a wheel's metal, the rim colour multiplied over it)
   else if (vTint.a > 0.0 && uFlags3.x > 1.5) {
     float red = smoothstep(0.04, 0.2, base.r - max(base.g, base.b) * 1.1);
@@ -919,7 +939,7 @@ void main() {
 #endif
   }
   float metallic = uMat.x, rough = uMat.y;
-  if (uFlags.y > 0.5) { vec4 mr = texture(uMR, vUV); rough *= mr.g; metallic *= mr.b; }
+  if (uFlags.y > 0.5) { vec4 mr = texture(uMR, vUV, uMisc3.x); rough *= mr.g; metallic *= mr.b; }
   // (shading 6: the gondola cabin, whose windows become tinted, reflecting glass)
   float pane = 0.0;
   if (SHK > 5.5 && SHK < 6.5) {
@@ -949,7 +969,7 @@ void main() {
   if (uFlags.z > 0.5) {
 #endif
     // (x and y from the map, z rebuilt: the normal maps are two-channel BC5 where the device takes it)
-    vec3 tn = vec3(texture(uNormalMap, vUV).xy * 2.0 - 1.0, 0.0);
+    vec3 tn = vec3(texture(uNormalMap, vUV, uMisc3.x).xy * 2.0 - 1.0, 0.0);
     tn.z = sqrt(max(1.0 - dot(tn.xy, tn.xy), 0.0));
     tn.xy *= uMat.z;
 #ifndef SL_LOW
@@ -1017,7 +1037,7 @@ void main() {
     // (two lays of the same stones, turned: where the one lies higher it shows, so no tile comes back)
     const mat2 TURN = mat2(0.7547, 0.656, -0.656, 0.7547);
     vec2 s1 = vUV * 0.5, s2 = TURN * vUV * 0.5 + 0.37;
-    vec4 t1 = texture(uBase, s1), t2 = texture(uBase, s2);
+    vec4 t1 = texture(uBase, s1, uMisc3.x), t2 = texture(uBase, s2, uMisc3.x);
     float pick = smoothstep(-0.12, 0.12, t2.a - t1.a + (b.r - 0.5) * 2.4);
     vec4 st = mix(t1, t2, pick);
     vec4 u1 = texture(uMR, s1), u2 = texture(uMR, s2);
@@ -1128,7 +1148,7 @@ void main() {
       vec2 q = TURN * Wp;
       q += vec2(sin(q.y * 0.43 + 1.3) + 0.6 * sin(q.y * 0.19 + q.x * 0.11), sin(q.x * 0.37 + 0.7) + 0.7 * sin(q.x * 0.16 - q.y * 0.13 + 2.0)) * vec2(0.12, 0.30);
       vec2 st = q / 1.3;
-      vec4 sett = texture(uBase, st), surf = texture(uMR, st);
+      vec4 sett = texture(uBase, st, uMisc3.x), surf = texture(uMR, st, uMisc3.x);
       float seen = 1.0 - smoothstep(0.012, 0.05, px), own = (1.0 - smoothstep(0.008, 0.02, px)) * step(0.003, surf.a);
       float shade = fract(surf.a * 255.0 * 0.61803 + tHash(ivec2(floor(st))) * 7.0);
       vec3 stone = sett.rgb * mix(1.0, 0.70 + 0.60 * shade, own);
@@ -1195,6 +1215,7 @@ void main() {
     if (vTint.a < 0.0) {   // (a bough broken off, game/treefx: it lost its snow as it snapped)
       float nh = slTuft(vUV * 31.0 + vTint.rg * 9.0) * 0.6 + slTuft(vUV * 83.0) * 0.4, left = smoothstep(0.70, 0.80, nh);
       base.rgb = mix(pineBare(vUV, nh), base.rgb, max(left, 1.0 - smoothstep(0.02, 0.22, pineTexSnow(pineTex))));
+      if (pineTex.r <= pineTex.g * 1.08) base.r = min(base.r, base.g * 0.78);
       snowA *= left;
     }
 #endif
@@ -1499,6 +1520,7 @@ void main() {
 #if SL_FX >= 3
     pTr *= 1.25;
 #endif
+    if (vTint.a < 0.0) pTr *= 0.25;   // (a broken bough tumbles through the light: no golden glow)
     L.dDiff += L.sunE * base.rgb * vec3(0.9, 1.25, 0.65) * pTr * 0.45;
 #endif
   }
@@ -1541,6 +1563,214 @@ void main() {
   oColor = vec4(max(applyFog(col, vRel), vec3(0.0)), base.a);
 }
 )GLSL";
+// ---- the windows of the village's houses (shading 18; world/house_windows): a program of their own, so that nothing else
+// drawn with the general shader pays for them
+inline const char* kHouseFS = R"GLSL(
+in vec3 vRel;
+in vec3 vNormal;
+in vec2 vUV;
+in vec2 vLodFade;
+in vec3 vOX, vOY, vOZ;
+out vec4 oColor;
+uniform sampler2D uBase;       // what stands in a shop's display window
+uniform sampler2D uNoise;
+uniform vec4 uFlags4;          // w: a display's picture may be mirrored
+// what a window pane mirrors: the sky, the snowy mountains round the village, their woods, the houses across the street.
+// r: the mirrored ray, wp: where on the front (the near things move along with it)
+float winN(float a, float b) { return textureLod(uNoise, vec2(a, b), 0.0).r; }
+vec3 acrossStreet(vec3 r, vec3 wp, float warmth) {
+  float hl = max(length(r.xz), 1e-3), e = r.y / hl;          // (the tangent of its height over the horizon)
+  vec2 q = r.xz / hl;
+  float a = atan(q.x, -q.y) * (0.5 * RECIPROCAL_PI) + 0.5;
+  vec3 up = vec3(r.x, abs(r.y) + 0.02 * hl, r.z), snow = uEnvGround.rgb * uHemiSky.w;
+  vec3 sky = envRadiance(up, 0.03) * 1.15 + uFogColor.rgb * (exp(-abs(e) * 5.0) * 0.45 * uHemiSky.w);
+  // the mountains: two ranges, rock showing through the snow on their steep sides
+  float m1 = 0.13 + 0.42 * winN(a * 2.0, 0.13) + 0.10 * winN(a * 9.0, 0.41), m2 = 0.02 + 0.30 * winN(a * 3.0, 0.63) + 0.08 * winN(a * 13.0, 0.87);
+  float px = max(fwidth(e), 0.0015);
+#ifndef SL_LOW
+  float rock = smoothstep(0.50, 0.62, winN(a * 17.0 + e * 2.3, e * 1.9 + 0.2)) * 0.6;
+  float woods = 0.75 + 0.5 * winN(a * 61.0, e * 7.0);
+#else
+  float rock = 0.25, woods = 1.0;
+#endif
+  vec3 ice = mix(snow * vec3(0.80, 0.86, 0.96), snow * vec3(0.30, 0.34, 0.42), rock);
+  vec3 hill = mix(snow * vec3(0.10, 0.13, 0.14) * woods, snow * 0.62, smoothstep(0.55, 0.68, winN(a * 7.0 + 0.3, 0.31)));
+  vec3 c = mix(sky, mix(ice, uFogColor.rgb * uHemiSky.w, 0.25), smoothstep(m1 + px, m1 - px, e));
+  c = mix(c, hill, smoothstep(m2 + px, m2 - px, e));
+#ifndef SL_LOW
+  // the houses across the street: gables under snow, their own windows
+  float b = a * 21.0 + dot(wp.xz, vec2(-q.y, q.x)) * 0.075, bi = floor(b), bf = b - bi;
+  float h1 = tHash(ivec2(int(bi), 71)), h2 = tHash(ivec2(int(bi), 72));
+  float eave = 0.07 + 0.11 * h1, ridge = eave + (0.5 - abs(bf - 0.5)) * (0.14 + 0.08 * h2), gap = step(0.18, tHash(ivec2(int(bi), 73)));
+  vec3 wall = mix(snow * vec3(0.62, 0.56, 0.47), snow * vec3(0.26, 0.17, 0.10), smoothstep(eave * 0.45 - 0.004, eave * 0.45 + 0.004, e + (h2 - 0.5) * 0.06));
+  vec2 wc = vec2(bf * 5.0, e * 34.0), wf = abs(fract(wc) - 0.5);
+  float pane = smoothstep(0.22, 0.15, wf.x) * smoothstep(0.32, 0.24, wf.y) * step(0.02, e) * step(e, eave) * 0.75;
+  wall = mix(wall, mix(snow * 0.10, vec3(1.0, 0.62, 0.30) * 0.30, uMisc.x * step(0.45, tHash(ivec2(int(bi) * 7 + int(floor(wc.x)), int(floor(wc.y)))))), pane);
+  vec3 house = mix(wall, snow * 0.92, smoothstep(eave - px, eave + px, e));
+  c = mix(c, house, smoothstep(ridge + px, ridge - px, e) * gap);
+#endif
+  // the street's snow
+  return mix(c, snow * mix(0.95, 0.72, smoothstep(0.0, -0.5, e)), smoothstep(px, -px, e));
+}
+// folds of hanging cloth, 0..1, seen as smooth where they are finer than a pixel
+float winFold(float x, float f, float ph, float aa) { float k = 1.0 - smoothstep(0.10, 0.35, aa * f); return 0.5 + (0.32 * sin(6.2832 * x * f + ph) + 0.18 * sin(6.2832 * x * f * 1.71 + ph * 2.3 + 1.3)) * k; }
+float winBox(vec2 p, vec2 lo, vec2 hi, float aa) { vec2 q = smoothstep(lo - aa, lo + aa, p) * smoothstep(hi + aa, hi - aa, p); return q.x * q.y; }
+
+// a house's window (kind 12): glass with the street in it and a room of its own behind, its furniture, curtains and lamp.
+// uv (world/house_windows.cpp): x = 8 number + kind + how far from the left, y = 64 width + height (in 0.1 m) + how far up.
+// base: the picture of a shop's display (kind 3)
+vec3 houseWindow(vec2 uv, vec3 n, vec3 v, vec3 wp, float sh) {
+  float A = floor(uv.x), B = floor(uv.y), kind = mod(A, 8.0), num = floor(A / 8.0);
+  vec2 S = vec2(floor(B / 64.0), mod(B, 64.0)) * 0.1, st = uv - vec2(A, B), P = st * S;      // m, from the window's lower left corner
+  vec3 T = normalize(vec3(n.z, 0.0, -n.x));                                                  // (to the right as one looks at it from the street)
+  vec2 M = vec2(dot(wp, T), wp.y); float aa = max(length(dFdx(M)), length(dFdy(M)));          // (m to a pixel)
+  ivec2 id = ivec2(int(num) + 1, int(floor(vOZ.x / max(length(vOZ), 1e-3) * 64.0)) + 91 * int(floor(vOX.x / max(length(vOX), 1e-3) * 64.0)));
+  float r1 = tHash(id), r2 = tHash(id + ivec2(311, 7)), r3 = tHash(id + ivec2(97, 53)), r4 = tHash(id + ivec2(13, 401)), r5 = tHash(id + ivec2(577, 29));
+  float night = uMisc.x;
+  // the light: the open sky falls in through the pane and fades into the room; the lamp, in about six rooms of ten once
+  // it gets dark, each at a time of its own
+  vec3 skyE = (hemiIrradiance(n) + envIrradiance(n)) * RECIPROCAL_PI, sunE = uSunColor.rgb * (sh * saturate(dot(n, uSunDir.xyz)) * RECIPROCAL_PI);
+  float lit = step(r1, 0.64) * smoothstep(0.02 + 0.5 * r1, 0.35 + 0.8 * r1, night);
+  vec3 lampC = mix(vec3(1.0, 0.50, 0.19), vec3(1.0, 0.66, 0.36), r2) * (0.75 + 0.5 * r3);
+  vec3 d = -v; float dz = max(-dot(d, n), 0.03); vec2 k = vec2(dot(d, T), d.y) / dz;         // (the ray in the window's frame, per metre into the room)
+  vec3 col;
+  float cover = 0.0; vec3 cloth = vec3(0.0);
+  if (kind > 1.5 && kind < 2.5) {
+    // a hall behind big panes (the lift's ticket hall, the bus station): one room along the whole front, S.x its floor below this pane
+    const float D = 7.5, CEIL = 3.4; float x0 = M.x, up = floor((S.x + 0.3) / CEIL), y0 = P.y + S.x - up * CEIL;
+    float tb = D, tf = k.y < 0.0 ? y0 / -k.y : 1e3, tc = k.y > 0.0 ? max(CEIL - y0, 0.05) / k.y : 1e3, t = min(tb, min(tf, tc));
+    vec2 h = vec2(x0, y0) + k * t; float fall = exp(-t * 0.16);
+    float hall = 0.30 + 0.95 * smoothstep(0.1, 0.6, night), w = aa * (1.0 + t / max(length(vRel), 1.0));   // (a pixel's width t behind the pane)
+    vec3 alb, em = vec3(0.0);
+    if (t == tf) { vec2 g = abs(fract(vec2(h.x, t) / 0.6) - 0.5); alb = vec3(0.34, 0.33, 0.31) * (1.0 - 0.25 * step(0.485, max(g.x, g.y)) * (1.0 - smoothstep(0.01, 0.04, w))); }
+    else if (t == tc) { vec2 g = abs(fract(vec2(h.x / 2.4, t / 1.9)) - 0.5) * vec2(2.4, 1.9); em = vec3(1.0, 0.93, 0.82) * 1.7 * winBox(g, vec2(-1.0), vec2(0.62, 0.075), w + 0.01); alb = vec3(0.52, 0.36, 0.21) * (0.82 + 0.18 * step(0.06, fract(h.x * 5.0) )); }
+    else {
+      alb = vec3(0.50, 0.34, 0.19) * (0.85 + 0.15 * winFold(h.x, 6.0, 0.0, w));
+      float c = h.x / 3.1, ci = floor(c), cf = (c - ci) * 3.1;                                 // counters with a lit board over each
+      float q = tHash(ivec2(int(ci), 17 + int(up)));
+      vec3 board = q < 0.45 ? vec3(0.04, 0.12, 0.24) : q < 0.72 ? vec3(0.05, 0.20, 0.15) : q < 0.88 ? vec3(0.42, 0.42, 0.40) : vec3(0.50, 0.07, 0.05); float ln = step(0.45, fract(h.y * 9.0)) * step(0.35, winN(h.x * 0.9, floor(h.y * 9.0) * 0.137));
+      em = (board + vec3(0.75) * ln * (1.0 - smoothstep(0.01, 0.05, w))) * 0.75 * winBox(vec2(cf, h.y), vec2(0.45, 2.05), vec2(2.65, 2.75), w + 0.01);
+      alb = mix(alb, vec3(0.62, 0.60, 0.56), winBox(vec2(cf, h.y), vec2(0.25, 0.0), vec2(2.85, 1.05), w + 0.01));
+      alb = mix(alb, vec3(0.10, 0.11, 0.12), winBox(vec2(cf, h.y), vec2(0.45, 1.05), vec2(2.65, 1.95), w + 0.01) * 0.7);
+    }
+    vec3 L = vec3(1.0, 0.90, 0.76) * hall * (0.55 + 0.45 * fall) + skyE * 0.35 * fall;
+    col = alb * L + em * (0.45 + 0.55 * smoothstep(0.0, 0.5, night) + 0.2);
+    // the people waiting in there, half way in: winter jackets, hats
+    vec2 g = vec2(x0, y0) + k * 3.2; float pi = floor(g.x / 1.9), pr = tHash(ivec2(int(pi), 5 + int(up))), ps = tHash(ivec2(int(pi), 6)), px = (fract(g.x / 1.9) - 0.3 - 0.4 * ps) * 1.9, H = 1.60 + 0.22 * ps, pw = w + 0.055;   // (soft: they stand well behind the glass)
+    if (pr > 0.70 && t > 3.2) {
+      px += 0.03 * (ps - 0.5) * g.y; float ax = abs(px), sy = g.y - (H - 0.30);
+      float torso = smoothstep(pw, -pw, max(ax - 0.215 + 0.045 * smoothstep(-0.05, -0.55, sy) + 0.10 * smoothstep(-0.10, 0.03, sy), max(sy - 0.01, 0.80 - g.y)));
+      float arms = smoothstep(pw, -pw, max(abs(ax - 0.235 - 0.03 * smoothstep(-0.1, -0.5, sy)) - 0.045, max(sy + 0.07, H - 0.92 - g.y)));
+      float legs = smoothstep(pw, -pw, max(abs(ax - 0.095) - 0.075, g.y - 0.85)), head = smoothstep(pw, -pw, length(vec2(px, (g.y - H + 0.12) * 0.84)) - 0.098), hat = smoothstep(pw, -pw, max(length(vec2(px, g.y - H + 0.09)) - 0.112, H - 0.08 - g.y));
+      vec3 jk = pr < 0.77 ? vec3(0.27, 0.05, 0.05) : pr < 0.85 ? vec3(0.05, 0.09, 0.18) : pr < 0.92 ? vec3(0.30, 0.22, 0.09) : vec3(0.10, 0.13, 0.11);
+      col = mix(col, vec3(0.05, 0.055, 0.07) * L, legs); col = mix(col, jk * L * (0.75 + 0.25 * step(ax, 0.2)), max(torso, arms)); col = mix(col, vec3(0.44, 0.28, 0.20) * L, head); col = mix(col, jk.bgr * L * 0.8, hat);
+    }
+  } else if (kind > 2.5 && kind < 3.5) {
+    // a shop's display: what stands in it is a picture 0.45 m in, on a stage under small spotlights
+    const float D = 0.45; vec2 h = P + k * D; float asp = S.x / max(S.y, 0.1) * 0.75;     // (the picture is 4 : 3; a narrow pane shows a part of it, a wide one its lower part)
+    vec2 u = vec2(asp < 1.0 ? 0.5 + (h.x / S.x - 0.5) * asp + (r1 - 0.5) * (1.0 - asp) : h.x / S.x, asp < 1.0 ? h.y / S.y : h.y / S.y / asp); float in1 = step(0.0, u.x) * step(u.x, 1.0) * step(0.0, u.y) * step(u.y, 1.0);
+    vec3 pic = texture(uBase, vec2(u.x, 1.0 - u.y)).rgb;
+    col = mix(vec3(0.50, 0.40, 0.29) * (0.35 + 0.65 * st.y), pic, in1) * (skyE * 0.45 + vec3(1.0, 0.88, 0.70) * (0.42 + 0.75 * smoothstep(0.05, 0.5, night)));
+  } else {
+    // a room of its own: 3.4 m deep, a good metre wider than its window each side, floor and ceiling where they belong
+    float office = step(3.5, kind), D = 3.4, sill = S.y > 1.9 ? 0.05 : 0.85, mL = 0.5 + 1.3 * r4, mR = 0.5 + 1.3 * r5, top = S.y + 0.3;
+    float tx = k.x > 0.0 ? (S.x + mR - P.x) / k.x : k.x < 0.0 ? (P.x + mL) / -k.x : 1e3, ty = k.y > 0.0 ? (top - P.y) / k.y : k.y < 0.0 ? (P.y + sill) / -k.y : 1e3;
+    float t = min(D, min(tx, ty)), w = aa * (1.0 + t / max(length(vRel), 1.0)); vec2 h = P + k * t;
+    vec3 wallC = office > 0.5 ? vec3(0.66, 0.67, 0.66) : r3 < 0.45 ? vec3(0.70, 0.62, 0.50) : r3 < 0.75 ? vec3(0.46, 0.29, 0.15) : vec3(0.62, 0.50, 0.42);
+    vec3 alb = wallC, em = vec3(0.0); float side = 1.0;
+    if (t == ty) { alb = k.y > 0.0 ? mix(vec3(0.74, 0.70, 0.63), vec3(0.45, 0.29, 0.16), step(0.6, r3)) : vec3(0.30, 0.18, 0.09); side = k.y > 0.0 ? 0.9 : 0.7; }
+    else if (t == tx) side = 0.85;
+    else {
+      // the back wall: a door, a cupboard, a picture
+      float dx = S.x * (0.15 + 0.7 * r2);
+      alb = mix(alb, vec3(0.27, 0.15, 0.07), winBox(h, vec2(dx - 0.45, -sill), vec2(dx + 0.45, 2.02 - sill), w + 0.004));
+      float bx = S.x * (0.5 + 0.55 * (r4 - 0.5)) + (dx < S.x * 0.5 ? 0.9 : -0.9); vec2 pc = vec2(bx, 1.55 - sill);
+      alb = mix(alb, vec3(0.16, 0.09, 0.04), winBox(h, pc - vec2(0.34, 0.27), pc + vec2(0.34, 0.27), w + 0.004));
+      alb = mix(alb, mix(vec3(0.45, 0.55, 0.62), vec3(0.75, 0.76, 0.74), smoothstep(-0.1, 0.12, h.y - pc.y + 0.16 * sin(h.x * 9.0))), winBox(h, pc - vec2(0.28, 0.21), pc + vec2(0.28, 0.21), w + 0.004));
+      alb = mix(alb, vec3(0.24, 0.14, 0.07), winBox(h, vec2(bx - 0.6, -sill), vec2(bx + 0.6, 0.85 - sill), w + 0.004));
+    }
+    // the pendant lamp over the table
+    vec3 lp = vec3(S.x * 0.5 + (r5 - 0.5) * 0.5, top - 0.62, 1.55), hp = vec3(h, t); float ld = length(hp - lp);
+    vec3 lampE = lampC * lit * (0.16 + 1.15 / (1.0 + ld * ld * 0.9)) * (office > 0.5 ? 1.15 : 1.0);
+    col = alb * side * (skyE * (0.05 + 0.30 * exp(-t * 0.75)) + sunE * 0.03 + lampE);
+    vec2 lq = P + k * lp.z - lp.xy; float shade = smoothstep(w + 0.005, -w - 0.005, max(abs(lq.x) - 0.17 + 0.10 * lq.y / 0.12, abs(lq.y) - 0.10)), cord = winBox(vec2(abs(lq.x), lq.y), vec2(-1.0, 0.1), vec2(0.004, 0.8), w);
+    if (t > lp.z) { col = mix(col, vec3(0.02), cord * 0.7); col = mix(col, mix(vec3(0.42, 0.33, 0.22) * (skyE * 0.12), lampC * 1.9, lit), shade); }
+    // ---- what hangs and stands in the window itself, a hand's breadth behind the glass
+    vec2 c = P + k * 0.10; vec2 cs = c / S; float ca = aa * 1.1;
+    float fam = office > 0.5 ? 4.0 : S.x > 2.4 ? 0.0 : floor(r2 * 5.0);                                          // drapes / cafe curtain / net / roller blind / bare with a plant
+    vec3 dye = r4 < 0.42 ? vec3(0.78, 0.72, 0.60) : r4 < 0.58 ? vec3(0.52, 0.09, 0.07) : r4 < 0.72 ? vec3(0.14, 0.27, 0.17) : r4 < 0.86 ? vec3(0.24, 0.33, 0.46) : vec3(0.70, 0.52, 0.28);
+    float back = 0.0;
+    if (office > 0.5) {
+      // Venetian blinds, half open, let down to a different height in each window
+      float low = 1.0 - (0.25 + 0.75 * r2), sl = fract(c.y / 0.05), on = step(low, cs.y);
+      cover = on * mix(step(0.42, sl), 0.58, smoothstep(0.006, 0.02, ca)); cloth = vec3(0.70, 0.71, 0.70) * (0.75 + 0.25 * sl); back = 0.35;
+    } else if (fam < 1.0) {
+      float u = min(c.x, S.x - c.x), open = mix(0.13, 0.34, smoothstep(0.30, 1.0, cs.y)) * S.x, tie = 0.10 * S.x;
+      float edge = mix(mix(open * 0.95, tie, smoothstep(0.0, 0.36, cs.y)), S.x * 0.47, smoothstep(0.36, 1.0, cs.y));
+      float wide = smoothstep(2.0, 2.8, S.x); edge = mix(edge, 0.32 + 0.03 * sin(c.y * 2.3 + r3 * 9.0), wide);
+      float drape = smoothstep(edge + ca + 0.004, edge - ca - 0.004, u), val = (1.0 - wide) * smoothstep(S.y - 0.20 - ca + 0.02 * sin(c.x * 21.0), S.y - 0.20 + ca + 0.02 * sin(c.x * 21.0), c.y);
+      cover = max(drape, val); cloth = dye * (0.62 + 0.55 * winFold(val > 0.5 ? c.x : u * (S.x * 0.40 / max(edge, 0.05)) + c.x * 0.02, val > 0.5 ? 11.0 : 13.0, r3 * 20.0, ca)); back = 0.45;
+    } else if (fam < 2.0) {
+      // half curtains on a rail (red and white check, or white with a hem), and a short frill above
+      float ch = S.y * 0.50, lo2 = smoothstep(ch + ca, ch - ca, c.y), hi2 = smoothstep(S.y - 0.17 - ca, S.y - 0.17 + ca, c.y + 0.02 * abs(sin(c.x * 26.0)));
+      cover = max(lo2, hi2); vec2 g = step(0.5, fract(c / 0.05)); float chk = mix((g.x + g.y) * 0.5, 0.5, smoothstep(0.008, 0.03, ca));
+      cloth = (r4 < 0.45 ? mix(vec3(0.80, 0.78, 0.74), vec3(0.62, 0.08, 0.07), chk) : vec3(0.82, 0.81, 0.77)) * (0.70 + 0.42 * winFold(c.x, 12.0, r3 * 20.0, ca)); back = 0.6;
+      cover = max(cover, winBox(c, vec2(0.0, ch - 0.004), vec2(S.x, ch + 0.012), ca));
+    } else if (fam < 3.0) {
+      cover = 0.62 + 0.25 * winFold(c.x, 9.0, r3 * 20.0, ca); cloth = vec3(0.84, 0.84, 0.82) * (0.72 + 0.36 * winFold(c.x, 9.0, r3 * 20.0, ca)); back = 0.75;
+    } else if (fam < 4.0) {
+      float low = 0.35 + 0.5 * r5; cover = smoothstep(low * S.y - ca, low * S.y + ca, c.y); cloth = mix(vec3(0.78, 0.74, 0.65), vec3(0.55, 0.56, 0.55), step(0.6, r3)) * (cs.y < low + 0.02 ? 0.8 : 1.0); back = 0.55;
+    } else {
+      // a plant on the sill, or the arch of candles of an alpine December
+      vec2 g = vec2(c.x - S.x * (0.3 + 0.4 * r3), c.y);
+      if (r4 < 0.5) {
+        float pot = winBox(vec2(abs(g.x), g.y), vec2(-1.0, 0.0), vec2(0.070 + 0.15 * g.y, 0.12), ca), leaf, nz = winN(g.x * 2.3 + r5, g.y * 2.3) - 0.5;
+        float hg = 0.34 + 0.16 * r5, fy = (g.y - 0.11) / hg;
+        if (r5 < 0.55) leaf = smoothstep(0.012 + ca, -0.012, abs(g.x) - (0.155 * (1.0 - fy) * (0.80 + 0.20 * fract(-fy * 5.0)) + nz * 0.05)) * step(0.0, fy) * step(fy, 1.0);
+        else leaf = smoothstep(0.02 + ca, -0.02, length(vec2(g.x, (g.y - 0.25) * 1.15)) - 0.145 - nz * 0.16);
+        cover = max(pot, leaf); cloth = pot > leaf ? vec3(0.42, 0.17, 0.10) : vec3(0.050, 0.105, 0.055) * (0.55 + 0.9 * winN(g.x * 5.0, g.y * 5.0)); back = 0.05;
+        if (r5 > 0.55) cloth = mix(cloth, vec3(0.62, 0.10, 0.12), smoothstep(0.60, 0.66, winN(g.x * 4.1 + 0.3, g.y * 4.1)) * leaf * (1.0 - pot));
+        else { vec2 lg = fract(g * 13.0 + vec2(0.0, 0.5 * floor(g.x * 13.0))) - 0.5; float dot1 = exp(-dot(lg, lg) * 60.0) * leaf * (1.0 - smoothstep(0.01, 0.03, ca)); cloth += vec3(1.0, 0.62, 0.25) * dot1 * (0.2 + 2.2 * night); }
+      } else if (S.x > 0.7) {
+        g.x = c.x - S.x * 0.5; float R = min(0.30, S.x * 0.36), y = R * 0.62 * sqrt(max(0.0, 1.0 - g.x * g.x / (R * R))) + 0.05, ar = smoothstep(0.016 + ca, 0.004, abs(g.y - y)) * step(abs(g.x), R), ft = winBox(vec2(abs(g.x), g.y), vec2(-1.0, 0.0), vec2(R + 0.03, 0.05), ca);
+        float cx = clamp(floor(g.x / (R * 0.32) + 0.5), -3.0, 3.0) * R * 0.32, cy = R * 0.62 * sqrt(max(0.0, 1.0 - cx * cx / (R * R))) + 0.07;
+        float wax = winBox(vec2(abs(g.x - cx), g.y - cy), vec2(-1.0, 0.0), vec2(0.008, 0.055), ca), fl = exp(-dot(g - vec2(cx, cy + 0.075), g - vec2(cx, cy + 0.075)) * 2600.0);
+        cover = max(max(ar, ft), wax); cloth = wax > 0.5 ? vec3(0.8, 0.76, 0.66) : vec3(0.36, 0.20, 0.09); back = 0.05;
+        col += vec3(1.0, 0.60, 0.22) * fl * 3.0 * (0.25 + 0.75 * night);
+      }
+    }
+    // (cloth: the day on its front, the lamp through it from behind)
+    vec3 clothL = cloth * (skyE * 0.62 + sunE * 0.60 + lampC * lit * back * (0.55 + 0.45 * exp(-dot(cs - vec2(0.5, 0.75), cs - vec2(0.5, 0.75)) * 3.0)));
+    col = mix(col, clothL, cover);
+  }
+  // the reveal's shadow along the frame, a breath of frost in the lower corners
+  float ed = min(min(P.x, (kind > 1.5 && kind < 2.5 ? 1e3 : S.x) - P.x), S.y - P.y);
+  if (!(kind > 1.5 && kind < 2.5)) col *= 0.50 + 0.50 * smoothstep(0.0, 0.11, ed);
+#ifndef SL_LOW
+  if (kind < 0.5) {
+    float fr = length(vec2(min(P.x, S.x - P.x), P.y)) * (1.0 + 0.8 * winN(P.x * 1.7 + r1, P.y * 1.9)), fg = smoothstep(0.30 * r5 + 0.02, 0.02, fr) * (0.55 + 0.45 * winN(P.x * 7.0 + r2, P.y * 7.0));
+    col = mix(col, (skyE + sunE * 0.7) * 0.85 + lampC * lit * 0.10, fg * 0.7);
+  }
+#endif
+  // ---- the glass: two sheets, each window hung a hair's breadth out of true, so every one shows another piece of the street
+  vec3 ng = normalize(n + T * (0.013 * (r3 - 0.5) + 0.006 * (winN(P.x * 0.23 + r1, P.y * 0.19) - 0.5)) + vec3(0.0, 0.012 * (r4 - 0.5) + 0.008 * (winN(P.y * 0.21 + r2, P.x * 0.17) - 0.5), 0.0));
+  float nv = saturate(dot(ng, v)), F = 0.125 + 0.875 * pow(1.0 - nv, 5.0);
+  col = col * vec3(0.90, 0.94, 0.92) * (1.0 - F) + acrossStreet(reflect(-v, ng), wp, 0.0) * F;
+  col += uSunColor.rgb * sh * saturate(dot(ng, uSunDir.xyz)) * BRDF_GGX(uSunDir.xyz, v, ng, vec3(0.06), 0.05);
+  return col;
+}
+void main() {
+  if (slClipped(vRel)) discard;
+  if (vLodFade.x < 1.0 || vLodFade.y > 0.0) {
+    float ld = ign(gl_FragCoord.xy);
+    if (ld >= vLodFade.x || ld < vLodFade.y) discard;
+  }
+  vec3 v = normalize(-vRel), n = normalize(vNormal);
+  if (dot(n, v) < 0.0) n = -n;
+  oColor = vec4(max(applyFog(houseWindow(vUV, n, v, vRel + uCamPos.xyz, shadowAt(vRel, n)), vRel), vec3(0.0)), 1.0);
+}
+)GLSL";
+
 
 // ---------------------------------------------------------------- shadow depth (terrain, meshes, instanced, skinned)
 inline const char* kDepthFS = R"GLSL(
@@ -1558,6 +1788,30 @@ void main() {
   if (uMat.w >= 0.0 && uFlags.x > 0.5 && texture(uBase, vUV).a * uBaseColor.a < uMat.w) discard;
   oColor = vec4(1.0);
 }
+)GLSL";
+// what is solid all over: its places alone
+inline const char* kDepthSolidVS = R"GLSL(
+layout(location = 0) in vec3 aPos;
+#ifdef INSTMAT
+layout(location = 9) in vec4 aRow0;
+layout(location = 10) in vec4 aRow1;
+layout(location = 11) in vec4 aRow2;
+uniform vec3 uInstOrigin;
+uniform mat4 uModel;
+#else
+uniform mat4 uModels[16];
+#endif
+void main() {
+#ifdef INSTMAT
+  vec4 p = vec4((uModel * vec4(aPos, 1.0)).xyz, 1.0);
+  gl_Position = uViewProj * vec4(vec3(dot(aRow0, p), dot(aRow1, p), dot(aRow2, p)) + uInstOrigin, 1.0);
+#else
+  gl_Position = uViewProj * vec4((uModels[gl_InstanceID] * vec4(aPos, 1.0)).xyz, 1.0);
+#endif
+}
+)GLSL";
+inline const char* kDepthSolidFS = R"GLSL(
+void main() {}
 )GLSL";
 // the alpha-tested foliage's depth prepass (main view): the same coverage the lit shader's alpha test and alpha to
 // coverage give (the LOD dither, the sharpened alpha edge), depth only; the lit pass then runs with GL_EQUAL

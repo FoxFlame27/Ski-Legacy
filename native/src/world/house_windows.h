@@ -1,0 +1,27 @@
+#pragma once
+// The houses' windows. Every pane of glass is told which window it belongs to, how big that one is and what lies behind
+// it; the shader (engine/shaders.h houseWindow, material kind 12) then draws a room of its own behind each: walls, a
+// lamp, curtains or a display, and the street and the mountains mirrored in the glass. The numbers travel in the panes'
+// texture coordinates: u = 8 x the window's number + its kind + how far from the left (0..1), v = 64 x its width + its
+// height (tenths of a metre; a hall: how high over its floor the pane begins, instead of the width) + how far up (0..1).
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace sl {
+
+struct WindowPlan {
+  enum Kind { House = 0, Plain = 1, Hall = 2, Display = 3, Office = 4 };
+  Kind kind = House;
+  double scale = 1;       // metres to one unit of the model
+  bool displays = false;  // its big panes down at the street show what the shop sells
+};
+/// what is behind the panes of public/models/<model>.glb; nullptr: its glass stays as it came
+const WindowPlan* windowPlan(const std::string& model);
+/// whether a material of such a house is a pane (glass, kit_glass, kit_glassoff, kit_show_*)
+bool windowGlass(const std::string& material);
+/// ModelLoadOptions::part: the panes get their numbers (vb: `stride` floats a vertex, position, normal, uv first), the
+/// curtains modelled in front of them go; false: leave this part of the model out
+bool windowPart(const WindowPlan& plan, const std::string& material, std::vector<float>& vb, int stride, std::vector<uint32_t>& idx);
+
+} // namespace sl

@@ -46,7 +46,8 @@ void drawRig(Renderer& r, const RigInst& R, const PeopleKind& K, const RigGear* 
 
 // ---------------------------------------------------------------- People
 bool People::load(AssetManager& assets, World& world) {
-  world_ = &world;
+  world_ = &world; assets_ = &assets;
+  kinds_.reserve(32);
   auto flat = [](double, double, double) { return 0.0; };
   gears_ = {rigGear(assets, "ski_rental", true), rigGear(assets, "ski_sport", true), rigGear(assets, "ski_pro", true), rigGear(assets, "ski_rental", true)};
   auto addKind = [&](const std::string& name, const std::string& file, const std::string& anims, bool skier) {
@@ -110,6 +111,18 @@ bool People::load(AssetManager& assets, World& world) {
   return !kinds_.empty();
 }
 
+int People::own(const std::string& character) {
+  const std::string who = character == "skier_red" ? "skier_drip" : character == "skier_blue" ? "skier_blue" : "", name = "own:" + who;
+  if (who.empty() || !assets_) return kind(character);
+  for (size_t i = 0; i < kinds_.size(); i++) if (kinds_[i].name == name) return int(i);
+  PeopleKind k;
+  k.name = name; k.skier = true;
+  k.rig = rigModel(*assets_, who, [](double, double, double) { return 0.0; });
+  if (!k.rig) return kind(character);
+  k.draw = k.rig->body;
+  kinds_.push_back(std::move(k));
+  return int(kinds_.size()) - 1;
+}
 int People::kind(const std::string& name) const {
   for (size_t i = 0; i < kinds_.size(); i++) if (kinds_[i].name == name) return int(i);
   return -1;
@@ -190,6 +203,7 @@ void People::submit(Renderer& r, const dvec3& cam, int maxDraw, double view) {
         st.mode = RigMode::Sit; st.hasSeat = true; st.dangle = p.car.how == CarSeatRef::None && p.skis; st.ease = p.car.how == CarSeatRef::None;
         if (p.car.how == CarSeatRef::Figure || p.car.how == CarSeatRef::Bench) { st.seat = V3(0); st.heading = 0; }   // (posed at the origin, as the bake)
         else st.seat = V3(p.pos) + three::UP * (p.car.how == CarSeatRef::Seated ? 0 : 0.45);
+        if (p.cabin > 0) st.cabinBench(st.seat.y - p.cabin);
         break;
       case PAnim::Lie:
         st.mode = RigMode::Fall; st.hasFall = true; st.fall.roll = PI / 2; st.fallSide = 1;
@@ -236,7 +250,8 @@ void People::submit(Renderer& r, const dvec3& cam, int maxDraw, double view) {
       R.rig.rootPos = V3(dvec3(p.car.car[3]));
       R.rig.setRootQuat(three::decomposeQ(p.car.car));
     }
-    drawRig(r, R, K, gears_[size_t(S.gear)].get(), p.scale, d < 40, d);
+    if (p.worn) { PeopleKind D; D.rig = K.rig; D.draw = p.worn; drawRig(r, R, D, gears_[size_t(S.gear)].get(), p.scale, d < 40, d); }
+    else drawRig(r, R, K, gears_[size_t(S.gear)].get(), p.scale, d < 40, d);
     drawn_++;
   }
 }
@@ -288,6 +303,7 @@ void Npcs::init(People& people, gfx::Device& dev, World& world, const std::vecto
     farModels_.push_back(buildModel(dev, {{std::move(all), m}}, "far-skier"));
   }
   farBatches_.resize(10); farInst_.resize(10); farCap_.assign(10, 0);
+  for (const auto& p : farPaths_) farY_.emplace_back(p.size(), vec3(-1e9f));
   int n = int(std::round(60 + 5 * qSkiers_));
   for (int i = 0; i < n && !farPaths_.empty(); i++) { Far f; f.colour = i % 10; spawnFar(f, true); far_.push_back(f); }
   SL_INFO("npcs: up to %d skiers on the pistes, %d walkers in the village, %zu far skiers (animNear %.0f m)", qSkiers_, qWalkers_, far_.size(), animNear_);
@@ -773,7 +789,7 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
       if (d < animNear_ || s.R->animAcc > (d < animNear_ * 2.5 ? 0.06 : 0.12)) {
         RigState st;
         st.mode = RigMode::Ski; st.heading = s.heading; st.crouch = 0.1; st.speed = 0;
-        st.hasNormal = true; st.normal = three::normalize(V3(world_->groundNormal(x, z)));
+        st.hasNormal = true; st.normal = three::normalize(V3(world_->groundNormal(x, z, s.pos.y + 0.5)));
         s.R->rig.update(s.R->animAcc, st);
         s.R->pose_();
         s.R->animAcc = 0;
@@ -822,7 +838,7 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
         st.flail = s.fall == 1 ? clampd(s.v / 9, 0, 1) : 0;
         st.fall.roll = s.fside * PI / 2 * clampd(s.fall == 1 ? s.ft / 0.35 : 1, 0, 1) * (1 - three::smoothT(u, 0, 0.62)); st.fall.getUp = u;
       }
-      st.hasNormal = true; st.normal = three::normalize(V3(world_->groundNormal(x, z)));
+      st.hasNormal = true; st.normal = three::normalize(V3(world_->groundNormal(x, z, np.y + 0.5)));
       s.R->rig.update(s.R->animAcc, st);
       if (s.drag >= 0 && s.plate >= 0) drags->seat(size_t(s.drag), s.plate, dvec3(s.R->rig.plateSpot(V3(std::sin(s.heading), 0, std::cos(s.heading))) - V3(np)));
       s.R->pose_();
@@ -913,11 +929,22 @@ void Npcs::submit(Renderer& r, const dvec3& cam) {
     if (tl == 0) tl = 1;
     double nx = -tz / tl, nz = tx / tl;
     double ph = (o.u * 2) / o.wave * 6.283 + o.phase, lat = std::sin(ph) * o.amp, dl = std::cos(ph) * o.amp * 6.283 / o.wave;
-    double x = c0.x + tx * f + nx * lat, z = c0.y + tz * f + nz * lat, y = world_->height(x, z);
-    double d = glm::length(dvec3(x, y, z) - cam);
-    double k = int(i) >= active ? 0 : clampd((d - FAR_NEAR) / FAR_FADE, 0, 1);
+    double x = c0.x + tx * f + nx * lat, z = c0.y + tz * f + nz * lat;
+    // (the ground worked out anew for all of them every frame was a tenth of the time skiing took)
+    constexpr double SIDE = 10;
+    auto ground = [&](size_t i, double nx, double nz) {
+      vec3& q = farY_[size_t(o.path)][i];
+      if (q.x < -1e8f) for (int k = 0; k < 3; k++) q[k] = float(world_->height(P[i].x + nx * SIDE * (k - 1), P[i].y + nz * SIDE * (k - 1)));
+      const double s = clampd(lat / SIDE, -1, 1);
+      return s < 0 ? double(q.y) + (q.y - q.x) * s : double(q.y) + (q.z - q.y) * s;
+    };
+    const double far2 = (x - cam.x) * (x - cam.x) + (z - cam.z) * (z - cam.z);
     o.heading = std::atan2(tx / tl + nx * dl * 0.5, tz / tl + nz * dl * 0.5);
-    if (k <= 0) continue;
+    if (int(i) >= active || far2 > 4500.0 * 4500.0) continue;
+    const double y = ground(i0, nx, nz) * (1 - f) + ground(i0 + 1, nx, nz) * f;
+    double d = glm::length(dvec3(x, y, z) - cam);
+    double k = clampd((d - FAR_NEAR) / FAR_FADE, 0, 1);
+    if (k <= 0 || !r.visible(dvec3(x - 1.2, y - 0.5, z - 1.2), dvec3(x + 1.2, y + 2.4, z + 1.2))) continue;
     V3 fw(std::sin(o.heading), 0, std::cos(o.heading));
     three::Q q = three::mul(three::axisAngle(fw, -std::cos(ph) * 0.35), three::axisAngle(three::UP, o.heading));
     glm::dmat4 M = three::compose(V3(x, y, z), q, V3(k * 1.05));
@@ -929,7 +956,7 @@ void Npcs::submit(Renderer& r, const dvec3& cam) {
     if (L.empty() || !farModels_[c]) continue;
     if (L.size() > farCap_[c]) {
       farCap_[c] = uint32_t(std::max<size_t>(32, L.size() * 2));
-      farBatches_[c] = MatrixInstanceBatch();
+      farBatches_[c].release(*dev_);
       farBatches_[c].init(*dev_, *farModels_[c], farCap_[c]);
     }
     farBatches_[c].upload(*dev_, L);

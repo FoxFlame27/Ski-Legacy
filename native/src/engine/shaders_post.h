@@ -402,6 +402,91 @@ void main() {
 }
 )GLSL";
 
+// ---- the 3D drawn below the screen's size, brought up to it: an edge-adaptive kernel of 12 texels, after AMD's
+// FidelityFX Super Resolution 1 (EASU; (c) Advanced Micro Devices, MIT licence; written anew here). Round each pixel the
+// picture's gradients give the way the edge runs and how clear an edge it is; the kernel (a cheap Lanczos-2) is turned
+// along it, longer there and narrower across: edges stay thin and unbroken, flat parts stay soft. Its result keeps within
+// the four nearest texels, so nothing rings. On the tone-mapped picture: the eye's own steps of brightness.
+inline const char* kUpscaleFS = R"GLSL(
+in vec2 vNdc;
+out vec4 oColor;
+uniform sampler2D uSrc;
+uniform vec2 uRatio;      // source size / output size
+float lum(vec3 c) { return c.g + 0.5 * (c.r + c.b); }
+void look(inout vec2 dir, inout float len, float w, float up, float lf, float ce, float rt, float dn) {
+  vec2 g = vec2(rt - lf, dn - up);
+  vec2 most = vec2(max(abs(rt - ce), abs(ce - lf)), max(abs(dn - ce), abs(ce - up)));
+  vec2 k = clamp(abs(g) / max(most, vec2(1e-5)), 0.0, 1.0);   // (1: one steady edge, 0: a thin line or noise)
+  dir += g * w;
+  len += dot(k, k) * w;
+}
+void tap(inout vec3 sum, inout float ws, vec2 o, vec2 dir, vec2 k, float lob, float clp, vec3 c) {
+  vec2 v = vec2(dot(o, dir), dot(o, vec2(-dir.y, dir.x))) * k;
+  float d2 = min(dot(v, v), clp), a = 0.4 * d2 - 1.0, b = lob * d2 - 1.0;
+  float w = (1.5625 * a * a - 0.5625) * (b * b);
+  sum += c * w; ws += w;
+}
+void main() {
+  ivec2 top = textureSize(uSrc, 0) - 1;
+  vec2 p = gl_FragCoord.xy * uRatio - 0.5, f = floor(p), r = p - f;
+  ivec2 q = ivec2(f);
+#define PIC(x, y) texelFetch(uSrc, clamp(q + ivec2(x, y), ivec2(0), top), 0).rgb
+  vec3 cb = PIC(0, -1), cc = PIC(1, -1);
+  vec3 ce = PIC(-1, 0), cf = PIC(0, 0), cg = PIC(1, 0), ch = PIC(2, 0);
+  vec3 ci = PIC(-1, 1), cj = PIC(0, 1), ck = PIC(1, 1), cl = PIC(2, 1);
+  vec3 cn = PIC(0, 2), co = PIC(1, 2);
+  float lb = lum(cb), lc = lum(cc), le = lum(ce), lf = lum(cf), lg = lum(cg), lh = lum(ch);
+  float li = lum(ci), lj = lum(cj), lk = lum(ck), ll = lum(cl), ln = lum(cn), lo = lum(co);
+  vec2 dir = vec2(0.0); float len = 0.0;
+  look(dir, len, (1.0 - r.x) * (1.0 - r.y), lb, le, lf, lg, lj);
+  look(dir, len, r.x * (1.0 - r.y), lc, lf, lg, lh, lk);
+  look(dir, len, (1.0 - r.x) * r.y, lf, li, lj, lk, ln);
+  look(dir, len, r.x * r.y, lg, lj, lk, ll, lo);
+  float d2 = dot(dir, dir);
+  dir = d2 < 3.0517578e-5 ? vec2(1.0, 0.0) : dir * inversesqrt(d2);
+  len = 0.25 * len * len;
+  float stretch = 1.0 / max(abs(dir.x), abs(dir.y));          // (a diagonal edge's texels lie farther apart)
+  vec2 k = vec2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
+  float lob = 0.5 - 0.29 * len, clp = 1.0 / lob;
+  vec3 sum = vec3(0.0); float ws = 0.0;
+  tap(sum, ws, vec2(0.0, -1.0) - r, dir, k, lob, clp, cb); tap(sum, ws, vec2(1.0, -1.0) - r, dir, k, lob, clp, cc);
+  tap(sum, ws, vec2(-1.0, 0.0) - r, dir, k, lob, clp, ce); tap(sum, ws, vec2(0.0, 0.0) - r, dir, k, lob, clp, cf);
+  tap(sum, ws, vec2(1.0, 0.0) - r, dir, k, lob, clp, cg); tap(sum, ws, vec2(2.0, 0.0) - r, dir, k, lob, clp, ch);
+  tap(sum, ws, vec2(-1.0, 1.0) - r, dir, k, lob, clp, ci); tap(sum, ws, vec2(0.0, 1.0) - r, dir, k, lob, clp, cj);
+  tap(sum, ws, vec2(1.0, 1.0) - r, dir, k, lob, clp, ck); tap(sum, ws, vec2(2.0, 1.0) - r, dir, k, lob, clp, cl);
+  tap(sum, ws, vec2(0.0, 2.0) - r, dir, k, lob, clp, cn); tap(sum, ws, vec2(1.0, 2.0) - r, dir, k, lob, clp, co);
+  oColor = vec4(clamp(sum / ws, min(min(cf, cg), min(cj, ck)), max(max(cf, cg), max(cj, ck))), 1.0);
+}
+)GLSL";
+
+// ---- and sharpened there (after the same package's RCAS): as much as the neighbours allow before anything would clip,
+// less where a single pixel stands out (noise). uSharpen: 1 the most. The dither comes last, so the sharpening leaves it alone
+inline const char* kCrispFS = R"GLSL(
+in vec2 vNdc;
+out vec4 oColor;
+uniform sampler2D uSrc;
+uniform float uSharpen, uDither;
+float lum(vec3 c) { return c.g + 0.5 * (c.r + c.b); }
+void main() {
+  ivec2 q = ivec2(gl_FragCoord.xy), top = textureSize(uSrc, 0) - 1;
+  vec3 e = texelFetch(uSrc, min(q, top), 0).rgb;
+  vec3 b = texelFetch(uSrc, clamp(q + ivec2(0, -1), ivec2(0), top), 0).rgb, d = texelFetch(uSrc, clamp(q + ivec2(-1, 0), ivec2(0), top), 0).rgb;
+  vec3 f = texelFetch(uSrc, clamp(q + ivec2(1, 0), ivec2(0), top), 0).rgb, h = texelFetch(uSrc, clamp(q + ivec2(0, 1), ivec2(0), top), 0).rgb;
+  vec3 lo = min(min(b, d), min(f, h)), hi = max(max(b, d), max(f, h));
+  vec3 most = max(-min(lo, e) / max(4.0 * hi, vec3(1e-4)), (1.0 - max(hi, e)) / min(4.0 * lo - 4.0, vec3(-1e-4)));
+  float k = clamp(max(most.r, max(most.g, most.b)), -0.1875, 0.0) * uSharpen;
+  float lb = lum(b), ld = lum(d), le = lum(e), lf = lum(f), lh = lum(h);
+  float span = max(max(max(lb, ld), max(lf, lh)), le) - min(min(min(lb, ld), min(lf, lh)), le);
+  k *= 1.0 - 0.5 * clamp(abs(0.25 * (lb + ld + lf + lh) - le) / max(span, 1e-4), 0.0, 1.0);
+  vec3 c = (k * (b + d + f + h) + e) / (4.0 * k + 1.0);
+  if (uDither > 0.0) {
+    vec2 fc = gl_FragCoord.xy;
+    c += (fract(sin(dot(fc, vec2(12.9898, 78.233))) * 43758.5453) + fract(sin(dot(fc, vec2(39.3468, 11.135))) * 24634.6345) - 1.0) / 255.0;
+  }
+  oColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+}
+)GLSL";
+
 inline const char* kCopyFS = R"GLSL(
 in vec2 vNdc;
 out vec4 oColor;

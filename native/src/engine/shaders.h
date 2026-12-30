@@ -61,18 +61,20 @@ layout(std140) uniform Frame {
   vec4 uCave;           // rgb what light there is deep in a tunnel (x albedo)
 };
 // how much of the day reaches a place: all of it outside, none some twenty metres into a railway tunnel
-float slDay(vec3 rel) {
+// (lining: a tunnel's own wall, round every bend of it, and of the tunnels further off as well)
+float slDay(vec3 rel, bool lining) {
   float mode = uMouth[1].w;
   if (mode < 0.5) return 1.0;
-  float day = mode > 1.5 ? 0.0 : 1.0;
+  float day = mode > 1.5 || lining ? 0.0 : 1.0;
   for (int i = 0; i < 4; i += 2) {
     if (uMouth[i + 1].w < 0.5) break;
     vec3 d = rel - uMouth[i].xyz, o = uMouth[i + 1].xyz;
     float deep = -(d.x * o.x + d.z * o.z), falls = 1.0 - smoothstep(0.4, 17.0, deep);
     if (mode > 1.5) { day = max(day, falls * falls); continue; }
+    if (lining) { falls = 1.0 - smoothstep(0.4, 17.0, max(deep, length(d) - uMouth[i].w - 3.0)); day = max(day, falls * falls); continue; }
     if (deep <= 0.4 || deep > 320.0) continue;
     float y = d.y + deep * o.y;
-    if (abs(d.x * o.z - d.z * o.x) < uMouth[i].w + 0.3 + min(deep * 0.35, 20.0) && y > -1.2 && y < 7.4) day = min(day, falls * falls);
+    if (abs(d.x * o.z - d.z * o.x) < uMouth[i].w + 0.3 + min(deep * 0.35, 20.0) && y > -1.2 - min(deep * 0.04, 5.0) && y < 7.4 + min(deep * 0.04, 5.0)) day = min(day, falls * falls);
   }
   return day;
 }
@@ -147,10 +149,11 @@ bool slLodGone(vec2 fade, vec2 how, vec3 o, float a) {   // a: the pixel's own t
 }
 // (Dec 30 2026, the user: trees "horrible from like 5m": every bough within 3.2 m of the eye was torn into scraps the
 // size of a hand. Only what is right at the lens goes now, needle by needle)
-// (softly, as if out of focus: how much of it is still there. In scraps it stood before the sky like a swarm of crumbs)
-float slBoughLeft(vec2 uv, float nd) {
-  if (nd >= 1.05 || (uv.x > 0.5 && uv.x < 0.75 && uv.y > 0.75)) return 1.0;   // (never the stem: the bark's corner of the trees' texture)
-  return smoothstep(0.35, 1.05, nd);
+// (how near the eye it ends: from needle to needle a little further or nearer, the light ones first, so it ends in needles.
+// Faded out it was a grid of dots on the presets with two samples a pixel)
+float slBoughEnd(vec2 uv, vec3 tex) {
+  if (uv.x > 0.5 && uv.x < 0.75 && uv.y > 0.75) return 0.0;   // (never the stem: the bark's corner of the trees' texture)
+  return 0.5 + 0.35 * clamp(dot(tex, vec3(0.2126, 0.7152, 0.0722)) * 6.0, 0.0, 1.0);
 }
 )GLSL";
 
@@ -920,7 +923,7 @@ void main() {
   if (slClipped(vRel)) discard;
   if (SHK > 0.5 && SHK < 1.5) {   // (boughs right at the lens dissolve, as in the prepass)
     float nd = length(vRel);
-    if (vTint.a >= 0.0 && slBoughLeft(vUV, nd) <= ign(gl_FragCoord.xy)) discard;
+    if (vTint.a >= 0.0 && nd < 0.86 && nd < slBoughEnd(vUV, textureLod(uBase, vUV, 1.0).rgb)) discard;
   }
 #ifdef SL_HURT
   if (slHurtGone()) discard;
@@ -1631,7 +1634,7 @@ void main() {
     col += envRadiance(r, 0.03) * F * saturate(1.0 + 1.5 * dot(r, gn)) * 1.2;
     base.a = mix(base.a, 1.0, F);
   }
-  float day = slDay(vRel);
+  float day = slDay(vRel, kind == 19);
   if (day < 1.0) col = col * day + base.rgb * uCave.rgb * (1.0 - day);
   col += em + localLights(base.rgb * (1.0 - metallic), n, vRel, v, rough, mix(vec3(0.04), base.rgb, metallic));
   vec3 aired = applyFog(col, vRel);
@@ -1907,15 +1910,16 @@ void main() {
   if (slClipped(vRel)) discard;
   // (boughs right at the lens dissolve: skiing through a tree they never fill the whole picture)
   float nd = length(vRel);
-  float left = slBoughLeft(vUV, nd), dth = ign(gl_FragCoord.xy);
+  vec4 bt = uFlags.x > 0.5 ? texture(uBase, vUV) : vec4(1.0);   // (one look-up for both)
+  float over = nd - slBoughEnd(vUV, bt.rgb), left = over / max(fwidth(over), 1e-4) + 0.5;
 #ifdef SL_A2C
   if (left < 0.02) discard;
 #else
-  if (left <= dth) discard;
+  if (left < 0.5) discard;
 #endif
   float al = 1.0;
   if (uMat.w >= 0.0) {
-    float ba = uBaseColor.a * (uFlags.x > 0.5 ? texture(uBase, vUV).a : 1.0);
+    float ba = uBaseColor.a * bt.a;
     float a = (ba - uMat.w) / max(fwidth(ba), 1e-4) + 0.5;
 #ifdef SL_A2C
     if (a < 0.02) discard;
@@ -1925,8 +1929,7 @@ void main() {
 #endif
   }
 #ifdef SL_A2C
-  // (as many of the pixel's samples as are left of it; the steps between them broken up from pixel to pixel)
-  if (left < 1.0) { al *= clamp(left + (dth - 0.5) * 0.25, 0.0, 1.0); if (al < 0.02) discard; }
+  if (left < 1.0) { al *= left; if (al < 0.02) discard; }
 #endif
   oColor = vec4(1.0, 1.0, 1.0, al);
 }

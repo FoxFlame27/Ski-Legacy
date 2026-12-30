@@ -25,6 +25,7 @@
 #include "world/resort.h"
 #include "world/rail_sweep.h"
 #include "world/rail_signs.h"
+#include "world/way_signs.h"
 #include "world/transport.h"
 #include "game/buses.h"
 #include "game/drive.h"
@@ -747,6 +748,8 @@ int runGame(const GameOptions& opt) {
   sweep.buildTunnelLamps(*dev, transport);
   RailSigns railSigns;   // (the stations' name boards, departure displays, posters and clocks)
   if (const nlohmann::json* net = resort.transportNet(); net && net->contains("railSigns")) railSigns.init(*dev, resort.fonts(), (*net)["railSigns"]);
+  WaySigns waySigns;   // (the village's yellow signposts: the way to the station)
+  waySigns.init(*dev, resort.fonts(), [&](double x, double z) { return world.groundHeight(x, z); });
   memAt("rail sweep");
   VehicleModels vmodels;
   vmodels.load(*dev, assets, transport, resort);
@@ -862,6 +865,7 @@ int runGame(const GameOptions& opt) {
     nightRuns.build(*dev, assets, world, scenery, resort.fonts(), nr, gs, gy);
     std::vector<Collider> all = scenery.colliders();
     all.insert(all.end(), nightRuns.colliders().begin(), nightRuns.colliders().end());
+    waySigns.addColliders(all);
     scenery.setColliders(std::move(all));
   }
   struct Hut { std::string name; double x, z; };
@@ -1017,6 +1021,7 @@ int runGame(const GameOptions& opt) {
   // profiling toggles: SKI_LEGACY_DEBUG=noterrain,notrees,novillage,noskier
   std::string dbg = std::getenv("SKI_LEGACY_DEBUG") ? std::getenv("SKI_LEGACY_DEBUG") : "";
   auto off = [&](const char* k) { return dbg.find(k) != std::string::npos; };
+  if (off("ridelog")) { railway.smoothCheck(); express.smoothCheck(); }
   bool drawTerrain = !off("noterrain"), drawTrees = !off("notrees"), drawVillage = !off("novillage"), drawSkier = !off("noskier");
   bool running = true, paused = false, qualityRestart = false;
   if (off("railclear")) { railClearance(resort, transport); running = false; }
@@ -1511,6 +1516,7 @@ int runGame(const GameOptions& opt) {
   auto throughDoor = [&](auto& line) {
     line.byDoor(player.pos, trainPalsAt);
     const TrainRide tr = line.ride();
+    if (player.skisOn) player.setSkisOn(false);   // (nobody walks through a train on skis: they are on your back when you get off)
     player.sitOn(tr.seat, tr.fwd);
     int ahead = 0;
     const int mine = line.doorNear(trainFrom);
@@ -2810,7 +2816,9 @@ int runGame(const GameOptions& opt) {
     const double ptFrame = perfMs();
     static const double testStep = [] { const char* e = std::getenv("SKI_LEGACY_FINE"); return e ? std::clamp(std::atof(e), 0.001, 0.1) : 1.0 / 60.0; }();   // (the tests' frame, s)
     static int fxOwed = 0, fxFrames = 1;   // (frames gone by since the last drawn one)
-    double frameDt = opt.autotest && !(hitchTest && at != AT::Menu) ? (at == AT::Ski ? testStep : at == AT::Race ? 0.05 : at == AT::Heli ? 1.0 / 30.0 : 0.1) : std::min(0.25, now - last);
+    static const bool uneven = off("uneven");   // (debug: frames as uneven as on a busy computer)
+    static const double UNEVEN[10] = {1, 1, 2, 1, 3, 1, 1.5, 2, 1, 2.5};
+    double frameDt = opt.autotest && !(hitchTest && at != AT::Menu) ? (at == AT::Ski ? testStep * (uneven ? UNEVEN[frame % 10] : 1) : at == AT::Race ? 0.05 : at == AT::Heli ? 1.0 / 30.0 : 0.1) : std::min(0.25, now - last);
     last = now;
     UiNav nav = navBuilder.build(ev, *plat, input, now);
     if ((opt.autotest && !atRealKeys) || mptest) { float wheel = nav.wheel; nav = UiNav{}; nav.mouse = vec2(-1); nav.wheel = wheel; }   // (the wheel stays real: pushWheel)
@@ -4298,6 +4306,7 @@ int runGame(const GameOptions& opt) {
       else { seatView = !seatView; rideCamReady = false; }
     }
     fc.toggleSkis = input.takePressed(Action::Skis);
+    if (rideKind != Ride::None || trainStep.on || trainOff.on) fc.toggleSkis = false;   // (Dec 30 2026, the user: never in the train, nor on the way into it or out; the bus and the cars alike)
     fc.lookX = paused ? 0 : input.lookX(); fc.lookY = paused ? 0 : input.lookY(); fc.wheel = input.wheel();
     fc.now = opt.autotest ? simTime : now; fc.lastLook = opt.autotest ? -1e9 : input.lastLookTime();
     fc.fovSetting = fovSetting; fc.camShake = save.settingOn("camShake");
@@ -5842,6 +5851,23 @@ int runGame(const GameOptions& opt) {
       cam.lookAt(rideCamPos, focus);
       cam.fovY = 62; cam.nearZ = 0.2f;
     }
+    if (off("ridelog") && (rideKind == Ride::Rail || rideKind == Ride::Express) && !trainStep.on && frameDt > 0) {
+      // (debug: whether you, your eyes or the train jump while it rides: your place and the camera in the car's own frame, and
+      // how far the train went against its own speed)
+      const TrainRide tr = rideKind == Ride::Rail ? railway.ride() : express.ride();
+      const glm::dmat4 I = glm::inverse(tr.car);
+      const dvec3 e = dvec3(I * glm::dvec4(cam.pos, 1)), b = dvec3(I * glm::dvec4(player.renderPos, 1)), c = dvec3(tr.car[3]);
+      static dvec3 e0(0), b0(0), c0(0); static double v0 = -1, eye = 0, body = 0, train = 0, back = 0, top = 0; static int n = 0, view = -1;
+      if (v0 >= 0 && view == int(seatView) && glm::length(c - c0) < 60) {
+        eye = std::max(eye, glm::length(e - e0)); body = std::max(body, glm::length(b - b0)); top = std::max(top, tr.speed);
+        const double went = glm::length(c - c0), should = (v0 + tr.speed) / 2 * frameDt * (fastHeld ? 0 : 1);
+        if (!fastHeld) { train = std::max(train, std::fabs(went - should)); if (glm::dot(c - c0, tr.fwd) < -0.01) back++; }
+        static int told = 0;
+        if (told < 24 && (glm::length(e - e0) > 0.03 || (!fastHeld && std::fabs(went - should) > 0.15))) { told++; SL_INFO("[ridelog] frame %d (%.3f s): eye %.1f %.1f %.1f cm, train went %.2f m, its speed says %.2f m (%.1f -> %.1f m/s)", n, frameDt, (e.x - e0.x) * 100, (e.y - e0.y) * 100, (e.z - e0.z) * 100, went, should, v0, tr.speed); }
+        if (++n % 300 == 0) { SL_INFO("[ridelog] %d frames, %s: eye moves up to %.2f cm a frame in the car, body %.2f cm, train off its speed by up to %.2f cm, top %.0f km/h", n, seatView ? "seat" : "outside", eye * 100, body * 100, train * 100, top * 3.6); eye = body = train = top = 0; }
+      }
+      e0 = e; b0 = b; c0 = c; v0 = tr.speed; view = int(seatView);
+    }
     if (camOut.t < 1) {   // (out of the train or bus: your eyes back to the camera behind you, no cut)
       if (rideKind != Ride::None) camOut.t = 1;
       else {
@@ -7340,7 +7366,7 @@ int runGame(const GameOptions& opt) {
     if (drawVillage && !indoor) breakFx.submit(renderer);
     if (!indoor) treeFx.submit(renderer);
     if (drawVillage && !indoor) sweep.submit(renderer, cam.pos);
-    if (drawVillage && !indoor) { railSigns.update(hour, cam.pos); railSigns.submit(renderer, cam.pos); }
+    if (drawVillage && !indoor) { railSigns.update(hour, cam.pos); railSigns.submit(renderer, cam.pos); waySigns.submit(renderer, cam.pos); }
     if (drawVillage && !indoor) {
       vdraw.begin();
       drive.addDraw(vdraw, cam.pos);

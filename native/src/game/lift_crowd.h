@@ -62,6 +62,9 @@ private:
     int look = 0, lane = 0, slot = 0, car = -1, seat = 0, leg = 0;
     dvec2 p{0}, from{0};   // in the terminal's frame (the bottom's; Off: the top's)
     double h = 0, v = 0, t = 0;
+    // (Dec 30 2026, the user: "when people get on the chairlift they all kinda get on it at the same time, same for the gondola")
+    // everybody in their own time: how fast they are, how long until they react, when and how quickly they sit down
+    double pace = 0, wake = -1, delay = 0, sitAt = 0, sitFor = 0.6, rate = 1.18, face = 0;
     bool onSkis = true;
     bool arcOn = false; double arcS = 0, turnV = 0; LoadArc arc;   // (a chair: on the curve onto the mat)
     CabinStep step;        // (into the cabin, out of it)
@@ -78,7 +81,7 @@ private:
   struct Mine { int line = -1, lane = 0, slot = -1, car = -1, before = -1; bool gondola = false; dvec2 p{0}; } mine_;
   void chairs(double dt, int li, LiftLine& l, Line& Q, const dvec3& cam, double busy, bool atBottom);
   void cabins(double dt, int li, LiftLine& l, Line& Q, const dvec3& cam, double busy, bool atBottom);
-  void moveUp(int li, Line& Q, bool gondola);
+  void moveUp(double dt, int li, Line& Q, bool gondola);
   bool slotFree(int li, const Line& Q, int lane, int slot) const;
   int lastSlot(int li, int lane) const;
   std::map<int, Line> lines_;

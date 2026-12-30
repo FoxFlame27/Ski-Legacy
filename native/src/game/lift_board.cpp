@@ -386,6 +386,11 @@ bool LiftBoarding::scene(Camera& cam, double dt) {
     const double z = liftgeo::LOAD_Z + 3.7, on = after_ < 90 ? std::max(0.0, t.into(player_.renderPos).y + 4.2 - z) : 0.0;
     eye = t.local(-0.85 - 0.2 * std::min(on, 3.0), z + on); eye.y = std::max(g + 1.6, world_.groundHeight(eye.x, eye.z) + 1.2);
     if (after_ < 90) eye.y = std::max(eye.y, g + 1.6 + (player_.renderPos.y + 0.5 - g - 1.6) * std::min(1.0, on / 3.0));
+    // (somebody else's chair swings past half a metre away: the view goes up over it like a crane, and down again for yours)
+    double near = 99;
+    for (size_t c = 0; c < l.pos.size(); c++) if (int(c) != sceneCar_) near = std::min(near, std::hypot(l.pos[c].x - eye.x, l.pos[c].z - eye.z));
+    const double k = std::clamp((5.4 - near) / 3.0, 0.0, 1.0);
+    eye.y += 1.6 * k * k * (3 - 2 * k);
     }
     cam.fovY = 54;
   }

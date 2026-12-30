@@ -165,7 +165,11 @@ public:
   std::string upcomingWeather() const;
   double upcomingIn() const;               // s until the forecast comes (-1 unknown)
   /// ms on a line's shared timeline (server clock + its speed-up: the trains' timetables)
+  /// (Dec 30 2026, the user: "the train kinda lags back") as it is drawn: it runs on evenly from frame to frame and is only
+  /// ever steered towards the shared time, a little quicker or slower; it never steps back when the clock is corrected or
+  /// when the word of somebody's fast-forward gets here late
   double lineTime(const std::string& key) const;
+  double lineTarget(const std::string& key) const;
 
   // ---- money and purchases (the server's number wins)
   void setServerMoney(int64_t v);
@@ -255,6 +259,9 @@ public:
   bool resumed = false;
 
 private:
+  mutable std::map<std::string, double> lineShown_;   // the lines' times as drawn
+  double lineWall_ = -1;
+  void runLines(double dt);
   void enter(const Json& d);
   void setWorld(const Json& w);
   void bind();

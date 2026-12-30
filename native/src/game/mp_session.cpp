@@ -657,7 +657,21 @@ double Multiplayer::raceQueueIn(const std::string& race) const {
 }
 std::string Multiplayer::upcomingWeather() const { return jstr(clock_, "upcoming"); }
 double Multiplayer::upcomingIn() const { return clock_.contains("nextAt") ? std::max(0.0, (jdbl(clock_, "nextAt") - net.serverNow()) / 1000) : -1; }
-double Multiplayer::lineTime(const std::string& key) const {
+double Multiplayer::lineTime(const std::string& key) const { return lineShown_.try_emplace(key, lineTarget(key)).first->second; }
+void Multiplayer::runLines(double dt) {
+  const double wall = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  const double ms = lineWall_ < 0 ? 0 : dt < 0.24 ? dt * 1000 : wall - lineWall_;   // (after a long stall: what really went by)
+  lineWall_ = wall;
+  for (auto& [key, t] : lineShown_) {
+    auto it = warps.find(key);
+    const double rate = it == warps.end() ? 1 : std::max(1.0, jdbl(it->second, "rate", 1)), to = lineTarget(key), step = ms * rate;
+    t += step;
+    const double off = to - t;
+    if (std::fabs(off) > 4000) t = to;   // (just joined, a laptop that slept)
+    else t += std::clamp(off * (1 - std::exp(-ms * 0.0025)), -0.5 * step, step);
+  }
+}
+double Multiplayer::lineTarget(const std::string& key) const {
   double now = net.serverNow();
   auto it = warps.find(key);
   if (it == warps.end()) return now;
@@ -1072,7 +1086,8 @@ void Multiplayer::updateRemotes(double dt) {
 void Multiplayer::update(double dt, bool paused) {
   paused_ = paused;
   net.update();
-  if (!active_) return;
+  if (!active_) { lineShown_.clear(); lineWall_ = -1; return; }
+  runLines(dt);
   // the day of the world clock
   if (auto day = dayNow(); day && host.save->day != *day) host.save->day = *day;
   guardMoney();

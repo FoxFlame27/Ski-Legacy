@@ -106,7 +106,11 @@ public:
 private:
   struct State { double s = 0; int dir = 0; double speed = 0; int at = -1; std::string leg; };
   State trainState(double t, double phase) const;
-  double tripS(double t) const;
+  double tripS(double t, bool raw = false) const;   // (raw: as the timetable's grid has it, for what counts as "at a station")
+public:
+  /// (debug ridelog) the whole timetable, 60 times a second: where a train ever moves otherwise than its speed says
+  void smoothCheck() const;
+private:
   double speedAt(double s) const;
   double boardingU(int st, int dir) const;
   double haltArrival(const std::string& id) const;
@@ -221,6 +225,9 @@ private:
   struct Way { int dir; std::vector<Seg> segs; double loop = 0; };
   struct State { double s = 0, speed = 0, u = 0, left = 0; int at = -1, next = -1, seg = 0; };
   State trainState(const Way& w, double u) const;
+public:
+  void smoothCheck() const;
+private:
   const Way& way(int dir) const { return dir > 0 ? up_ : down_; }
   double u(int k) const;
   void carMatrix(int k, int car, glm::dmat4& M) const;

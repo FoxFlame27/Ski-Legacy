@@ -157,19 +157,46 @@ void Railway::init() {
   SL_INFO("railway: %s, %zu trains of %d cars, cycle %.0f s (trip %.0f s)", t_.rail.name.c_str(), trains_.size(), ncars_, t_.rail.cycle, t_.rail.trip);
 }
 
-double Railway::tripS(double t) const {
+// (Dec 30 2026, the user: "the train kinda lags back") From one point of the grid to the next a train gains or loses speed
+// evenly, it does not run through it at one pace: x = how much of the time has gone, v0 and v1 the speeds at its ends.
+static double evenly(double x, double v0, double v1) { return v0 + v1 > 1e-6 ? x * (2 * v0 + (v1 - v0) * x) / (v0 + v1) : x; }
+// ... and it stands exactly at its platform while the timetable starts at the grid's next point: the up to one metre in
+// between goes over the first (and the last) seconds, not in one frame
+constexpr double EASE = 10;
+static double smooth01(double x) { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); }
+
+double Railway::tripS(double t, bool raw) const {
   const auto& R = t_.rail;
   const double STEP = R.line.step;
-  if (t <= 0) return R.i0 * STEP;
-  if (t >= R.T[size_t(R.i1)]) return R.i1 * STEP;
+  if (raw && t <= 0) return R.i0 * STEP;
+  if (raw && t >= R.T[size_t(R.i1)]) return R.i1 * STEP;
+  if (t <= 0) return R.tripS0;
+  if (t >= R.T[size_t(R.i1)]) return R.tripS1;
+  const double ends = raw ? 0 : (R.tripS0 - R.i0 * STEP) * (1 - smooth01(t / EASE)) + (R.tripS1 - R.i1 * STEP) * (1 - smooth01((R.T[size_t(R.i1)] - t) / EASE));
   int lo = R.i0, hi = R.i1;
   while (hi - lo > 1) { int m = (lo + hi) >> 1; if (R.T[size_t(m)] <= t) lo = m; else hi = m; }
   double span = R.T[size_t(hi)] - R.T[size_t(lo)];
   for (auto& st : R.stops) if (st.second == lo) {   // the step that holds a halt's dwell: stand, then roll on
     double travel = STEP / std::max((R.V[size_t(hi)] + R.V[size_t(lo)]) / 2.0, 0.25);
-    return (lo + clamp((t - R.T[size_t(lo)] - (span - travel)) / travel, 0, 1)) * STEP;
+    const double x = clamp((t - R.T[size_t(lo)] - (span - travel)) / travel, 0, 1);
+    return (lo + (raw ? x : evenly(x, R.V[size_t(lo)], R.V[size_t(hi)]))) * STEP + ends;
   }
-  return (lo + (span > 0 ? (t - R.T[size_t(lo)]) / span : 0)) * STEP;
+  const double x = span > 0 ? (t - R.T[size_t(lo)]) / span : 0;
+  return (lo + (raw ? x : evenly(x, R.V[size_t(lo)], R.V[size_t(hi)]))) * STEP + ends;
+}
+void Railway::smoothCheck() const {
+  if (!t_.rail.ok) return;
+  double worst = 0, at = 0, jerk = 0, jat = 0; State a = trainState(0, 0);
+  int over = 0;
+  for (double t = 1 / 60.0; t < t_.rail.cycle; t += 1 / 60.0) {
+    const State b = trainState(t, 0);
+    const double off = std::fabs(std::fabs(b.s - a.s) - (a.speed + b.speed) / 120), dv = std::fabs(b.speed - a.speed) * 60;
+    if (off > 0.03) over++;
+    if (off > worst) { worst = off; at = t; }
+    if (dv > jerk) { jerk = dv; jat = t; }
+    a = b;
+  }
+  SL_INFO("[smooth] mountain train: a frame's way off its speed by up to %.2f cm (at %.1f s, %s), %d frames over 3 cm; speed changes by up to %.1f m/s2 (at %.1f s)", worst * 100, at, trainState(at, 0).leg.c_str(), over, jerk, jat);
 }
 double Railway::speedAt(double s) const { int i = int(std::lround(clamp(s / t_.rail.line.step, 0, t_.rail.line.n - 1))); return t_.rail.V[size_t(i)]; }
 
@@ -183,8 +210,13 @@ Railway::State Railway::trainState(double t, double phase) const {
   else if (u < T + R.dwellEnd) { o.s = R.tripS1; o.dir = 0; o.leg = "top"; }
   else if (u < 2 * T + R.dwellEnd) { o.s = tripS(2 * T + R.dwellEnd - u); o.dir = -1; o.leg = "down"; }
   else { o.s = R.tripS0; o.dir = 0; o.leg = "bottom"; }
-  o.speed = o.dir ? speedAt(o.s) : 0;
-  for (size_t i = 0; i < R.stations.size(); i++) if (std::fabs(o.s - R.stations[i].s) < 1.5 && o.speed < 0.5) o.at = int(i);
+  const double grid = o.dir > 0 ? tripS(u, true) : o.dir < 0 ? tripS(2 * T + R.dwellEnd - u, true) : o.s, slow = o.dir ? speedAt(grid) : 0;
+  for (size_t i = 0; i < R.stations.size(); i++) if (std::fabs(grid - R.stations[i].s) < 1.5 && slow < 0.5) o.at = int(i);
+  if (o.dir) {   // (its speed as it runs: between the grid's points too)
+    const double q = clamp(o.s / R.line.step, 0, double(R.line.n) - 1.001); const size_t a = size_t(q);
+    o.speed = R.V[a] + (R.V[a + 1] - R.V[a]) * (q - double(a));
+    if (o.at >= 0 && std::fabs(tripS(o.dir > 0 ? u + 0.05 : 2 * T + R.dwellEnd - u - 0.05) - o.s) < 1e-6) o.speed = 0;   // (stands at a halt)
+  }
   return o;
 }
 double Railway::haltArrival(const std::string& id) const {
@@ -711,10 +743,31 @@ Express::State Express::trainState(const Way& w, double u) const {
   int lo = std::min(g.ia, g.ib), hi = std::max(g.ia, g.ib);
   while (hi - lo > 1) { int mid = (lo + hi) >> 1; if (Tm_[size_t(mid)] <= target) lo = mid; else hi = mid; }
   double f = clamp((target - Tm_[size_t(lo)]) / std::max(1e-6, Tm_[size_t(hi)] - Tm_[size_t(lo)]), 0, 1);
-  o.s = t_.express.line.wrap((lo + f) * t_.express.line.step);
+  const double STEP = t_.express.line.step, V0 = t_.express.V[size_t(lo)], V1 = t_.express.V[size_t(hi)];
+  // (stands at its platform, the timetable starts and ends at the grid's next point: see tripS)
+  auto short_ = [&](int st, int i) { const double L1 = t_.express.line.length, d = t_.express.stations[size_t(st)].s - i * STEP; return d - L1 * std::round(d / L1); };
+  const double ends = short_(g.a, g.ia) * (1 - smooth01(tau / EASE)) + short_(g.b, g.ib) * (1 - smooth01((g.dur - tau) / EASE));
+  o.s = t_.express.line.wrap((lo + evenly(f, V0, V1)) * STEP + ends);
+  f = evenly(f, V0, V1);
   o.speed = t_.express.V[size_t(lo)] + (t_.express.V[size_t(hi)] - t_.express.V[size_t(lo)]) * f;
   o.at = -1; o.next = g.b;
   return o;
+}
+void Express::smoothCheck() const {
+  if (trains_.empty()) return;
+  for (const Way* w : {&up_, &down_}) {
+    double worst = 0, at = 0, jerk = 0, jat = 0; int over = 0; State a = trainState(*w, 0);
+    for (double t = 1 / 60.0; t < w->loop; t += 1 / 60.0) {
+      const State b = trainState(*w, t);
+      double d = std::fabs(b.s - a.s); d = std::min(d, std::fabs(t_.express.line.length - d));
+      const double off = std::fabs(d - (a.speed + b.speed) / 120), dv = std::fabs(b.speed - a.speed) * 60;
+      if (off > 0.03) over++;
+      if (off > worst) { worst = off; at = t; }
+      if (dv > jerk) { jerk = dv; jat = t; }
+      a = b;
+    }
+    SL_INFO("[smooth] Legacy Express %s: a frame's way off its speed by up to %.2f cm (at %.1f s, seg %d), %d frames over 3 cm; speed changes by up to %.1f m/s2 (at %.1f s)", w->dir > 0 ? "clockwise" : "back", worst * 100, at, trainState(*w, at).seg, over, jerk, jat);
+  }
 }
 double Express::u(int k) const {
   const Train& tr = trains_[size_t(k)];

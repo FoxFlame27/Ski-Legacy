@@ -167,7 +167,7 @@ void Player::changeTick(double h) {
   const double T = changeOff_ ? SKIS_OFF_T : SKIS_ON_T, was = changeT_ / T;
   changeT_ += h;
   const double now = changeT_ / T;
-  for (double k : {changeOff_ ? 0.15 : 0.59, changeOff_ ? 0.46 : 0.87}) if (was < k && now >= k) events.push_back({PlayerEvent::Type::SkiClick, 0});
+  for (double k : {changeOff_ ? 0.13 : 0.64, changeOff_ ? 0.395 : 0.90}) if (was < k && now >= k) events.push_back({PlayerEvent::Type::SkiClick, 0});
   prevPos = pos;
   vel = dvec3(0); parked = true; ctl_ = Ctl{}; tuck = false; charging = false; charge = 0; steer = edge = lean = 0; sideslip = 0;
   if (now >= 1) { changeT_ = -1; if (changeOff_) setSkisOn(false); }

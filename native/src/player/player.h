@@ -71,7 +71,7 @@ public:
   void release(double speed) { vel = dvec3(std::sin(heading), 0, std::cos(heading)) * speed; parked = false; prevVelYaw_ = heading; }
   void setSkisOn(bool on);
   /// taking the skis off, or stepping into them, by hand: it takes its time (SkierRig::changeLayer), standing still
-  static constexpr double SKIS_OFF_T = 5.0, SKIS_ON_T = 3.0;
+  static constexpr double SKIS_OFF_T = 5.6, SKIS_ON_T = 4.3;
   bool changing() const { return changeT_ >= 0; }
   void changeSkis(bool off);                                   // (a lift's scene: start it; changeTick runs it on)
   void changeTick(double h);

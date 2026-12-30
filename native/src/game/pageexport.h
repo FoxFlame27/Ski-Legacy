@@ -1,6 +1,6 @@
 // (debug) what the little test page is made from: the ground, the trees and the lifts of a piece of the map, and the
 // character's movements as the game poses them.
-//   SKI_LEGACY_EXPORT="h,file,x0,z0,step,nx,nz;t,file,x0,z0,x1,z1;l,file"  (peaktest: written before its first summit)
+//   SKI_LEGACY_EXPORT="h,file,x0,z0,step,nx,nz;f,file,x0,z0,step,nx,nz;t,file,x0,z0,x1,z1;l,file"  (peaktest: written before its first summit)
 //   SKI_LEGACY_RIGDUMP=file   every frame drawn: time, place, heading, the skinning matrices, the skis and poles
 #pragma once
 #include "core/log.h"
@@ -32,6 +32,18 @@ inline void write(World& world, Lifts& lifts) {
       std::vector<float> row(static_cast<size_t>(nx), 0.f);
       for (int j = 0; j < nz; j++) {
         for (int i = 0; i < nx; i++) row[size_t(i)] = float(world.height(num(2) + i * num(4), num(3) + j * num(4), num(4) > 8 ? num(4) * 0.5 : 0));
+        std::fwrite(row.data(), 4, row.size(), f);
+      }
+    } else if (a[0] == "f" && a.size() >= 7) {   // (how thick the forest stands, 0..1: f,file,x0,z0,step,nx,nz)
+      const int nx = int(num(5)), nz = int(num(6));
+      const double st = num(4), e2 = st * 0.5;
+      std::vector<float> row(static_cast<size_t>(nx), 0.f);
+      for (int j = 0; j < nz; j++) {
+        for (int i = 0; i < nx; i++) {
+          const double x = num(2) + i * st, z = num(3) + j * st, h = world.height(x, z, e2);
+          const double sl = std::hypot(world.height(x + e2, z, e2) - world.height(x - e2, z, e2), world.height(x, z + e2, e2) - world.height(x, z - e2, e2)) / st;
+          row[size_t(i)] = float(world.nearPad(x, z) ? 0.0 : world.forest(x, z, h, sl));
+        }
         std::fwrite(row.data(), 4, row.size(), f);
       }
     } else if (a[0] == "t" && a.size() >= 6) {

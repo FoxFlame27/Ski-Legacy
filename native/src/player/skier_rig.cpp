@@ -201,6 +201,21 @@ bool RigModel::build(std::shared_ptr<Model> m, const Model* anims, const std::fu
     double low = jy;
     for (size_t i = 0; i < nv; i++) { const V3 v = bindVertex(i, B); if (std::fabs(v.x - hipRest.x) < 0.022 && v.y > jy - 0.30 && v.y < low && std::fabs(v.z - hipRest.z) < 0.16) low = v.y; }
     crotch = std::clamp(jy - low, 0.08, 0.27);
+    double thick = 0; int seen = 0;
+    for (int k : {0, 1}) {
+      const int j = jointOf(b[k ? rUp : lUp]); if (j < 0) continue;
+      const V3 h = R.pos(b[k ? rUp : lUp]), kn = R.pos(b[k ? rLeg : lLeg]);
+      for (size_t i = 0; i < nv; i++) {
+        const float* q = &(*V)[i * 16];
+        double w = 0;
+        for (int m = 0; m < 4; m++) if (int(q[8 + m]) == j) w += q[12 + m];
+        if (w < 0.5) continue;
+        const V3 v = bindVertex(i, B);
+        const double t = (v.y - h.y) / std::min(-0.05, kn.y - h.y);
+        if (t > 0.4 && t < 0.7) { thick = std::max(thick, h.z + (kn.z - h.z) * t - v.z); seen++; }
+      }
+    }
+    if (seen > 8) thighBack = std::clamp(thick, 0.06, 0.14);
   }
   // clips (setupClips): root motion stripped, each cycle's natural speed measured
   hasClips = false;
@@ -541,7 +556,7 @@ void SkierRig::snapPose() {
   fallLift_ = 0; fallLiftV_ = 0;
   airW_ = 0;
   for (auto& p : plant_) p.t = 1;
-  sk_.init = false; poleDirOk_ = false;
+  sk_.init = false; poleDirOk_ = false; poleShow_[0].own = poleShow_[1].own = -1;
   fj_.init = false; fj_.w = 0;
 }
 
@@ -778,7 +793,7 @@ void SkierRig::update(double dt, const RigState& st) {
   }
   updateGear(dt, st, fwd, right);
   if (mode == Mode::Ski && st.change >= 0 && hasSkis_ && !carry_) changeGear(st, fwd, right);
-  clearPoles(dt, st, right);
+  settlePoles(dt, st, fwd, right);
   if (st.rack > 0 && hasSkis_) rackLayer(dt, st, fwd, right);
   for (int i = 0; i < 2; i++) if (st.skiLies[i]) {
     skis[i].p = st.skiLiesP[i];
@@ -877,7 +892,8 @@ void SkierRig::fixPosture(const V3& right) {
   rotateWorld(M_->b[RigModel::spine2], right, -M_->postureFix * 0.3);
 }
 // "Rotate the hand so its fingers point along `dir` and its palm faces `palm` (world vectors)."
-void SkierRig::aimHand(int i, const V3& dir, const V3& palm) {
+void SkierRig::aimHand(int i, const V3& dir, const V3& palm, double w) {
+  if (w <= 0) return;
   const RigModel::Hand& hg = M_->hand[i];
   int hand = M_->b[i == 0 ? RigModel::lHand : RigModel::rHand];
   if (!hg.ok) return;
@@ -892,7 +908,7 @@ void SkierRig::aimHand(int i, const V3& dir, const V3& palm) {
     double ang = std::atan2(glm::dot(glm::cross(pn, pt), d), glm::dot(pn, pt));
     q = mul(axisAngle(d, ang), q);
   }
-  setWorldQuat(hand, q);
+  setWorldQuat(hand, w < 1 ? three::slerp(wquat(hand), q, w) : q);
 }
 void SkierRig::relaxHand(int i, const V3& palm, double curl) {
   int fore = M_->b[i == 0 ? RigModel::lFore : RigModel::rFore], hand = M_->b[i == 0 ? RigModel::lHand : RigModel::rHand];
@@ -1792,10 +1808,12 @@ void SkierRig::placeOnBack(const V3& fwd) {
 
 V3 SkierRig::plateSpot(const V3& fwd) const {
   const int* b = M_->b;
-  const V3 hip = (wpos(b[RigModel::lUp]) + wpos(b[RigModel::rUp])) * 0.5;
-  // (where the thighs begin: under your bum, its upper edge in under the coat's hem, not flat on the coat's back)
-  static const std::array<double, 2> K = [] { std::array<double, 2> k{0.050, 0.060}; if (const char* e = std::getenv("SKI_LEGACY_PLATE")) std::sscanf(e, "%lf,%lf", &k[0], &k[1]); return k; }();
-  return hip - fwd * K[0] - UP * (std::min(M_->crotch, 0.24) + K[1]);
+  const V3 hip = (wpos(b[RigModel::lUp]) + wpos(b[RigModel::rUp])) * 0.5, knee = (wpos(b[RigModel::lLeg]) + wpos(b[RigModel::rLeg])) * 0.5;
+  // (the user, Dec 30 2026: "the lift thing shouldn be lagging through his leg": flat against the back of both thighs,
+  // just touching the cloth, wherever the legs are and however thick the trousers)
+  static const std::array<double, 2> K = [] { std::array<double, 2> k{0.45, 0.018}; if (const char* e = std::getenv("SKI_LEGACY_PLATE")) std::sscanf(e, "%lf,%lf", &k[0], &k[1]); return k; }();
+  const V3 leg = normalize(knee - hip), back = normalize(-fwd + leg * glm::dot(fwd, leg));
+  return vlerp(hip, knee, K[0]) + back * (M_->thighBack + K[1]);
 }
 
 V3 SkierRig::stickSpot(const V3& fwd, const V3& n, double s, V3& down) const {
@@ -1849,12 +1867,31 @@ void SkierRig::towLayer(const RigState& st, const V3& fwd, const V3& right) {
   }
   // the left hand on the stick's rubber grip in front of the chest
   V3 dn(0);
-  const V3 grip = stickSpot(fwd, st.hasNormal ? st.normal : UP, draggear::HOLD, dn);
+  V3 grip = stickSpot(fwd, st.hasNormal ? st.normal : UP, draggear::HOLD, dn);
   // (a fist round it, thumb up: the stick runs through the palm, square to the fingers)
   const V3 ahead = normalize(fwd - dn * glm::dot(fwd, dn)), in = normalize(right - dn * glm::dot(right, dn));
-  const V3 fing = normalize(ahead * 0.88 + in * 0.47), palmL = normalize(in * 0.88 - ahead * 0.47);
-  solveTwoBone(b[RigModel::lArm], b[RigModel::lFore], b[RigModel::lHand], vlerp(wpos(b[RigModel::lHand]), grip - fing * fistHold()[0] - palmL * fistHold()[1], w), UP * -0.9 - right * 0.55);
-  aimHand(0, fing, palmL);
+  const V3 fing = normalize(ahead * 0.88 + in * 0.47), palmL = normalize(in * 0.88 - ahead * 0.47), inFist = fing * fistHold()[0] + palmL * fistHold()[1];
+  // (the hand always really round it, the elbow still a little bent: where the arm is too short for that the fist goes
+  // lower down the stick, and what is still missing the shoulder comes forward)
+  const double arm = (M_->armLen > 0.2 ? M_->armLen : 0.5) * 0.955;
+  double turned = 0, bent = 0;
+  for (int k = 0; k < 6; k++) {
+    const V3 d = grip - inFist - wpos(b[RigModel::lArm]);
+    const double q = glm::dot(d, d) - arm * arm, p = glm::dot(d, dn);
+    if (q <= 1e-4) break;
+    const double low = clamp(p < 0 ? (p * p > q ? -p - std::sqrt(p * p - q) : -p) : 0.0, 0.0, 0.20);
+    const double over = std::sqrt(glm::dot(d + dn * low, d + dn * low)) - arm;
+    if (over < 0.004 || k == 5) { grip += dn * low; break; }
+    const double y = std::min(0.34, turned + 0.7 * over / 0.17) - turned, f = std::min(0.16, bent + 0.4 * over / 0.42) - bent;
+    turned += y; bent += f;
+    const int sp = b[RigModel::spine1] >= 0 ? b[RigModel::spine1] : b[RigModel::hips];
+    rotateWorld(sp, UP, -y * w); rotateWorld(sp, right, -f * w);   // (the left shoulder forward, the trunk a little too)
+    rotateWorld(b[RigModel::head], UP, y * w); rotateWorld(b[RigModel::head], right, f * w);
+  }
+  solveTwoBone(b[RigModel::lArm], b[RigModel::lFore], b[RigModel::lHand], vlerp(wpos(b[RigModel::lHand]), grip - inFist, w), UP * -0.9 - right * 0.55);
+  aimHand(0, fing, palmL, w);
+  static const bool dbg = std::getenv("SKI_LEGACY_POLELOG") != nullptr;
+  if (dbg && w > 0.99) { const V3 g = wpos(b[RigModel::lHand]) + inFist - grip; SL_INFO("[tow] fist off the stick %.3f, turned %.2f bent %.2f, %.2f above the plate, arm %.3f used %.3f", glm::length(g - dn * glm::dot(g, dn)), turned, bent, draggear::HOLD - glm::dot(grip - stickSpot(fwd, st.hasNormal ? st.normal : UP, draggear::HOLD, dn), dn), arm, glm::length(wpos(b[RigModel::lHand]) - wpos(b[RigModel::lArm]))); }
   // the right one low beside the hip, the poles in it
   const V3 hr = wpos(b[RigModel::rUp]) + right * 0.24 + fwd * 0.13 - UP * 0.02;
   solveTwoBone(b[RigModel::rArm], b[RigModel::rFore], b[RigModel::rHand], vlerp(wpos(b[RigModel::rHand]), hr, w), -fwd + right * 0.35);
@@ -2003,19 +2040,21 @@ void SkierRig::changeLayer(const RigState& st, const V3& fwd, const V3& right) {
   const double t = clamp(st.change, 0, 1);
   auto seg = [&](double a, double z) { return smoothT(t, a, z); };
   auto bump = [&](double a, double z) { const double x = clamp((t - a) / (z - a), 0, 1); return std::sin(x * PI); };
-  double out[2], lift[2], pole[2] = {0, 0}, press[2] = {0, 0}, bend, back;   // (0 the left foot, 1 the right)
+  double out[2], lift[2], pole[2] = {0, 0}, press[2] = {0, 0}, bend;   // (0 the left foot, 1 the right)
   if (st.changeOff) {
-    pole[1] = seg(0.00, 0.10) * (1 - seg(0.19, 0.27)); press[1] = bump(0.10, 0.20);
-    out[1] = seg(0.20, 0.32); lift[1] = bump(0.19, 0.33);
-    pole[0] = seg(0.31, 0.41) * (1 - seg(0.50, 0.58)); press[0] = bump(0.41, 0.51);
-    out[0] = seg(0.51, 0.63); lift[0] = bump(0.50, 0.64);
-    bend = seg(0.62, 0.72) * (1 - seg(0.78, 0.93)); back = seg(0.72, 0.95);
+    pole[1] = seg(0.00, 0.085) * (1 - seg(0.165, 0.24)); press[1] = bump(0.085, 0.175);
+    out[1] = seg(0.17, 0.275); lift[1] = bump(0.16, 0.285);
+    pole[0] = seg(0.265, 0.35) * (1 - seg(0.43, 0.50)); press[0] = bump(0.35, 0.44);
+    out[0] = seg(0.435, 0.54); lift[0] = bump(0.425, 0.55);
+    chg_.front = seg(0.45, 0.575); chg_.lay = seg(0.575, 0.68); chg_.lift = seg(0.68, 0.835); chg_.round = seg(0.835, 0.98);
+    bend = seg(0.57, 0.68) * (1 - seg(0.70, 0.825));
   } else {
-    bend = seg(0.02, 0.16) * (1 - seg(0.24, 0.38)); back = 1 - seg(0.00, 0.22);
-    out[1] = 1 - seg(0.34, 0.52); lift[1] = bump(0.33, 0.54); press[1] = bump(0.54, 0.64);
-    out[0] = 1 - seg(0.62, 0.80); lift[0] = bump(0.61, 0.82); press[0] = bump(0.82, 0.92);
+    chg_.round = 1 - seg(0.00, 0.17); chg_.lift = 1 - seg(0.16, 0.32); chg_.lay = 1 - seg(0.32, 0.43); chg_.front = 1 - seg(0.425, 0.54);
+    bend = seg(0.18, 0.32) * (1 - seg(0.33, 0.44));
+    out[1] = 1 - seg(0.44, 0.58); lift[1] = bump(0.43, 0.60); press[1] = bump(0.60, 0.69);
+    out[0] = 1 - seg(0.69, 0.83); lift[0] = bump(0.68, 0.85); press[0] = bump(0.85, 0.95);
   }
-  chg_.on = true; chg_.back = back;
+  chg_.on = true;
   const int up[2] = {b[RigModel::lUp], b[RigModel::rUp]}, leg[2] = {b[RigModel::lLeg], b[RigModel::rLeg]}, ft[2] = {b[RigModel::lFoot], b[RigModel::rFoot]};
   Q fq[2]; V3 to[2];
   for (int i = 0; i < 2; i++) {
@@ -2024,13 +2063,13 @@ void SkierRig::changeLayer(const RigState& st, const V3& fwd, const V3& right) {
     const double s = i ? 1 : -1;
     // (up and out past the ski's edge, down onto the snow beside it: 4 cm lower than on the ski; the skis already on the
     // back, the feet stand together again)
-    to[i] = chg_.ankle[i] + right * (s * 0.24 * out[i] * (1 - 0.75 * smoothT(back, 0.35, 0.9))) - fwd * (0.05 * out[i]) + UP * (0.17 * lift[i] - 0.04 * out[i]);
+    to[i] = chg_.ankle[i] + right * (s * 0.24 * out[i] * (1 - 0.75 * smoothT(chg_.round, 0.05, 0.9))) - fwd * (0.05 * out[i]) + UP * (0.17 * lift[i] - 0.04 * out[i]);
     fq[i] = mul(axisAngle(right, -0.42 * lift[i] - 0.06 * press[i]), fq[i]);
   }
   const double side = pole[1] - pole[0], stand = lift[0] - lift[1];   // (+: to the right; the weight over the foot that stays)
-  const double lean = 0.30 * std::max(pole[0], pole[1]) + 0.10 * (press[0] + press[1]) + 0.95 * bend;
+  const double lean = 0.30 * std::max(pole[0], pole[1]) + 0.10 * (press[0] + press[1]) + 1.30 * bend;
   const V3 hips = wpos(b[RigModel::hips]);
-  setWorldPos(b[RigModel::hips], hips + right * (0.075 * stand) - UP * (0.05 * std::max(pole[0], pole[1]) + 0.30 * bend) - fwd * (0.14 * bend));
+  setWorldPos(b[RigModel::hips], hips + right * (0.075 * stand) - UP * (0.05 * std::max(pole[0], pole[1]) + 0.34 * bend) - fwd * (0.20 * bend));
   rotateWorld(b[RigModel::hips], right, -0.45 * lean);
   if (b[RigModel::spine1] >= 0) { rotateWorld(b[RigModel::spine1], right, -0.55 * lean); rotateWorld(b[RigModel::spine1], UP, -0.28 * side); }
   // (the eyes on the binding)
@@ -2046,42 +2085,102 @@ void SkierRig::changeLayer(const RigState& st, const V3& fwd, const V3& right) {
       const V3 grip = heel + dir * (POLE_LEN - 0.08) - UP * (0.035 * press[i]);
       const V3 fing = normalize(fwd * 0.72 - right * (s * 0.60) - dir * glm::dot(fwd * 0.72 - right * (s * 0.60), dir)), palm = normalize(glm::cross(fing, dir) * -s);
       solveTwoBone(A, F, H, vlerp(wpos(H), grip - fing * 0.07 - palm * 0.035, pole[i]), -fwd * 0.6 + right * (s * 0.7) - UP * 0.4);
-      if (pole[i] > 0.4) aimHand(i, fing, palm);
+      aimHand(i, fing, palm, smoothT(pole[i], 0.05, 0.75));
     }
-    const double grab = bend * (1 - smoothT(back, 0.55, 0.9));
-    if (grab > 0.001) {
-      const V3 low = (chg_.ankle[0] + chg_.ankle[1]) * 0.5 + right * (s * 0.16) + fwd * 0.30 + UP * (0.10 + 0.75 * back);
-      solveTwoBone(A, F, H, vlerp(wpos(H), low, grab), -fwd * 0.4 + right * (s * 0.8) - UP * 0.2);
+    if (chg_.front > 0.001) {   // (both poles before the body, upright, a hand's width apart: from there they go down between the feet)
+      const V3 grip = rootPos + fwd * 0.44 + right * (s * 0.085) + UP * (POLE_LEN - 0.05);
+      const V3 fing = normalize(fwd * 0.62 - right * (s * 0.78)), palm = normalize(glm::cross(fing, UP) * -s);
+      solveTwoBone(A, F, H, vlerp(wpos(H), grip - fing * 0.07 - palm * 0.035, chg_.front), -fwd * 0.3 + right * (s * 0.8) - UP * 0.6);
+      aimHand(i, fing, palm, smoothT(chg_.front, 0.05, 0.9));
     }
   }
 }
 
-// ... and the gear with it: each ski lies where its foot stood in it, the pole leans on the binding, and at the end both
-// skis go round the right side onto the back (the other way round when they come down)
+// ... and the gear with it: each ski lies where its foot stood in it, the pole leans on the binding. Then the hands go down to
+// them and have them the whole way: the two put together on the snow, stood up on their tails in front of you and to your
+// side, and round the arm onto the back (the other way round when they come down). The poles go with the pair.
 void SkierRig::changeGear(const RigState& st, const V3& fwd, const V3& right) {
   const RigModel& R = *M_;
-  GearObj lie[2], pl[2];
+  const int* b = R.b;
+  (void)st;
   for (int i = 0; i < 2; i++) {
     const Q q = skiQ_[i];
     skis[i].q = q;
     skis[i].p = chg_.ankle[i] + applyQ(V3(0, 1, 0), q) * (-R.ankleH - 0.04) + applyQ(V3(0, 0, 1), q) * 0.03;
     if (hasPoles_ && chg_.pole[i] > 0.001) {
-      const double s = i ? 1 : -1, w = smoothT(chg_.pole[i], 0.2, 0.95);
       const V3 heel = chg_.ankle[i] - fwd * 0.16 - UP * 0.03, dir = normalize(heel - poles[i].p);
-      (void)s;
-      poles[i].q = three::slerp(poles[i].q, fromUnitVectors(V3(0, -1, 0), dir), w);
+      poles[i].q = three::slerp(poles[i].q, fromUnitVectors(V3(0, -1, 0), dir), smoothT(chg_.pole[i], 0.2, 0.95));
       poleDirOk_ = false;
     }
-    lie[i] = skis[i]; pl[i] = poles[i];
   }
-  if (chg_.back <= 0.0001) return;
-  placeOnBack(fwd);
-  const double t = chg_.back, arc = std::sin(t * PI);
-  const V3 round = right * (0.42 * arc) + fwd * (0.30 * arc);
-  for (int i = 0; i < 2; i++) {
-    skis[i].p = vlerp(lie[i].p, skis[i].p, t) + round; skis[i].q = three::slerp(lie[i].q, skis[i].q, t);
-    if (hasPoles_) { poles[i].p = vlerp(pl[i].p, poles[i].p, t) + round * 0.5; poles[i].q = three::slerp(pl[i].q, poles[i].q, t); }
+  if (chg_.lay <= 0.0001) return;
+  constexpr double GRIP = 0.96, MID = GRIP - SKI_LENGTH / 2;   // (how far up from the tails the hand has them: just ahead of the middle)
+  const double lift = chg_.lift, off = 1 - chg_.round;
+  const V3 base = rootPos, hold = base + right * 0.37 + fwd * 0.20 + UP * 1.08;
+  const V3 hf = normalize(UP + fwd * 0.07 + right * 0.03), ho = normalize(right - hf * glm::dot(hf, right));
+  auto turned = [](const V3& f, const V3& u) { return glm::quat_cast(glm::dmat3(glm::cross(u, f), u, f)); };
+  const int arm[2] = {b[RigModel::lArm], b[RigModel::rArm]}, fore[2] = {b[RigModel::lFore], b[RigModel::rFore]}, hand[2] = {b[RigModel::lHand], b[RigModel::rHand]};
+  const V3 sh = wpos(arm[1]);
+  const double most = R.armLen * 0.985;
+  V3 G, f, o = right;
+  if (chg_.round > 0.0001) {   // (between the hand and the back: rackLayer's way, on the right)
+    placeOnBack(fwd);
+    const V3 back = (skis[0].p + skis[1].p) * 0.5 + normalize(applyQ(V3(0, 0, 1), skis[0].q) + applyQ(V3(0, 0, 1), skis[1].q)) * MID, bend = base + right * 0.60 - fwd * 0.10 + UP * 1.34;
+    G = back * ((1 - off) * (1 - off)) + bend * (2 * off * (1 - off)) + hold * (off * off);
+    f = hf; o = ho;
+    const Q swing = axisAngle(fwd, -0.36 * std::sin(PI * off));
+    for (int i = 0; i < 2; i++) {
+      const double sd = i ? -1 : 1;
+      const V3 f0 = applyQ(V3(0, 0, 1), skis[i].q), l0 = skis[i].p + f0 * MID - back;
+      const Q q = mul(swing, three::slerp(skis[i].q, turned(hf, ho * sd), off));
+      const V3 fi = applyQ(V3(0, 0, 1), q), u = applyQ(V3(0, 1, 0), q);
+      skis[i].p = G - fi * MID + vlerp(l0, u * 0.012, off); skis[i].q = q;
+      if (hasPoles_) { chg_.with[i].p = G + vlerp(poles[i].p - back, fi * (POLE_LEN - 0.07 - GRIP) + u * 0.05, off); chg_.with[i].q = three::slerp(poles[i].q, fromUnitVectors(V3(0, -1, 0), -fi), off); }
+    }
+  } else {   // (on the snow, and up from it: the tails stay down till the tips are up)
+    const GearObj lie[2] = {skis[0], skis[1]};
+    const V3 f0 = normalize(applyQ(V3(0, 0, 1), lie[0].q) + applyQ(V3(0, 0, 1), lie[1].q)), c0 = (lie[0].p + lie[1].p) * 0.5, u0 = normalize(glm::cross(right, f0));
+    const V3 low = c0 + f0 * MID + UP * 0.06, over = base + right * 0.10 + fwd * 0.78 + UP * 0.98;
+    G = low * ((1 - lift) * (1 - lift)) + over * (2 * lift * (1 - lift)) + hold * (lift * lift);
+    if (const double l = glm::length(G - sh); lift > 0 && l > most) G = vlerp(G, sh + (G - sh) * (most / l), smoothT(lift, 0, 0.12));
+    const V3 fh = normalize(V3(f0.x, 0, f0.z));
+    double a = std::asin(clamp(f0.y, -1, 1));
+    for (int it = 0; it < 3; it++) { const V3 tail = G - (fh * std::cos(a) + UP * std::sin(a)) * GRIP; a = std::asin(clamp((G.y - ground(tail.x, tail.z, G.y + 0.5) - 0.03) / GRIP, -1, 1)); }
+    f = normalize(vlerp(f0, fh * std::cos(a) + UP * std::sin(a), smoothT(lift, 0, 0.15)));
+    f = normalize(vlerp(f, hf, smoothT(lift, 0.7, 1)));
+    o = normalize(right - f * glm::dot(f, right));
+    const V3 u = normalize(glm::cross(o, f));
+    const double shut = smoothT(lift, 0.02, 0.42), roll = shut * PI / 2;   // (put together sole to sole, the left one over the right one)
+    for (int i = 0; i < 2; i++) {
+      const double sd = i ? -1 : 1;
+      const V3 l = lie[i].p + f0 * MID - low, ui = u * std::cos(roll) + o * (sd * std::sin(roll));
+      skis[i].q = lift > 0.001 ? turned(f, ui) : lie[i].q;
+      skis[i].p = G - f * MID + (o * glm::dot(l, right) + u * (glm::dot(l, u0) + (i ? 0.0 : 0.09) * std::sin(PI * shut)) + f * glm::dot(l, f0)) * (1 - shut) + ui * (0.012 * shut);
+      if (hasPoles_) { chg_.with[i].p = G + f * (POLE_LEN - 0.07 - GRIP) + vlerp(o * (sd * 0.05) + u * 0.06, ui * 0.05, shut); chg_.with[i].q = fromUnitVectors(V3(0, -1, 0), -f); }
+    }
   }
+  // the right hand on them from the outside, just ahead of the binding; the left one helps till they stand
+  const double has = chg_.lay * (1 - smoothT(chg_.round, 0.90, 1)), helps = chg_.lay * (1 - smoothT(lift, 0.5, 0.9));
+  auto take = [&](int h, const V3& at, double w, const V3& elbow) {
+    if (w <= 0.001) return;
+    const V3 s0 = wpos(arm[h]), pn = o * (h ? -1.0 : 1.0);
+    V3 fing = at - s0 + UP * 0.2;
+    fing = normalize(fing - pn * glm::dot(fing, pn));
+    V3 wrist = at - fing * 0.07 - pn * 0.045;
+    if (const double l = glm::length(wrist - s0); l > most) wrist = s0 + (wrist - s0) * (most / l);
+    solveTwoBone(arm[h], fore[h], hand[h], vlerp(wpos(hand[h]), wrist, w), elbow);
+    aimHand(h, fing, pn, smoothT(w, 0.05, 0.9));
+  };
+  auto hang = [&](int h, double w) {   // (nothing left to hold: the arm hangs)
+    if (w <= 0.001) return;
+    const double s = h ? 1 : -1;
+    const V3 at = wpos(arm[h]) + normalize(DOWN + right * (s * 0.17) + fwd * 0.13) * (R.armLen * 0.965);
+    solveTwoBone(arm[h], fore[h], hand[h], vlerp(wpos(hand[h]), at, w), -fwd * 0.8 + right * (s * 0.6));
+    aimHand(h, normalize(DOWN + fwd * 0.16), right * -s, smoothT(w, 0.05, 0.9));
+  };
+  hang(0, smoothT(lift, 0.52, 1)); hang(1, smoothT(chg_.round, 0.86, 1));
+  take(1, G, has, normalize(right * 0.8 - UP * (1 - 0.7 * std::sin(PI * std::min(1.0, off))) - fwd * 0.35));
+  take(0, G + f * 0.24, helps, normalize(right * -0.8 - UP * 0.5 - fwd * 0.4));
 }
 
 void SkierRig::updateGear(double dt, const RigState& st, const V3& fwd, const V3& right) {
@@ -2122,7 +2221,6 @@ void SkierRig::updateGear(double dt, const RigState& st, const V3& fwd, const V3
   }
   if (!hasPoles_) return;
   const auto& K = sk_;
-  polesLap_ = st.mode == RigMode::Sit && live() && st.dangle && st.hasSeat && st.bar > 0.5;
   const V3 tf = torsoF_, tr = torsoR_;
   const bool skiing = st.mode == RigMode::Ski && !fp_ && mode_ == Mode::Ski;
   for (int i = 0; i < 2; i++) {
@@ -2236,39 +2334,41 @@ void SkierRig::updateGear(double dt, const RigState& st, const V3& fwd, const V3
       x = normalize(x + y * (-glm::dot(x, y)));
       poles[i].q = basisQuat(x, y, glm::cross(x, y));
     } else poles[i].q = fromUnitVectors(V3(0, -1, 0), dir);
-    if (st.mode == RigMode::Sit && live() && st.dangle && st.hasSeat && st.bar > 0) {   // (the safety bar comes down: both poles laid on the seat beside the left leg, the hands free for the bar)
-      const double k = smoothT(st.bar, 0.1, 0.8);
-      const V3 lie = normalize(fwd * 0.98 + UP * -0.2);
-      poles[i].p = vlerp(grip, st.seat + right * (-0.245 - 0.034 * i) + UP * 0.10 + fwd * (-0.08 + 0.03 * i), k);
-      poles[i].q = three::slerp(poles[i].q, fromUnitVectors(V3(0, -1, 0), lie), k);
-    }
-  }
-  if ((st.tow > 0.5 || st.polesOne) && st.mode == RigMode::Ski) {   // (on a button lift both poles are carried in the one hand)
-    const V3 along = normalize(fwd * -0.80 + UP * -0.52 + right * 0.10);
-    for (int i = 0; i < 2; i++) { poles[i].q = fromUnitVectors(V3(0, -1, 0), normalize(along + right * (i ? 0.012 : -0.012))); poles[i].p = poles[1].p + (i ? V3(0) : right * -0.022 + UP * 0.016) - along * (i ? 0.0 : 0.02); }
-    poleDirOk_ = false;
-    return;
   }
   poleDirOk_ = skiing;
   poleTipOk_ = st.mode == RigMode::Fall && st.doll;
 }
 
-// (the user, Dec 29 2026: "the ski sticks go through the character in a lot of animations, fix that") Whatever posed the
-// arms: a pole that would pass through the trunk, a leg or the head is turned about the fist until it passes beside
-// them. The way it was turned the last time is kept, so it stays on the side it went round and does not flicker.
-void SkierRig::clearPoles(double dt, const RigState& st, const V3& right) {
-  const bool lap = polesLap_ && st.mode == RigMode::Sit;
-  if (!hasPoles_ || carry_ || lap || st.rack > 0 || (st.mode == RigMode::Ski && fp_ && !st.fpBody) || (st.change >= 0 && chg_.back > 0.02)) { poleOff_[0] = poleOff_[1] = V3(0); return; }
+// (the user, Dec 29 2026: "the ski sticks go through the character in a lot of animations, fix that"; Dec 30: "the ski
+// sticks are glitching or floating in another direction in a lot of animations") Whatever posed the arms has the last
+// word only about where a pole wants to point. Here every pole sits in the fist that holds it, turns no faster than a
+// wrist can, is handed over from one hand to the other instead of jumping there, passes beside the body, and the fist
+// turns with it: a pole never sticks out of a hand at an angle no hand could hold.
+void SkierRig::settlePoles(double dt, const RigState& st, const V3& fwd, const V3& right) {
+  if (!hasPoles_) return;
   const int* b = M_->b;
+  const V3 hips = wpos(b[RigModel::hips]);
+  const bool eyes = st.mode == RigMode::Ski && fp_ && !st.fpBody, onBack = carry_ && (st.mode != RigMode::Sit || st.hasSled);
+  if (eyes || onBack || st.rack > 0 || st.doll) {   // (on the back, in the view model's hands, or limp in a fall: as they are)
+    for (int i = 0; i < 2; i++) {
+      PoleShow& s = poleShow_[i];
+      s.own = eyes || st.doll ? i : 2; s.t = 1; s.h = st.heading;
+      s.d = applyQ(applyQ(V3(0, -1, 0), poles[i].q), axisAngle(UP, -st.heading));
+    }
+    poleHips_ = hips;
+    return;
+  }
+  if (glm::length(hips - poleHips_) > 2.5) poleShow_[0].own = poleShow_[1].own = -1;   // (put somewhere else)
+  poleHips_ = hips;
+  // the body the poles have to pass
   struct Cap { V3 a, b; double r; } caps[9];
   int nc = 0;
-  const V3 hp = wpos(b[RigModel::hips]), s1 = wpos(b[RigModel::spine1]), nk = wpos(b[RigModel::neck]), hd = wpos(b[RigModel::head]);
-  const V3 up = normalize(nk - hp);
+  const V3 s1 = wpos(b[RigModel::spine1]), nk = wpos(b[RigModel::neck]), hd = wpos(b[RigModel::head]), up = normalize(nk - hips);
   V3 sideR = wpos(b[RigModel::rArm]) - wpos(b[RigModel::lArm]), sideH = wpos(b[RigModel::rUp]) - wpos(b[RigModel::lUp]);
   sideR = lengthSq(sideR) > 1e-6 ? normalize(sideR) : right; sideH = lengthSq(sideH) > 1e-6 ? normalize(sideH) : right;
   for (int k = -1; k <= 1; k += 2) {   // (the trunk: two side by side, it is wider than deep)
     const double s = k * 0.075;
-    caps[nc++] = {hp + sideH * s - up * 0.06, s1 + sideR * s, 0.125};
+    caps[nc++] = {hips + sideH * s - up * 0.06, s1 + sideR * s, 0.125};
     caps[nc++] = {s1 + sideR * s, nk + sideR * s - up * 0.10, 0.13};
   }
   caps[nc++] = {hd + up * 0.05, hd + up * 0.16, 0.135};
@@ -2277,43 +2377,163 @@ void SkierRig::clearPoles(double dt, const RigState& st, const V3& right) {
     caps[nc++] = {J, K, 0.098};
     caps[nc++] = {K, A, 0.082};
   }
-  const double far = POLE_LEN - 0.18, fade = std::exp(-dt * 5);
-  for (int i = 0; i < 2; i++) {
-    const V3 g = poles[i].p, d0 = applyQ(V3(0, -1, 0), poles[i].q);
-    V3 d = normalize(d0 + poleOff_[i] * fade);
+  constexpr double L = POLE_LEN - 0.08, FAR = POLE_LEN - 0.18;
+  auto clear = [&](const V3& g, V3 d, double s0) {
     for (int it = 0; it < 14; it++) {
       double worst = 0.004; V3 push(0);
       for (int c = 0; c < nc; c++) {
-        const V3 p = g + d * 0.10, u = d * (far - 0.10), v = caps[c].b - caps[c].a, w = p - caps[c].a;
+        const V3 p = g + d * 0.10, u = d * (FAR - 0.10), v = caps[c].b - caps[c].a, w = p - caps[c].a;
         const double a = glm::dot(u, u), bb = glm::dot(u, v), cc = std::max(1e-9, glm::dot(v, v)), dd = glm::dot(u, w), e = glm::dot(v, w), det = a * cc - bb * bb;
         double s = det > 1e-9 ? clamp((bb * e - cc * dd) / det, 0, 1) : 0;
         const double t = clamp((bb * s + e) / cc, 0, 1);
         s = clamp((bb * t - dd) / a, 0, 1);
         const V3 P = p + u * s, D = P - (caps[c].a + v * t);
         const double l = glm::length(D), over = caps[c].r + 0.012 - l;
-        if (over > worst) { worst = over; push = (l > 1e-5 ? D / l : sideH * (i ? 1.0 : -1.0)) * (over / std::max(0.12, glm::length(P - g))); }
+        if (over > worst) { worst = over; push = (l > 1e-5 ? D / l : sideH * s0) * (over / std::max(0.12, glm::length(P - g))); }
       }
       if (lengthSq(push) == 0) break;
-      // (straight through the middle: round by the hand's own side)
-      d = normalize(d + push * 0.8 + sideH * ((i ? 1 : -1) * (it > 7 ? 0.05 : 0.008)));
+      d = normalize(d + push * 0.8 + sideH * (s0 * (it > 7 ? 0.05 : 0.008)));   // (straight through the middle: round by the hand's own side)
     }
+    return d;
+  };
+  auto palm = [&](int h) {   // (where a pole runs through that fist)
+    const int hand = b[h ? RigModel::rHand : RigModel::lHand];
+    const RigModel::Hand& hg = M_->hand[h];
+    const V3 w = wpos(hand);
+    if (!hg.ok) return w + normalize(w - wpos(b[h ? RigModel::rFore : RigModel::lFore])) * 0.075;
+    // (an open hand has it along the fingers; the closed fist in the hollow of the palm, as it has a lift's stick)
+    const Q q = wquat(hand);
+    const double k = shut_[h] * shut_[h] * (3 - 2 * shut_[h]);
+    return w + applyQ(hg.dir, q) * lerp(0.07, fistHold()[0], k) + applyQ(hg.normal, q) * lerp(0.035, fistHold()[1] + 0.004, k);
+  };
+  const bool tow = st.mode == RigMode::Ski && (st.tow > 0.5 || st.polesOne), change = st.mode == RigMode::Ski && st.change >= 0, sit = st.mode == RigMode::Sit;
+  const double lap = sit && live() && st.dangle && st.hasSeat ? smoothT(st.bar, 0.1, 0.8) : 0;
+  const Q H = axisAngle(UP, st.heading), Hi = axisAngle(UP, -st.heading);
+  const double lay = change ? smoothT(chg_.lay, 0.15, 1) : 0;
+  if (lay >= 0.999) {   // (part of the bundle in the hand)
+    for (int i = 0; i < 2; i++) { PoleShow& s = poleShow_[i]; poles[i] = GearObj{chg_.with[i].p, chg_.with[i].q, poles[i].visible}; s.own = 2; s.t = 1; s.h = st.heading; s.d = applyQ(applyQ(V3(0, -1, 0), poles[i].q), Hi); }
+    return;
+  }
+  for (int n = 0; n < 2; n++) {
+    const int i = 1 - n;   // (the right one first: the left one is put to it)
+    PoleShow& S = poleShow_[i];
+    const int own = tow ? 1 : i;
+    const Plant& pl = plant_[i];
+    const bool planting = st.mode == RigMode::Ski && mode_ == Mode::Ski && !tow && pl.t < 0.55 && !pl.rel && airW_ < 0.5, bind = change && chg_.pole[i] > 0.05;
+    const bool fresh = S.own < 0 || S.own == 2;
+    const double side = own ? 1 : -1;
+    if (!fresh && S.own != own) {   // (from one hand to the other)
+      S.t = 0; S.p0 = applyQ(palm(S.own) - hips, Hi); S.q0 = fromUnitVectors(V3(0, -1, 0), S.d);
+    }
+    S.own = own;
+    V3 g = palm(own), want = applyQ(V3(0, -1, 0), poles[i].q);
+    if (change && chg_.front > 0) want = normalize(vlerp(want, normalize(DOWN - fwd * (0.02 + 0.5 * lay)), chg_.front));   // (upright before you, then the tips back between the feet)
+    if (tow) {   // (both in the one hand beside the hip, trailing behind, their tips on the snow)
+      const V3 a = normalize(-fwd + right * (0.20 + 0.03 * i));
+      want = normalize(a * 0.6 - UP * 0.8);
+      for (int it = 0; it < 4; it++) {
+        const V3 tip = g + want * L;
+        const double k = clamp((g.y - ground(tip.x, tip.z, tip.y + 0.8) - 0.03) / L, 0.30, 0.96);
+        want = a * std::sqrt(1 - k * k) - UP * k;
+      }
+    }
+    if (lap > 0) {   // (the hands on the safety bar: each pole hangs down from its hand, outside the leg)
+      const double sw = std::sin(gait_.t * 0.95 + i * 1.9);
+      want = normalize(vlerp(want, normalize(DOWN + fwd * (-0.10 + 0.05 * sw) + right * (side * 0.03)), lap));
+    }
+    want = clear(g, want, side);
+    V3 d = applyQ(S.d, H);
+    if (fresh) d = want;
+    else {
+      const double a = std::acos(clamp(glm::dot(d, want), -1, 1));
+      if (a > 1e-5) {
+        // (a plant and a binding hold the tip: the pole turns about it as fast as the body goes past)
+        const double stick = planting || bind ? 1 : 0, step = std::min(a * (1 - std::exp(-dt * (13 + 40 * stick))), dt * (7.0 + 14.0 * stick));
+        V3 to = want;
+        if (a > 1.9 && !stick) to = normalize(DOWN + sideH * (side * 0.45));   // (right about: past the leg on its own side, never up over the shoulder)
+        V3 ax = glm::cross(d, to);
+        if (lengthSq(ax) < 1e-8) ax = right;
+        d = normalize(applyQ(d, axisAngle(normalize(ax), step)));
+        d = clear(g, d, side);
+        const V3 was = applyQ(S.d, H);
+        const double w = std::acos(clamp(glm::dot(was, d), -1, 1)), most = dt * (stick > 0 ? 24.0 : 11.0);
+        if (w > most) d = applyQ(was, axisAngle(normalize(glm::cross(was, d)), most));
+      }
+    }
+    // (never dug into the snow)
+    if (!planting && !bind && !sit) {
+      V3 tip = g + d * L;
+      const double lo = ground(tip.x, tip.z, tip.y + 0.8) - 0.10;
+      if (tip.y < lo) { tip.y = lo; d = normalize(tip - g); }
+    }
+    S.d = applyQ(d, Hi); S.h = st.heading;
+    // the fist turns with its pole: as far as a wrist goes
+    const RigModel::Hand& hg = M_->hand[own];
+    const int hand = b[own ? RigModel::rHand : RigModel::lHand], fore = b[own ? RigModel::rFore : RigModel::lFore];
+    const double hold = (1 - lap) * (S.t < 1 ? smoothT(S.t, 0.5, 1) : 1);
+    if (hg.ok && hold > 0 && (i == own || !tow)) {
+      const Q hq = wquat(hand);
+      const V3 thumb = applyQ(own ? glm::cross(hg.dir, hg.normal) : glm::cross(hg.normal, hg.dir), hq), u = -d;
+      const double off = std::acos(clamp(glm::dot(normalize(thumb), u), -1, 1));
+      if (off > 0.26) {
+        V3 ax = glm::cross(thumb, u);
+        ax = lengthSq(ax) > 1e-8 ? normalize(ax) : applyQ(hg.normal, hq);
+        double turn = std::min(off - 0.26, 1.15) * hold;
+        const V3 arm = normalize(wpos(hand) - wpos(fore));
+        for (int it = 0; it < 6; it++) {   // (bent no more than 65 degrees against the forearm, or no more than it was)
+          const double was = glm::dot(applyQ(hg.dir, hq), arm), now = glm::dot(applyQ(applyQ(hg.dir, hq), axisAngle(ax, turn)), arm);
+          if (now > std::min(was, 0.42)) break;
+          turn *= 0.7;
+        }
+        setWorldQuat(hand, mul(axisAngle(ax, turn), hq));
+        g = palm(own);
+        if (planting) d = normalize(pl.tip - g);
+      }
+    }
+    V3 p = g;
+    if (tow && i == 0) {   // (side by side in the one fist)
+      p = palm(1) + applyQ(hg.normal, wquat(b[RigModel::rHand])) * 0.017 - d * 0.02;
+    }
+    Q q = fromUnitVectors(V3(0, -1, 0), d);
+    if (S.t < 1) {   // (handed over: the left hand brings it to the right one, or fetches it there)
+      S.t = std::min(1.0, S.t + dt / 0.75);
+      const bool bring = tow;   // (left -> right)
+      const double e = bring ? smoothT(S.t, 0.05, 0.7) : smoothT(S.t, 0.32, 1), w = bring ? 1 - smoothT(S.t, 0.68, 1) : smoothT(S.t, 0, 0.32);
+      const V3 from = hips + applyQ(S.p0, H);
+      V3 at = vlerp(from, p, e) + fwd * (0.20 * std::sin(e * PI));
+      // (past the body it hangs upright before you, high enough to keep its tip out of the snow)
+      const double mid = smoothT(std::sin(e * PI), 0, 0.75);
+      V3 dd = normalize(vlerp(d, normalize(DOWN + fwd * 0.12), mid));
+      const V3 tip = at + dd * L;
+      at.y += std::max(0.0, ground(tip.x, tip.z, tip.y + 0.8) + 0.02 - tip.y) * mid;
+      q = fromUnitVectors(V3(0, -1, 0), clear(at, dd, e < 0.5 ? -side : side));
+      if (st.tow < 0.5 && st.reach < 0.1 && i == 0 && w > 0.001) {
+        const int A = b[RigModel::lArm], F = b[RigModel::lFore], Hd = b[RigModel::lHand];
+        const V3 k = palm(0) - wpos(Hd);
+        solveTwoBone(A, F, Hd, vlerp(wpos(Hd), at - k, w), UP * -0.8 - right * 0.5);
+        p = bring ? vlerp(at, p, smoothT(S.t, 0.6, 0.75)) : vlerp(at, palm(0), smoothT(S.t, 0.85, 1));
+      } else p = at;
+    }
+    if (lap > 0) p += (d * 0.062 - fwd * 0.012) * lap;   // (the fist is round the bar and the top of the grip)
+    if (lay > 0) { p = vlerp(p, chg_.with[i].p, lay); q = three::slerp(q, chg_.with[i].q, lay); }   // (laid to the skis)
+    poles[i].p = p; poles[i].q = q;
     static const bool dbg = std::getenv("SKI_LEGACY_POLELOG") != nullptr;
-    if (dbg) {   // (how deep the pole was in the body before and after, over a second's frames)
-      auto deep = [&](const V3& dir) { double w = 0; for (int c = 0; c < nc; c++) for (int k = 0; k <= 40; k++) { const V3 P = g + dir * (0.10 + (far - 0.10) * k / 40), v = caps[c].b - caps[c].a; const double t = clamp(glm::dot(P - caps[c].a, v) / std::max(1e-9, glm::dot(v, v)), 0, 1); w = std::max(w, caps[c].r - glm::length(P - caps[c].a - v * t)); } return w; };
-      static double was = 0, now = 0, turned = 0; static int n = 0;
-      was = std::max(was, deep(d0)); now = std::max(now, deep(d)); turned = std::max(turned, std::acos(clamp(glm::dot(d0, d), -1, 1)) * 180 / PI);
-      if (++n % 60 == 0) { SL_INFO("[poles] deepest in the body: posed %.3f m, turned aside %.3f m, by at most %.0f degrees", was, now, turned); was = now = turned = 0; }
+    if (dbg) {   // (per frame: how far from the fist, its angle to it, how fast it turns, how deep it is in the body)
+      const V3 dn = applyQ(V3(0, -1, 0), q);
+      double deep = 0;
+      for (int c = 0; c < nc; c++) for (int k = 0; k <= 40; k++) { const V3 P = p + dn * (0.10 + (FAR - 0.10) * k / 40), v = caps[c].b - caps[c].a; const double t = clamp(glm::dot(P - caps[c].a, v) / std::max(1e-9, glm::dot(v, v)), 0, 1); deep = std::max(deep, caps[c].r - glm::length(P - (caps[c].a + v * t))); }
+      static thread_local V3 was[2]; static thread_local const SkierRig* who[2] = {nullptr, nullptr};
+      const V3 loc = applyQ(dn, Hi), th = applyQ(own ? glm::cross(hg.dir, hg.normal) : glm::cross(hg.normal, hg.dir), wquat(hand));
+      if (who[i] == this && dt > 1e-4) SL_INFO("[pole] %d mode %d own %d t %.2f off %.3f fist %.0f turn %.0f deep %.3f plant %d lap %.2f chg %.2f dt %.4f", i, int(mode_), own, S.t, glm::length(p - palm(own)), std::acos(clamp(glm::dot(normalize(th), -dn), -1, 1)) * 180 / PI, std::acos(clamp(glm::dot(loc, was[i]), -1, 1)) * 180 / PI / dt, deep, int(planting || bind), lap, change ? st.change : -1.0, dt);
+      was[i] = loc; who[i] = this;
     }
-    poleOff_[i] = d - d0;
-    if (lengthSq(poleOff_[i]) < 1e-8) { poleOff_[i] = V3(0); continue; }
-    poles[i].q = glm::normalize(mul(fromUnitVectors(d0, d), poles[i].q));
   }
 }
 
 // The fingers close round what the hand holds and open again when it lets go.
 void SkierRig::shutHands(double dt, const RigState& st) {
   for (int i = 0; i < 2; i++) {
-    const bool pole = hasPoles_ && !carry_ && poles[i].visible && !(polesLap_ && st.mode == RigMode::Sit) && !(st.mode == RigMode::Ski && (st.tow > 0.5 || st.polesOne) && i == 0);
+    const bool pole = hasPoles_ && !carry_ && poles[i].visible && !(st.mode == RigMode::Ski && (st.tow > 0.5 || st.polesOne) && i == 0);
     const bool holds = pole || (st.mode == RigMode::Ski && (st.tow > 0.3 || st.reach > 0.85) && i == 0) || (st.mode == RigMode::Sit && st.bar > 0.6);
     shut_[i] += std::clamp((holds ? 1.0 : 0.0) - shut_[i], -dt / 0.25, dt / 0.25);
     if (shut_[i] <= 0) continue;

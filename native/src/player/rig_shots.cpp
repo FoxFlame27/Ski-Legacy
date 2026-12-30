@@ -2,6 +2,7 @@
 // through the skier rig's poses (standing, walking, running, carving, the tuck, a snowplough, in the air, crashed,
 // seated on a chair / a bench / a snowmobile), the outfit bake, and every other character (the six skiers, the eight
 // townsfolk, the police officer) standing, walking and skiing, posed by their own rigs. Writes out_<name>.png.
+#include "game/pageexport.h"
 #include "player/fp_hands.h"
 #include "player/skier_rig.h"
 #include "player/fans_rig.h"
@@ -414,8 +415,16 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
     PeopleKind K;
     K.rig = M; K.draw = M->body;
     // name, the time of the first picture, the time between two, skis on the feet, carried, the state at time t
-    struct Seq { const char* name; double t0, every; bool skis, carry; std::function<void(double, RigState&, V3&)> f; };
+    // (n: how many pictures. on < 0: `carry` the whole time; else carried from that second on, or up to it when `carry`)
+    struct Seq { const char* name; double t0, every; bool skis, carry; std::function<void(double, RigState&, V3&)> f; int n = 8; double flips = -1; };
+    auto onSkis = [](RigState& s) { s.mode = RigMode::Ski; s.hasEdge = true; s.crouch = 0.16; };
     const std::vector<Seq> seqs = {
+      // the skis taken off, put on (Player::SKIS_OFF_T / SKIS_ON_T), a chairlift: sitting down, the bar closed and opened, getting up; the button lift
+      {"skisoff", 0.7, 0.26, true, false, [=](double t, RigState& s, V3&) { if (t < 0.7 + 5.6) { onSkis(s); if (t > 0.7) { s.change = (t - 0.7) / 5.6; s.changeOff = true; } } else s.mode = RigMode::Idle; }, 24, 0.7 + 5.6},
+      {"skison", 0.6, 0.21, true, true, [=](double t, RigState& s, V3&) { if (t < 0.7) { s.mode = RigMode::Idle; return; } onSkis(s); if (t < 0.7 + 4.3) { s.change = (t - 0.7) / 4.3; s.changeOff = false; } }, 24, 0.7},
+      {"chair", 0.8, 0.30, true, false, [=](double t, RigState& s, V3& p) { p.y = 0.62; if (t < 1.0 || t > 7.0) { p.y = 0; p.z = t < 1 ? 0.42 : 0.55; onSkis(s); return; } s.mode = RigMode::Sit; s.dangle = true; s.hasSeat = true; s.ease = true; s.seat = p; s.bar = smoothT(t, 2.6, 3.6) * (1 - smoothT(t, 5.2, 6.2)); }, 24},
+      {"tow", 0.8, 0.30, true, false, [=](double t, RigState& s, V3& p) { onSkis(s); s.speed = t > 2 ? 2.4 : 0; p.z = t > 2 ? 2.4 * (t - 2) : 0; s.tow = smoothT(t, 1.4, 2.1) * (1 - smoothT(t, 5.6, 6.1)); s.polesOne = t > 1 && t < 5.6; s.crouch = 0.1; }, 24},
+      {"skiing", 1.0, 0.30, true, false, [=](double t, RigState& s, V3& p) { onSkis(s); s.speed = 13; p.z = 13 * t; s.lean = 0.75 * std::sin(t * 1.9); s.edge = s.lean * 0.8; s.crouch = std::min(0.8, 0.26 + std::fabs(s.lean) * 0.25 + 0.1); s.tuck = t > 5.4 && t < 7; }, 24},
       {"stand", 1.5, 1.7, false, false, [](double, RigState& s, V3&) { s.mode = RigMode::Idle; }},
       {"wave", 0.6, 0.12, false, true, [](double, RigState& s, V3&) { s.mode = RigMode::Idle; s.wave = true; }},
       {"walk", 1.5, 0.14, false, false, [](double t, RigState& s, V3& p) { s.mode = RigMode::Walk; s.speed = 1.5; p.z = 1.5 * t; }},
@@ -445,10 +454,15 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
       x.rig.setSkisVisible(q.skis || q.carry);
       x.rig.setCarry(q.carry);
       const size_t rowB = size_t(tw) * cols * 4;
-      std::vector<uint8_t> sheet(rowB * size_t(th) * 2, 40);
+      std::vector<uint8_t> sheet(rowB * size_t(th) * 2 * size_t(q.n / cols), 40);
       const double dt = 1 / 120.0;
-      int shotN = 0;
-      for (double t = 0; shotN < cols; t += dt) {
+      int shotN = 0, tick = 0;
+      // (SKI_LEGACY_RIGDUMP=<folder>/: the whole movement as well, 15 a second, for the test page's clips)
+      const char* dumpTo = std::getenv("SKI_LEGACY_RIGDUMP");
+      pageexport::RigDump dump;
+      if (dumpTo) { dump.init = true; dump.f = std::fopen((std::string(dumpTo) + q.name + ".rig").c_str(), "wb"); }
+      for (double t = 0; shotN < q.n; t += dt) {
+        if (q.flips >= 0) x.rig.setCarry(t >= q.flips ? !q.carry : q.carry);
         RigState st;
         V3 p(0);
         st.hasNormal = true;
@@ -456,6 +470,13 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
         if (ownEyes) { st.fp = 1; st.ownSeat = st.hasBench; x.rig.setHeadHidden(true); }
         x.rig.rootPos = p;
         x.rig.update(dt, st);
+        if (dump.f && tick++ % 8 == 0) {
+          x.pose_();
+          mat4 S[2], P[2];
+          const V3 o = x.rig.rootPos;
+          for (int k = 0; k < 2; k++) { S[k] = mat4(three::compose(x.rig.skis[k].p - o, x.rig.skis[k].q, V3(1)) * G->skiFit); P[k] = mat4(three::compose(x.rig.poles[k].p - o, x.rig.poles[k].q, V3(1)) * G->poleFit); }
+          dump.frame(t, dvec3(o), mat4(three::compose(V3(0), x.rig.rootQuat(), V3(1))), x.pose.joints, x.rig.skis[0].visible, S, x.rig.poles[0].visible, P);
+        }
         if (t < q.t0 + shotN * q.every) continue;
         x.pose_();
         const dvec3 c(p.x, p.y > 1.5 ? p.y - 0.1 : p.y > 0.3 ? p.y - 0.75 : 0, p.z);
@@ -489,14 +510,15 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
                 int sum = 0;
                 for (int oy = 0; oy < 2; oy++)
                   for (int ox = 0; ox < 2; ox++) sum += px8[(size_t(dh - 1 - (ty * 2 + oy)) * size_t(dw) + size_t(x0 + tx * 2 + ox)) * 4 + size_t(k)];
-                sheet[(size_t(view * th + ty)) * rowB + size_t(shotN * tw + tx) * 4 + size_t(k)] = uint8_t(sum / 4);
+                sheet[(size_t((shotN / cols * 2 + view) * th + ty)) * rowB + size_t(shotN % cols * tw + tx) * 4 + size_t(k)] = uint8_t(sum / 4);
               }
         }
         shotN++;
       }
+      if (dump.f) std::fclose(dump.f);
       const size_t dot = png.rfind('.');
       const std::string out = (dot == std::string::npos ? png : png.substr(0, dot)) + "_body_" + q.name + ".png";
-      if (stbi_write_png(out.c_str(), tw * cols, th * 2, 4, sheet.data(), int(rowB))) SL_INFO("rig-shots: wrote %s", out.c_str());
+      if (stbi_write_png(out.c_str(), tw * cols, th * 2 * (q.n / cols), 4, sheet.data(), int(rowB))) SL_INFO("rig-shots: wrote %s", out.c_str());
     }
     return 0;
   }

@@ -115,6 +115,7 @@ struct RigModel {
   three::V3 hipRest{0};
   double ankleH = 0, hipDrop = 0, hipHalfW = 0.17, legLen = 0, thighLen = 0, shinLen = 0, shoulderW = 0, armLen = 0, hipWidth = 0;
   double crotch = 0.17;   // (how far under the hip joints the trousers' legs meet)
+  double thighBack = 0.10;   // (how thick the trousers are behind the thigh's bone, half way down it)
   double upLegDrop = 0, footFwd = 0, armRaise = 0, postureFix = 0, backDepth = 0.2, seatDepth = 0.2;
   three::Q footRest[2], footRestInv[2];
   int toe[2] = {-1, -1};   // (our own people's toe joints: a boot bends over the ball of the foot as it pushes off)
@@ -351,19 +352,21 @@ private:
   void updateGear(double dt, const RigState& st, const V3& fwd, const V3& right);
   void relaxShoulders(double amount = 1);
   void fixPosture(const V3& right);
-  void aimHand(int i, const V3& dir, const V3& palm);
+  void aimHand(int i, const V3& dir, const V3& palm, double w = 1);   // (w: how far from how it is now)
   void relaxHand(int i, const V3& palm, double curl = 0.12);
   void changeLayer(const RigState& st, const V3& fwd, const V3& right);
   void changeGear(const RigState& st, const V3& fwd, const V3& right);
   void reachLayer(const RigState& st, const V3& fwd, const V3& right);
-  struct Change { bool on = false; double pole[2]{0, 0}, press[2]{0, 0}, back = 0; V3 ankle[2]; } chg_;   // (the skis coming off: a pole on a binding, the skis on their way to the back)
-  void clearPoles(double dt, const RigState& st, const V3& right);   // (each pole turned about the fist until it passes beside the body)
-  V3 poleOff_[2] = {V3(0), V3(0)};
+  // (the skis coming off: a pole on a binding; the hands down at the skis and the poles laid to them (lay), the pair stood up at
+  // your side (lift), round the arm onto the back (round); where the poles are as part of that bundle)
+  struct Change { bool on = false; double pole[2]{0, 0}, press[2]{0, 0}, front = 0, lay = 0, lift = 0, round = 0; V3 ankle[2]; GearObj with[2]; } chg_;   // (front: both poles upright before you, on their way to the snow or from it)
+  void settlePoles(double dt, const RigState& st, const V3& fwd, const V3& right);   // (the poles sit in the fists that hold them, turn only as fast as a wrist does, and pass beside the body)
+  struct PoleShow { int own = -1; V3 d{0, -1, 0}, p0{0}; Q q0{1, 0, 0, 0}; double t = 1, h = 0; } poleShow_[2];   // (whose hand it is in: 0 left, 1 right, 2 on the back; the way it points, in the body's frame; on its way from one hand to the other)
+  V3 poleHips_{0};
   double headWas_ = 0, turnR_ = 0, turnW_ = 0, turnPh_ = 0;   // (turning on the spot on skis: the heading a tick ago, rad/s, how much, the steps' clock)
   bool headOk_ = false;
   void shutHands(double dt, const RigState& st);   // (the fingers round what the hand holds: a pole, a lift's stick, its safety bar)
   double shut_[2]{0, 0};
-  bool polesLap_ = false;   // (on a chairlift with its bar down: the poles lie on the seat)
   void pushFx(int type, const V3& p, double amount) { if (fx.size() < 24) fx.push_back({type, p, amount}); }
   double rnd() { return random ? random() : rnd01(); }
   double rnd01();

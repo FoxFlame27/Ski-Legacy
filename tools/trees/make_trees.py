@@ -30,12 +30,18 @@ def fill(rng):
                 if x + ox < W and x + ox + t.width > 0:
                     c = Image.new('RGBA', im.size, (0, 0, 0, 0)); c.paste(t, (x + ox, y)); im = Image.alpha_composite(im, c)
     return im
-def bark(rng, w, h):
-    im = Image.new('RGB', (w, h), (74, 58, 46)); d = ImageDraw.Draw(im)
-    for i in range(900):
-        x, y = rng.random() * w, rng.random() * h; g = rng.uniform(0.55, 1.3)
-        d.line([x, y, x + rng.uniform(-3, 3), y + rng.uniform(5, 22)], fill=tuple(int(v * g) for v in (76, 60, 48)), width=int(rng.integers(1, 4)))
-    return im.convert('RGBA')
+def bark(rng, n):
+    """a spruce's bark: thin grey-brown scales, wider than high here (the stem draws the picture out to nearly four times its
+    height), dark cracks between them, paler at their edges, a little lichen; and its relief"""
+    from scipy.spatial import cKDTree
+    a, b = 46, 118; gy, gx = np.mgrid[0:b, 0:a]; p = np.stack([(gx + .5 * (gy % 2) + rng.uniform(-.38, .38, gx.shape)) / a, (gy + rng.uniform(-.38, .38, gy.shape)) / b], -1).reshape(-1, 2) % 1
+    q = np.concatenate([p + (x, y) for x in (-1, 0, 1) for y in (-1, 0, 1)]); sc = np.array([a, b]); Y, X = np.mgrid[0:n, 0:n] / n
+    wob = lambda f, r: np.asarray(Image.fromarray(np.random.default_rng(f).normal(128, 60, (n, n)).clip(0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(r)), np.float32); wob = (lambda g: lambda f, r: (lambda v: (v - v.mean()) / v.std())(g(f, r)))(wob)
+    d, k = cKDTree(q * sc).query(np.stack([X * a + .16 * wob(1, 5), Y * b + .16 * wob(2, 5)], -1).reshape(-1, 2), 2); e = np.clip((d[:, 1] - d[:, 0]).reshape(n, n) * 2.6, 0, 1); t = rng.random(len(p))[k[:, 0].reshape(n, n) % len(p)]
+    hgt = e ** .6 * (.6 + .4 * t); g = (.56 + .44 * e ** .7) * (.86 + .22 * t) * (1 + .07 * wob(3, 1.2)); li = np.clip(wob(4, 22) * .5 - .55, 0, 1) * e
+    c = np.array([97, 92, 87.]) * (1 - t[..., None] * .5) + np.array([104, 93, 84.]) * t[..., None] * .5; c = c * g[..., None]; c = c * (1 - li[..., None] * .5) + np.array([118, 116, 100.]) * li[..., None] * .5
+    dy, dx = np.gradient(hgt * 5); N = np.stack([-dx, dy, np.ones_like(dx)], -1); N /= np.linalg.norm(N, axis=-1, keepdims=True)
+    return Image.fromarray(c.clip(0, 255).astype(np.uint8)).convert('RGBA'), Image.fromarray(((N + 1) * 127.5).astype(np.uint8))
 def bleed(im):
     """the colour carried out into the clear pixels, so minified edges keep it"""
     a = np.asarray(im).astype(np.float32); al = a[..., 3:] / 255; rgb = a[..., :3] * al; acc, wt = rgb.copy(), al.copy()
@@ -50,7 +56,7 @@ def bleed(im):
 def atlas():
     rng = np.random.default_rng(7); Q = 2 * C * K; H = Q // 2   # (Q: a big cell's pixels; the photographs have as many)
     A = Image.new('RGBA', (2 * Q, 2 * Q), (0, 0, 0, 0)); NM = Image.new('RGB', A.size, (128, 128, 255)); D = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sprays')
-    A.paste(fill(np.random.default_rng(19)), (Q, Q)); A.paste(bark(rng, C // 2, C // 2).resize((H, H), Image.LANCZOS), (Q, Q + H)); A.paste(Image.new('RGBA', (H, H), (246, 248, 251, 255)), (Q + H, Q + H))
+    A.paste(fill(np.random.default_rng(19)), (Q, Q)); bk = bark(np.random.default_rng(23), H); A.paste(bk[0], (Q, Q + H)); A.paste(Image.new('RGBA', (H, H), (246, 248, 251, 255)), (Q + H, Q + H))
     photo = lambda n, m: (lambda i: i if i.size[0] == Q else i.resize((Q, Q), Image.LANCZOS))(Image.open(os.path.join(D, n + '.webp')).convert(m))
     def sheet(n, at, k):
         """the snow of a photographed branch by itself: the thick of its loads (k 1: further in, the top layer), shaded by its
@@ -65,7 +71,7 @@ def atlas():
         lum = 214 + 30 * np.clip((big - .30) * 1.7, 0, 1) + 3.5 * no(4) + 2.5 * no(1.6); rgb = np.stack([lum - 5 * (1 - big), lum, np.minimum(255, lum + 5 + 4 * (1 - big)), al * 255], -1)
         frost = np.clip((a[..., :3].min(-1) - 70) / 60, 0, 1) * a[..., 3] / 255 * np.clip((bs + .04 * no(6) - (.20 + .14 * k)) * 7, 0, 1); frost[:, :int(al.shape[1] * .05)] = 0
         if k > 0: frost *= 0   # (the top layer lies on the one below: needles at its rim ran through the snow like cracks)
-        deep = np.clip((bs - .52) * 5, 0, 1)[..., None] if k == 0 else 1.; rgb[..., :3] = a[..., :3] * (1 - deep) + rgb[..., :3] * deep; rgb[..., 3] = np.maximum(al, frost) * 255
+        deep = np.clip((bs - .52) * 5, 0, 1)[..., None] if k == 0 else 1.; rgb[..., :3] = (a[..., :3] * .30 + rgb[..., :3] * .70) * (1 - deep) + rgb[..., :3] * deep; rgb[..., 3] = np.maximum(al, frost) * 255
         i, j = Image.fromarray(rgb.clip(0, 255).astype(np.uint8), 'RGBA').resize((H, H), Image.LANCZOS), Image.fromarray(((nn + 1) * 127.5).clip(0, 255).astype(np.uint8)).resize((H, H), Image.LANCZOS)
         A.paste(i, at); NM.paste(j, at)
     sheet('snowy', (0, Q), 0); sheet('snowy', (H, Q), 1); sheet('sparse', (0, Q + H), 0); sheet('sparse', (H, Q + H), .8)
@@ -74,6 +80,7 @@ def atlas():
         v = np.asarray(photo(n + '_n', 'RGB')).astype(np.float32) / 127.5 - 1; al = np.asarray(s)[..., 3:].astype(np.float32) / 255
         v = v * [1, -1, 1]; v[..., 2] = np.abs(v[..., 2]) + .35; v = v * al + np.array([0, 0, 1.]) * (1 - al); v /= np.linalg.norm(v, axis=-1, keepdims=True) + 1e-6      # (green: down the picture, as the engine reads it)
         NM.paste(Image.fromarray(((v + 1) * 127.5).clip(0, 255).astype(np.uint8)), at)
+    NM.paste(bk[1], (Q, Q + H))
     if K > 1: NM = NM.resize((4 * C, 4 * C), Image.LANCZOS)   # (the relief is soft: it needs no more)
     b, c = io.BytesIO(), io.BytesIO(); Image.fromarray(bleed(A)).save(b, 'WEBP', quality=88 if K == 1 else 82, method=6, exact=True); NM.save(c, 'WEBP', quality=86, method=6); return (b.getvalue(), c.getvalue()), A
 M = 6 / (2 * C)
@@ -122,11 +129,13 @@ def path(b, s):
     x = b['L'] * s; y = b['y'] + b['L'] * (b['rise'] * s - b['droop'] * (s ** 1.45 - .30 * s ** 4) + 0.10 * s ** 5)
     return np.array([math.cos(b['a']) * x, y, math.sin(b['a']) * x])
 def outline(s): return 0.55 + 0.45 * math.sin(min(1, s * 1.5) * math.pi / 2)
-def flat(m, at, side, out, hw, S, cell, dr, lift=0.0, uv=None, cols=(-1, 0, 1), mir=1):
+def flat(m, at, side, out, hw, S, cell, dr, lift=0.0, uv=None, cols=(-1, 0, 1), mir=1, on=None):
     """a bent card along at(s): its edges hang (dr), its middle lies lift above the branch"""
     P, N, U = [], [], []
+    if on is not None:   # (on: the bends of the card it lies on. A sheet with bends of its own let the needles below it through in thin straight lines)
+        A = np.array([at(x) for x in on]); O = [outline(x) for x in on]; at = lambda x: np.array([np.interp(x, on, A[:, i]) for i in range(3)])
     for s in S:
-        q = at(s); f = hw * outline(s); r, nr, ur = [], [], []
+        q = at(s); f = hw * (outline(s) if on is None else float(np.interp(s, on, O))); r, nr, ur = [], [], []
         for v in cols:
             h = lift * (1 - v * v) * math.sin(math.pi * min(1, max(0, .06 + .90 * s))) ** .5
             r.append(q + side * f * v * 0.94 - UP * v * v * f * dr + UP * h); nr.append(nrm(UP * 0.85 + out * (0.20 + 0.50 * s) + side * v * (0.55 + 6 * lift / max(hw, 1e-6) * .1))); ur.append((uv or (lambda a, b: cuv(cell, a, b)))(s, 0.5 + 0.5 * v * mir * (f / hw)))
@@ -139,16 +148,16 @@ def card(m, b, wide, seg, curtain):
     if curtain:   # the twigs hanging under it: half the spray, from the axis down
         P, N, U = [], [], []
         for s in S:
-            q = path(b, s * 0.93); h = hw * 0.80 * (0.35 + 0.65 * math.sin(min(1, s * 1.3 + .1) * math.pi / 2)) * (1 - 0.35 * s)
+            q = path(b, s * 0.93); h = hw * 0.80 * (0.35 + 0.65 * math.sin(min(1, s * 1.3 + .1) * math.pi / 2)) * (1 - 0.35 * s) * (.10 if s == 0 else .55 if s == 1 else 1)
             P.append([q - UP * 0.001, q - UP * h + side * h * (b['r'][1] - .5) * .7]); nn = nrm(out * 0.8 + side * (b['r'][1] - .5) + UP * 0.05); N.append([nn, nn]); U.append([cuv('green', s * .95, .5), cuv('green', s * .95, .98)])
         m.grid(np.array(P), np.array(N), np.array(U))
-def load(m, b, big, layers, seg=4, wide=1.0):
+def load(m, b, big, layers, seg=4, wide=1.0, on=3):
     """the snow on a branch: the sheet that lies on it in the photograph, raised in the middle, its ragged rim on the needles"""
     side, out = frame(b['a']); hw = max(b['L'] * 0.50, .016) * wide; mir = 1 if b['r'][3] < .5 else -1
     c = 'snowy' if b['snow'] > .55 else 'sparse'; hv = min(.0068, .0016 + b['L'] * .055) * big; S = np.linspace(0.04, 1.0, seg + 1)
     for k in range(layers):
         t = (k + 1) / layers
-        flat(m, lambda s: path(b, s) + UP * .0009, side, out, hw, S, None, 0.34 + 0.3 * b['droop'], lift=hv * t, uv=lambda u, v, k=k: suv(c, 1 if layers > 1 and k == layers - 1 else 0, u, v), cols=(-1, -.5, 0, .5, 1), mir=mir)
+        flat(m, lambda s: path(b, s) + UP * .0009, side, out, hw, S, None, 0.34 + 0.3 * b['droop'], lift=hv * t, uv=lambda u, v, k=k: suv(c, 1 if layers > 1 and k == layers - 1 else 0, u, v), on=np.linspace(0, 1, on + 1), cols=(-1, -.5, 0, .5, 1), mir=mir)
 def twigs(m, b, rng, snowy):
     """the side boughs: smaller sprays leaving it left and right, lower than its own, so the branch has depth and no straight edge"""
     n = 4 if b['L'] > .11 else 3 if b['L'] > .075 else 2; sg = 1 if b['r'][0] < .5 else -1
@@ -157,7 +166,7 @@ def twigs(m, b, rng, snowy):
         k = dict(b, a=a, L=L, rise=b['rise'] * .7 - rng.uniform(.05, .28), droop=b['droop'] * rng.uniform(.9, 1.5), r=rng.random(4), snow=b['snow'] * rng.uniform(.6, 1.2))
         o = q - UP * rng.uniform(.0005, .006); base = np.array([0, k['y'], 0]); at = lambda x: path(k, x) - base + o; side, out = frame(a); mir = 1 if k['r'][3] < .5 else -1; hw = L * .52
         flat(m, at, side, out, hw, np.linspace(0, 1, 3), 'snowy' if k['snow'] > .55 else 'green', .4 + .3 * k['droop'], mir=mir)
-        if snowy and k['snow'] > .30: flat(m, lambda x: at(x) + UP * .0008, side, out, hw, np.linspace(.05, 1, 4), None, .4 + .3 * k['droop'], lift=min(.0050, .001 + L * .05), uv=lambda u, v: suv('snowy' if k['snow'] > .55 else 'sparse', 0, u, v), mir=mir, cols=(-1, -.4, .4, 1))
+        if snowy and k['snow'] > .30: flat(m, lambda x: at(x) + UP * .0008, side, out, hw, np.linspace(.05, 1, 4), None, .4 + .3 * k['droop'], on=np.linspace(0, 1, 3), lift=min(.0050, .001 + L * .05), uv=lambda u, v: suv('snowy' if k['snow'] > .55 else 'sparse', 0, u, v), mir=mir, cols=(-1, -.4, .4, 1))
 def trunk(m, r, top, sides, seg):
     a = np.linspace(0, 2 * math.pi, sides + 1); y = np.linspace(-0.03, top, seg + 1); R = r * (1 - np.clip(y, 0, 1)) + 0.0012 + r * .5 * np.exp(-np.clip(y + .03, 0, 1) * 45)
     P = np.stack([np.cos(a)[None] * R[:, None], np.repeat(y[:, None], sides + 1, 1), np.sin(a)[None] * R[:, None]], -1); N = np.stack([np.cos(a), a * 0, np.sin(a)], -1)[None].repeat(seg + 1, 0)
@@ -191,18 +200,18 @@ def tree(name):
     for lod in range(4):
         m = Mesh(); rng = np.random.default_rng(k['seed'] * 977 + lod)
         if lod == 0:
-            trunk(m, .0135 if name != 'young' else .012, .95, 7, 4); core(m, k, 9, 7, rng)
+            trunk(m, .0135 if name != 'young' else .012, .95, 11, 4); core(m, k, 9, 7, rng)
             for i, b in enumerate(br):
                 card(m, b, 1.0, 3 if b['L'] > .06 else 2, b['t'] < .93)
                 if b['L'] > .045: twigs(m, b, rng, True)
-                if b['snow'] > .24: load(m, b, .8 + .5 * k['snow'], 2 if b['L'] > .05 else 1, 4 if b['L'] > .05 else 3)
+                if b['snow'] > .24: load(m, b, .8 + .5 * k['snow'], 2 if b['L'] > .05 else 1, 4 if b['L'] > .05 else 3, on=3 if b['L'] > .06 else 2)
             leader(m, k, rng, k['snow'])
         elif lod == 1:
             trunk(m, .0135, .9, 4, 1); core(m, k, 5, 5, rng)
             for i, b in enumerate(br):
                 if i % 2 == 0 or b['L'] > 1.25 * k['R'] * (1 - b['t']): card(m, b, 1.30, 1 if b['L'] < .05 else 2, i % 4 == 0)
             for i, b in enumerate(br):
-                if b['snow'] > .30 and (i % 2 == 0 or b['L'] > 1.25 * k['R'] * (1 - b['t'])) and b['L'] > .03: load(m, b, 1.1 + .5 * k['snow'], 1, 2, 1.30)
+                if b['snow'] > .30 and (i % 2 == 0 or b['L'] > 1.25 * k['R'] * (1 - b['t'])) and b['L'] > .03: load(m, b, 1.1 + .5 * k['snow'], 1, 2, 1.30, on=1 if b['L'] < .05 else 2)
             leader(m, k, rng, 0)
         elif lod == 2: trunk(m, .0135, .25, 4, 1); skirts(m, k, br, 11 if name != 'young' else 6, 8, rng)
         else: skirts(m, k, br, 5 if name != 'young' else 3, 5, rng)
@@ -231,7 +240,7 @@ def broken(name):
         for k, (at, da, l) in enumerate(((.18, .75, .52), (.30, -.7, .50), (.52, .6, .38), (.60, -.65, .34))):
             q = path(b, at); n = len(m.P); card(m, dict(b, L=l, a=math.pi / 2 + da, y=0, snow=(.6, .1)[k % 2], r=np.array([.7, .3 + .15 * k, .2, .3])), .9, 2, k % 2 == 0)
             for i in range(n, len(m.P)): m.P[i] = [m.P[i][0] + q[0], m.P[i][1] + q[1], m.P[i][2] + q[2]]
-        load(m, dict(b, snow=.9), 4.0, 2)
+        load(m, dict(b, snow=.9), 4.0, 2, wide=.80, on=4)
         # the torn stem
         r = .016; a = np.linspace(0, 2 * math.pi, 6); R = []; N = []; U = []
         for z, k in ((-.10, 1.25), (.35, .8), (.75, .35)):

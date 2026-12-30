@@ -228,6 +228,10 @@ public:
                      const dvec3& bmin = dvec3(0), const dvec3& bmax = dvec3(0), uint32_t firstIndex = 0);
   /// the ground: `n` tiles of one buffer in one draw, their corners places in the world, `hi` a round place near the
   /// camera; cascade < 0: the lit picture, else cast into this shadow area
+  /// the tunnel mouths near the camera, the nearest first (two count): behind them the day goes down (shaders.h slDay).
+  /// `in`: the eye is in the tunnel they belong to; `light`: what is left deep inside. For every frame until set anew.
+  struct Cave { dvec3 p; vec3 out; float half; };   // (out: x, z out of the tunnel, y its rise)
+  void setCaves(const std::vector<Cave>& c, bool in, const vec3& light) { caves_ = c; caveIn_ = in; caveLight_ = light; }
   void submitLand(gfx::VertexInput vi, const gfx::Device::MultiDraw* d, uint32_t n, const dvec3& hi, int cascade);
   void submitImpostors(const ImpostorBatch& b, bool castShadow);
   /// the snow trails (world/snowtrails): stamps drawn into the trail map this frame, the map's centre
@@ -271,6 +275,7 @@ public:
   /// the first picture is shown (gfx::Device::warm). warming(): not through yet
   bool warming() const { return warmDue_ && dev_ && dev_->frame > 0; }
   void warmUp(double seconds);
+  double partMs[7] = {};   // (dev: hitchtest) lamps, trail map, sky light, shadows, scene, sky + clouds + snow, pictures brought in: ms of the last frame
   void endFrame();
   /// A second view in the same frame (the rooms' windows: game/window_view, the web game's liveportal.js): what was
   /// submitted since beginFrame is drawn as the world seen from that camera into the portal target (HDR, at
@@ -440,6 +445,9 @@ private:
   std::vector<gfx::RenderTarget> bloom_;
   std::vector<std::pair<int, int>> bloomSize_;
   int aw_ = 1, ah_ = 1, atlasW_ = 1, atlasH_ = 1;
+  std::vector<Cave> caves_;
+  bool caveIn_ = false;
+  vec3 caveLight_{0};
   gfx::Buffer frameUbo_, shadowUbo_[4], hudVbo_, lightsUbo_, cellsUbo_, stampVbo_, stampQuad_, stampIdx_, partVbo_;
   gfx::VertexInput stampVi_, partVi_;
   gfx::Program glare_, bloomDown_, bloomUp_, ao_, aoBlur_, final_, fxaa_, upscale_, crisp_, env_p_, stamp_, trailFade_, particle_, impostor_, depthImp_;

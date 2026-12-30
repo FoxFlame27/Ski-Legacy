@@ -210,6 +210,9 @@ public:
     if (q.target == GL_ELEMENT_ARRAY_BUFFER) noVao();
     q.used = 0;
     glBindBuffer(q.target, q.id);
+    // (a shader's block, new with every picture: into fresh room. Written over, the picture before it had to be finished
+    // first, and this thread stood and waited for it)
+    if (q.target == GL_UNIFORM_BUFFER && offset == 0) glBufferData(q.target, GLsizeiptr(q.size), nullptr, GL_DYNAMIC_DRAW);
     glBufferSubData(q.target, GLintptr(offset), GLsizeiptr(bytes), data);
     glBindBuffer(q.target, 0);
   }

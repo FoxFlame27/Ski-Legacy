@@ -57,7 +57,25 @@ layout(std140) uniform Frame {
   mat4 uMirrorVP;       // (a wall mirror) the camera its picture was drawn from, behind the glass
   vec4 uMirrorEye;      // xyz: from that camera to this one
   vec4 uMisc3;          // x: the pictures' mip bias (a 3D drawn below the screen's size: finer ones)
+  vec4 uMouth[4];       // the two nearest tunnel mouths: xyz camera-relative, w the opening's half width; xz out of it, y its rise, w 0 none, 1 the eye outside, 2 in the tunnel
+  vec4 uCave;           // rgb what light there is deep in a tunnel (x albedo)
 };
+// how much of the day reaches a place: all of it outside, none some twenty metres into a railway tunnel
+float slDay(vec3 rel) {
+  float mode = uMouth[1].w;
+  if (mode < 0.5) return 1.0;
+  float day = mode > 1.5 ? 0.0 : 1.0;
+  for (int i = 0; i < 4; i += 2) {
+    if (uMouth[i + 1].w < 0.5) break;
+    vec3 d = rel - uMouth[i].xyz, o = uMouth[i + 1].xyz;
+    float deep = -(d.x * o.x + d.z * o.z), falls = 1.0 - smoothstep(0.4, 17.0, deep);
+    if (mode > 1.5) { day = max(day, falls * falls); continue; }
+    if (deep <= 0.4 || deep > 320.0) continue;
+    float y = d.y + deep * o.y;
+    if (abs(d.x * o.z - d.z * o.x) < uMouth[i].w + 0.3 + min(deep * 0.35, 20.0) && y > -1.2 && y < 7.4) day = min(day, falls * falls);
+  }
+  return day;
+}
 // inside the box a window's view leaves out (the house you look out of)?
 bool slClipped(vec3 rel) {
   if (uClipB.x <= 0.0) return false;
@@ -129,10 +147,10 @@ bool slLodGone(vec2 fade, vec2 how, vec3 o, float a) {   // a: the pixel's own t
 }
 // (Dec 30 2026, the user: trees "horrible from like 5m": every bough within 3.2 m of the eye was torn into scraps the
 // size of a hand. Only what is right at the lens goes now, needle by needle)
-bool slBoughGone(vec2 uv, float nd) {
-  if (nd >= 1.2 || (uv.x > 0.5 && uv.x < 0.75 && uv.y > 0.75)) return false;   // (never the stem: the bark's corner of the trees' texture)
-  float n = slTuft(uv * vec2(2100.0, 1800.0)) * 0.55 + slTuft(uv * 5100.0 + 17.0) * 0.45;
-  return smoothstep(0.2, 0.8, n) >= smoothstep(0.4, 1.2, nd);
+// (softly, as if out of focus: how much of it is still there. In scraps it stood before the sky like a swarm of crumbs)
+float slBoughLeft(vec2 uv, float nd) {
+  if (nd >= 1.05 || (uv.x > 0.5 && uv.x < 0.75 && uv.y > 0.75)) return 1.0;   // (never the stem: the bark's corner of the trees' texture)
+  return smoothstep(0.35, 1.05, nd);
 }
 )GLSL";
 
@@ -768,7 +786,7 @@ vec3 pineBare(vec2 uv, float nh) {
   return nd * (0.72 + 0.56 * nh);
 }
 vec3 pineNeedle(vec3 tex) {
-  if (tex.r > tex.g * 1.08) return tex * 0.6;   // (the bark)
+  if (tex.r > tex.g * (vUV.x > 0.5 && vUV.x < 0.75 && vUV.y > 0.75 ? 0.97 : 1.08)) return tex * 0.62;   // (the bark: its corner of the trees' picture)
   // (Dec 25 2026: the needles' own colours, from the modelled branches' photographs; the old two greens only as a tint)
   float k = clamp(dot(tex, vec3(0.2126, 0.7152, 0.0722)) * uFlags3.w, 0.15, 2.2);
   vec3 c = mix(tex * 1.45, mix(vec3(0.011, 0.021, 0.014), vec3(0.040, 0.060, 0.032), smoothstep(0.4, 1.8, k)) * (0.6 + 0.4 * k), 0.3);
@@ -902,7 +920,7 @@ void main() {
   if (slClipped(vRel)) discard;
   if (SHK > 0.5 && SHK < 1.5) {   // (boughs right at the lens dissolve, as in the prepass)
     float nd = length(vRel);
-    if (vTint.a >= 0.0 && slBoughGone(vUV, nd)) discard;
+    if (vTint.a >= 0.0 && slBoughLeft(vUV, nd) <= ign(gl_FragCoord.xy)) discard;
   }
 #ifdef SL_HURT
   if (slHurtGone()) discard;
@@ -1613,8 +1631,12 @@ void main() {
     col += envRadiance(r, 0.03) * F * saturate(1.0 + 1.5 * dot(r, gn)) * 1.2;
     base.a = mix(base.a, 1.0, F);
   }
+  float day = slDay(vRel);
+  if (day < 1.0) col = col * day + base.rgb * uCave.rgb * (1.0 - day);
   col += em + localLights(base.rgb * (1.0 - metallic), n, vRel, v, rough, mix(vec3(0.04), base.rgb, metallic));
-  oColor = vec4(max(applyFog(col, vRel), vec3(0.0)), base.a);
+  vec3 aired = applyFog(col, vRel);
+  if (uMouth[1].w > 1.5) aired = mix(col, aired, day);   // (no weather in the tunnel you ride through)
+  oColor = vec4(max(aired, vec3(0.0)), base.a);
 }
 )GLSL";
 // ---- the windows of the village's houses (shading 18; world/house_windows): a program of their own, so that nothing else
@@ -1885,7 +1907,12 @@ void main() {
   if (slClipped(vRel)) discard;
   // (boughs right at the lens dissolve: skiing through a tree they never fill the whole picture)
   float nd = length(vRel);
-  if (slBoughGone(vUV, nd)) discard;
+  float left = slBoughLeft(vUV, nd), dth = ign(gl_FragCoord.xy);
+#ifdef SL_A2C
+  if (left < 0.02) discard;
+#else
+  if (left <= dth) discard;
+#endif
   float al = 1.0;
   if (uMat.w >= 0.0) {
     float ba = uBaseColor.a * (uFlags.x > 0.5 ? texture(uBase, vUV).a : 1.0);
@@ -1897,6 +1924,10 @@ void main() {
     if (a < 0.5) discard;
 #endif
   }
+#ifdef SL_A2C
+  // (as many of the pixel's samples as are left of it; the steps between them broken up from pixel to pixel)
+  if (left < 1.0) { al *= clamp(left + (dth - 0.5) * 0.25, 0.0, 1.0); if (al < 0.02) discard; }
+#endif
   oColor = vec4(1.0, 1.0, 1.0, al);
 }
 )GLSL";

@@ -23,7 +23,7 @@ struct Span;
 namespace platform { class Platform; }
 
 /// a tunnel's mouth: on the line's middle at the portal's plane, top of the rail; (fx, fz) points out of the tunnel
-struct TunnelMouth { dvec3 p; double fx, fz; bool express; };
+struct TunnelMouth { dvec3 p; double fx, fz; bool express; double rise = 0; };   // (rise: metres up per metre out of it)
 std::vector<TunnelMouth> tunnelMouths(const Line& L, const std::vector<Span>& tunnels, bool express);
 
 class RailSweep {

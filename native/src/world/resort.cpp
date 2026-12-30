@@ -920,8 +920,9 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
     for (Span& t : rt) if (std::fabs(t.s0 - RAIL_MOUTH_OLD) < 1) t.s0 = RAIL_MOUTH;
     if (assets_.model("rail/portal_one", optFor("rail/portal_one"))) mouths = tunnelMouths(railLine, rt, false);
     Line ex;
-    const std::vector<Span> et = Transport::readExpressLine(j["net"], bin, ex);
-    if (ex.length > 0 && assets_.model("rail/portal_two", optFor("rail/portal_two"))) for (const TunnelMouth& t : tunnelMouths(ex, et, true)) mouths.push_back(t);
+    Transport::readExpressLine(j["net"], bin, ex);   // (it gives back the bridges)
+    const std::vector<Span> et = ex.length > 0 && j["net"]["express"].contains("tunnels") ? spansOf(j["net"]["express"]["tunnels"]) : std::vector<Span>{};
+    if (!et.empty() && assets_.model("rail/portal_two", optFor("rail/portal_two"))) for (const TunnelMouth& t : tunnelMouths(ex, et, true)) mouths.push_back(t);
   }
   auto portalMat = [&](int mi) {
     if (mouths.empty() || mi < 0 || size_t(mi) >= j["materials"].size()) return false;
@@ -968,7 +969,7 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
         SL_INFO("%s: a part of the first tunnel's portal (%zu vertices) moved to its new mouth", name.c_str(), verts);
       }
     }
-    if (!mouths.empty() && m["mat"].get<int>() >= 0) {   // (the dark: not a disc right in the arch but 10 m further in; the first railway's name boards 35 cm up, into their recess)
+    if (!mouths.empty() && m["mat"].get<int>() >= 0) {   // (the dark: no black disc any more, the day fades out behind the mouth: shaders.h slDay; the first railway's name boards 35 cm up, into their recess)
       const auto& mj = j["materials"][m["mat"].get<size_t>()];
       const bool dark = mj.contains("basic") && mj["basic"].is_boolean() && mj["basic"].get<bool>(), board = verts <= 8 && mj.contains("map") && mj["map"].is_object();
       if (dark || board) for (size_t i = 0; i < verts; i++) {
@@ -978,7 +979,7 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
           const dvec3 d = g - t.p;
           const double z = d.x * t.fx + d.z * t.fz, x = d.x * t.fz - d.z * t.fx;
           if (std::fabs(z) > 0.6 || std::fabs(x) > 7 || d.y < -3 || d.y > 12) continue;
-          if (dark) q -= vec3(float(t.fx * 10), 0, float(t.fz * 10)); else if (!t.express) q.y += 0.35f;
+          if (dark) q = vec3(t.p - c.origin); else if (!t.express) q.y += 0.35f;
           std::memcpy(rawb.data() + i * 28, &q, 12);
           break;
         }

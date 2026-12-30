@@ -1,4 +1,4 @@
-// The Wolkenspitzbahn's tunnels: a long closed luminaire on two arms every 18 m (where Railway::tunnelLights puts the
+// The railways' tunnels. The Wolkenspitzbahn's: a long closed luminaire on two arms every 18 m (where Railway::tunnelLights puts the
 // light), the cable tray along the same wall with its consoles. In place of the packed floodlight heads (Resort::loadPack
 // leaves them out): their brackets were never in the pack, they hung half in the lining and glowed white all over.
 #include "core/log.h"
@@ -14,6 +14,33 @@ namespace {
 // the tube: railtrack.js tubeProfile (half width, springline, crown)
 constexpr double TW = 2.55, TS = 3.4, TC = 6.2;
 double wallAt(double y) { return y <= TS ? TW : TW * std::sqrt(std::max(0.0, 1 - (y - TS) * (y - TS) / ((TC - TS) * (TC - TS)))); }
+// a place on the line: `x` right of the track's middle, `y` over the rail, `z` further on
+struct Frame { dvec3 p, r, f; };
+void corner(Geo& G, vec3 a, vec3 b, vec3 c, const vec3& na, const vec3& nb, const vec3& nc, const vec3& col) {
+  if (glm::dot(glm::cross(b - a, c - a), na + nb + nc) < 0) { std::swap(b, c); }
+  const uint32_t k = uint32_t(G.pos.size());
+  for (const vec3& p : {a, b, c}) { G.pos.push_back(p); G.col.push_back(col); G.uv.push_back(vec2(0)); }
+  G.nor.push_back(na); G.nor.push_back(nb); G.nor.push_back(nc);
+  for (uint32_t i : {0u, 1u, 2u}) G.idx.push_back(k + i);
+}
+// a section (x, y) drawn out along the track round a place, from z0 to z1; smooth: its normals run round; caps: closed ends
+void drawn(Geo& G, const dvec3& o, const Frame& F, const std::vector<dvec2>& q, double z0, double z1, const vec3& col, bool smooth, bool caps) {
+  const size_t n = q.size();
+  dvec2 mid(0);
+  for (const dvec2& v : q) mid += v / double(n);
+  auto P = [&](const dvec2& v, double z) { return vec3(F.p + F.r * v.x + dvec3(0, v.y, 0) + F.f * z - o); };
+  auto N = [&](dvec2 v) { v = glm::normalize(v); return vec3(glm::normalize(F.r * v.x + dvec3(0, v.y, 0))); };
+  for (size_t i = 0; i < n; i++) {
+    const dvec2 a = q[i], b = q[(i + 1) % n], ed = b - a;
+    if (glm::length(ed) < 1e-6) continue;
+    dvec2 nn(ed.y, -ed.x);
+    if (glm::dot(nn, (a + b) * 0.5 - mid) < 0) nn = -nn;
+    const vec3 na = N(smooth ? a - mid : nn), nb = N(smooth ? b - mid : nn);
+    corner(G, P(a, z0), P(b, z0), P(b, z1), na, nb, nb, col);
+    corner(G, P(a, z0), P(b, z1), P(a, z1), na, nb, na, col);
+    if (caps) for (double z : {z0, z1}) { const vec3 k = vec3(F.f) * (z < z1 ? -1.f : 1.f); corner(G, P(a, z), P(b, z), P(mid, z), k, k, k, col * 0.9f); }
+  }
+}
 } // namespace
 
 void RailSweep::buildTunnelLamps(gfx::Device& dev, const Transport& t) {
@@ -33,37 +60,12 @@ void RailSweep::buildTunnelLamps(gfx::Device& dev, const Transport& t) {
       const Line::P m = L.at((c0 + c1) / 2);
       const dvec3 o(m.x, m.y, m.z);
       Geo g, e;
-      // a point `x` right of the track's middle, `y` over the rail, `along` further on, at s
-      struct Frame { dvec3 p, r, f; };
       auto frame = [&](double s) {
         const Line::P q = L.at(s), a = L.at(std::max(0.0, s - 0.7)), b = L.at(std::min(L.length, s + 0.7));
         return Frame{dvec3(q.x, q.y, q.z), dvec3(-q.dz, 0, q.dx), glm::normalize(dvec3(b.x - a.x, b.y - a.y, b.z - a.z))};
       };
-      auto tri = [&](Geo& G, vec3 a, vec3 b, vec3 c, const vec3& na, const vec3& nb, const vec3& nc, const vec3& col) {
-        if (glm::dot(glm::cross(b - a, c - a), na + nb + nc) < 0) { std::swap(b, c); }
-        const uint32_t k = uint32_t(G.pos.size());
-        for (const vec3& p : {a, b, c}) { G.pos.push_back(p); G.col.push_back(col); G.uv.push_back(vec2(0)); }
-        G.nor.push_back(na); G.nor.push_back(nb); G.nor.push_back(nc);
-        for (uint32_t i : {0u, 1u, 2u}) G.idx.push_back(k + i);
-      };
-      // a section (x, y) drawn out along the track round s, from z0 to z1; smooth: its normals run round; caps: closed ends
-      auto prism = [&](Geo& G, const Frame& F, const std::vector<dvec2>& q, double z0, double z1, const vec3& col, bool smooth, bool caps) {
-        const size_t n = q.size();
-        dvec2 mid(0);
-        for (const dvec2& v : q) mid += v / double(n);
-        auto P = [&](const dvec2& v, double z) { return vec3(F.p + F.r * v.x + dvec3(0, v.y, 0) + F.f * z - o); };
-        auto N = [&](dvec2 v) { v = glm::normalize(v); return vec3(glm::normalize(F.r * v.x + dvec3(0, v.y, 0))); };
-        for (size_t i = 0; i < n; i++) {
-          const dvec2 a = q[i], b = q[(i + 1) % n], ed = b - a;
-          if (glm::length(ed) < 1e-6) continue;
-          dvec2 nn(ed.y, -ed.x);
-          if (glm::dot(nn, (a + b) * 0.5 - mid) < 0) nn = -nn;
-          const vec3 na = N(smooth ? a - mid : nn), nb = N(smooth ? b - mid : nn);
-          tri(G, P(a, z0), P(b, z0), P(b, z1), na, nb, nb, col);
-          tri(G, P(a, z0), P(b, z1), P(a, z1), na, nb, na, col);
-          if (caps) for (double z : {z0, z1}) { const vec3 k = vec3(F.f) * (z < z1 ? -1.f : 1.f); tri(G, P(a, z), P(b, z), P(mid, z), k, k, k, col * 0.9f); }
-        }
-      };
+      auto tri = [](Geo& G, const vec3& a, const vec3& b, const vec3& c, const vec3& na, const vec3& nb, const vec3& nc, const vec3& col) { corner(G, a, b, c, na, nb, nc, col); };
+      auto prism = [&](Geo& G, const Frame& F, const std::vector<dvec2>& q, double z0, double z1, const vec3& col, bool smooth, bool caps) { drawn(G, o, F, q, z0, z1, col, smooth, caps); };
       auto rect = [](double x0, double x1, double y0, double y1) { return std::vector<dvec2>{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}; };
       // ---- the luminaires
       const double LY = 3.95, wx = -wallAt(LY), tilt = 0.62;
@@ -114,6 +116,48 @@ void RailSweep::buildTunnelLamps(gfx::Device& dev, const Transport& t) {
           run(q, cCable[k], true);
         }
         prism(g, A, {{tx, ty - 0.085}, {tx + 0.03, ty - 0.085}, {tx + 0.195, ty - 0.022}, {tx + 0.195, ty - 0.004}, {tx, ty - 0.004}}, -0.012, 0.012, cArm, false, true);   // (its console)
+      }
+      Plat p;
+      p.origin = o;
+      std::vector<std::pair<Geo, Material>> parts{{g, body}};
+      if (!e.idx.empty()) parts.push_back({e, glow});
+      p.body = buildModel(dev, parts, "tunnel_lamps");
+      p.bmin = o + dvec3(p.body->bmin); p.bmax = o + dvec3(p.body->bmax);
+      tris += (g.idx.size() + e.idx.size()) / 3;
+      tubes_.push_back(std::move(p));
+    }
+  }
+  // ---- the Legacy Express's: a flat luminaire hung under the crown every 24 m (where Express::tunnelLights has the light), a
+  // cable duct along each wall over the walkway, and the rail to hold on to under it
+  if (t.express.ok) for (const Span& tn : t.express.tunnels) {
+    const Line& E = t.express.line;
+    for (double c0 = tn.s0 + 1.5; c0 < tn.s1 - 2; c0 += 96) {
+      const double c1 = std::min(tn.s1 - 1.5, c0 + 96);
+      const Line::P m = E.at(E.wrap((c0 + c1) / 2));
+      const dvec3 o(m.x, m.y, m.z);
+      Geo g, e;
+      auto frame = [&](double s) {
+        const Line::P q = E.at(E.wrap(s)), a = E.at(E.wrap(s - 0.7)), b = E.at(E.wrap(s + 0.7));
+        return Frame{dvec3(q.x, q.y, q.z), dvec3(-q.dz, 0, q.dx), glm::normalize(dvec3(b.x - a.x, b.y - a.y, b.z - a.z))};
+      };
+      auto rect = [](double x0, double x1, double y0, double y1) { return std::vector<dvec2>{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}; };
+      for (double s = std::ceil(c0 / 24) * 24; s < c1; s += 24) {
+        if (s < tn.s0 + 5 || s > tn.s1 - 5) continue;
+        const Frame F = frame(s);
+        drawn(g, o, F, {{-0.30, 6.44}, {0.30, 6.44}, {0.24, 6.56}, {-0.24, 6.56}}, -0.80, 0.80, cTub, false, true);
+        drawn(e, o, F, rect(-0.26, 0.26, 6.405, 6.442), -0.76, 0.76, cGlass, false, true);
+        for (double z : {-0.55, 0.55}) for (double x : {-0.18, 0.18}) drawn(g, o, F, rect(x - 0.012, x + 0.012, 6.54, 7.02), z - 0.012, z + 0.012, cArm, false, false);
+        lamps++;
+      }
+      const int ns = std::max(1, int(std::ceil((c1 - c0) / 6)));
+      for (int i = 0; i < ns; i++) {
+        const Frame A = frame(c0 + (c1 - c0) * i / ns), B = frame(c0 + (c1 - c0) * (i + 1) / ns);
+        Frame F = A; F.f = B.p - A.p;   // (one length reaches to the next: z 0 .. 1)
+        for (double k : {-1.0, 1.0}) {
+          drawn(g, o, F, rect(k * 5.58 - 0.09, k * 5.58 + 0.09, 2.30, 2.44), 0, 1, cTray, false, false);
+          drawn(g, o, F, rect(k * 5.60 - 0.022, k * 5.60 + 0.022, 0.93, 0.975), 0, 1, cArm, false, false);
+        }
+        for (double k : {-1.0, 1.0}) { Frame H = A; drawn(g, o, H, rect(k * 5.65 - 0.05, k * 5.65 + 0.05, 0.92, 0.95), -0.03, 0.03, cArm, false, true); }
       }
       Plat p;
       p.origin = o;

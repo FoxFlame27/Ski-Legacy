@@ -5,6 +5,7 @@
 #include "engine/asset_manager.h"
 #include "world/rail_sweep.h"
 #include "world/transport.h"
+#include <algorithm>
 #include <cmath>
 
 namespace sl {
@@ -15,7 +16,8 @@ std::vector<TunnelMouth> tunnelMouths(const Line& L, const std::vector<Span>& tu
     if (e == 1 && t.end) continue;   // (it ends in the top station's hall)
     const Line::P p = L.at(e ? t.s1 : t.s0);
     const double k = e ? 1 : -1, n = std::hypot(p.dx, p.dz);
-    out.push_back({dvec3(p.x, p.y, p.z), p.dx / n * k, p.dz / n * k, express});
+    const double s = e ? t.s1 : t.s0, q = L.at(s + k * 6).y;
+    out.push_back({dvec3(p.x, p.y, p.z), p.dx / n * k, p.dz / n * k, express, std::clamp((q - p.y) / 6, -0.4, 0.4)});
   }
   return out;
 }

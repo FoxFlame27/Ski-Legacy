@@ -849,6 +849,14 @@ int runGame(const GameOptions& opt) {
   sweep.buildPlatforms(*dev, transport);
   sweep.buildTunnelLamps(*dev, transport);
   sweep.buildPortals(transport, assets);
+  std::vector<TunnelMouth> mouths;   // (both railways': the mountain train's first)
+  if (transport.loaded()) {
+    if (transport.rail.ok) mouths = tunnelMouths(transport.rail.line, transport.rail.tunnels, false);
+    if (transport.express.ok) for (const TunnelMouth& t : tunnelMouths(transport.express.line, transport.express.tunnels, true)) mouths.push_back(t);
+    std::vector<Terrain::Opening> open;
+    for (const TunnelMouth& t : mouths) open.push_back({t.p, t.fx, t.fz, t.rise, t.express ? 6.0 : 2.8, t.express ? 7.3 : 6.45, t.express ? 12.4 : 7.9, t.express ? 11.5 : 9.45});
+    terrain.openAt(std::move(open));
+  }
   if (transport.express.ok) {
     viaducts.build(*dev, transport, world, resort.viaductMat());
     std::vector<Collider> all = scenery.colliders(); viaducts.addColliders(all); scenery.setColliders(std::move(all));
@@ -7407,7 +7415,27 @@ int runGame(const GameOptions& opt) {
         frameLight.sunIntensity *= k; frameLight.sky *= k; frameLight.ground *= k; frameLight.ambientScale *= e;
       }
     }
-    if (camUnderground) {   // railway.js lateUpdate: deep in a tunnel the sun and the sky fade out; the lamps and the cabin carry the light
+    // (the tunnels' mouths: outside, the dark begins behind them; riding towards one, you see the day at the end of the tunnel:
+    // the light, the ground and the woods outside stay as they are, and only what stands in the tunnel is dark)
+    bool nearDay = false;
+    {
+      static std::vector<Renderer::Cave> caves;
+      caves.clear();
+      double d[2] = {camUnderground ? 170.0 : 700.0, camUnderground ? 170.0 : 700.0};
+      for (const TunnelMouth& t : mouths) {
+        if (camUnderground && t.express != (rideKind == Ride::Express)) continue;
+        const double q = glm::length(t.p - cam.pos);
+        const Renderer::Cave c{t.p, vec3(float(t.fx), float(t.rise), float(t.fz)), t.express ? 6.0f : 2.8f};
+        if (camUnderground && (cam.pos.x - t.p.x) * t.fx + (cam.pos.z - t.p.z) * t.fz > 0) continue;   // (one that looks the other way)
+        if (q < d[0]) { d[1] = d[0]; d[0] = q; caves.insert(caves.begin(), c); }
+        else if (q < d[1]) { d[1] = q; caves.insert(caves.begin() + 1, c); }
+        if (caves.size() > 2) caves.pop_back();
+      }
+      nearDay = camUnderground && !caves.empty();
+      const bool seat = seatView && (rideKind == Ride::Rail || rideKind == Ride::Express);
+      renderer.setCaves(caves, camUnderground, seat ? vec3(0.11f, 0.092f, 0.073f) : vec3(0.0012f, 0.0015f, 0.002f));
+    }
+    if (camUnderground && !nearDay) {   // railway.js lateUpdate: deep in a tunnel the sun and the sky fade out; the lamps and the cabin carry the light
       frameLight.zenith = frameLight.mid = frameLight.horizon = frameLight.glow = frameLight.fog = vec3(0.004f, 0.005f, 0.007f);
       frameLight.sunIntensity *= 0.03f; frameLight.sky *= 0.25f; frameLight.ground *= 0.25f;
       frameLight.ambientScale = 0.25f;
@@ -7467,8 +7495,8 @@ int runGame(const GameOptions& opt) {
     if (camUnderground && rideKind == Ride::Rail) railway.tunnelLights(renderer);
     else if (camUnderground && rideKind == Ride::Express) express.tunnelLights(renderer);
     bool indoor = rooms.inside() && pass == 1;
-    if (drawTerrain && !camUnderground && !indoor) terrain.submit(renderer, 512, pass == 0);   // (a window's view: the coarse grid)
-    if (!indoor) scenery.submit(renderer, drawTrees && !camUnderground, drawVillage && !haveResort, pass == 0);
+    if (drawTerrain && (!camUnderground || nearDay) && !indoor) terrain.submit(renderer, 512, pass == 0);   // (a window's view: the coarse grid)
+    if (!indoor) scenery.submit(renderer, drawTrees && (!camUnderground || nearDay), drawVillage && !haveResort, pass == 0);
     if (drawVillage && !indoor) resort.submit(renderer, true, true, pass == 0);
     if (!driftsLaid) {
       driftsLaid = true;
@@ -8155,6 +8183,8 @@ int runGame(const GameOptions& opt) {
       const double t1 = plat->timeSeconds();
       hitch.on = at != AT::Menu && at != AT::Done;
       if (assets.lateLoadMs > 0) hitch.note("model loads", assets.lateLoadMs);
+      static const char* PART[7] = {"lamps", "trail map", "sky light", "shadows", "scene", "sky + clouds + snow", "pictures"};
+      for (int i = 0; i < 7; i++) hitch.note(PART[i], renderer.partMs[i]);
       hitch.note("GPU 3 frames ago", dev->gpuLastFrameMs());
       assets.lateLoadMs = 0;
       hitch.endFrame((t1 - hitchT0) * 1000, (t1 - hitchSwap) * 1000, atNames[int(at)], player.pos.x, player.pos.z, frameDraws, frameTris);

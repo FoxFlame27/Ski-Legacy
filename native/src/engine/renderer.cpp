@@ -784,6 +784,7 @@ struct FrameBlock {
   mat4 mirrorVP;
   vec4 mirrorEye;
   vec4 misc3;
+  vec4 mouth[4], cave;
 };
 
 namespace {
@@ -1136,6 +1137,12 @@ void Renderer::beginFrame(const Camera& cam, const Lighting& L, const dvec3& foc
   fb.portalEye = vec4(portalEye_, 0);
   fb.mirrorVP = mirrorVP_;
   fb.mirrorEye = vec4(mirrorEye_, 0);
+  for (int i = 0; i < 4; i++) fb.mouth[i] = vec4(0);
+  for (int i = 0; i < std::min(2, int(caves_.size())); i++) {
+    fb.mouth[i * 2] = vec4(vec3(caves_[size_t(i)].p - cam_.pos), caves_[size_t(i)].half);
+    fb.mouth[i * 2 + 1] = vec4(caves_[size_t(i)].out, caveIn_ ? 2.f : 1.f);
+  }
+  fb.cave = vec4(caveLight_, 0);
   dev_->updateBuffer(frameUbo_, &fb, sizeof fb);
   for (int c = 0; c < nCasc_; c++) {
     FrameBlock sb = fb;
@@ -1439,6 +1446,7 @@ void Renderer::setMaterial(const Material& m, bool pine, float height) {
   else if (m.shading == 15) kind = 15;   // (icicles)
   else if (m.shading == 17) kind = 17;   // (the stations' paving and the snow on it: world/platforms)
   else if (m.shading == 16) kind = 16;   // (the railways' ballast and the snow in it: world/track_near)
+  else if (m.shading == 19) kind = 19;   // (the railways' tunnels: concrete)
   else if (m.shading == 18) kind = 18;   // (the houses' windows: their own program, kHouseFS)
   else if (m.shading == 12) kind = 12;   // (a house's window panes: lit from inside at night, some of them)
   else if (m.shading == 13) kind = 13;   // (the village's streets, their setts and the snow on them: world/village_paving)
@@ -2337,16 +2345,25 @@ void Renderer::bloomPass() {
 
 // the scene into the HDR target: the trail map, the environment, the shadow cascades, the main pass, the sky, the
 // transparent meshes, mist, clouds, particles, snowfall (portal: a window's view of the world, without the lens glare)
+// (dev: hitchtest) what the frame's drawing took, part by part, on this thread
+static double nowMs() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
 void Renderer::scenePasses(bool portal) {
+  double t0 = nowMs();
+  auto part = [&](int i) { const double t = nowMs(); partMs[i] += t - t0; t0 = t; };
+  if (!portal) for (double& p : partMs) p = 0;
   askPictures();
   uploadLights();
+  part(0);
   dev_->bindUniformBuffer(1, lightsUbo_); dev_->bindUniformBuffer(2, cellsUbo_);
   if (!portal) {   // (a window's view: the frame's own trail map and sky light, drawn for the room's pass)
     dev_->gpuPass("trail map");
     trailPass();
+    part(1);
     dev_->gpuPass("environment");
     envPass();
   }
+  part(2);
   // shadow cascades
   dev_->gpuPass(portal ? "window view: shadow cascades" : "shadow cascades");
   dev_->bindRenderTarget(shadow_, atlasW_, atlasH_);
@@ -2360,6 +2377,7 @@ void Renderer::scenePasses(bool portal) {
       drawItems(true, c);
     }
   }
+  part(3);
   // main pass (HDR, multisampled on the high presets)
   gfx::RenderTarget main = msaa_ && !portal ? msaa_ : hdr_;   // (a window's view: not multisampled)
   if (abOn_ && !portal) {
@@ -2387,6 +2405,7 @@ void Renderer::scenePasses(bool portal) {
   dev_->bindTexture(U_ROCK, rockTex_);
   dev_->bindTexture(U_SKYNOISE, skyNoise_);
   drawItems(false, 0);
+  part(4);
   // sky behind everything
   dev_->gpuPass(portal ? "window view: sky + transparent" : "sky + transparent");
   if (portal) abB_ = false;
@@ -2439,6 +2458,7 @@ void Renderer::scenePasses(bool portal) {
   snowPass();
   if (!portal) glarePass();
   dev_->setScissor(0, 0, 0, 0);
+  part(5);
 }
 
 void Renderer::endPortal() {
@@ -2475,8 +2495,10 @@ void Renderer::endFrame() {
   const bool held = holdFrame && frameDrawn_;
   if (!held) { scenePasses(false); frameDrawn_ = true; }
   dev_->frame++;
+  const double ts = nowMs();
   shells::frame(*dev_);   // (the shadows' shapes that were made meanwhile)
   if (stream && !held && !stream->waits()) stream->frame(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+  partMs[6] = nowMs() - ts;
   readOcclusion();
   // (the windows' picture let go of a few seconds after the last room with a view)
   if (portal_ && ++portalIdle_ > 240) freePortal();

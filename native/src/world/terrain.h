@@ -34,12 +34,23 @@ public:
   /// (checks) the height of the ground as it is drawn right now at a place, NaN where no node is there; needs keepHeights
   double drawnHeight(double x, double z) const;
   bool keepHeights = false;
+  /// a tunnel's mouth: the ground stands open there (a height field has no holes: it climbed right across the opening, from
+  /// the track up to the hill over it). p: the rail's top in the portal's plane, f: out of the tunnel, half and crown: of the
+  /// opening, over the rail. Before the first update.
+  struct Opening { dvec3 p; double fx, fz, rise, half, crown, wall, crest; };   // (wall: half the portal's width, crest: its top)
+  void openAt(std::vector<Opening> v) { openings_ = std::move(v); }
 
 private:
   struct Key { int64_t x, z, size; bool operator==(const Key& o) const { return x == o.x && z == o.z && size == o.size; } };
   struct KeyHash { size_t operator()(const Key& k) const { return size_t(k.x * 73856093 ^ k.z * 19349663 ^ k.size * 83492791); } };
-  struct CpuNode { Key key; std::vector<float> verts; float minY, maxY; };
-  struct GpuNode { int page = 0, slot = 0; float minY = 0, maxY = 0; std::vector<float> h; };
+  struct CpuNode { Key key; std::vector<float> verts; float minY, maxY; std::vector<uint32_t> open; std::vector<float> patch; };
+  // (open: its cells that a tunnel's mouth cuts, by their place in the index buffer, in order; patch: how many corners, in
+  // a slot of their own, draw what is left of them)
+  struct GpuNode { int page = 0, slot = 0; float minY = 0, maxY = 0; std::vector<float> h; std::vector<uint32_t> open; uint32_t patch = 0; int patchPage = 0, patchSlot = 0; };
+  std::vector<Opening> openings_;
+  uint32_t patchFirst_ = 0;
+  void cut(CpuNode& n) const;
+  void bank(CpuNode& n) const;
   // the tiles' corners lie in a few big buffers, each tile in a place of its own, and all that is in view is one order to
   // the graphics card a buffer (it used to be one a tile: three hundred, and sixty more for the shadows)
   static constexpr int SLOTS = 128;
@@ -49,7 +60,8 @@ private:
   std::vector<Given> given_;   // (places given back: free again once no picture in the making reads them)
   struct Seen { double d; int page, slot; uint32_t first, count; int mask; };
   std::vector<Seen> seen_;
-  void giveBack(const GpuNode& n) { given_.push_back({n.page, n.slot, dev_.frame}); }
+  void giveBack(const GpuNode& n) { given_.push_back({n.page, n.slot, dev_.frame}); if (n.patch) given_.push_back({n.patchPage, n.patchSlot, dev_.frame}); }
+  void put(const std::vector<float>& verts, int& page, int& slot);
 
   struct Piece { int i, j, m; };
   std::vector<Piece> pieces(const Key& k) const;

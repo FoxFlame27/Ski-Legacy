@@ -5,6 +5,7 @@
 #include "world/world.h"
 #include <future>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <thread>
 #include <chrono>
@@ -59,6 +60,8 @@ Terrain::Terrain(gfx::Device& dev, World& world, JobSystem& jobs, float lodK)
     idx.insert(idx.end(), {t0, s0, t1, t1, s0, s1, t0, t1, s0, t1, s1, s0});
   }
   coarseCount_ = uint32_t(idx.size()) - coarseFirst_;
+  patchFirst_ = uint32_t(idx.size());   // (a slot of plain corners, three a triangle: cut)
+  for (uint32_t k = 0; k < (base + R) / 3 * 3; k++) idx.push_back(k);
   ibo_ = dev_.createIndices(idx.data(), idx.size());
 }
 
@@ -157,6 +160,7 @@ void Terrain::build(const Key& k, CpuNode& out) const {
       }
       out.minY = std::min(out.minY, o[1]); out.maxY = std::max(out.maxY, o[1]);
     }
+  if (k.size == int64_t(MIN_SIZE) && !openings_.empty()) bank(out);
   const float skirt = float(std::max(2.0, size * 0.02));
   for (size_t r = 0; r < ring_.size(); r++) {
     const float* s = &out.verts[size_t(ring_[r]) * FLOATS];
@@ -165,30 +169,158 @@ void Terrain::build(const Key& k, CpuNode& out) const {
     d[1] -= skirt;
   }
   out.minY -= skirt;
+  if (k.size == int64_t(MIN_SIZE) && !openings_.empty()) cut(out);
 }
 
-void Terrain::upload(CpuNode& n) {
-  GpuNode g;
-  const PackedVerts pv = packGround(n.verts.data(), n.verts.size() / FLOATS, FLOATS);
+// Behind a portal's wall the hill was cut away for the track, and the grid's two metre steps made that cut a row of teeth,
+// rock and sky by turns over the wall and spikes of snow in front of it. Its corners are brought into line with the wall:
+// those in front of it stand at its foot, those behind it under its coping, and from there the ground goes up to the hill.
+// (Only the picture: it is filled up, never dug out, and nobody gets behind the walls.)
+void Terrain::bank(CpuNode& n) const {
+  const double st = MIN_SIZE / SEG, x0 = double(n.key.x), z0 = double(n.key.z);
+  constexpr double LINE = -0.5, BAND = 2.9, LID = -4.1, HILL = -9.5;
+  for (const Opening& o : openings_) {
+    const double R = 11 + o.wall;
+    if (o.p.x < x0 - R || o.p.x > x0 + MIN_SIZE + R || o.p.z < z0 - R || o.p.z > z0 + MIN_SIZE + R) continue;
+    auto place = [&](double a, double b) { return dvec2(o.p.x + a * o.fx - b * o.fz, o.p.z + a * o.fz + b * o.fx); };
+    const double top = o.p.y + o.crest;
+    // the ground behind the wall, a metres out of it (negative), b across
+    auto fill = [&](double a, double b, double own) {
+      const dvec2 h = place(HILL, b);
+      const double hill = world_.height(h.x, h.y), lid = std::min(top, hill);
+      const double side = 1 - smoothstep(o.wall - 1.5, o.wall + 0.5, std::fabs(b));
+      const double t = lid + (hill - lid) * std::clamp((LID - a) / (LID - HILL), 0.0, 1.0);
+      return std::max(own, own + (t - own) * side);
+    };
+    for (int j = 0; j < V; j++) for (int i = 0; i < V; i++) {
+      float* v = &n.verts[(size_t(j) * V + size_t(i)) * FLOATS];
+      const double dx = x0 + i * st - o.p.x, dz = z0 + j * st - o.p.z, a = dx * o.fx + dz * o.fz, b = dx * -o.fz + dz * o.fx;
+      if (a < HILL || a > LINE + BAND || std::fabs(b) > o.wall + 0.5) continue;
+      if (a > LINE) {
+        if (v[1] > top - 2 || std::fabs(b) > o.wall - 0.3) continue;
+        const dvec2 q = place(LINE + 0.15, b);
+        v[0] = float(q.x); v[2] = float(q.y); v[3] = 0; v[4] = 1; v[5] = 0; v[10] = 0; v[11] = 1;
+        continue;
+      }
+      double at = a;
+      if (a > LINE - BAND && std::fabs(b) < o.wall - 0.3) { at = LINE - 0.1; const dvec2 q = place(at, b); v[0] = float(q.x); v[2] = float(q.y); }
+      const double h = fill(at, b, v[1]);
+      if (at == a && h < v[1] + 0.02) {   // (ground of its own that stands higher: snow like the rest over the wall, or every other corner of the steep edge shows as a tooth of rock)
+        const float k = float((1 - smoothstep(o.wall - 1.5, o.wall + 0.5, std::fabs(b))) * smoothstep(HILL, LID, a));
+        const vec3 m = glm::normalize(glm::mix(vec3(v[3], v[4], v[5]), vec3(0, 1, 0), 0.75f * k));
+        v[3] = m.x; v[4] = m.y; v[5] = m.z; v[6] *= 1 - k; v[10] = std::min(v[10], 1 - 0.75f * k); v[11] += (1 - v[11]) * k;
+        continue;
+      }
+      v[1] = float(h);
+      auto near = [&](double da, double db) { const dvec2 q = place(std::min(a, LINE - BAND) + da, b + db); return fill(std::min(a, LINE - BAND) + da, b + db, world_.height(q.x, q.y)); };
+      const double sa = (near(1, 0) - near(-1, 0)) / 2, sb = (near(0, 1) - near(0, -1)) / 2;
+      const dvec3 nn = glm::normalize(dvec3(-(sa * o.fx - sb * o.fz), 1, -(sa * o.fz + sb * o.fx)));
+      v[3] = float(nn.x); v[4] = float(nn.y); v[5] = float(nn.z); v[6] = 0; v[10] = float(std::min(double(v[10]), 0.25)); v[11] = 1;
+    }
+  }
+  for (size_t i = 0; i < size_t(V) * V; i++) { const float y = n.verts[i * FLOATS + 1]; n.minY = std::min(n.minY, y); n.maxY = std::max(n.maxY, y); }
+}
+
+// The cells a tunnel's mouth goes through are left out and drawn again without what stood in the opening: every triangle is
+// cut along the opening's sides, crown and floor; what lies inside is laid flat on its floor in front of the portal, and is
+// gone behind it.
+void Terrain::cut(CpuNode& n) const {
+  const double st = MIN_SIZE / SEG, x0 = double(n.key.x), z0 = double(n.key.z);
+  constexpr double FRONT = 2.9, BACK = 16, FLOOR = -0.32;
+  using P = std::array<float, FLOATS>;
+  std::vector<P> tris;
+  for (const Opening& o : openings_) {
+    const double R = BACK + o.half + 2;
+    if (o.p.x < x0 - R || o.p.x > x0 + MIN_SIZE + R || o.p.z < z0 - R || o.p.z > z0 + MIN_SIZE + R) continue;
+    // (a corner in the opening's own frame: out of the tunnel, across, over the rail)
+    auto own = [&](const P& p) {
+      const double dx = p[0] - o.p.x, dz = p[2] - o.p.z, a = dx * o.fx + dz * o.fz;
+      return dvec3(a, dx * -o.fz + dz * o.fx, p[1] - o.p.y - a * o.rise);
+    };
+    // (its six sides: positive outside)
+    auto side = [&](int k, const dvec3& q) {
+      switch (k) { case 0: return q.x - FRONT; case 1: return -BACK - q.x; case 2: return q.y - o.half; case 3: return -o.half - q.y; case 4: return q.z - o.crown; default: return FLOOR - q.z; }
+    };
+    auto mix = [](const P& a, const P& b, double t) { P r; for (int i = 0; i < FLOATS; i++) r[size_t(i)] = float(a[size_t(i)] + (double(b[size_t(i)]) - a[size_t(i)]) * t); return r; };
+    const int i0 = std::max(0, int(std::floor((o.p.x - R - x0) / st))), i1 = std::min(SEG - 1, int(std::floor((o.p.x + R - x0) / st)));
+    const int j0 = std::max(0, int(std::floor((o.p.z - R - z0) / st))), j1 = std::min(SEG - 1, int(std::floor((o.p.z + R - z0) / st)));
+    for (int j = j0; j <= j1; j++) for (int i = i0; i <= i1; i++) {
+      P c[4];
+      for (int k = 0; k < 4; k++) std::copy_n(&n.verts[(size_t(j + (k >> 1)) * V + size_t(i + (k & 1))) * FLOATS], FLOATS, c[k].begin());
+      std::vector<P> kept;
+      bool hit = false;
+      for (int t = 0; t < 2; t++) {
+        std::vector<P> in = t ? std::vector<P>{c[1], c[2], c[3]} : std::vector<P>{c[0], c[2], c[1]};
+        std::vector<P> mine;
+        auto fan = [&](const std::vector<P>& q) { for (size_t k = 1; k + 1 < q.size(); k++) { mine.push_back(q[0]); mine.push_back(q[k]); mine.push_back(q[k + 1]); } };
+        const std::vector<P> whole = in;
+        for (int k = 0; k < 6 && in.size() > 2; k++) {
+          std::vector<P> a, b;   // (outside this side, inside it)
+          for (size_t e = 0; e < in.size(); e++) {
+            const P &p = in[e], &q = in[(e + 1) % in.size()];
+            const double sp = side(k, own(p)), sq = side(k, own(q));
+            (sp > 0 ? a : b).push_back(p);
+            if ((sp > 0) != (sq > 0)) { const P m = mix(p, q, sp / (sp - sq)); a.push_back(m); b.push_back(m); }
+          }
+          if (a.size() > 2) fan(a);
+          in = std::move(b);
+        }
+        if (in.size() < 3) { for (const P& p : whole) kept.push_back(p); continue; }   // (it does not reach into the opening)
+        hit = true;
+        kept.insert(kept.end(), mine.begin(), mine.end());
+        // (the snow in front of the portal goes on level to its foot)
+        std::vector<P> f;
+        for (size_t e = 0; e < in.size(); e++) {
+          const P &p = in[e], &q = in[(e + 1) % in.size()];
+          const double sp = own(p).x + 0.7, sq = own(q).x + 0.7;
+          if (sp > 0) f.push_back(p);
+          if ((sp > 0) != (sq > 0)) f.push_back(mix(p, q, sp / (sp - sq)));
+        }
+        for (P& p : f) { const dvec3 q = own(p); p[1] = float(o.p.y + q.x * o.rise + FLOOR); p[3] = 0; p[4] = 1; p[5] = 0; }
+        if (f.size() > 2) for (size_t k = 1; k + 1 < f.size(); k++) { kept.push_back(f[0]); kept.push_back(f[k]); kept.push_back(f[k + 1]); }
+      }
+      if (!hit || tris.size() + kept.size() > (size_t(V) * V + ring_.size()) / 3 * 3) continue;
+      const uint32_t cell = cellAt(uint32_t(i), uint32_t(j));
+      if (std::find(n.open.begin(), n.open.end(), cell) != n.open.end()) continue;
+      n.open.push_back(cell);
+      tris.insert(tris.end(), kept.begin(), kept.end());
+    }
+  }
+  std::sort(n.open.begin(), n.open.end());
+  n.patch.reserve(tris.size() * FLOATS);
+  for (const P& p : tris) n.patch.insert(n.patch.end(), p.begin(), p.end());
+}
+
+// Corners into a free place of the big buffers.
+void Terrain::put(const std::vector<float>& verts, int& page, int& slot) {
+  const PackedVerts pv = packGround(verts.data(), verts.size() / FLOATS, FLOATS);
+  const size_t room = (size_t(V) * V + ring_.size()) * 28;
   for (size_t i = 0; i < given_.size();) {   // (three pictures are in the making at most)
     if (given_[i].frame + 4 > dev_.frame) { i++; continue; }
     pages_[size_t(given_[i].page)].free.push_back(given_[i].slot);
     given_[i] = given_.back(); given_.pop_back();
   }
-  g.page = -1;
-  for (size_t i = 0; i < pages_.size() && g.page < 0; i++) if (!pages_[i].free.empty()) g.page = int(i);
-  if (g.page < 0) {
-    g.page = int(pages_.size());
+  page = -1;
+  for (size_t i = 0; i < pages_.size() && page < 0; i++) if (!pages_[i].free.empty()) page = int(i);
+  if (page < 0) {
+    page = int(pages_.size());
     Page p;
-    p.vbo = dev_.createBuffer(gfx::BufferUsage::Vertex, nullptr, pv.data.size() * size_t(SLOTS));
+    p.vbo = dev_.createBuffer(gfx::BufferUsage::Vertex, nullptr, room * size_t(SLOTS));
     p.vi = dev_.createVertexInput(pv.layout, {p.vbo}, ibo_);
     for (int i = SLOTS - 1; i >= 0; i--) p.free.push_back(i);
     pages_.push_back(std::move(p));
   }
-  Page& p = pages_[size_t(g.page)];
-  g.slot = p.free.back(); p.free.pop_back();
-  dev_.writeFresh(p.vbo, pv.data.data(), pv.data.size(), pv.data.size() * size_t(g.slot));
-  g.minY = n.minY; g.maxY = n.maxY;
+  Page& p = pages_[size_t(page)];
+  slot = p.free.back(); p.free.pop_back();
+  dev_.writeFresh(p.vbo, pv.data.data(), pv.data.size(), room * size_t(slot));
+}
+
+void Terrain::upload(CpuNode& n) {
+  GpuNode g;
+  put(n.verts, g.page, g.slot);
+  g.patch = uint32_t(n.patch.size() / FLOATS);
+  if (g.patch) put(n.patch, g.patchPage, g.patchSlot);
+  g.minY = n.minY; g.maxY = n.maxY; g.open = std::move(n.open);
   if (keepHeights) { g.h.resize(size_t(V) * V); for (size_t i = 0; i < g.h.size(); i++) g.h[i] = n.verts[i * FLOATS + 1]; }
   active_[n.key] = g;
 }
@@ -352,6 +484,13 @@ void Terrain::submit(Renderer& r, double shadowMax, bool coarse) {
         }
         continue;
       }
+    }
+    if (!light && !n.open.empty()) {   // (round the cells a tunnel's mouth opens, then what is left of those)
+      uint32_t at = 0;
+      for (uint32_t c : n.open) { if (c * 6 > at) seen_.push_back({d, n.page, n.slot, at, c * 6 - at, mask}); at = (c + 1) * 6; }
+      seen_.push_back({d, n.page, n.slot, at, indexCount_ - at, mask});
+      if (n.patch) seen_.push_back({d, n.patchPage, n.patchSlot, patchFirst_, n.patch, mask});
+      continue;
     }
     seen_.push_back({d, n.page, n.slot, light ? coarseFirst_ : 0, light ? coarseCount_ : indexCount_, mask});
   }

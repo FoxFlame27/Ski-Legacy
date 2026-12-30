@@ -1019,6 +1019,76 @@ void Village::addRentalPark(nlohmann::json& j, std::vector<uint8_t>& bin, World&
   SL_INFO("village: the Autohaus car park at (%.0f, %.0f): %zu bays, %zu asphalt triangles, %zu lines", cx, cz, bays.size(), lotTris, lines.size());
 }
 
+// (Dec 30 2026, the user: "why is the ski shop still looking so bad it doesnt look the same as inside remake that") The old
+// cabin out, with its two boards, its firewood, sled and rack; the new house (tools/buildings/skishop, made in the room's own
+// frame: the origin the middle of the room's floor, +z the street) stands exactly where the room is behind the door.
+static const dvec2 SHOP_DOOR(-34.8636, -16.9727), SHOP_DIR(0.9806, 0.1961);   // (play.json rooms.shop.door: where one goes in, the way the house faces)
+void Village::newSkiShop(nlohmann::json& j, std::vector<uint8_t>& bin, World& world, const std::function<std::shared_ptr<Model>(const std::string&)>& model) const {
+  glm::dmat4 F(1);
+  bool found = false;
+  if (!j.contains("props") || !model("village/skishop_out")) { SL_WARN("village: no model of the new ski shop"); return; }
+  for (auto& p : j["props"]) if (p.value("model", std::string()) == "rental_shop") found = true;
+  if (!found) return;
+  const dvec2 dir = SHOP_DIR, at = SHOP_DOOR - dir * 5.4;
+  const double yaw = std::atan2(dir.x, dir.y), y = world.height(SHOP_DOOR.x, SHOP_DOOR.y);
+  F = glm::translate(glm::dmat4(1), dvec3(at.x, y, at.y)) * glm::rotate(glm::dmat4(1), yaw, dvec3(0, 1, 0));
+  auto local = [&](double x, double z) { const dvec2 d = dvec2(x, z) - at; return dvec2(d.x * dir.y - d.y * dir.x, glm::dot(d, dir)); };
+  static const char* OLD[] = {"rental_shop", "sign_pole", "firewood_pile", "wooden_sled", "outdoor_ski_rack"};
+  std::vector<dvec2> gone;
+  for (auto& p : j["props"]) {
+    const std::string m = p.value("model", std::string());
+    if (std::none_of(std::begin(OLD), std::end(OLD), [&](const char* o) { return m == o; })) continue;
+    nlohmann::json rows = nlohmann::json::array();
+    for (const auto& M : instances(p, bin)) {
+      const dvec2 l = local(M[3][0], M[3][2]);
+      if (std::fabs(l.x) < 12 && std::fabs(l.y) < 9) { gone.push_back(dvec2(M[3][0], M[3][2])); continue; }
+      rows.push_back(toRows34(M));
+    }
+    p.erase("instOff"); p.erase("instN");
+    p["inst"] = rows;
+  }
+  for (const char* m : {"village/skishop_out", "village/skishop_lit"}) j["props"].push_back({{"model", m}, {"glow", 0}, {"inst", nlohmann::json::array({toRows34(F)})}});
+  // (its two painted boards with their frames: drawn pieces, not props)
+  size_t boards = 0;
+  for (auto& m : j["meshes"]) {
+    const size_t verts = m["verts"], tris = m["tris"], vOff = m["vOff"], iOff = m["iOff"];
+    const bool i16 = m.value("i16", false);
+    if (verts > 200 || vOff + verts * 28 > bin.size() || iOff + tris * 3 * (i16 ? 2 : 4) > bin.size()) continue;
+    const double ox = m["origin"][0], oy = m["origin"][1], oz = m["origin"][2];
+    size_t w = 0;
+    for (size_t t = 0; t < tris; t++) {
+      uint32_t v[3];
+      bool in = true;
+      for (int k = 0; k < 3; k++) {
+        if (i16) { uint16_t q; std::memcpy(&q, &bin[iOff + (t * 3 + k) * 2], 2); v[k] = q; } else std::memcpy(&v[k], &bin[iOff + (t * 3 + k) * 4], 4);
+        float q[3]; std::memcpy(q, &bin[vOff + size_t(v[k]) * 28], 12);
+        const dvec2 l = local(ox + q[0], oz + q[2]);
+        const double h = oy + q[1];
+        in = in && std::fabs(l.x) < 6 && l.y > 3 && l.y < 8 && h > y + 0.6 && h < y + 3.6;
+      }
+      if (in) { boards++; continue; }
+      for (int k = 0; k < 3; k++) { if (i16) { const uint16_t q = uint16_t(v[k]); std::memcpy(&bin[iOff + (w * 3 + k) * 2], &q, 2); } else std::memcpy(&bin[iOff + (w * 3 + k) * 4], &v[k], 4); }
+      w++;
+    }
+    m["tris"] = w;
+  }
+  // what you walk against: the house (17.4 x 11 m), the firewood store on its side, the bench on the other
+  nlohmann::json cols = nlohmann::json::array();
+  size_t n = 0;
+  for (auto& c : j["colliders"]) {
+    const dvec2 l = local(c["x"].get<double>(), c["z"].get<double>());
+    if (std::fabs(l.x) < 8.5 && l.y > -7 && l.y < 7.2 && !c.contains("lamp")) { n++; continue; }
+    cols.push_back(c);
+  }
+  auto box = [&](double x, double z, double hw, double hd) {
+    const dvec3 w(F * glm::dvec4(x, 0, z, 1));
+    cols.push_back({{"x", w.x}, {"z", w.z}, {"hw", hw}, {"hd", hd}, {"rot", -yaw}});
+  };
+  box(0, -0.75, 8.72, 5.35); box(9.0, -3.45, 0.65, 1.5); box(-9.0, -2.2, 0.45, 1.5);
+  j["colliders"] = std::move(cols);
+  SL_INFO("village: the new ski shop at (%.2f, %.2f, %.2f), %zu old things, %zu of their colliders and their boards (%zu triangles) out", at.x, y, at.y, gone.size(), n, boards);
+}
+
 void Village::applyToPack(const std::string& pack, nlohmann::json& j, std::vector<uint8_t>& bin, World& world,
                           const std::function<std::shared_ptr<Model>(const std::string&)>& model) const {
   if (j_) applyMoves(pack, j, bin);
@@ -1049,6 +1119,7 @@ void Village::applyToPack(const std::string& pack, nlohmann::json& j, std::vecto
       if (out >= 30) { ops = std::move(kept); under(kv.key()); }
     }
   if (!j_ || pack != j_->value("clear", nlohmann::json::object()).value("pack", std::string("resort"))) return;
+  newSkiShop(j, bin, world, model);
   const nlohmann::json& V = *j_;
   const auto& C = V["clear"];
   const auto& zone = C["zone"];

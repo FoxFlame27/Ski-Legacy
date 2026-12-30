@@ -469,6 +469,7 @@ std::shared_ptr<Model> drape(gfx::Device& dev, const std::shared_ptr<Model>& m, 
     o->bmin = glm::min(o->bmin, p.bmin); o->bmax = glm::max(o->bmax, p.bmax);
     p.cpuVerts.reset(); p.cpuIdx.reset();
     p.vbo = dev.createBuffer(gfx::BufferUsage::Vertex, v.data(), v.size() * sizeof(float));
+    p.layout.clear();
     p.input = dev.createVertexInput({{0, 0, 3, gfx::AttribType::Float, false, 0, 32}, {1, 0, 3, gfx::AttribType::Float, false, 12, 32}, {2, 0, 2, gfx::AttribType::Float, false, 24, 32}}, {p.vbo}, p.ibo);
   }
   return o;
@@ -480,6 +481,7 @@ std::shared_ptr<Model> boardingPart(AssetManager& assets, const char* n, bool cp
   mo.lodRatios = {0.3f, 0.08f}; mo.maxTextureSize = mo.colorTextureSize = 2048; mo.keepCpu = cpu;
   auto m = assets.model(std::string("lift/") + n, mo);
   if (!m) { SL_WARN("lift/%s missing", n); return m; }
+  m->images.clear();
   for (Material& q : m->materials) {
     const std::string n0 = q.name.rfind("own_", 0) == 0 ? q.name.substr(4) : q.name;
     if (n0.rfind("glass", 0) == 0) { pane(q, false); q.baseColor = vec4(0.50f, 0.60f, 0.65f, 0.16f); }

@@ -16,12 +16,15 @@
 #define WIN32_LEAN_AND_MEAN
 #define PSAPI_VERSION 2
 #include <windows.h>
+#include <intrin.h>
 #include <psapi.h>
 #elif defined(__APPLE__)
 #include <mach/mach.h>
 #include <sys/resource.h>
+#include <time.h>
 #else
 #include <sys/resource.h>
+#include <time.h>
 #endif
 
 namespace sl::platform {
@@ -416,6 +419,23 @@ public:
     return task_info(mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&info), &n) == KERN_SUCCESS ? size_t(info.resident_size) : 0;
 #else
     return procStatus("VmRSS:");
+#endif
+  }
+  int systemMemoryMB() const override { return SDL_GetSystemRAM(); }
+  double threadSeconds() const override {
+#if defined(_WIN32)
+    // (GetThreadTimes only counts whole ticks of 15.6 ms: the thread's cycles instead, by the clock they are counted with)
+    static const uint64_t t0 = __rdtsc();
+    static const double s0 = timeSeconds();
+    static double perSecond = 0;
+    const double s = timeSeconds() - s0;
+    if (perSecond <= 0 && s > 0.5) perSecond = double(__rdtsc() - t0) / s;
+    ULONG64 c = 0;
+    if (perSecond <= 0 || !QueryThreadCycleTime(GetCurrentThread(), &c)) return timeSeconds();
+    return double(c) / perSecond;
+#else
+    timespec t{};
+    return clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t) == 0 ? double(t.tv_sec) + double(t.tv_nsec) * 1e-9 : timeSeconds();
 #endif
   }
   size_t footprintBytes(bool peak) const override {

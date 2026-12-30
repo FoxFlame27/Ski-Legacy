@@ -773,7 +773,7 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
       if (d < animNear_ || s.R->animAcc > (d < animNear_ * 2.5 ? 0.06 : 0.12)) {
         RigState st;
         st.mode = RigMode::Ski; st.heading = s.heading; st.crouch = 0.1; st.speed = 0;
-        st.hasNormal = true; st.normal = three::normalize(V3(world_->groundNormal(x, z)));
+        st.hasNormal = true; st.normal = three::normalize(V3(world_->groundNormal(x, z, s.pos.y + 0.5)));
         s.R->rig.update(s.R->animAcc, st);
         s.R->pose_();
         s.R->animAcc = 0;
@@ -822,7 +822,7 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
         st.flail = s.fall == 1 ? clampd(s.v / 9, 0, 1) : 0;
         st.fall.roll = s.fside * PI / 2 * clampd(s.fall == 1 ? s.ft / 0.35 : 1, 0, 1) * (1 - three::smoothT(u, 0, 0.62)); st.fall.getUp = u;
       }
-      st.hasNormal = true; st.normal = three::normalize(V3(world_->groundNormal(x, z)));
+      st.hasNormal = true; st.normal = three::normalize(V3(world_->groundNormal(x, z, np.y + 0.5)));
       s.R->rig.update(s.R->animAcc, st);
       if (s.drag >= 0 && s.plate >= 0) drags->seat(size_t(s.drag), s.plate, dvec3(s.R->rig.plateSpot(V3(std::sin(s.heading), 0, std::cos(s.heading))) - V3(np)));
       s.R->pose_();

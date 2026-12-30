@@ -44,7 +44,7 @@ static void solidTrim(Model& m, const CarSpec& s) {
     bool glass = false;
     for (const auto& g : s.glass) glass = glass || size_t(g.i) == mi;
     if (glass) continue;
-    const CpuImage* im = q.baseImage >= 0 && size_t(q.baseImage) < m.images.size() ? m.images[size_t(q.baseImage)].get() : nullptr;
+    const auto im = m.pixels(q.baseImage);
     if (!im || im->w < 1) { if (!q.baseTex) q.alpha = Material::Alpha::Opaque; continue; }
     size_t n = 0, solid = 0, clear = 0;
     for (const Mesh& me : m.meshes) for (const Primitive& p : me.primitives) {
@@ -146,10 +146,8 @@ size_t dropTriangles(gfx::Device& dev, Model& m, const mat4& fit, const std::vec
         all.insert(all.end(), lod.begin(), lod.begin() + long(cnt));
       }
       if (all.empty()) all.push_back(0);   // (a primitive that was all plate: nothing drawn)
-      p.ibo = dev.createBuffer(gfx::BufferUsage::Index, all.data(), all.size() * sizeof(uint32_t));
-      const uint32_t st = 32;
-      std::vector<gfx::VertexAttrib> a = {{0, 0, 3, gfx::AttribType::Float, false, 0, st}, {1, 0, 3, gfx::AttribType::Float, false, 12, st}, {2, 0, 2, gfx::AttribType::Float, false, 24, st}};
-      p.input = dev.createVertexInput(a, {p.vbo}, p.ibo);
+      p.ibo = dev.createIndices(all.data(), all.size());
+      p.input = dev.createVertexInput(vertexLayout(p), {p.vbo}, p.ibo);
       p.lods = lods;
       p.cpuIdx = std::make_shared<std::vector<uint32_t>>(keep);
       n += nd;

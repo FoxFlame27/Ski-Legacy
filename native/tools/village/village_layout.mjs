@@ -750,7 +750,11 @@ const nearStreet = (x, z, m) => streets.some((s) => s.relief && s.pts.some((p, q
   const t = clamp(((x - ax) * ex + (z - az) * ez) / (ex * ex + ez * ez), 0, 1);
   return Math.hypot(ax + ex * t - x, az + ez * t - z) < s.w / 2 + m;
 }));
-const insideBuilding = (x, z, m) => buildings.some((b) => {
+// (Dec 30 2026: the new ski shop, tools/buildings/skishop, is 17 m wide, the cabin before it was 11 m.) The houses stand as
+// they stood; the Oberdorfstrasse's first stretch bends a few metres north, between the shop and the Café Alpenrose.
+const SKISHOP = { x: -40.4, z: -18.1, yaw: 1.3734, w: 19.6, d: 13.4 };
+streets.find((s) => s.name === 'Oberdorfstrasse').pts = [[-26.9, -5.7, 0], [-37.3, -6.25, 0], [-44.5, -6.95, 0], [-50, -8.3, 0], ...OBS.slice(1)];
+const insideBuilding = (x, z, m) => inRect(SKISHOP, x, z, m) || buildings.some((b) => {
   const c = Math.cos(b.yaw), sn = Math.sin(b.yaw), dx = x - b.x, dz = z - b.z;
   const lx = dx * c - dz * sn, lz = dx * sn + dz * c;
   return Math.abs(lx) < b.w / 2 + m && Math.abs(lz) < b.d / 2 + m;
@@ -867,7 +871,8 @@ log(`${nWalls} retaining wall sections`);
 let nLamps = 0;
 // (Nov 2026 audit: not in a house or a wall, not on another footpath, not on a step, not on a piste, a road or a
 // railway; false: left out)
-const lampOk = (x, z) => !insideBuilding(x, z, 0.8) && !inWall(x, z, 0.6) && stepAt(x, z, 0.8) < 0.5 && pisteDist(x, z) > 0.5 &&
+const SHOPFRONT = { ...SKISHOP, x: SKISHOP.x + 8.83, z: SKISHOP.z + 1.77, w: 14.6, d: 9 };   // (before the ski shop's windows and door: free)
+const lampOk = (x, z) => !insideBuilding(x, z, 0.8) && !inRect(SHOPFRONT, x, z, 0) && !inWall(x, z, 0.6) && stepAt(x, z, 0.8) < 0.5 && pisteDist(x, z) > 0.5 &&
   roadDist(x, z) > 3.4 + 1.8 && railDist(x, z) > 1.42 + 2.2 && !inLot(x, z, 0.3) && !streets.some((st) => st.walk && sDist(x, z, st.pts) < st.w / 2 + 0.95);
 const lampAt = (x, z, yaw) => { if (!lampOk(x, z)) return; prop('lamp_post', x, z, yaw, { h: 3.6, sink: 0.05, glow: 6, col: { r: 0.25, brk: 27.7778, lamp: 1 }, lamp: true }); nLamps++; };
 for (const s of streets) {
@@ -939,7 +944,7 @@ const treeClear = (x, z, trunk = 1.2) => {
   for (const pts of roads) if (pts.length && Math.abs(pts[0][0] - x) + Math.abs(pts[0][1] - z) < 6000 && segDist(x, z, pts) < 3.4 + 2.5 + trunk) return false;
   for (const L of lotsNow) { const dx = x - L.x, dz = z - L.z; if (Math.abs(dx * L.ux + dz * L.uz) < L.hw + trunk + 1 && Math.abs(dx * L.vx + dz * L.vz) < L.hd + trunk + 1) return false; }
   for (const m of MOVES) if (Math.hypot(x - m.to[0], z - m.to[1]) < m.r) return false;
-  if (inRPark(x, z, trunk + 1)) return false;
+  if (inRPark(x, z, trunk + 1) || inRect(SKISHOP, x, z, trunk + 1.2)) return false;
   for (const st of streets) if (st.walk && segDist(x, z, st.pts) < st.w / 2 + trunk + 0.6) return false;
   // (Nov 2026 audit: the bus legs, the railways (the crown clear of the trains), the pistes, the lifts, the walls, steps)
   for (const pts of LEGS) if (pts.length && segDist(x, z, pts) < 3.4 + 2.5 + trunk) return false;
@@ -959,7 +964,7 @@ for (let [x, z] of TREES) {
   prop(k < 0.5 ? 'pine_tree' : 'pine_tree2', x, z, k * 6.28, { h: 9 + k * 6, sink: 0.3, col: { r: 0.45 } });
 }
 log(`trees: ${TREES.length}, ${treesMoved} moved off a road / path / yard, ${treesOut} left out`);
-for (const [x, z, yaw] of [[-18.5, 12, E], [-9.5, 16, Wt], [-30.3, -2, E], [-80, -24, SE], [-140, -100, SE], [50, 25.5, N], [-30, 60, E]])
+for (const [x, z, yaw] of [[-18.5, 12, E], [-9.5, 16, Wt], [-30.3, -0.6, E], [-80, -24, SE], [-140, -100, SE], [50, 25.5, N], [-30, 60, E]])
   prop('wooden_bench', ...spot(x, z, 1.1), yaw, { w: 1.9, sink: 0.02, col: { k: 0.4 } });
 // snow banks: the plough's heaps at the streets' corners and along the Adlerhornweg / Silberhornweg
 let nSnow = 0;

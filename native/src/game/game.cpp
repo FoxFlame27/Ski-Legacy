@@ -1,4 +1,6 @@
 #include "game/game.h"
+#include "game/auto_in.h"
+#include "game/autointest.h"
 #include "game/sinktest.h"
 #include "game/falltest.h"
 #include "game/pageexport.h"
@@ -14,7 +16,9 @@
 #include "core/noise.h"
 #include "core/log.h"
 #include "engine/asset_manager.h"
+#include "engine/tex_stream.h"
 #include "engine/audio.h"
+#include "engine/dynres.h"
 #include "engine/quality.h"
 #include "engine/renderer.h"
 #include "gfx/gfx.h"
@@ -64,6 +68,8 @@
 #include "game/railclear.h"
 #include "game/villagecheck.h"
 #include "game/races.h"
+#include "game/race_course.h"
+#include "world/viaducts.h"
 #include "game/jobs.h"
 #include "game/police.h"
 #include "game/heli.h"
@@ -86,6 +92,7 @@
 #include "world/plough_banks.h"
 #include "world/snow_drifts.h"
 #include "world/village_paving.h"
+#include "world/piste_edges.h"
 #include "world/snowtrails.h"
 #include "world/terrain.h"
 #include "world/drag_lifts.h"
@@ -195,6 +202,26 @@ int verifyHeights(platform::Platform& p, const AssetPaths& paths, World& world) 
   // without it; the reference points it covers are counted)
   int nVillage = 0;
   for (auto& r : j["refs"]) if (world.village().inRelief(r[0].get<double>(), r[1].get<double>())) nVillage++;
+  if (const char* q = std::getenv("SKI_LEGACY_HRECT")) {   // (dev: "file,x0,z0,step,nx,nz;...": the game's own ground, the lanes and the woods, for native/tools/races)
+    std::string all = q;
+    for (size_t a = 0; a < all.size();) {
+      const size_t e = std::min(all.find(';', a), all.size()), c = all.find(',', a);
+      double x0 = 0, z0 = 0, st = 2; int nx = 0, nz = 0;
+      if (c < e && std::sscanf(all.c_str() + c + 1, "%lf,%lf,%lf,%d,%d", &x0, &z0, &st, &nx, &nz) == 5) {
+        std::vector<float> o(size_t(nx) * size_t(nz) * 3);
+        for (int jz = 0; jz < nz; jz++) for (int ix = 0; ix < nx; ix++) {
+          const double x = x0 + ix * st, z = z0 + jz * st, h = world.height(x, z), sl = std::hypot(world.height(x + 1, z) - h, world.height(x, z + 1) - h);
+          const CorridorHit k = world.corridorAt(x, z);
+          const size_t w = (size_t(jz) * size_t(nx) + size_t(ix)) * 3;
+          o[w] = float(h); o[w + 1] = k.any && k.kind != CorridorKind::Lift ? float(k.d) : 1e9f; o[w + 2] = float(std::max(world.forest(x, z, h, sl), world.groves(x, z, h, sl, k)));
+        }
+        if (FILE* f = std::fopen(all.substr(a, c - a).c_str(), "wb")) { std::fwrite(o.data(), 4, o.size(), f); std::fclose(f); }
+      }
+      a = e + 1;
+    }
+    return 0;
+  }
+  world.raceLanes(false);
   world.ownLayers = false;   // (as the village's relief: the snow's levels, the split runs and the lanes' trees are this version's own)
   world.setVillageRelief(false);
   if (const char* q = std::getenv("SKI_LEGACY_HDUMP")) {   // (dev: "file,x0,cell,n": the ground as float grids for native/tools/massif: base, height, what the cuts and the courses change, how far a run is, pads)
@@ -424,6 +451,7 @@ int runGame(const GameOptions& opt) {
   World world;
   const bool carView = std::getenv("SKI_LEGACY_DEBUG") && std::strcmp(std::getenv("SKI_LEGACY_DEBUG"), "carview") == 0;   // (game/car_shots.cpp)
   const bool uiOnlyRun = opt.autotest && std::getenv("SKI_LEGACY_UIONLY");   // (debug: the panels over a still picture: game/uionly.h)
+  world.levelRuns = !opt.verifyHeights || std::getenv("SKI_LEGACY_HRECT") || std::getenv("SKI_LEGACY_AT");
   if (opt.rigShots.empty() && !opt.verifyBodies && !carView && !uiOnlyRun) world.load(*plat, paths);   // (the characters on their own need no world)
   if (opt.verifyHeights) return verifyHeights(*plat, paths, world);
   if (opt.autotest) save.write(*plat);   // (a fresh autotest save on disk)
@@ -434,7 +462,6 @@ int runGame(const GameOptions& opt) {
   const bool hitchTest = opt.autotest && std::getenv("SKI_LEGACY_DEBUG") && std::strstr(std::getenv("SKI_LEGACY_DEBUG"), "hitchtest");
   // (a save from the handheld preset on a computer: back to Balanced; only --quality switch still asks for it)
   if (!opt.qualitySet && save.quality == "switch") save.quality = "balanced";
-  Quality q = Quality::preset(opt.qualitySet || save.quality.empty() ? opt.quality : save.quality);
   platform::WindowDesc wd;
   wd.hidden = std::getenv("SKI_LEGACY_HIDDEN") != nullptr;   // (debug shots without a window on screen)
   wd.width = opt.width; wd.height = opt.height; wd.fullscreen = opt.fullscreen || (!opt.autotest && save.settingOn("fullscreen")); wd.vsync = opt.vsync && ((!opt.autotest && !mptest) || hitchTest);
@@ -443,20 +470,35 @@ int runGame(const GameOptions& opt) {
   auto dev = gfx::createGLDevice([](const char* n) { return sPlat->glProcAddress(n); });
   if (!dev) return 3;
   SL_INFO("gfx: %s %s | %s", dev->info().api.c_str(), dev->info().version.c_str(), dev->info().renderer.c_str());
+  const GpuClass gpu = gpuClass(dev->info().renderer);
+  if (!opt.autotest && !mptest) Quality::forGpu(gpu);
+  Quality q = Quality::preset(opt.qualitySet || save.quality.empty() ? opt.quality : save.quality);
 
   double t0 = plat->timeSeconds();
   JobSystem jobs;
+  TexStream pictures;   // (big pictures whole only near by: engine/tex_stream)
   AssetManager assets(*plat, *dev, paths);
   assets.textureCap = q.maxTexture;   // (Phase 7: 512 with the switch preset)
   assets.compressTextures = q.compressTextures;
+  dev->packPictures(q.compressTextures);   // (signs, boards, ground pictures: block-compressed too)
   // (larger colour maps where block compression pays for them; without it — Apple's OpenGL has no S3TC — High and up
   // spend the memory, Balanced keeps the models' budgets)
   assets.textureScale = (q.compressTextures && dev->supportsBC(true)) || q.fx >= 2 ? q.textureScale : 1;
   assets.triangleBudget = q.triangleBudget;
   assets.texCacheDir = plat->saveDir() + "texcache/";   // (the compressed textures from the first start)
+  if (q.compressTextures && !std::getenv("SKI_LEGACY_NOSTREAM")) {
+    // (what the near ones may take: by the machine's memory, less on the light presets)
+    const int ram = plat->systemMemoryMB();
+    double mb = ram <= 0 ? 700 : ram < 9500 ? 380 : ram < 18000 ? 800 : 1600;
+    if (q.maxTexture <= 1024) mb *= 0.6;
+    if (const char* e = std::getenv("SKI_LEGACY_TEXPOOL")) mb = std::max(20.0, std::atof(e));
+    pictures.start(*dev, size_t(mb * 1048576.0), opt.autotest && !hitchTest);   // (the smoothness test: as in the game)
+    assets.stream = &pictures;
+  }
   if (opt.verifyBodies) return verifyBodies(assets);
   if (!opt.verifyPoses.empty()) return verifyPoses(assets, opt.verifyPoses == "@data" ? paths.dataRoot + "/poses_ref.json" : opt.verifyPoses);
   Renderer renderer;
+  renderer.stream = assets.stream;
   RenderSettings rs;
   q.renderSettings(rs);   // (the preset's look: cascades, MSAA, AO, detail maps, trails, tone mapping)
   assets.anisotropy = q.aniso;
@@ -536,6 +578,16 @@ int runGame(const GameOptions& opt) {
     if (!memLog) return;
     const double fp = plat->footprintBytes() / 1048576.0, gpu = (dev->textureBytes() + dev->bufferBytes()) / 1048576.0;
     SL_INFO("[mem] %-28s footprint %6.0f MB, GPU %6.0f MB, the rest %6.0f MB", what, fp, gpu, fp - gpu);
+    dev->memTag(std::string("> after ") + what);
+  };
+  // (memlog: what the GPU's memory is spent on, by owner)
+  auto memTable = [&](size_t most) {
+    if (!memLog) return;
+    std::vector<gfx::Device::MemRow> rows = dev->memByTag();
+    std::sort(rows.begin(), rows.end(), [](const gfx::Device::MemRow& x, const gfx::Device::MemRow& y) { return x.textures + x.buffers > y.textures + y.buffers; });
+    SL_INFO("[mem] GPU memory by owner (MB): textures / buffers");
+    for (size_t i = 0; i < rows.size() && i < most; i++)
+      SL_INFO("[mem]   %-60s %8.1f (%3d) / %7.1f (%4d)", rows[i].tag.c_str(), rows[i].textures / 1048576.0, rows[i].nTex, rows[i].buffers / 1048576.0, rows[i].nBuf);
   };
   memAt("world, window, audio");
   Input input;
@@ -595,6 +647,51 @@ int runGame(const GameOptions& opt) {
     return d; }; world.setVillageRelief(world.village().reliefOn); }   // (and the heights kept so far go)
   if (transport.loaded()) { world.village().roundPeaks(world); world.setVillageRelief(world.village().reliefOn); }
   if (transport.loaded() && transport.express.ok) { transport.clearExpress([&world](double x, double z) { return world.height(x, z); }); world.setVillageRelief(world.village().reliefOn); }   // (the heights kept so far go)
+  // (the races: level places for their start halls and finishes, the trodden ways up from the stations; no trees there)
+  RaceCourses courses;
+  nlohmann::json raceData;
+  { std::vector<uint8_t> b; if (paths.readData(*plat, "races.json", b)) raceData = nlohmann::json::parse(b.begin(), b.end(), nullptr, false); }
+  if (raceData.is_object()) { courses.plan(raceData); courses.layGround(world); world.setVillageRelief(world.village().reliefOn); }
+  // (the Legacy Express's great viaducts: their pylons clear of the pistes, the races, the roads, the lifts, the houses)
+  Viaducts viaducts;
+  if (transport.loaded() && transport.express.ok) viaducts.plan(transport, world, [&](double x, double z, double r) {
+    if (const CorridorHit c = world.corridorAt(x, z); c.any && c.d < r + 5) return false;
+    if (transport.laneDistance(x, z) < Transport::ROAD_HALF + r + 3 || transport.onTarmac(x, z) || courses.keepsFree(x, z)) return false;
+    if (transport.rail.ok && transport.rail.line.nearest(x, z, r + 6).d < r + 5) return false;
+    for (const LiftLine& l : lifts.lines()) {
+      const dvec2 a(l.bottom.x, l.bottom.z), b(l.top.x, l.top.z), d = b - a, p(x, z);
+      const double u = std::clamp(glm::dot(p - a, d) / std::max(1.0, glm::dot(d, d)), 0.0, 1.0);
+      if (glm::length(a + d * u - p) < r + 14) return false;
+    }
+    for (const Collider& c : scenery.colliders()) if (std::fabs(c.x - x) < 40 && std::fabs(c.z - z) < 40 && std::hypot(c.x - x, c.z - z) < r + 2 + (c.r >= 0 ? c.r : std::hypot(c.hw, c.hd))) return false;
+    return true;
+  });
+  // (the runs' edges: poles, numbers and nets where the groomed snow really ends; the roads' guard rails open where a run
+  // crosses the road)
+  std::vector<Piste> pistes = loadPistes(*plat, paths);
+  PisteEdges edges;
+  {
+    std::vector<PisteEdges::Run> runs;
+    for (const Piste& p : pistes) runs.push_back({p.name, p.diff, p.number, p.pts});
+    auto onTrack = [](const Line& line, const std::vector<Span>& tunnels, double x, double z, double room) {
+      const Line::Near n = line.nearest(x, z, room + 1);
+      return n.d < room && std::none_of(tunnels.begin(), tunnels.end(), [&](const Span& t) { return n.s > t.s0 && n.s < t.s1; });
+    };
+    edges.plan(world, runs, [&](double x, double z, double r) {
+      if (std::hypot(x, z) < 190 || world.padInfluence(x, z) > 0.3 || courses.keepsFree(x, z) || viaducts.keepsFree(x, z)) return false;
+      if (transport.loaded() && (transport.laneDistance(x, z) < Transport::ROAD_HALF + r + 0.9 || transport.onTarmac(x, z))) return false;
+      if (transport.rail.ok && onTrack(transport.rail.line, transport.rail.tunnels, x, z, r + 4)) return false;
+      if (transport.express.ok && onTrack(transport.express.line, transport.express.tunnels, x, z, r + 7)) return false;
+      for (const LiftLine& l : lifts.lines()) for (const dvec3& e : {l.bottom, l.top}) if (std::hypot(e.x - x, e.z - z) < 24 + r) return false;
+      if (const std::vector<int>* near = scenery.collidersNear(x, z)) for (int i : *near) {
+        const Collider& c = scenery.colliders()[size_t(i)];
+        if (std::hypot(c.x - x, c.z - z) < r + 0.5 + (c.r >= 0 ? c.r : std::hypot(c.hw, c.hd))) return false;
+      }
+      return true;
+    });
+    edges.check(world);
+    if (transport.loaded()) SL_INFO("[edges] %d guard rail sections of the roads opened where a run crosses", transport.openRails([&](double x, double z) { return edges.onRun(x, z); }));
+  }
   if (const char* e = std::getenv("SKI_LEGACY_ROADCHECK")) {   // ("before": as exported; "stay": and then the game as usual)
     if (std::strcmp(e, "before")) resort.layRoads(transport);
     resort.roadCheck(transport); std::fflush(stdout);
@@ -602,7 +699,7 @@ int runGame(const GameOptions& opt) {
   } else resort.layRoads(transport);   // (the roads, junctions and car parks one surface, on the ground just cut for them)
   if (std::getenv("SKI_LEGACY_GROUNDCHECK")) { resort.groundCheck(); std::fflush(stdout); std::_Exit(0); }
   world.underLift = [&lifts, &world](double x, double z) { return lifts.roomUnder(x, z, world.height(x, z)); };
-  world.groveFree = [&transport](double x, double z) { return transport.laneDistance(x, z) > Transport::ROAD_HALF + 7 && !transport.onTarmac(x, z); };
+  world.groveFree = [&transport, &courses, &viaducts, &edges](double x, double z) { return !edges.keepsFree(x, z) && !viaducts.keepsFree(x, z) && transport.laneDistance(x, z) > Transport::ROAD_HALF + 7 && !transport.onTarmac(x, z) && !courses.keepsFree(x, z); };
   if (std::getenv("SKI_LEGACY_LIFTCHECK")) for (const LiftLine& l : lifts.lines()) {   // (debug: how far the seats, or the cabins' floors, are over the snow near the stations)
     double low[2] = {1e9, 1e9}, at[2] = {0, 0}, load = 0;
     for (double u = 0; u <= l.L; u += 0.5) for (int sd : {1, -1}) {
@@ -717,7 +814,8 @@ int runGame(const GameOptions& opt) {
   }
   // (the rocks) vegetation.js onExpressBed / onRailBed: none on the railways' formations or the toes of their cuttings
   // (over a tunnel they may lie on its cover)
-  scenery.railBed = [&transport](double x, double z, double size) {
+  scenery.railBed = [&transport, &courses, &viaducts, &edges](double x, double z, double size) {
+    if (courses.keepsFree(x, z) || viaducts.keepsFree(x, z) || edges.keepsFree(x, z)) return true;
     const double reach = 8.5 + size * 0.6;
     if (transport.express.ok) {
       Line::Near n = transport.express.line.nearest(x, z, reach + 1);
@@ -746,6 +844,10 @@ int runGame(const GameOptions& opt) {
   sweep.buildGuardrails(*dev, transport, world);
   sweep.buildPlatforms(*dev, transport);
   sweep.buildTunnelLamps(*dev, transport);
+  if (transport.express.ok) {
+    viaducts.build(*dev, transport, world, resort.viaductMat());
+    std::vector<Collider> all = scenery.colliders(); viaducts.addColliders(all); scenery.setColliders(std::move(all));
+  }
   RailSigns railSigns;   // (the stations' name boards, departure displays, posters and clocks)
   if (const nlohmann::json* net = resort.transportNet(); net && net->contains("railSigns")) railSigns.init(*dev, resort.fonts(), (*net)["railSigns"]);
   WaySigns waySigns;   // (the village's yellow signposts: the way to the station)
@@ -835,6 +937,19 @@ int runGame(const GameOptions& opt) {
   if (!rig.load(assets, rigColour())) SL_WARN("skier model missing: the player is invisible");
   memAt("skier rig");
   // (Phase 4) your garage: the cars you own stand in the Autohaus car park's bays
+  if (const char* g = std::getenv("SKI_LEGACY_GARAGE")) {   // (debug, for photos: the cars you own, "id,plate,paint,rims,price;...")
+    save.garage.clear();
+    std::stringstream all(g);
+    for (std::string one; std::getline(all, one, ';');) {
+      std::stringstream cs(one);
+      Save::Car c;
+      std::string price;
+      std::getline(cs, c.id, ','); std::getline(cs, c.plate, ','); std::getline(cs, c.paint, ','); std::getline(cs, c.rims, ','); std::getline(cs, price, ',');
+      c.price = std::atoi(price.c_str());
+      save.garage.push_back(c);
+    }
+    if (!save.garage.empty()) save.rentalPlate = save.garage[0].plate;
+  }
   for (const Save::Car& c : save.garage) {
     int i = drive.addOwned(c.id, c.plate, c.damage);
     if (i < 0) SL_WARN("garage: unknown car %s", c.id.c_str());
@@ -851,7 +966,6 @@ int runGame(const GameOptions& opt) {
   memAt("trail map");
 
   // spawn: the village plaza (main.js), or the top of a run on the Legacy face
-  std::vector<Piste> pistes = loadPistes(*plat, paths);
   Simplex airNoise(4711);
   NightRuns nightRuns;   // (lit at dusk: the nursery hill under the Bunny Chair, and the last stretch of the runs into the village)
   {
@@ -880,6 +994,7 @@ int runGame(const GameOptions& opt) {
   // ---------------------------------------------------------------- (Phase 5) races, jobs, police, rescue, chalets, people, weather
   PlayData playData;
   if (const nlohmann::json* pj = resort.playData()) playData.load(*pj, resort.playBin());
+  if (raceData.is_object()) playData.setLanes(raceData);
   for (const Course& c : playData.courses) for (const RampSurface& r : c.ramps) world.addRamp(r);   // (the courses' jumps, walkable)
   tmap.setPlay(&playData);
   HeliParts heliParts = loadHeliParts(resort);   // (the helicopter's parts and the ward, built from the play pack before its bin goes)
@@ -891,6 +1006,10 @@ int runGame(const GameOptions& opt) {
   People people;
   people.load(assets, world);
   memAt("people");
+  courses.build(*dev, assets, world, playData, resort.fonts(), people.fanKits);
+  edges.build(*dev, world, resort.fonts());
+  { std::vector<Collider> all = scenery.colliders(); courses.addColliders(all); edges.addColliders(all); scenery.setColliders(std::move(all)); }
+  memAt("race courses");
   PeopleSim folk;
   Npcs npcs;
   folk.setKinds(people.fanKinds, people.skierKinds);
@@ -908,7 +1027,7 @@ int runGame(const GameOptions& opt) {
   PlayCtx pc;
   pc.plat = plat.get(); pc.world = &world; pc.scenery = &scenery; pc.transport = &transport; pc.player = &player; pc.drive = &drive; pc.traffic = &traffic;
   pc.save = &save; pc.input = &input; pc.people = &people; pc.folk = &folk; pc.shapes = &shapes; pc.lifts = &lifts; pc.weather = &weather; pc.assets = &assets;
-  pc.dev = dev.get(); pc.fonts = &resort.fonts(); pc.data = &playData; pc.autotest = opt.autotest; pc.skier = &rig;
+  pc.dev = dev.get(); pc.fonts = &resort.fonts(); pc.data = &playData; pc.courses = &courses; pc.autotest = opt.autotest; pc.skier = &rig;
   for (auto& ps : pistes) pc.pistes.push_back({ps.name, ps.pts});
   Interiors rooms(pc);
   WindowView windows(pc);                      // (the rooms' windows: the world outside, live on High and up)
@@ -1008,6 +1127,9 @@ int runGame(const GameOptions& opt) {
   resort.finishStreaming(cam.pos);
   if (opt.menu && !opt.autotest) { const dvec3 top(112, world.height(112, -2076) + 1.6, -2076); terrain.finish(top); scenery.finish(top); }   // (and the main menu's summit)
   dev->memTag("after the load (streamed, built during play)");
+  memAt("loaded");
+  memTable(500);
+  if (memLog && std::strstr(std::getenv("SKI_LEGACY_DEBUG"), "memquit")) { std::fflush(nullptr); std::_Exit(0); }   // (the load only)
   assets.logLateLoads = hitchTest;
   dev->gpuTiming(hitchTest || (std::getenv("SKI_LEGACY_DEBUG") && std::strstr(std::getenv("SKI_LEGACY_DEBUG"), "winlive")));   // (,winlive: the GPU's time by pass too)
   assets.onLoaded = nullptr;   // (models loaded later, in play, do not draw the loading screen)
@@ -1016,6 +1138,10 @@ int runGame(const GameOptions& opt) {
           terrain.nodeCount(), scenery.treesDrawn(), resort.propCount(), lifts.lines().size(), assets.textureBytes() / 1048576.0,
           dev->textureBytes() / 1048576.0, dev->bufferBytes() / 1048576.0, plat->memoryBytes() / 1048576.0);
 
+  int settle = 6;   // (frames that may stay unseen till the near pictures are there)
+  pictures.hurry(1);
+  const bool streamLog = std::getenv("SKI_LEGACY_STREAMLOG") != nullptr;
+  double streamLogAt = 0;
   GroundMap groundMap;
   CloudScenery clouds;   // (atmosphere.js: the cumulus impostors and the overcast deck)
   // profiling toggles: SKI_LEGACY_DEBUG=noterrain,notrees,novillage,noskier
@@ -1065,9 +1191,26 @@ int runGame(const GameOptions& opt) {
   // the SETTINGS values applied (main.js onSetting); "" = all
   float fovSetting = 65;
   int fpsCap = 0;
+  // the 3D's resolution (engine/dynres.h): from what was right here the last time, or a guess by the graphics chip and the
+  // screen, then by what the frames really take. (The tests draw at the full size, or at SKI_LEGACY_DYN=0.7.)
+  DynRes dyn;
+  static const double dynTest = [] { const char* e = std::getenv("SKI_LEGACY_DYN"); return e ? std::clamp(std::atof(e), 0.3, 1.0) : 0.0; }();
+  const bool dynOn = !opt.autotest && !mptest;
+  auto dynScaleOf = [&]() {
+    const double own = std::clamp(save.setting("renderScale", 1), 0.5, 1.0);   // (SETTINGS: render scale)
+    return float(own * (dynOn ? dyn.scale() : dynTest > 0 ? dynTest : 1.0));
+  };
+  auto dynBegin = [&]() {
+    const double px = double(std::max(1, renderer.width())) * double(std::max(1, renderer.height()));
+    const double last = save.setting("dynRes", 0);
+    const double guess = q.firstScale(gpu, px);
+    dyn.begin(last > 0 ? std::clamp(last, guess * 0.85, 1.0) : guess, q.leastScale(), 1.0);
+    SL_INFO("3D resolution: starts at %.0f %% of %d x %d (%s graphics chip, %d MB of memory)", dyn.scale() * 100, renderer.width(), renderer.height(), gpuClassName(gpu), plat->systemMemoryMB());
+  };
+  if (dynOn) dynBegin();
   auto applySetting = [&](const std::string& k) {
     bool all = k.empty();
-    if (all || k == "renderScale") renderer.setRenderScale(float(q.renderScale * std::clamp(save.setting("renderScale", 1), 0.5, 1.0)));
+    if (all || k == "renderScale") renderer.setRenderScale(dynScaleOf());
     if (all || k == "shadows") renderer.shadowsOn = save.settingOn("shadows");
     if (all || k == "bloom") renderer.bloomOn = save.settingOn("bloom");
     if (all || k == "brightness") dayLight.exposure = float(0.72 * std::clamp(save.setting("brightness", 1), 0.7, 1.3));
@@ -1324,7 +1467,7 @@ int runGame(const GameOptions& opt) {
     const int price = line.price > 0 ? line.price : Prices::chair;
     // to the car as in real life: the queue, the gate, the mat (not on the server: its cabins are waited for above; not
     // at a gondola's mid-station; again while on the way: straight in)
-    if (!mpPick && boardCar < 0 && !boarding.boarding() && !st.mid && (!opt.autotest || queueTest || off("boardtest"))) {
+    if (!mpPick && boardCar < 0 && !boarding.boarding() && !st.mid && (!opt.autotest || queueTest || off("boardtest") || off("autoin"))) {
       if (!free && save.money < price) { spend(price); return; }
       if (!line.gondola && !player.skisOn) player.setSkisOn(true);
       boarding.start(line, up, [&, st, up](int car) { boardCar = car; boardLiftFn(st, up); boardCar = -1; });
@@ -1457,6 +1600,11 @@ int runGame(const GameOptions& opt) {
     toastUntil = simTime + 2;
   };
   std::string prompt, rideLine;
+  AutoIn autoIn;   // (right at a way in you get on by yourself)
+  autoIn.enabled = !opt.autotest || off("autoin");
+  bool autoBusy = true;
+  int autoInBad = -1;   // (the autoin test's result)
+  dvec3 autoPos{0};
   // (Phase 3) what you ride: a car (you drive), a ski bus, the Wolkenspitzbahn, the Legacy Express
   enum class Ride { None, Car, Bus, Rail, Express, Sled, Passenger } rideKind = Ride::None;   // (Passenger: in another player's car)
   mp.onRaceStart = [&](const Json& d, int slot) {
@@ -2367,7 +2515,7 @@ int runGame(const GameOptions& opt) {
     }
     if (mp.active()) {
       const nlohmann::json& pos = save.data("pos");
-      if (pos.contains("x") && pos.contains("z") && pos["x"].is_number() && rideKind == Ride::None && !police.jailed()) player.teleport(pos["x"].get<double>(), pos["z"].get<double>(), pos.value("h", PI));
+      if (pos.contains("x") && pos.contains("z") && pos["x"].is_number() && rideKind == Ride::None && !police.jailed()) player.teleport(pos["x"].get<double>(), pos["z"].get<double>(), pos.value("h", PI), pos.value("y", 1e30) + 1.5);
     }
   };
   mp.host.onLost = [&](const std::string& why) {
@@ -2782,7 +2930,7 @@ int runGame(const GameOptions& opt) {
     perf.reset(); sumDraws = sumTris = 0; statFrames = 0; maxDraws = 0; maxTris = 0;
   };
   std::string outfitKey;
-  double shakeAmt = 0, fxFlash = 0, fxHit = 0, fxStreaks = 0, dynScale = 1;
+  double shakeAmt = 0, fxFlash = 0, fxHit = 0, fxStreaks = 0, own0 = -1;
 
   // (leaving: the worker jobs still queued or running (terrain nodes, tree cells) read the world, the transport's
   // railway lines, the forest cuts ... which are declared after the terrain and so destroyed before its destructor
@@ -3449,6 +3597,36 @@ int runGame(const GameOptions& opt) {
           input.inject(Action::Forward, sp < 19);
           input.inject(Action::Back, sp > 25 || (std::fabs(err) > 0.7 && sp > 12));
           input.injectMove(-steer, sp < 19 ? 1.f : 0.f);
+          {   // (debug: SKI_LEGACY_RACEAT=<s>: from there; SKI_LEGACY_RACETRACE=<s0>,<s1>: every step between the two)
+            static const char* from = std::getenv("SKI_LEGACY_RACEAT"); static const char* tr = std::getenv("SKI_LEGACY_RACETRACE");
+            if (from && races.raceTime() > 0.4) { const double s0 = std::atof(from); from = nullptr; const dvec3 p0 = L.point(s0, 0); player.teleport(p0.x, p0.z, L.heading(s0), p0.y + 4); player.vel = dvec3(std::sin(L.heading(s0)), 0, std::cos(L.heading(s0))) * 9.0; }
+            static double t0 = -1, t1 = -1;
+            if (tr && t0 < 0) { t0 = std::atof(tr); const char* k = std::strchr(tr, ','); t1 = k ? std::atof(k + 1) : t0 + 50; }
+            if (tr && pr.s > t0 && pr.s < t1)
+              SL_INFO("[trace] t %.2f s %.1f lat %+.2f pos %.2f %.2f %.2f ground %.2f v %.2f %.2f %.2f heading %.2f err %+.2f steer %+.2f mode %d%s%s", races.raceTime(), pr.s, pr.lat, player.pos.x, player.pos.y, player.pos.z, world.height(player.pos.x, player.pos.z),
+                      player.vel.x, player.vel.y, player.vel.z, player.heading, err, steer, int(player.mode), player.air ? " air" : "", player.parked ? " parked" : "");
+          }
+          static dvec3 stood{0};
+          static double stoodAt = 0;
+          if (glm::distance(stood, player.pos) > 2.0) { stood = player.pos; stoodAt = races.raceTime(); }
+          if (races.raceTime() > 3 && races.raceTime() - stoodAt > 1.5) {   // (debug: what holds you up)
+            stoodAt = races.raceTime();
+            const dvec3& q = player.pos;
+            dvec2 nw{0};
+            double qx = q.x, qz = q.z;
+            if (solids.push(qx, qz, q.y, 0.35, true, nw)) SL_INFO("[autotest]   a building's wall pushes you by (%.2f, %.2f)", qx - q.x, qz - q.z);
+            SL_INFO("[autotest]   nearest wall point %.2f m; ground round you: %.2f %.2f %.2f %.2f, walk surface %.2f, falling %d", solids.dist(q.x, q.z, q.y), world.height(q.x + 1, q.z), world.height(q.x - 1, q.z), world.height(q.x, q.z + 1), world.height(q.x, q.z - 1),
+                    world.floorOver ? world.floorOver(q.x, q.z, q.y + 0.5) : -1.0, int(player.mode));
+            SL_INFO("[autotest] race: standing at (%.2f, %.2f, %.2f), s %.1f, ground %.2f, %s", q.x, q.y, q.z, pr.s, world.height(q.x, q.z), player.air ? "in the air" : "on the snow");
+            if (const std::vector<int>* nr = scenery.collidersNear(q.x, q.z))
+              for (int ci : *nr) {
+                const Collider& c = scenery.colliders()[size_t(ci)];
+                if (std::hypot(c.x - q.x, c.z - q.z) < (c.r >= 0 ? c.r : std::hypot(c.hw, c.hd)) + 1.5) SL_INFO("[autotest]   solid at (%.2f, %.2f): r %.2f, half %.2f x %.2f, turned %.2f, top %.1f", c.x, c.z, c.r, c.hw, c.hd, c.rot, c.top);
+              }
+            for (const Collider& c : scenery.dynamic) if (std::hypot(c.x - q.x, c.z - q.z) < 6) SL_INFO("[autotest]   moving solid at (%.2f, %.2f): half %.2f x %.2f, top %.1f", c.x, c.z, c.hw, c.hd, c.top);
+            if (const Tree* tr = scenery.treeAt(q.x, q.z, 1.2, false)) SL_INFO("[autotest]   tree at (%.2f, %.2f), trunk %.2f", tr->x, tr->z, tr->trunk);
+            if (const Rock* rk = scenery.rockAt(q.x, q.z, 1.2, 0.5)) SL_INFO("[autotest]   rock at (%.2f, %.2f), r %.2f", rk->x, rk->z, rk->r);
+          }
           if (f % 100 == 0) SL_INFO("[autotest] race t=%6.2fs  %5.0f m down the course  %5.1f km/h  lat %5.1f", races.raceTime(), races.progress(), sp * 3.6, pr.lat);
         } else if (races.finished()) input.releaseInjected();
         if (off("raceshots") && races.active() && !opt.png.empty() && pendingPng.empty() && f % 40 == 20 && f < 1300) pendingPng = pngVariant(opt.png, ("race" + std::to_string(f / 40)).c_str());   // (debug: the race every 2 s)
@@ -3529,9 +3707,10 @@ int runGame(const GameOptions& opt) {
           races.confirmResults();
         }
         if (t5.resF >= 0 && f == t5.resF + 12) {
-          bool home = std::hypot(player.pos.x - 4, player.pos.z - 34) < 30 && !races.active();
+          const RaceCourses::Office* office = courses.officeOf(t5.course->id);   // (its race office at the station; without one the village)
+          bool home = (office ? std::hypot(player.pos.x - office->at.x, player.pos.z - office->at.z) < 8 : std::hypot(player.pos.x - 4, player.pos.z - 34) < 30) && !races.active();
           raceOk = raceOk && home;
-          SL_INFO("[autotest] race: OK -> back in Legacy Village (%.0f, %.0f) %s", player.pos.x, player.pos.z, home ? "ok" : "FAILED");
+          SL_INFO("[autotest] race: OK -> back %s (%.0f, %.0f) %s", office ? "at the race office" : "in Legacy Village", player.pos.x, player.pos.z, home ? "ok" : "FAILED");
           nextPhase(AT::Job);
         }
         if (f > (raceTest ? 6000 : 3600) && t5.resF < 0) { raceOk = false; SL_WARN("[autotest] race: not finished after %.0f s (%.0f m down)", races.raceTime(), races.progress()); races.abort(); nextPhase(AT::Job); }
@@ -4009,7 +4188,7 @@ int runGame(const GameOptions& opt) {
     }
 
     // autotest pilot: tuck down the run, steering toward a point 35 m ahead on its line
-    if (opt.autotest && run && onPiste && at == AT::Ski) {
+    if (opt.autotest && run && onPiste && at == AT::Ski && !off("autoin")) {   // (the way-in test holds the stick itself)
       size_t best = 0;
       double bd = 1e18;
       for (size_t i = 0; i < run->pts.size(); i++) {
@@ -5338,6 +5517,8 @@ int runGame(const GameOptions& opt) {
         }
       }
     }
+    const bool autoOk = started && !paused && !races.active() && !rooms.inside() && rideKind == Ride::None && (player.mode == PlayerMode::Ski || player.mode == PlayerMode::Walk) && !player.air;
+    auto autoHere = [&](const std::string& key, const dvec2& way, double still = 0.8) { return autoOk && glm::length(way) > 1e-6 && autoIn.here(key, player.pos, way, player.heading, player.speed(), frameDt, still); };
     if (rideKind == Ride::None && player.mode != PlayerMode::Sit && player.mode != PlayerMode::Fall && transport.loaded()) {
       // a car (yours: drive; at the Autohaus: buy), a ski bus stop, a railway station, a Legacy Express station
       std::string cp = drive.prompt(player.pos, true);
@@ -5368,7 +5549,7 @@ int runGame(const GameOptions& opt) {
           // E: the route picker (main.js openBusMap): every stop the bus drives to, on the map
           int k = ((busDestSel % int(dests.size())) + int(dests.size())) % int(dests.size());
           prompt = busCall.on ? "" : "Take the ski bus";
-          if (interact && !busCall.on && !(travelPick.kind == 1 && travelPick.from == stop)) {
+          if (!busCall.on && !(travelPick.kind == 1 && travelPick.from == stop) && (interact || (!mpBusWait.on && autoHere("bus" + std::to_string(stop), buses.wayIn(stop, player.pos))))) {
             interact = false;
             TrailMap::Travel T = tmap.busTravel(stop, dests);
             for (auto& d : T.dests) { int to = d.id; d.act = [&travelPick, stop, to] { travelPick = {1, stop, to, true}; }; if (to == dests[size_t(k)]) T.focus = int(&d - T.dests.data()); }
@@ -5383,7 +5564,10 @@ int runGame(const GameOptions& opt) {
       } else if (rst >= 0) {
         // E: the route picker (main.js openRailMap): every other station, uphill the fare or the day pass, downhill free
         prompt = "Ride the " + transport.rail.name;
-        if (interact && !(travelPick.kind == 2 && travelPick.from == rst)) {
+        dvec2 rway = railway.openDoor(rst, player.pos);
+        const bool rdoor = glm::length(rway) > 0.1;
+        if (!rdoor) rway = railway.edge(rst, player.pos);
+        if (!(travelPick.kind == 2 && travelPick.from == rst) && (interact || (!mpTrain.on && !mpTrain.go && autoHere("rail" + std::to_string(rst), rway, rdoor ? 0.4 : 1.2)))) {
           interact = false;
           TrailMap::Travel T = tmap.railTravel(rst, save.hasPass(), save.money);
           for (auto& d : T.dests) { bool up = d.id == 1; d.act = [&travelPick, rst, up] { travelPick = {2, rst, 0, up}; }; }
@@ -5414,7 +5598,10 @@ int runGame(const GameOptions& opt) {
         int k = ((expressDestSel % n) + n) % n;
         int dest = k >= xst ? k + 1 : k;
         prompt = "Ride the " + transport.express.name;
-        if (interact && !(travelPick.kind == 3 && travelPick.from == xst)) {
+        dvec2 xway = express.openDoor(xst, player.pos);
+        const bool xdoor = glm::length(xway) > 0.1;
+        if (!xdoor) xway = express.edge(xst, player.pos);
+        if (!(travelPick.kind == 3 && travelPick.from == xst) && (interact || (!mpTrain.on && !mpTrain.go && autoHere("express" + std::to_string(xst), xway, xdoor ? 0.4 : 1.2)))) {
           interact = false;
           TrailMap::Travel T = tmap.expressTravel(xst, save.hasPass(), save.money);
           for (auto& d : T.dests) {
@@ -5669,8 +5856,8 @@ int runGame(const GameOptions& opt) {
     } else if (int dl = -1; rideKind == Ride::None && prompt.empty() && !boarding.active() && (player.mode == PlayerMode::Ski || player.mode == PlayerMode::Walk) && !player.air && (dl = drags.nearest(player.pos, 11)) >= 0) {
       const std::string& nm = drags.lines()[size_t(dl)].name;
       if (!drags.atQueue(size_t(dl), player.pos)) { if (simTime > toastUntil) { toast = nm + " \xC2\xB7 line up behind the lift"; toastUntil = simTime + 0.4; } }
-      else if (player.skisOn) { prompt = nm + " \xC2\xB7 Free"; if (interact) { interact = false; drags.start(size_t(dl), player); } }
-      else prompt = nm + " \xC2\xB7 put your skis on first";
+      else if (player.skisOn) { prompt = nm + " \xC2\xB7 Free"; if (interact || autoHere("drag" + std::to_string(dl), drags.lines()[size_t(dl)].dir * 5.0)) { interact = false; drags.start(size_t(dl), player); } }
+      else { prompt = nm + " \xC2\xB7 put your skis on first"; if (player.hasSkis && !player.missingSki() && !player.changing() && autoHere("skis" + std::to_string(dl), drags.lines()[size_t(dl)].dir * 5.0)) player.changeSkis(false); }
     } else if (rideKind == Ride::None && prompt.empty() && !boarding.active() && player.mode != PlayerMode::Sit && player.mode != PlayerMode::Fall && !lifts.lines().empty()) {
       Lifts::Station st = lifts.nearestStation(player.pos);
       // (only at the end of its queue you can join it; near it, a word where that is)
@@ -5681,8 +5868,14 @@ int runGame(const GameOptions& opt) {
       } else if (st.line && (st.mid ? st.dist < 6 && player.pos.y > st.line->mid.y + 3 : st.dist < 34)) {
         prompt = stationLabel(st);
         if (st.up) prompt += st.line->gondola ? " \xC2\xB7 Free" : save.hasPass() ? " \xC2\xB7 Day pass" : " \xC2\xB7 $" + std::to_string(st.line->price > 0 ? st.line->price : Prices::chair);
-        if (interact) boardLift(st, st.up);   // (a gondola's mid-station: on up to the summit)
+        if (interact || (st.up && !st.mid && autoHere("lift" + std::to_string(st.line - lifts.lines().data()), boarding.inward(*st.line, true, player.pos)))) boardLift(st, st.up);   // (a gondola's mid-station: on up to the summit)
       }
+    }
+    {   // (getting off, leaving a queue, getting up again, set down somewhere else: not straight back on)
+      const bool busy = !started || rooms.inside() || races.active() || rideKind != Ride::None || player.mode == PlayerMode::Sit || player.mode == PlayerMode::Fall || boarding.active() || drags.active() || heli.active() || heli.riding();
+      if ((autoBusy && !busy) || std::hypot(player.pos.x - autoPos.x, player.pos.z - autoPos.z) > 12) autoIn.done("*", player.pos);
+      autoBusy = busy; autoPos = player.pos;
+      autoIn.frame(player.pos);
     }
     if (!opt.autotest && !paused) {
       double h0 = hour;
@@ -6093,6 +6286,56 @@ int runGame(const GameOptions& opt) {
     save.tick(*plat, simTime, opt.autotest ? 1e9 : 60);
     pt0 = perfMs();
     perf.add("rides, rooms, interactions, camera, autosave", pt0 - ptRides);
+    if (off("autoin") && opt.autotest && at == AT::Ski) {
+      static AutoInTest T;
+      if (T.cases.empty()) {
+        save.money = 1000; if (save.skis.empty()) save.skis = "rental";
+        auto lane = [&](const LiftLine& l, double x, double z) { const double c = std::cos(l.yaw), s = std::sin(l.yaw); return l.bottom + dvec3(x * c + z * s, 0, -x * s + z * c); };
+        auto add = [&](const std::string& n, const dvec3& p, double yaw, bool skis, bool want, std::function<bool()> on, std::function<void()> leave, double secs = 9, bool stand = false) { AutoInTest::Case q; q.name = n; q.from = p; q.yaw = yaw; q.skis = skis; q.want = want; q.on = std::move(on); q.leave = std::move(leave); q.secs = secs; q.stand = stand; T.cases.push_back(q); };
+        auto onLift = [&] { return boarding.boarding(); };
+        auto offLift = [&] { boarding.stop(); player.standUp(player.pos.x, player.pos.z, player.heading); };
+        bool chair = false, gon = false;
+        for (const LiftLine& l : lifts.lines()) {
+          if (l.gondola ? gon : chair) continue;
+          (l.gondola ? gon : chair) = true;
+          if (l.gondola) {
+            add(l.name + ", up the ramp", lane(l, -5.2, -31), l.yaw, false, true, onLift, offLift, 14);
+            add(l.name + ", up the ramp on skis", lane(l, -5.2, -31), l.yaw, true, true, onLift, offLift, 14);
+            add(l.name + ", from the side", lane(l, -20, -4), l.yaw + PI / 2, false, false, onLift, offLift, 8);
+            add(l.name + ", away from it", lane(l, -5.2, -21), l.yaw + PI, false, false, onLift, offLift, 5);
+          } else {
+            add(l.name + ", down the lane on skis", lane(l, -5.9, 24), l.yaw + PI, true, true, onLift, offLift, 14);
+            add(l.name + ", down the lane on foot", lane(l, -5.9, 24), l.yaw + PI, false, true, onLift, offLift, 14);
+            add(l.name + ", from the side", lane(l, -19, 10), l.yaw + PI / 2, false, false, onLift, offLift, 7);
+          }
+        }
+        if (!drags.lines().empty()) {
+          const auto& d = drags.lines()[0];
+          const dvec2 q = d.load() - d.dir * 26.0;
+          add("button lift, up the lane", dvec3(q.x, 0, q.y), std::atan2(d.dir.x, d.dir.y), true, true, [&] { return drags.active(); }, [&] { drags.stop(); }, 16);
+          add("button lift, on foot: skis on first", dvec3(q.x, 0, q.y), std::atan2(d.dir.x, d.dir.y), false, true, [&] { return drags.active(); }, [&] { drags.stop(); }, 22);
+        }
+        auto picker = [&] { return tmap.travelOpen(); };
+        auto shut = [&] { tmap.closeTravel(); };
+        for (size_t i = 0, k = 0; i < transport.stops.size() && k < 1; i++) { const StopInfo& s = transport.stops[i]; if (s.noRoad) continue; k++; add("bus stop " + s.name, dvec3(s.x + 7 * std::sin(s.heading), 0, s.z + 7 * std::cos(s.heading)), s.heading + PI, false, true, picker, shut, 9); }
+        for (size_t i = 0; i < transport.rail.stations.size() && i < 2; i++) {
+          const auto& s = transport.rail.stations[i];
+          if (s.underground) continue;
+          const Line::P l = transport.rail.line.at(s.s);
+          const dvec2 out = dvec2(l.dz, -l.dx) * (glm::dot(dvec2(s.board.x - l.x, s.board.y - l.z), dvec2(l.dz, -l.dx)) > 0 ? 1.0 : -1.0);
+          add("mountain train, " + s.name, dvec3(l.x + out.x * 5.6, 0, l.z + out.y * 5.6), std::atan2(-out.x, -out.y), false, true, picker, shut, 9);
+          add("mountain train, along the platform", dvec3(l.x + out.x * 3.2 - l.dx * 8, 0, l.z + out.y * 3.2 - l.dz * 8), std::atan2(l.dx, l.dz), false, false, picker, shut, 5);
+        }
+        if (express.stationCount() > 0) {
+          const auto& s = transport.express.stations[0];
+          const Line::P l = transport.express.line.at(s.s);
+          const dvec2 out = dvec2(l.dz, -l.dx) * (glm::dot(dvec2(s.board.x - l.x, s.board.y - l.z), dvec2(l.dz, -l.dx)) > 0 ? 1.0 : -1.0);
+          add("Legacy Express, " + s.name, dvec3(l.x + out.x * 8.6, 0, l.z + out.y * 8.6), std::atan2(-out.x, -out.y), false, true, picker, shut, 9);
+        }
+      }
+      if (T.settled()) autoIn.fresh();   // (put there by the test, not got off here)
+      if (T.frame(frameDt, player, input, pendingPng, opt.png, [](const std::string& a, const std::string& b) { return pngVariant(a, b.c_str()); })) { autoInBad = T.bad; running = false; }
+    }
     // (debug: boardtest,shotonly --autotest --png o.png, SKI_LEGACY_BOARD=<line>[,0 = from the top]) on the lift, the ride and
     // off it, a picture every second and a half
     if (off("boardtest") && opt.autotest && at == AT::Ski) {
@@ -6456,23 +6699,17 @@ int runGame(const GameOptions& opt) {
       renderer.fx.streaks = paused ? 0.f : float(fxStreaks);
       renderer.fx.flash = save.settingOn("speedFx") ? float(fxFlash) : 0.f;
       renderer.fx.hit = save.settingOn("vignette") ? float(fxHit) : 0.f;
-      // dynamic resolution: the 3D resolution follows the frame time (switch preset: toward 30 fps; every other preset:
-      // toward 60 fps), under a pixel budget per preset like the web game's (a Retina / 4K drawable is 4-8 MP: drawing
-      // the 3D at that size made a MacBook crawl; the HUD and menus stay at full resolution)
-      if (!opt.autotest && !mptest && started) {
-        double ms = frameDt * 1000;
-        bool console = q.dynamicRes;
-        const std::string& qn = q.name;
-        // (Balanced and up stay sharp: native resolution, only a mild dip under real load; the user found the 3D blurry)
-        double hi = console ? 36 : 19, lo = console ? 28 : 14.5, floorS = console ? 0.6 : qn == "super" ? 0.75 : 1.0;   // (only Super / Switch ever drop below the full resolution)   // (Balanced and up: always the full resolution)
-        if (ms > hi && dynScale > floorS) dynScale = std::max(floorS, dynScale - (ms > hi * 1.6 ? 0.05 : 0.02));
-        else if (ms < lo && dynScale < 1.0) dynScale = std::min(1.0, dynScale + 0.005);
-        double budgetMP = qn == "super" ? 2.4 : qn == "switch" ? 1.0 : 1e9;
-        double px = double(std::max(1, renderer.width())) * double(std::max(1, renderer.height()));
-        double budgetS = std::min(1.0, std::sqrt(budgetMP * 1e6 / px));
-        float want = float(q.renderScale * std::clamp(save.setting("renderScale", 1), 0.5, 1.0) * budgetS * dynScale);
-        if (std::fabs(want - renderer.renderScale()) > 0.04f) renderer.setRenderScale(want);
-      }
+      // the 3D's resolution follows what this computer manages (engine/dynres.h); the display and the menus stay at the
+      // screen's own
+      if (dynOn && started) {
+        const double own = plat->threadSeconds();
+        if (own0 >= 0 && dyn.frame(frameDt, own - own0)) {
+          renderer.setRenderScale(dynScaleOf());
+          save.set("dynRes", std::round(dyn.scale() * 1000) / 1000);
+          SL_INFO("3D resolution: %.0f %%", dyn.scale() * 100);
+        }
+        own0 = own;
+      } else own0 = -1;
       sfx.update(paused ? 0 : frameDt, hour, light.night, weather.wind, viewCam.pos);
     }
 
@@ -7166,7 +7403,7 @@ int runGame(const GameOptions& opt) {
       }
       if (playData.hospital.ok) for (double t = -6; t <= 6; t += 2) door(playData.hospital.ex + playData.hospital.dirz * t, playData.hospital.ez - playData.hospital.dirx * t, 3);
       if (playData.prisonDef.hasOutside) door(playData.prisonDef.doorX, playData.prisonDef.doorZ, 3);
-      door(playData.shop.doorX, playData.shop.doorZ, 3);
+      for (double t = -8; t <= 8; t += 2) door(playData.shop.doorX + playData.shop.frontZ * t, playData.shop.doorZ - playData.shop.frontX * t, 2.4);   // (the ski shop's whole front)
       for (const ChaletHouse& h : playData.chalets) door(h.doorX, h.doorZ, 2.4);
       dvec3 dp; dvec2 dout;
       if (showroom.doorSpot(dp, dout)) for (double t = -10; t <= 10; t += 2) door(dp.x + dout.y * t, dp.z - dout.x * t, 3);
@@ -7190,7 +7427,10 @@ int runGame(const GameOptions& opt) {
       };
       if (transport.loaded()) paving.rounding = [&transport](double x, double z) { return std::max(0.0, transport.laneDistance(x, z) - Transport::ROAD_HALF - transport.asphaltGap(x, z)); };
       paving.build(*dev, *plat, paths, world, roadTop);
-      drifts.build(*dev, scenery.colliders(), [&](double x, double z) { return world.groundHeight(x, z); }, [&](double x, double z) {
+      // (not at the great viaducts' feet: under the Express every height asks the line's own deck first, which took minutes)
+      std::vector<Collider> walls;
+      for (const Collider& c : scenery.colliders()) if (!viaducts.keepsFree(c.x, c.z)) walls.push_back(c);
+      drifts.build(*dev, walls, [&](double x, double z) { return world.groundHeight(x, z); }, [&](double x, double z) {
         for (const dvec3& q : doors) if (std::hypot(x - q.x, z - q.y) < q.z) return true;
         if (paving.depth(x, z) > -0.35) return true;   // (the streets are kept clear)
         return transport.loaded() && (transport.laneDistance(x, z) < Transport::ROAD_HALF + 1.2 || transport.onTarmac(x, z));
@@ -7394,7 +7634,14 @@ int runGame(const GameOptions& opt) {
     if (indoor && showroom.inside()) showroom.draw(renderer, sfx, *dev, cam);   // (the cars on show, the doors, the marker, the floor's mirror)
     else if (drawVillage) {
       showroom.drawOutside(renderer, *dev, cam.pos);
+      shopRoom.drawOutside(renderer, cam.pos);
       oddJobs.draw(renderer, cam.pos, jobBoard.get());
+      courses.show(races.courseId());
+      courses.update(paused ? 0 : frameDt, cam.pos);
+      courses.submit(renderer, cam.pos, light.night);
+      viaducts.submit(renderer, cam.pos);
+      if (!paused) { edges.brush(player.pos, dvec2(player.vel.x, player.vel.z)); edges.update(frameDt); }
+      edges.submit(renderer, cam.pos);
       races.draw(renderer, cam.pos);
       police.draw(renderer, cam.pos);
       heli.draw(renderer, cam);
@@ -7419,6 +7666,7 @@ int runGame(const GameOptions& opt) {
         }
       }
       races.addPeople(people, cam.pos);
+      if (drawVillage) courses.addPeople(people, cam.pos);
       oddJobs.addPeople(people, cam.pos);
     }
     rooms.addPeople(people);
@@ -7807,7 +8055,15 @@ int runGame(const GameOptions& opt) {
     }
     hitchSwap = plat->timeSeconds();
     dev->gpuPass(nullptr);
-    if (rendered) plat->swapBuffers();
+    // (the first pictures after loading: shown once everything near is there whole, not blurred first)
+    const bool settling = rendered && settle > 0 && pictures.on() && pictures.blurred();
+    if (rendered && settle > 0) { settle = settling ? settle - 1 : 0; if (settle > 0) pictures.hurry(1); }
+    if (rendered && !settling) plat->swapBuffers();
+    if (streamLog && rendered && plat->timeSeconds() - streamLogAt > 2) {
+      streamLogAt = plat->timeSeconds();
+      const TexStream::Stats s = pictures.stats();
+      SL_INFO("[pictures] %d near of %d, %.0f MB (most %.0f), %d on the way, %d lost, %llu loads, bias %.2f; GPU textures %.0f MB", s.near, s.pictures, double(s.bytes) / 1048576.0, double(s.most) / 1048576.0, s.waiting, s.lost, (unsigned long long)s.loads, s.bias, double(dev->textureBytes()) / 1048576.0);
+    }
     if (hitchTest) {
       static const char* atNames[] = {"menu", "ski", "walk", "gondola", "drive", "carflow", "bus", "train", "express", "map", "race", "job", "police", "chalet", "weather", "heli", "done"};
       const double t1 = plat->timeSeconds();
@@ -7865,6 +8121,7 @@ int runGame(const GameOptions& opt) {
       ok = ok && audioOk && nightOk;
     }
     if (heliRun) ok = heliOk;   // (the helicopter / rescue / ward debug run: its own verdict)
+    if (autoInBad >= 0) ok = autoInBad == 0;
     if (BodyLog::on()) BodyLog::report();
     SL_INFO("[autotest] %s", ok ? "PASS" : "FAIL");
     audio.stop(*plat);

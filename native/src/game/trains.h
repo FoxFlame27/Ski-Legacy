@@ -58,6 +58,10 @@ public:
   void byDoor(const dvec3& p, const std::vector<dvec3>& with = {});
   /// which doorway of the train you ride is nearest to p (its number on the whole train), how far off it is
   int doorNear(const dvec3& p, double* dist = nullptr) const;
+  /// you stand at an open door of a train at station `st`: the way in from p (level); 0, 0: at none
+  dvec2 openDoor(int st, const dvec3& p, double r = 1.5) const;
+  /// (no train there) you stand at the platform's edge, where they open: the way to the track
+  dvec2 edge(int st, const dvec3& p) const;
   /// single player: the timetable moves on so that a train for you pulls in within `in` seconds (one that stands there stays)
   void bringIn(int st, bool up, double in);
   /// a train going your way stands at the platform with its doors open
@@ -145,6 +149,8 @@ public:
   bool board(int from, int to);
   void byDoor(const dvec3& p, const std::vector<dvec3>& with = {});   // (as Railway's)
   int doorNear(const dvec3& p, double* dist = nullptr) const;
+  dvec2 openDoor(int st, const dvec3& p, double r = 1.5) const;   // (as Railway's)
+  dvec2 edge(int st, const dvec3& p) const;
   void bringIn(int from, int to, double in);
   bool doorsOpen(int from, int to) const;
   bool settled = false;

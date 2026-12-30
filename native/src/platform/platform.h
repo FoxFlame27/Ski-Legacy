@@ -141,6 +141,10 @@ public:
   /// the memory the system charges the process with, resident or not (macOS: the physical footprint, which counts
   /// compressed / swapped pages and the GPU's allocations; RSS alone drops under memory pressure). peak: its maximum
   virtual size_t footprintBytes(bool peak = false) const { return peak ? peakMemoryBytes() : memoryBytes(); }
+  /// the computer's memory (MB; 0: not known)
+  virtual int systemMemoryMB() const { return 0; }
+  /// how long the calling thread itself has worked (s): the time it waited (for the graphics chip, for the screen) left out
+  virtual double threadSeconds() const { return timeSeconds(); }
 };
 
 /// Creates the platform for this build (SDL2 on desktop).

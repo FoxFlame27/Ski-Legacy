@@ -52,6 +52,8 @@ public:
   /// stands there with its door open: board() then
   bool callIn(int from, int to);
   bool ready(int from) const;
+  /// beside the open front door of a bus standing at the stop, or right at the stop itself: the way in from p; 0, 0: not there
+  dvec2 wayIn(int stop, const dvec3& p) const;
   void dropCall() { if (call_.on) { if (call_.in) call_ = Call{}; else call_.gone = true; } }   // (still on its way: it drives on to the stop first)
   /// the bus you ride as your way in or out needs it (game/train_walk.h): its frame, your seat, the door; settled: you
   /// sit (the bus waits for it, its door stays open while you are on the steps)

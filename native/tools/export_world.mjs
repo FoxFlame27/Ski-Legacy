@@ -68,7 +68,9 @@ const pads = world.pads.map((p) => [r3(p.x), r3(p.z), r3(p.r), r3(p.blend), p.h]
 const segs = new Map(); // unique corridor segments (the grid stores each in many cells)
 for (const arr of world.corridorGrid.values()) for (const s of arr) segs.set(s, s);
 const KIND = { piste: 0, race: 1, lift: 2 };
-const corridors = [...segs.values()].map((s) => [s.ax, s.az, s.bx, s.bz, s.w, KIND[s.kind] ?? 0]);
+// (without the thin lanes kept free of trees behind the JS version's nets: the native game sets its nets itself, on the
+// runs' real edges, world/piste_edges.cpp; its woods close up to them)
+const corridors = [...segs.values()].filter((s) => !(s.kind === 'lift' && s.w <= 1.7)).map((s) => [s.ax, s.az, s.bx, s.bz, s.w, KIND[s.kind] ?? 0]);
 // corridor order matters only for ties; keep insertion order of the grid scan (stable enough for shading)
 
 // ---------------------------------------------------------------- crag mask
@@ -81,6 +83,13 @@ writeData(OUT, 'alps.bin', DEM.v);
   writeData(OUT, 'relief.bin', Buffer.concat([Buffer.from(RELIEF.v.buffer, RELIEF.v.byteOffset, RELIEF.v.byteLength), Buffer.from(RELIEF.w)]));
 }
 log('crag mask', cm.nx, 'x', cm.nz);
+
+// ---------------------------------------------------------------- the C++ version's smoother rock (world.js slopeAt)
+// Everything above is laid out on the old ground and keeps its heights; from here on the ground is measured against the
+// rock the C++ version has. (Measured against the old one, whose rock jumps from cell to cell, the race lanes had walls
+// and holes of up to ten metres in them wherever they lead through steep rock)
+globalThis.SL_SMOOTH_ROCK = true;
+world.clearMeshCache();
 
 // ---------------------------------------------------------------- the courses' regions -> 8 m delta tiles
 // regDelta(x, z) = height with the regions (no cuts) - height without them (base + pads); 256 m tiles of 32 x 32 cells.

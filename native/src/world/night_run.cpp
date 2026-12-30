@@ -18,7 +18,7 @@ gfx::Texture texture(gfx::Device& dev, Canvas2D& g, gfx::Wrap wrap) {
   std::vector<uint8_t> f(px.size());
   for (int y = 0; y < H; y++) std::copy_n(&px[size_t(H - 1 - y) * size_t(W) * 4], size_t(W) * 4, &f[size_t(y) * size_t(W) * 4]);
   gfx::TextureDesc d;
-  d.width = W; d.height = H; d.format = gfx::TexFormat::SRGBA8; d.wrap = wrap; d.anisotropy = 8;
+  d.width = W; d.height = H; d.format = gfx::TexFormat::SRGBA8; d.pack = true; d.wrap = wrap; d.anisotropy = 8;
   return dev.createTexture(d, f.data());
 }
 void quad(Geo& g, const vec3& a, const vec3& b, const vec3& c, const vec3& d, const vec2& u0, const vec2& u1) {   // (a b along the bottom, c d along the top)

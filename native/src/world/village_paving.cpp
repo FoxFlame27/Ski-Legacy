@@ -1,3 +1,4 @@
+#include "engine/vertex_pack.h"
 #include "world/village_paving.h"
 #include "core/assets_path.h"
 #include "core/log.h"
@@ -348,7 +349,7 @@ void VillagePaving::build(gfx::Device& dev, const platform::Platform& plat, cons
       SL_WARN("village paving: public/textures/ground/setts%s.webp missing (tools/ground/make_setts.py)", k ? "_n" : "");
       continue;
     }
-    td.format = k ? gfx::TexFormat::RGBA8 : gfx::TexFormat::SRGBA8;
+    td.format = k ? gfx::TexFormat::RGBA8 : gfx::TexFormat::SRGBA8; td.pack = !k;
     td.anisotropy = float(dev.info().maxAnisotropy);
     (k ? m.mrTex : m.baseTex) = dev.createTexture(td, px.data());
   }
@@ -526,10 +527,10 @@ void VillagePaving::build(gfx::Device& dev, const platform::Platform& plat, cons
     Cell c;
     c.at = P.at;
     if (!P.gidx.empty()) {
-      const uint32_t st = sizeof(Ground);
-      const gfx::Buffer vb = dev.createBuffer(gfx::BufferUsage::Vertex, P.g.data(), P.g.size() * st), ib = dev.createBuffer(gfx::BufferUsage::Index, P.gidx.data(), P.gidx.size() * 4);
-      c.lip = dev.createVertexInput({{0, 0, 3, gfx::AttribType::Float, false, 0, st}, {1, 0, 3, gfx::AttribType::Float, false, 12, st},
-                                     {2, 0, 4, gfx::AttribType::Float, false, 24, st}, {3, 0, 1, gfx::AttribType::Float, false, 40, st}}, {vb}, ib);
+      static_assert(sizeof(Ground) == 44);
+      const PackedVerts pv = packGround(&P.g[0].p.x, P.g.size(), int(sizeof(Ground) / sizeof(float)));
+      const gfx::Buffer vb = dev.createBuffer(gfx::BufferUsage::Vertex, pv.data.data(), pv.data.size()), ib = dev.createIndices(P.gidx.data(), P.gidx.size());
+      c.lip = dev.createVertexInput(pv.layout, {vb}, ib);
       c.lipCount = uint32_t(P.gidx.size());
     }
     addCell(dev, m, std::move(c), P.v, P.idx);
@@ -547,7 +548,7 @@ void VillagePaving::addCell(gfx::Device& dev, const Material& m, Cell c, const s
   model->bmin = p.bmin; model->bmax = p.bmax;
   p.stride = sizeof(Vert); p.hasColor = true; p.material = 0;
   p.vbo = dev.createBuffer(gfx::BufferUsage::Vertex, v.data(), v.size() * sizeof(Vert));
-  p.ibo = dev.createBuffer(gfx::BufferUsage::Index, idx.data(), idx.size() * 4);
+  p.ibo = dev.createIndices(idx.data(), idx.size());
   p.lods.push_back({0, uint32_t(idx.size())});
   p.input = dev.createVertexInput({{0, 0, 3, gfx::AttribType::Float, false, 0, p.stride}, {1, 0, 3, gfx::AttribType::Float, false, 12, p.stride},
                                    {2, 0, 2, gfx::AttribType::Float, false, 24, p.stride}, {7, 0, 3, gfx::AttribType::Float, false, 32, p.stride}}, {p.vbo}, p.ibo);

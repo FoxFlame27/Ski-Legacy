@@ -60,7 +60,7 @@ gfx::Texture frontTexture(gfx::Device& dev, platform::Platform* plat, int place)
   std::vector<uint8_t> flip(px.size());
   for (int y = 0; y < 256; y++) std::copy(px.begin() + (255 - y) * 256 * 4, px.begin() + (256 - y) * 256 * 4, flip.begin() + y * 256 * 4);   // (CanvasTexture flipY)
   gfx::TextureDesc d;
-  d.width = 256; d.height = 256; d.format = gfx::TexFormat::SRGBA8; d.wrap = gfx::Wrap::Repeat; d.anisotropy = 4;
+  d.width = 256; d.height = 256; d.format = gfx::TexFormat::SRGBA8; d.pack = true; d.wrap = gfx::Wrap::Repeat; d.anisotropy = 4;
   return dev.createTexture(d, flip.data());
 }
 Material paint(const char* hex, float rough, float metal) {

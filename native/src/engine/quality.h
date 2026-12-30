@@ -14,7 +14,9 @@
 // Neutral tone mapping on High and up, the ray-marched cloud layer at full steps, farther forests (impostors to
 // 2-3 km), maximum anisotropic filtering.
 #pragma once
+#include "engine/gpu_class.h"
 #include "engine/renderer.h"
+#include <cmath>
 #include <cstdlib>
 #include <string>
 
@@ -71,9 +73,19 @@ struct Quality {
     if (n == "switch" || n == "super" || n == "performance" || n == "balanced" || n == "high" || n == "ultra" || n == "superultra") return n;
     return "auto";
   }
-  /// first launch: Balanced everywhere (a fanless MacBook Air ran High at a crawl; dynamic resolution and the pixel
-  /// budget keep it smooth, and the settings offer more)
-  static std::string platformDefault() { return "balanced"; }
+  /// first launch: Balanced (a fanless MacBook Air ran High at a crawl), Performance on the older chips inside the
+  /// processor; the settings offer more. The resolution follows the machine on every preset (engine/dynres.h)
+  static std::string platformDefault() { return start(); }
+  static std::string& start() { static std::string s = "balanced"; return s; }
+  static void forGpu(GpuClass g) { start() = g == GpuClass::Small ? "performance" : "balanced"; }
+  /// the 3D's resolution: how small it may get when the chip can't follow (x the screen's size, each way) ...
+  double leastScale() const { return name == "high" ? 0.66 : name == "ultra" || name == "superultra" ? 0.7 : 0.58; }
+  /// ... and the first guess for a screen of this many pixels, by the chip's class
+  double firstScale(GpuClass g, double pixels) const {
+    const double mp = g == GpuClass::Small ? 1.0 : g == GpuClass::Modest ? 2.6 : g == GpuClass::Good ? 4.6 : 1e9;
+    const double k = name == "super" ? 1.7 : name == "performance" ? 1.4 : name == "balanced" ? 1.0 : name == "high" ? 0.75 : 0.55;
+    return std::clamp(std::sqrt(mp * k * 1e6 / std::max(1.0, pixels)), leastScale(), 1.0);
+  }
   static Quality preset(const std::string& web) {
     Quality q;
     std::string n = normalize(web);

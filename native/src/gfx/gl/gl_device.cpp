@@ -2,19 +2,33 @@
 // glTexStorage requirement, no compute; explicit uniform block bindings are set from the API side).
 #include "gfx/gfx.h"
 #include "core/log.h"
+#include "engine/texcompress.h"
 
+#include <array>
+#include <cstring>
 #include <glad/glad.h>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <thread>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace sl::gfx {
 
 namespace {
 struct GLTex { GLuint id = 0; GLenum target = GL_TEXTURE_2D; size_t bytes = 0; int tag = 0; };
 struct GLRT { GLuint fbo = 0; Texture color, depth; int w = 0, h = 0; GLuint rbColor = 0, rbDepth = 0; int samples = 1; };
-struct GLProg { GLuint id = 0; std::unordered_map<std::string, GLint> locs; std::string name; struct ByPtr { const char* p; std::string n; GLint l; }; std::vector<ByPtr> byPtr; };
+// (a uniform: its name, where the name stood when it was last asked for, its place, the value it has: `have` bytes of v)
+struct Uni { std::string n; const char* p = nullptr; GLint l = -1; size_t have = 0; float v[16] = {}; };
+struct GLProg {
+  static constexpr size_t SLOTS = 256;
+  GLuint id = 0;
+  std::string name;
+  std::vector<Uni> unis;
+  std::array<int, SLOTS> slot;   // (by the name's address: which of them)
+  GLProg() { slot.fill(-1); }
+};
 
 GLenum attribType(AttribType t) {
   switch (t) {
@@ -23,6 +37,7 @@ GLenum attribType(AttribType t) {
     case AttribType::UShort: return GL_UNSIGNED_SHORT;
     case AttribType::Short: return GL_SHORT;
     case AttribType::Byte: return GL_BYTE;
+    case AttribType::Int1010102: return GL_INT_2_10_10_10_REV;
   }
   return GL_FLOAT;
 }
@@ -123,7 +138,7 @@ public:
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
   }
   ~GLDevice() override {
-    for (auto& [k, v] : vaos_) glDeleteVertexArrays(1, &v);
+    for (auto& [k, v] : vaos_) glDeleteVertexArrays(1, &v.id);
     for (auto& [k, t] : texs_) glDeleteTextures(1, &t.id);
     for (auto& [k, b] : bufs_) glDeleteBuffers(1, &b);
     for (auto& [k, p] : progs_) glDeleteProgram(p.id);
@@ -146,6 +161,16 @@ public:
     bufBytes_ += bytes;
     bufTag_[h] = tag_; rows_[size_t(tag_)].buffers += bytes; rows_[size_t(tag_)].nBuf++;
     return Buffer{h};
+  }
+  Buffer createIndices(const uint32_t* idx, size_t n) override {
+    uint32_t top = 0;
+    for (size_t i = 0; i < n; i++) top = std::max(top, idx[i]);
+    if (top >= 0xffff || !n) return createBuffer(BufferUsage::Index, idx, n * 4, false);
+    std::vector<uint16_t> s(n + (n & 1), 0);
+    for (size_t i = 0; i < n; i++) s[i] = uint16_t(idx[i]);
+    const Buffer b = createBuffer(BufferUsage::Index, s.data(), s.size() * 2, false);
+    short_.insert(b.id);
+    return b;
   }
   void updateBuffer(Buffer b, const void* data, size_t bytes, size_t offset) override {
     GLenum t = bufTarget_[b.id];
@@ -181,10 +206,19 @@ public:
     { MemRow& r = rows_[size_t(bufTag_[b.id])]; r.buffers -= std::min(r.buffers, bufSize_[b.id]); r.nBuf--; bufTag_.erase(b.id); }
     bufSize_.erase(b.id);
     bufTarget_.erase(b.id);
+    short_.erase(b.id);
     bufs_.erase(it);
   }
 
+  void packPictures(bool on) override { pack_ = on; }
   Texture createTexture(const TextureDesc& d, const void* pixels) override {
+    const bool srgb = d.format == TexFormat::SRGBA8;
+    if (d.pack && pack_ && pixels && d.mipmaps && d.filter == Filter::Trilinear && (srgb || d.format == TexFormat::RGBA8) && d.width >= 16 && d.height >= 16 && supportsBC(srgb)) {
+      std::vector<std::vector<uint8_t>> levels;
+      bool bc3 = false;
+      compressBC(static_cast<const uint8_t*>(pixels), d.width, d.height, levels, bc3, packThreads_);
+      return createCompressedTexture(d, bc3, srgb, levels);
+    }
     GLuint t = 0;
     glGenTextures(1, &t);
     glBindTexture(GL_TEXTURE_2D, t);
@@ -212,7 +246,15 @@ public:
     size_t bytes = size_t(d.width) * d.height * bpp * (mips ? 4 : 3) / 3;
     texs_[h] = {t, GL_TEXTURE_2D, bytes, tag_};
     texBytes_ += bytes; rows_[size_t(tag_)].textures += bytes; rows_[size_t(tag_)].nTex++;
+    texLog(d, bytes, "plain");
     return Texture{h};
+  }
+  void updateTexture(Texture t, int w, int h, const void* rgba8) override {
+    auto it = texs_.find(t.id);
+    if (it == texs_.end()) return;
+    glBindTexture(GL_TEXTURE_2D, it->second.id);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba8);
+    glBindTexture(GL_TEXTURE_2D, 0); boundTex_[active_] = 0;
   }
   bool supportsBC(bool srgb) const override { return s3tc_ && (!srgb || s3tcSrgb_); }
   Texture createCompressedTexture(const TextureDesc& d, bool bc3, bool srgb, const std::vector<std::vector<uint8_t>>& levels) override {
@@ -241,6 +283,7 @@ public:
     uint32_t hnd = next_++;
     texs_[hnd] = {t, GL_TEXTURE_2D, bytes, tag_};
     texBytes_ += bytes; rows_[size_t(tag_)].textures += bytes; rows_[size_t(tag_)].nTex++;
+    texLog(d, bytes, bc3 ? "bc3" : "bc1");
     return Texture{hnd};
   }
   bool supportsRG() const override { return rgtc_; }
@@ -268,7 +311,38 @@ public:
     uint32_t hnd = next_++;
     texs_[hnd] = {t, GL_TEXTURE_2D, bytes, tag_};
     texBytes_ += bytes; rows_[size_t(tag_)].textures += bytes; rows_[size_t(tag_)].nTex++;
+    texLog(d, bytes, "bc5");
     return Texture{hnd};
+  }
+  void replaceCompressed(Texture t, int w, int h, int kind, bool srgb, const std::vector<std::vector<uint8_t>>& levels) override {
+    auto it = texs_.find(t.id);
+    if (it == texs_.end() || levels.empty()) return;
+    GLTex& x = it->second;
+    static const GLenum WHAT[4] = {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER, GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T};
+    GLint par[4] = {GL_LINEAR_MIPMAP_LINEAR, GL_LINEAR, GL_REPEAT, GL_REPEAT};
+    GLfloat an = 1;
+    glBindTexture(GL_TEXTURE_2D, x.id);
+    for (int i = 0; i < 4; i++) glGetTexParameteriv(GL_TEXTURE_2D, WHAT[i], &par[i]);
+    if (info_.maxAnisotropy > 1) glGetTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, &an);
+    const GLenum fmt = kind == 2 ? 0x8DBD : kind == 1 ? (srgb ? 0x8C4F : 0x83F3) : (srgb ? 0x8C4C : 0x83F0);
+    GLuint n = 0;
+    glGenTextures(1, &n);
+    glBindTexture(GL_TEXTURE_2D, n);
+    size_t bytes = 0;
+    for (size_t l = 0; l < levels.size(); l++) {
+      glCompressedTexImage2D(GL_TEXTURE_2D, GLint(l), fmt, w, h, 0, GLsizei(levels[l].size()), levels[l].data());
+      bytes += levels[l].size();
+      w = std::max(1, w / 2); h = std::max(1, h / 2);
+    }
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, GLint(levels.size()) - 1);
+    for (int i = 0; i < 4; i++) glTexParameteri(GL_TEXTURE_2D, WHAT[i], par[i]);
+    if (info_.maxAnisotropy > 1 && an > 1) glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, an);
+    glBindTexture(GL_TEXTURE_2D, 0); boundTex_[active_] = 0;
+    for (GLuint& b : boundTex_) if (b == x.id) b = 0;
+    glDeleteTextures(1, &x.id);
+    texBytes_ += bytes; texBytes_ -= std::min(texBytes_, x.bytes);
+    { MemRow& r = rows_[size_t(x.tag)]; r.textures += bytes; r.textures -= std::min(r.textures, x.bytes); }
+    x.id = n; x.bytes = bytes;
   }
   void destroy(Texture t) override {
     auto it = texs_.find(t.id);
@@ -315,7 +389,8 @@ public:
       return Program{};
     }
     uint32_t h = next_++;
-    progs_[h] = GLProg{p, {}, name, {}};
+    GLProg& made = progs_[h];
+    made.id = p; made.name = name;
     return Program{h};
   }
   void destroy(Program p) override {
@@ -343,14 +418,14 @@ public:
     glBindVertexArray(0); curVao_ = 0;
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     uint32_t h = next_++;
-    vaos_[h] = vao;
+    vaos_[h] = {vao, index && short_.count(index.id) > 0};
     return VertexInput{h};
   }
   void destroy(VertexInput v) override {
     auto it = vaos_.find(v.id);
     if (it == vaos_.end()) return;
-    if (curVao_ == it->second) curVao_ = 0;
-    glDeleteVertexArrays(1, &it->second);
+    if (curVao_ == it->second.id) curVao_ = 0;
+    glDeleteVertexArrays(1, &it->second.id);
     vaos_.erase(it);
   }
 
@@ -538,12 +613,20 @@ public:
   }
   void bindUniformBuffer(int binding, Buffer b) override { glBindBufferBase(GL_UNIFORM_BUFFER, binding, bufs_[b.id]); }
 
-  void setInt(const char* n, int v) override { if (GLint l = loc(n); l >= 0) glUniform1i(l, v); }
-  void setFloat(const char* n, float v) override { if (GLint l = loc(n); l >= 0) glUniform1f(l, v); }
-  void setVec2(const char* n, const float* v) override { if (GLint l = loc(n); l >= 0) glUniform2fv(l, 1, v); }
-  void setVec3(const char* n, const float* v) override { if (GLint l = loc(n); l >= 0) glUniform3fv(l, 1, v); }
-  void setVec4(const char* n, const float* v) override { if (GLint l = loc(n); l >= 0) glUniform4fv(l, 1, v); }
-  void setMat4(const char* n, const float* m, int count) override { if (GLint l = loc(n); l >= 0) glUniformMatrix4fv(l, count, GL_FALSE, m); }
+  // (a value the program has already is not sent again: a driver takes every one as a change, and gives the next draw a
+  // fresh copy of all of them)
+  void setInt(const char* n, int v) override { Uni* u = uni(n); if (u && !same(*u, &v, sizeof v)) glUniform1i(u->l, v); }
+  void setFloat(const char* n, float v) override { Uni* u = uni(n); if (u && !same(*u, &v, sizeof v)) glUniform1f(u->l, v); }
+  void setVec2(const char* n, const float* v) override { Uni* u = uni(n); if (u && !same(*u, v, 8)) glUniform2fv(u->l, 1, v); }
+  void setVec3(const char* n, const float* v) override { Uni* u = uni(n); if (u && !same(*u, v, 12)) glUniform3fv(u->l, 1, v); }
+  void setVec4(const char* n, const float* v) override { Uni* u = uni(n); if (u && !same(*u, v, 16)) glUniform4fv(u->l, 1, v); }
+  void setMat4(const char* n, const float* m, int count) override {
+    Uni* u = uni(n);
+    if (!u) return;
+    if (count == 1) { if (same(*u, m, 64)) return; }
+    else u->have = 0;
+    glUniformMatrix4fv(u->l, count, GL_FALSE, m);
+  }
   void setUniformBlock(const char* n, int binding) override {
     if (!cur_) return;
     GLuint idx = glGetUniformBlockIndex(cur_->id, n);
@@ -551,15 +634,17 @@ public:
   }
 
   void draw(VertexInput v, uint32_t count, uint32_t first) override {
-    bindVao(vaos_[v.id]);
+    bindVao(vaos_[v.id].id);
     glDrawArrays(GL_TRIANGLES, GLint(first), GLsizei(count));
     draws_++;
     tris_ += count / 3;
   }
   void drawIndexed(VertexInput v, IndexType t, uint32_t count, uint32_t first, uint32_t instances) override {
-    bindVao(vaos_[v.id]);
-    GLenum it = t == IndexType::U16 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
-    const void* off = reinterpret_cast<const void*>(uintptr_t(first) * (t == IndexType::U16 ? 2 : 4));
+    const Vao vao = vaos_[v.id];
+    bindVao(vao.id);
+    const bool half = t == IndexType::U16 || vao.half;
+    const GLenum it = half ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
+    const void* off = reinterpret_cast<const void*>(uintptr_t(first) * (half ? 2 : 4));
     if (instances == 1) glDrawElements(GL_TRIANGLES, GLsizei(count), it, off);
     else glDrawElementsInstanced(GL_TRIANGLES, GLsizei(count), it, off, GLsizei(instances));
     draws_++;
@@ -637,23 +722,38 @@ public:
   }
 
 private:
+  // (debug: SKI_LEGACY_TEXLOG=<MB>: every picture of at least that size, and whose it is)
+  void texLog(const TextureDesc& d, size_t bytes, const char* kind) {
+    static const char* e = std::getenv("SKI_LEGACY_TEXLOG");
+    if (e && double(bytes) >= std::atof(e) * 1048576) SL_INFO("[tex] %.2f MB %d x %d %s, %s", double(bytes) / 1048576, d.width, d.height, kind, rows_[size_t(tag_)].tag.c_str());
+  }
   void bindVao(GLuint vao) { if (vao != curVao_) { glBindVertexArray(vao); curVao_ = vao; } }
-  GLint loc(const char* n) {
-    if (!cur_) return -1;
-    // (found by their address first, no string built or hashed per uniform per draw; the name compared as well: a
-    // caller may format several names into one buffer)
-    for (const auto& pl : cur_->byPtr) if (pl.p == n && pl.n == n) return pl.l;
-    GLint l;
-    auto it = cur_->locs.find(n);
-    if (it != cur_->locs.end()) l = it->second;
-    else { l = glGetUniformLocation(cur_->id, n); cur_->locs.emplace(n, l); }
-    if (cur_->byPtr.size() < 96) cur_->byPtr.push_back({n, n, l});
-    return l;
+  // a uniform of the program in use: found by its name's address, no string built or hashed per uniform per draw (the
+  // name compared as well: a caller may format several names into one buffer). nullptr: the program has none of that name
+  Uni* uni(const char* n) {
+    if (!cur_) return nullptr;
+    const size_t slot = ((reinterpret_cast<uintptr_t>(n) >> 1) ^ (reinterpret_cast<uintptr_t>(n) >> 8)) & (GLProg::SLOTS - 1);
+    int& at = cur_->slot[slot];
+    if (at >= 0 && cur_->unis[size_t(at)].p == n && cur_->unis[size_t(at)].n == n) return cur_->unis[size_t(at)].l >= 0 ? &cur_->unis[size_t(at)] : nullptr;
+    int k = -1;
+    for (size_t i = 0; i < cur_->unis.size() && k < 0; i++) if (cur_->unis[i].n == n) k = int(i);
+    if (k < 0) { k = int(cur_->unis.size()); Uni u; u.n = n; u.l = glGetUniformLocation(cur_->id, n); cur_->unis.push_back(std::move(u)); }
+    Uni& u = cur_->unis[size_t(k)];
+    u.p = n; at = k;
+    return u.l >= 0 ? &u : nullptr;
+  }
+  static bool same(Uni& u, const void* v, size_t bytes) {
+    if (u.have == bytes && std::memcmp(u.v, v, bytes) == 0) return true;
+    std::memcpy(u.v, v, bytes); u.have = bytes;
+    return false;
   }
 
   DeviceInfo info_;
   uint32_t next_ = 1;
-  std::unordered_map<uint32_t, GLuint> bufs_, vaos_;
+  struct Vao { GLuint id = 0; bool half = false; };   // (half: its indices are 16-bit, createIndices)
+  std::unordered_map<uint32_t, GLuint> bufs_;
+  std::unordered_map<uint32_t, Vao> vaos_;
+  std::unordered_set<uint32_t> short_;
   std::unordered_map<uint32_t, GLenum> bufTarget_;
   std::unordered_map<uint32_t, size_t> bufSize_;
   std::unordered_map<uint32_t, GLTex> texs_;
@@ -684,6 +784,8 @@ private:
   double gpuLast_ = 0;
 public:
   bool s3tc_ = false, s3tcSrgb_ = false, rgtc_ = false;
+  bool pack_ = false;   // (packPictures)
+  int packThreads_ = std::clamp(int(std::thread::hardware_concurrency()), 2, 8);
 };
 
 std::unique_ptr<Device> createGLDevice(GetProc loader) {

@@ -1,4 +1,5 @@
 #define CGLTF_IMPLEMENTATION
+#include "engine/vertex_pack.h"
 #include <cgltf.h>
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_NO_STDIO
@@ -9,6 +10,7 @@
 #include "engine/asset_manager.h"
 #include <unordered_map>
 #include "engine/texcompress.h"
+#include "engine/tex_stream.h"
 #include "core/assets_path.h"
 #include "core/log.h"
 #include "platform/platform.h"
@@ -22,6 +24,7 @@
 #include <thread>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
@@ -29,7 +32,17 @@
 namespace sl {
 
 namespace {
-struct Image { int w = 0, h = 0; std::vector<uint8_t> rgba; std::vector<std::vector<uint8_t>> levels; bool bc3 = false, bc5 = false; };
+// (first, count: the level levels[0] is, of how many; file: where all of them lie in the disk cache)
+struct Image {
+  int w = 0, h = 0, first = 0, count = 0;
+  std::vector<uint8_t> rgba;
+  std::vector<std::vector<uint8_t>> levels;
+  bool bc3 = false, bc5 = false;
+  std::string file;
+};
+void take(Image& im, TexFile&& t, const std::string& file) {
+  im.w = t.w; im.h = t.h; im.first = t.first; im.count = t.count; im.bc3 = t.bc3; im.bc5 = t.bc5; im.levels = std::move(t.levels); im.file = file;
+}
 
 // ---- the block-compressed textures' disk cache: compressing a model's maps on the CPU is the slow part of the load
 // (a 4096 px colour map is ~1 s); the result is kept per (image bytes, size cap, format) under the save folder, so
@@ -38,39 +51,6 @@ uint64_t fnv64(const uint8_t* p, size_t n, uint64_t h = 1469598103934665603ull) 
   for (size_t i = 0; i < n; i++) { h ^= p[i]; h *= 1099511628211ull; }
   return h;
 }
-constexpr uint32_t kTexCacheMagic = 0x53544331;   // 'STC1'
-bool texCacheRead(const std::string& file, Image& im) {
-  std::ifstream f(std::filesystem::path(file), std::ios::binary);
-  if (!f) return false;
-  uint32_t hd[6] = {};
-  if (!f.read(reinterpret_cast<char*>(hd), sizeof hd) || hd[0] != kTexCacheMagic || hd[5] > 20) return false;
-  Image o; o.w = int(hd[1]); o.h = int(hd[2]); o.bc3 = hd[3] & 1; o.bc5 = (hd[3] & 2) != 0;
-  o.levels.resize(hd[5]);
-  for (auto& l : o.levels) {
-    uint32_t n = 0;
-    if (!f.read(reinterpret_cast<char*>(&n), 4) || n > (64u << 20)) return false;
-    l.resize(n);
-    if (!f.read(reinterpret_cast<char*>(l.data()), std::streamsize(n))) return false;
-  }
-  if (o.levels.empty()) return false;
-  im.w = o.w; im.h = o.h; im.bc3 = o.bc3; im.bc5 = o.bc5; im.levels = std::move(o.levels);
-  return true;
-}
-void texCacheWrite(const std::string& file, const Image& im) {
-  std::error_code ec;
-  std::filesystem::create_directories(std::filesystem::path(file).parent_path(), ec);
-  const std::string tmp = file + ".tmp" + std::to_string(std::hash<std::thread::id>{}(std::this_thread::get_id()));
-  {
-    std::ofstream f(std::filesystem::path(tmp), std::ios::binary);
-    if (!f) return;
-    uint32_t hd[6] = {kTexCacheMagic, uint32_t(im.w), uint32_t(im.h), uint32_t((im.bc3 ? 1 : 0) | (im.bc5 ? 2 : 0)), 0, uint32_t(im.levels.size())};
-    f.write(reinterpret_cast<const char*>(hd), sizeof hd);
-    for (const auto& l : im.levels) { uint32_t n = uint32_t(l.size()); f.write(reinterpret_cast<const char*>(&n), 4); f.write(reinterpret_cast<const char*>(l.data()), std::streamsize(n)); }
-    if (!f) { f.close(); std::filesystem::remove(std::filesystem::path(tmp), ec); return; }
-  }
-  std::filesystem::rename(std::filesystem::path(tmp), std::filesystem::path(file), ec);
-}
-
 bool decodeImage(const uint8_t* data, size_t size, const char* mime, Image& out) {
   bool webp = (mime && std::string(mime) == "image/webp") || (size > 12 && std::memcmp(data, "RIFF", 4) == 0 && std::memcmp(data + 8, "WEBP", 4) == 0);
   if (webp) {
@@ -141,6 +121,26 @@ std::vector<float> unpack(const cgltf_accessor* a, int comps) {
 }
 } // namespace
 
+std::shared_ptr<const CpuImage> Model::pixels(int image) const {
+  if (image < 0 || size_t(image) >= images.size() || !images[size_t(image)]) return nullptr;
+  // (the two opened last stay open: dressing somebody reads the same pair again and again)
+  struct Open { std::shared_ptr<const PackedImage> of; std::shared_ptr<const CpuImage> im; };
+  static std::mutex mu;
+  static Open last[2];
+  static int next = 0;
+  const auto& pk = images[size_t(image)];
+  std::lock_guard<std::mutex> lock(mu);
+  for (const Open& o : last) if (o.of == pk) return o.im;
+  Image im;
+  if (!decodeImage(pk->data.data(), pk->data.size(), pk->mime.empty() ? nullptr : pk->mime.c_str(), im)) return nullptr;
+  downsample(im, pk->cap);
+  auto ci = std::make_shared<CpuImage>();
+  ci->w = im.w; ci->h = im.h; ci->rgba = std::move(im.rgba);
+  last[next] = {pk, ci};
+  next ^= 1;
+  return ci;
+}
+
 std::string AssetManager::modelPath(const std::string& name) const { return paths_.model(name); }
 bool AssetManager::readBytes(const std::string& path, std::vector<uint8_t>& out) const { return p_.readFile(path, out); }
 
@@ -205,7 +205,8 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
 
   // ---- textures (decoded in parallel)
   std::vector<gfx::Texture> texOf(d->textures_count);
-  std::vector<bool> srgb(d->textures_count, false);
+  std::vector<bool> srgb(d->textures_count, false), small(d->textures_count, false);
+  const int only = stream && stream->on() ? TexStream::SMALL : 0;   // (big pictures: their small levels now, the rest when somebody is near)
   std::vector<bool> isNormal(d->textures_count, false);
   for (cgltf_size i = 0; i < d->materials_count; i++) {
     const cgltf_material& m = d->materials[i];
@@ -227,9 +228,9 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
       bool bc = compressTextures && dev_.supportsBC(srgb[i]) && !isNormal[i];   // (keepCpu too: the CPU copy is the RGBA kept beside the blocks)
       // (normal maps: BC5, two channels at 8 bits a pixel, the shader rebuilds z; not one that is a colour map as well)
       bool bc5 = compressTextures && dev_.supportsRG() && isNormal[i] && !srgb[i];
-      const bool needRgba = lodCol || opt.keepCpu;   // (the LODs' colours / the outfits read the pixels)
+      const bool needRgba = lodCol;   // (the LODs' colours read the pixels)
       const std::string cacheRoot = (bc || bc5) && !texCacheDir.empty() ? texCacheDir : std::string();
-      jobs.push_back(std::async(std::launch::async, [img, cap, bc, bc5, needRgba, cacheRoot]() {
+      jobs.push_back(std::async(std::launch::async, [img, cap, bc, bc5, needRgba, cacheRoot, only]() {
         Image im;
         if (!img || !img->buffer_view) return im;
         const uint8_t* data = cgltf_buffer_view_data(img->buffer_view);
@@ -241,14 +242,18 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
           h = fnv64(reinterpret_cast<const uint8_t*>(key), sizeof key, h);
           char nm[40]; std::snprintf(nm, sizeof nm, "%016llx.bc", (unsigned long long)h);
           cacheFile = cacheRoot + nm;
-          if (!needRgba && texCacheRead(cacheFile, im)) return im;   // (the blocks from an earlier start: no decode at all)
+          if (TexFile t; !needRgba && readTexFile(cacheFile, t, only)) { take(im, std::move(t), cacheFile); return im; }   // (the blocks from an earlier start: no decode at all)
         }
         if (!decodeImage(data, img->buffer_view->size, img->mime_type, im)) return Image{};
         downsample(im, cap);
-        if (!cacheFile.empty() && needRgba) { Image c; if (texCacheRead(cacheFile, c) && c.w == im.w && c.h == im.h) { im.levels = std::move(c.levels); im.bc3 = c.bc3; im.bc5 = c.bc5; return im; } }
+        if (!cacheFile.empty() && needRgba) if (TexFile t; readTexFile(cacheFile, t, only) && t.w == im.w && t.h == im.h) { take(im, std::move(t), cacheFile); return im; }
         if (bc && im.w >= 4 && im.h >= 4) compressBC(im.rgba.data(), im.w, im.h, im.levels, im.bc3);   // (on the worker too)
         if (bc5 && im.w >= 4 && im.h >= 4) { compressBC5(im.rgba.data(), im.w, im.h, im.levels); im.bc5 = true; }
-        if (!cacheFile.empty() && !im.levels.empty()) texCacheWrite(cacheFile, im);
+        im.count = int(im.levels.size());
+        if (!cacheFile.empty() && !im.levels.empty() && writeTexFile(cacheFile, im.w, im.h, im.bc3, im.bc5, im.levels) && only > 0 && std::max(im.w, im.h) > only * 2) {
+          im.file = cacheFile;
+          while (im.levels.size() > 1 && (std::max(im.w, im.h) >> im.first) > only) { im.levels.erase(im.levels.begin()); im.first++; }
+        }
         return im;
       }));
     }
@@ -259,7 +264,13 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
       td.width = im.w; td.height = im.h;
       td.format = srgb[i] ? gfx::TexFormat::SRGBA8 : gfx::TexFormat::RGBA8;
       td.anisotropy = anisotropy;
-      if (!im.levels.empty()) {
+      if (im.first > 0) {
+        TexFile t;
+        t.w = im.w; t.h = im.h; t.first = im.first; t.count = im.count; t.bc3 = im.bc3; t.bc5 = im.bc5; t.levels = std::move(im.levels);
+        for (auto& l : t.levels) texBytes_ += l.size();
+        texOf[i] = stream->add(td, srgb[i], im.file, t);
+        small[i] = true;
+      } else if (!im.levels.empty()) {
         texOf[i] = im.bc5 ? dev_.createCompressedTextureRG(td, im.levels) : dev_.createCompressedTexture(td, im.bc3, srgb[i], im.levels);
         for (auto& l : im.levels) texBytes_ += l.size();
       } else {
@@ -272,11 +283,16 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
         ci->w = im.w; ci->h = im.h; ci->rgba = im.rgba;
         lodImg[i] = ci;
       }
-      if (opt.keepCpu) {   // (Phase 7: the skier's outfits recolour its albedo)
-        if (model->images.size() < d->textures_count) model->images.resize(d->textures_count);
-        auto ci = std::make_shared<CpuImage>();
-        ci->w = im.w; ci->h = im.h; ci->rgba = std::move(im.rgba);
-        model->images[i] = ci;
+      if (opt.keepCpu && (srgb[i] || !isNormal[i])) {   // (the skier's outfits recolour its cloth, a car's trim is read from its picture)
+        const cgltf_texture& t = d->textures[i];
+        const cgltf_image* img = t.has_webp && t.webp_image ? t.webp_image : t.image;
+        const uint8_t* data = img && img->buffer_view ? cgltf_buffer_view_data(img->buffer_view) : nullptr;
+        if (data) {
+          if (model->images.size() < d->textures_count) model->images.resize(d->textures_count);
+          auto pk = std::make_shared<PackedImage>();
+          pk->data.assign(data, data + img->buffer_view->size); pk->mime = img->mime_type ? img->mime_type : ""; pk->cap = std::max(im.w, im.h);
+          model->images[i] = pk;
+        }
       }
     }
   }
@@ -297,6 +313,8 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
     o.normalScale = m.normal_texture.scale;
     o.glbEmissiveTex = tex(m.emissive_texture);
     if (!opt.ignoreEmissive) { o.emissive = vec3(m.emissive_factor[0], m.emissive_factor[1], m.emissive_factor[2]); o.emissiveTex = tex(m.emissive_texture); }
+    for (const cgltf_texture_view* v : {&pbr.base_color_texture, &pbr.metallic_roughness_texture, &m.normal_texture, &m.emissive_texture})
+      if (v->texture && small[size_t(v->texture - d->textures)]) o.streamed = true;
     o.doubleSided = m.double_sided;
     o.alpha = m.alpha_mode == cgltf_alpha_mode_mask ? Material::Alpha::Mask : m.alpha_mode == cgltf_alpha_mode_blend ? Material::Alpha::Blend : Material::Alpha::Opaque;
     o.alphaCutoff = m.alpha_cutoff;
@@ -439,6 +457,17 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
       std::vector<uint32_t> idx;
       if (pr.indices) { idx.resize(pr.indices->count); cgltf_accessor_unpack_indices(pr.indices, idx.data(), 4, idx.size()); }
       else { idx.resize(n); for (size_t v = 0; v < n; v++) idx[v] = uint32_t(v); }
+      if (opt.part && !skinned) {
+        if (!opt.part(pr.material && pr.material->name ? pr.material->name : "", vb, stride, idx) || idx.empty()) continue;
+        n = vb.size() / size_t(stride);
+        P.resize(n * 3);
+        op.bmin = vec3(1e30f); op.bmax = vec3(-1e30f);
+        for (size_t v = 0; v < n; v++) {
+          const vec3 q(vb[v * size_t(stride)], vb[v * size_t(stride) + 1], vb[v * size_t(stride) + 2]);
+          for (int k = 0; k < 3; k++) P[v * 3 + size_t(k)] = q[k];
+          op.bmin = glm::min(op.bmin, q); op.bmax = glm::max(op.bmax, q);
+        }
+      }
       // (tools/trees) the model brings its own levels of detail: extras.lods, the index count of each, one after the other
       std::vector<uint32_t> own;
       if (pr.extras.data) if (const char* q = std::strstr(pr.extras.data, "\"tail\":")) op.tail = uint32_t(std::strtoul(q + 7, nullptr, 10));
@@ -569,17 +598,28 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
         op.lods.push_back({uint32_t(all.size()), uint32_t(cnt)});
         all.insert(all.end(), lod.begin(), lod.begin() + long(cnt));
       }
-      op.vbo = dev_.createBuffer(gfx::BufferUsage::Vertex, vb.data(), vb.size() * sizeof(float));
-      op.ibo = dev_.createBuffer(gfx::BufferUsage::Index, all.data(), all.size() * sizeof(uint32_t));
-      uint32_t st = uint32_t(stride * sizeof(float));
-      std::vector<gfx::VertexAttrib> at = {
-        {0, 0, 3, gfx::AttribType::Float, false, 0, st}, {1, 0, 3, gfx::AttribType::Float, false, 12, st},
-        {2, 0, 2, gfx::AttribType::Float, false, 24, st}};
-      if (skinned) { at.push_back({3, 0, 4, gfx::AttribType::Float, false, 32, st}); at.push_back({4, 0, 4, gfx::AttribType::Float, false, 48, st}); }
-      if (hasCol) { at.push_back({7, 0, 3, gfx::AttribType::Float, false, 32, st}); op.hasColor = true; }
-      op.stride = st;
-      op.input = dev_.createVertexInput(at, {op.vbo}, op.ibo);
       op.material = pr.material ? int(pr.material - d->materials) : 0;
+      if (op.material >= 0 && size_t(op.material) < model->materials.size() && model->materials[size_t(op.material)].streamed) {
+        const float* q = vb.data();
+        const size_t s = size_t(stride);
+        op.uvSpan = uvSpanOf(idx.data(), idx.size(), [q, s](uint32_t i) { return vec3(q[i * s], q[i * s + 1], q[i * s + 2]); }, [q, s](uint32_t i) { return vec2(q[i * s + 6], q[i * s + 7]); });
+        if (skinned && op.uvSpan > 0) {   // (a body's own units may be others than its bones')
+          vec3 lo(1e30f), hi(-1e30f);
+          for (size_t v = 0; v < n; v++) { const vec3 p(q[v * s], q[v * s + 1], q[v * s + 2]); lo = glm::min(lo, p); hi = glm::max(hi, p); }
+          op.uvSpan *= glm::length(op.bmax - op.bmin) / std::max(1e-6f, glm::length(hi - lo));
+        }
+      }
+      VertexShape shape;
+      shape.floats = stride; shape.fine = opt.keepCpu;   // (the cars: their paint shows every step of a normal)
+      if (skinned) shape.joints = 8; else if (hasCol) shape.colour = 8;
+      shape.codes = bool(opt.part);
+      PackedVerts pv = packVertices(vb.data(), vb.size() / size_t(stride), shape);
+      op.vbo = dev_.createBuffer(gfx::BufferUsage::Vertex, pv.data.data(), pv.data.size());
+      op.ibo = dev_.createIndices(all.data(), all.size());
+      op.hasColor = hasCol;
+      op.stride = uint32_t(stride * sizeof(float));   // (of cpuVerts)
+      op.layout = std::move(pv.layout);
+      op.input = dev_.createVertexInput(op.layout, {op.vbo}, op.ibo);
       op.skinned = skinned;
       static const bool keepAll = std::getenv("SKI_LEGACY_KEEPCPU") != nullptr;   // (debug: Resort::standCheck)
       if (opt.solid && !skinned) {
@@ -648,8 +688,13 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
   size_t tris = 0;
   for (auto& m : model->meshes) for (auto& p : m.primitives) tris += p.lods[0].count / 3;
   std::string lodInfo;
-  if (!model->meshes.empty() && !model->meshes[0].primitives.empty())
-    for (size_t l = 1; l < model->meshes[0].primitives[0].lods.size(); l++) lodInfo += (l == 1 ? ", LODs " : " / ") + std::to_string(model->meshes[0].primitives[0].lods[l].count / 3);
+  size_t levels = 0;
+  for (auto& m : model->meshes) for (auto& p : m.primitives) levels = std::max(levels, p.lods.size());
+  for (size_t l = 1; l < levels; l++) {   // (all parts together)
+    size_t sum = 0;
+    for (auto& m : model->meshes) for (auto& p : m.primitives) sum += p.lods[std::min(l, p.lods.size() - 1)].count / 3;
+    lodInfo += (l == 1 ? ", LODs " : " / ") + std::to_string(sum);
+  }
   SL_INFO("model %-20s %6zu tris, %zu nodes, %zu clips, %zu textures%s", name.c_str(), tris, model->nodes.size(), model->clips.size(), size_t(d->textures_count), lodInfo.c_str());
   return model;
 }

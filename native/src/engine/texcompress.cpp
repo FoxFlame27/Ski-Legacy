@@ -5,10 +5,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <future>
 
 namespace sl {
 
-void compressBC(const uint8_t* rgba, int w, int h, std::vector<std::vector<uint8_t>>& levels, bool& alpha) {
+void compressBC(const uint8_t* rgba, int w, int h, std::vector<std::vector<uint8_t>>& levels, bool& alpha, int threads) {
   alpha = false;
   for (size_t i = 0; i < size_t(w) * h; i++) if (rgba[i * 4 + 3] < 250) { alpha = true; break; }
   levels.clear();
@@ -18,8 +19,9 @@ void compressBC(const uint8_t* rgba, int w, int h, std::vector<std::vector<uint8
   for (;;) {
     int bx = (cw + 3) / 4, by = (ch + 3) / 4;
     std::vector<uint8_t> out(size_t(bx) * by * bs);
+    auto rows = [&](int y0, int y1) {
     uint8_t block[64];
-    for (int y = 0; y < by; y++)
+    for (int y = y0; y < y1; y++)
       for (int x = 0; x < bx; x++) {
         for (int j = 0; j < 4; j++)
           for (int i = 0; i < 4; i++) {
@@ -28,6 +30,15 @@ void compressBC(const uint8_t* rgba, int w, int h, std::vector<std::vector<uint8
           }
         stb_compress_dxt_block(&out[(size_t(y) * bx + x) * bs], block, alpha ? 1 : 0, STB_DXT_NORMAL);
       }
+    };
+    const int nt = threads > 1 && bx * by > 4096 ? std::min(threads, by) : 1;
+    if (nt < 2) rows(0, by);
+    else {
+      std::vector<std::future<void>> jobs;
+      for (int t = 1; t < nt; t++) jobs.push_back(std::async(std::launch::async, rows, by * t / nt, by * (t + 1) / nt));
+      rows(0, by / nt);
+      for (auto& j : jobs) j.get();
+    }
     levels.push_back(std::move(out));
     if (cw == 1 && ch == 1) break;
     int nw = std::max(1, cw / 2), nh = std::max(1, ch / 2);

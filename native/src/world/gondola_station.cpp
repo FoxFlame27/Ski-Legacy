@@ -101,7 +101,7 @@ gfx::Texture signTexture(gfx::Device& dev, const FontSet& fonts, const std::stri
   std::vector<uint8_t> flip(px.size());
   for (int y = 0; y < H; y++) std::copy_n(&px[size_t(H - 1 - y) * W * 4], size_t(W) * 4, &flip[size_t(y) * W * 4]);
   gfx::TextureDesc d;
-  d.width = W; d.height = H; d.format = gfx::TexFormat::SRGBA8; d.wrap = gfx::Wrap::Clamp; d.anisotropy = 8;
+  d.width = W; d.height = H; d.format = gfx::TexFormat::SRGBA8; d.pack = true; d.wrap = gfx::Wrap::Clamp; d.anisotropy = 8;
   return dev.createTexture(d, flip.data());
 }
 

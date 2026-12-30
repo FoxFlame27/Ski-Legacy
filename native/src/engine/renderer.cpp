@@ -1,4 +1,5 @@
 #include "engine/renderer.h"
+#include "engine/tex_stream.h"
 #include "engine/shaders.h"
 #include "engine/shaders_clouds.h"
 #include "core/log.h"
@@ -34,7 +35,8 @@ mat4 Camera::view() const { return mat4(glm::transpose(basis)); }
 mat4 Camera::proj() const { return glm::perspective(glm::radians(fovY), aspect, nearZ, farZ); }
 
 // ---------------------------------------------------------------- instances
-static std::vector<gfx::VertexAttrib> baseAttribs(const Primitive& p) {
+std::vector<gfx::VertexAttrib> vertexLayout(const Primitive& p) {
+  if (!p.layout.empty()) return p.layout;
   const uint32_t st = p.stride;
   // the packed 28-byte layout (resort.bin's meshes, mesh_kit models)
   if (p.packed)
@@ -52,7 +54,7 @@ void InstanceBatch::init(gfx::Device& d, const Model& m, uint32_t capacity) {
   for (auto& mesh : m.meshes)
     for (auto& p : mesh.primitives) {
       const uint32_t is = sizeof(Inst);
-      auto a = baseAttribs(p);
+      auto a = vertexLayout(p);
       a.push_back({5, 1, 4, gfx::AttribType::Float, false, 0, is, true});
       a.push_back({6, 1, 4, gfx::AttribType::Float, false, 16, is, true});
       inputs_.push_back(d.createVertexInput(a, {p.vbo, buf_}, p.ibo));
@@ -68,7 +70,7 @@ void MatrixInstanceBatch::init(gfx::Device& d, const Model& m, uint32_t capacity
     const Mesh& mesh = m.meshes[size_t(node.mesh)];
     for (auto& p : mesh.primitives) {
       const uint32_t is = sizeof(Inst);
-      auto a = baseAttribs(p);
+      auto a = vertexLayout(p);
       a.push_back({9, 1, 4, gfx::AttribType::Float, false, 0, is, true});
       a.push_back({10, 1, 4, gfx::AttribType::Float, false, 16, is, true});
       a.push_back({11, 1, 4, gfx::AttribType::Float, false, 32, is, true});
@@ -76,6 +78,13 @@ void MatrixInstanceBatch::init(gfx::Device& d, const Model& m, uint32_t capacity
       inputs_.push_back(d.createVertexInput(a, {p.vbo, buf_}, p.ibo));
     }
   }
+}
+static bool anyStreamed(const Model& m) { for (const Material& q : m.materials) if (q.streamed) return true; return false; }
+float MatrixInstanceBatch::nearness(const vec3& o) const {
+  if (at_.empty()) return -1;
+  float best = 0;
+  for (const vec4& a : at_) best = std::max(best, a.w / std::max(0.5f, glm::length(o + vec3(a)) - reach_ * a.w));
+  return best;
 }
 void MatrixInstanceBatch::release(gfx::Device& d) {
   for (gfx::VertexInput v : inputs_) d.destroy(v);
@@ -85,6 +94,16 @@ void MatrixInstanceBatch::release(gfx::Device& d) {
 void MatrixInstanceBatch::upload(gfx::Device& d, const std::vector<Inst>& inst) {
   count_ = uint32_t(std::min<size_t>(inst.size(), capacity_));
   if (count_) d.replaceBuffer(buf_, inst.data(), count_ * sizeof(Inst));
+  at_.clear();
+  if (model_ && anyStreamed(*model_)) {
+    reach_ = glm::length(glm::max(glm::abs(model_->bmin), glm::abs(model_->bmax)));
+    at_.reserve(count_);
+    for (uint32_t i = 0; i < count_; i++) {
+      const Inst& q = inst[i];
+      const float s2 = std::max({q.r0.x * q.r0.x + q.r1.x * q.r1.x + q.r2.x * q.r2.x, q.r0.y * q.r0.y + q.r1.y * q.r1.y + q.r2.y * q.r2.y, q.r0.z * q.r0.z + q.r1.z * q.r1.z + q.r2.z * q.r2.z});
+      at_.push_back(vec4(q.r0.w, q.r1.w, q.r2.w, std::sqrt(s2)));
+    }
+  }
 }
 MatrixInstanceBatch::Inst MatrixInstanceBatch::pack(const glm::dmat4& w, const dvec3& o, const vec4& tint) {
   return {vec4(float(w[0][0]), float(w[1][0]), float(w[2][0]), float(w[3][0] - o.x)),
@@ -124,7 +143,7 @@ gfx::Program Renderer::build(const char* name, const char* defines, const char* 
     dev_->setUniformBlock("Lights", 1);
     dev_->setInt("uBase", U_BASE); dev_->setInt("uMR", U_MR); dev_->setInt("uNormalMap", U_NORMAL); dev_->setInt("uNoise", U_NOISE);
     dev_->setInt("uEmissiveMap", U_EMISSIVE); dev_->setInt("uShadowMap", U_SHADOW); dev_->setInt("uEnvMap", U_ENV);
-    dev_->setInt("uTrailMap", U_TRAIL); dev_->setInt("uDetail", U_DETAIL); dev_->setInt("uTracks", U_MR); dev_->setInt("uSnowTex", U_SNOW); dev_->setInt("uRockTex", U_ROCK);
+    dev_->setInt("uTrailMap", U_TRAIL); dev_->setInt("uDetail", U_DETAIL); dev_->setInt("uTracks", U_MR); dev_->setInt("uRaceMap", U_EMISSIVE); dev_->setInt("uSnowTex", U_SNOW); dev_->setInt("uRockTex", U_ROCK);
     dev_->setInt("uSkyNoise", U_SKYNOISE); dev_->setInt("uDepth", U_DEPTH); dev_->setInt("uBloom", U_BLOOM); dev_->setInt("uAO", U_AO);
     dev_->setInt("uHdr", 0); dev_->setInt("uSrc", 0);
     dev_->setInt("uGround", U_GROUND); dev_->setInt("uTrailFine", U_BLOOM);
@@ -405,6 +424,7 @@ bool Renderer::init(gfx::Device& dev, const RenderSettings& s) {
     if (has("noao")) set_.ao = 0;
     if (has("noshafts")) set_.shafts = false;
     if (has("nomsaa")) set_.msaa = 1;
+    oldUp_ = has("oldup");
     if (has("nofxaa")) { set_.fxaa = false; set_.sharpen = 0; }
     else if (has("fxaa")) set_.fxaa = true;
     if (has("notrails")) set_.trailSize = 0;
@@ -471,6 +491,7 @@ bool Renderer::init(gfx::Device& dev, const RenderSettings& s) {
     if (!meshInstEq_ || !preInst_) prez_ = false;
   }
   meshInstM_ = build("mesh_instmat", "#define INSTMAT 1", shaders::kMeshVS, shaders::kMeshFS, true);
+  meshHouse_ = build("mesh_house", "#define INSTMAT 1", shaders::kMeshVS, shaders::kHouseFS, true);   // (the houses' windows)
   depthInstM_ = build("depth_instmat", "#define INSTMAT 1", shaders::kMeshVS, shaders::kDepthFS, false);
   terrain_ = build("terrain", dbgTerrainDefs_.c_str(), shaders::kTerrainVS, shaders::kTerrainFS, true);
   if (abOn_ && !abDefs_.empty()) terrainB_ = build("terrain_b", (dbgTerrainDefs_ + abDefs_).c_str(), shaders::kTerrainVS, shaders::kTerrainFS, true);
@@ -489,6 +510,8 @@ bool Renderer::init(gfx::Device& dev, const RenderSettings& s) {
   aoBlur_ = build("gtao_blur", "", shaders::kFullscreenVS, shaders::kAoBlurFS, false);
   final_ = build("final", "", shaders::kFullscreenVS, shaders::kFinalFS, false);
   fxaa_ = build("fxaa", "", shaders::kFullscreenVS, shaders::kFxaaFS, false);
+  upscale_ = build("upscale", "", shaders::kFullscreenVS, shaders::kUpscaleFS, false);
+  crisp_ = build("crisp", "", shaders::kFullscreenVS, shaders::kCrispFS, false);
   stamp_ = build("trail_stamp", "", shaders::kStampVS, shaders::kStampFS, false);
   trailFade_ = build("trail_fade", "", shaders::kFullscreenVS, shaders::kTrailFadeFS, false);
   particle_ = build("particles", "", shaders::kParticleVS, shaders::kParticleFS, true);
@@ -536,7 +559,7 @@ bool Renderer::init(gfx::Device& dev, const RenderSettings& s) {
     }
   }
   if (!mesh_ || !meshSkin_ || !meshInst_ || !meshInstM_ || !depthInstM_ || !terrain_ || !depthMesh_ || !depthSkin_ || !depthInst_ ||
-      !depthTerrain_ || !sky_ || !env_p_ || !hud_ || !bloomDown_ || !bloomUp_ || !ao_ || !aoBlur_ || !final_ || !fxaa_ || !stamp_ ||
+      !depthTerrain_ || !sky_ || !env_p_ || !hud_ || !bloomDown_ || !bloomUp_ || !ao_ || !aoBlur_ || !final_ || !fxaa_ || !upscale_ || !crisp_ || !stamp_ ||
       !trailFade_ || !particle_ || !impostor_) return false;
   lightsUbo_ = dev.createBuffer(gfx::BufferUsage::Uniform, nullptr, 16 + 48 * 16, true);
   frameUbo_ = dev.createBuffer(gfx::BufferUsage::Uniform, nullptr, 4096, true);
@@ -625,6 +648,8 @@ void Renderer::resize(int w, int h) {
   if (msaa_) dev_->destroy(msaa_);
   if (depthCopy_) dev_->destroy(depthCopy_);
   if (ldr_) dev_->destroy(ldr_);
+  if (small_) dev_->destroy(small_);
+  small_ = {};
   rw_ = rw; rh_ = rh;
   hdr_ = dev_->createRenderTarget(rw_, rh_, true, gfx::TexFormat::RGBA16F, true, gfx::TexFormat::Depth24);
   depthCopy_ = dev_->createRenderTarget(rw_, rh_, false, gfx::TexFormat::RGBA8, true, gfx::TexFormat::Depth24);
@@ -633,6 +658,7 @@ void Renderer::resize(int w, int h) {
   int samples = set_.msaa > 4 && double(rw_) * rh_ > 6.2e6 ? 4 : set_.msaa;
   msaa_ = samples > 1 ? dev_->createRenderTargetMS(rw_, rh_, samples, gfx::TexFormat::RGBA16F, gfx::TexFormat::Depth24) : gfx::RenderTarget{};
   ldr_ = dev_->createRenderTarget(w_, h_, true, gfx::TexFormat::RGBA8, false, gfx::TexFormat::Depth24);
+  if (rw_ < w_ || rh_ < h_) small_ = dev_->createRenderTarget(rw_, rh_, true, gfx::TexFormat::RGBA8, false, gfx::TexFormat::Depth24);   // (tone-mapped at the 3D's own size, before it is brought up to the screen's)
   // the bloom chain from half resolution down to ~8 px
   for (auto& b : bloom_) dev_->destroy(b);
   bloom_.clear(); bloomSize_.clear();
@@ -705,6 +731,7 @@ struct FrameBlock {
   vec4 portalEye;
   mat4 mirrorVP;
   vec4 mirrorEye;
+  vec4 misc3;
 };
 
 namespace {
@@ -960,6 +987,7 @@ void Renderer::beginFrame(const Camera& cam, const Lighting& L, const dvec3& foc
   }
   cam_ = cam;
   cam_.aspect = float(w_) / float(h_);
+  pxPerRad_ = 0.5f * float(h_) / std::tan(glm::radians(std::clamp(cam.fovY, 1.f, 170.f)) * 0.5f);
   light_ = L;
   items_.clear();
   lights_.clear();
@@ -1023,6 +1051,8 @@ void Renderer::beginFrame(const Camera& cam, const Lighting& L, const dvec3& foc
   fb.fogParams = vec4(fogD, L.fogFalloff, 1.0f / float(atlasW_), L.exposure);
   computeSky(L, fb);
   fb.misc = vec4(L.night, L.snowCover, float(set_.fx), L.icy);
+  // (a 3D drawn below the screen's size: its pictures' finer mip levels, as they'd be seen at the full size)
+  fb.misc3 = vec4(rw_ < w_ ? std::max(-1.f, std::log2(float(rw_) / float(w_))) : 0.f, 0, 0, 0);
   fb.misc2 = vec4(1.f, float(windPhase_), L.snow, set_.trailSize > 0 && !L.interior ? 1.f : 0.f);
   // the trail map's window: its centre moves in steps of 1/16 of the map (the strips it leaves are cleared)
   if (set_.trailSize > 0) {
@@ -1106,6 +1136,31 @@ static vec4 boundsSphere(const mat4& M, const vec3& bmin, const vec3& bmax) {
   return vec4(c, glm::length(bmax - bmin) * 0.5f * s);
 }
 
+// (a matrix's biggest stretch)
+static float sizeOf(const mat4& m) { return std::sqrt(std::max({glm::dot(vec3(m[0]), vec3(m[0])), glm::dot(vec3(m[1]), vec3(m[1])), glm::dot(vec3(m[2]), vec3(m[2]))})); }
+
+// its pictures at the size the screen shows them, and a little finer: walking up to it they are there in time
+void Renderer::wantPictures(const Item& it, float share) {
+  const float px = it.span >= 0 ? std::min(16384.f, pxPerRad_ * it.span * 1.4f * share) : 16384.f;
+  const Material& m = *it.mat;
+  if (m.baseTex) stream->want(m.baseTex, px);
+  if (m.mrTex) stream->want(m.mrTex, px);
+  if (m.normalTex) stream->want(m.normalTex, px);
+  if (m.emissiveTex) stream->want(m.emissiveTex, px);
+}
+
+// what the frame shows, at its size; what lies beside or behind you (it only casts its shadow) half as fine: turning
+// round, you find it nearly sharp already
+void Renderer::askPictures() {
+  if (!stream || !stream->on()) return;
+  for (const Item& it : items_) {
+    if (!it.mat || !it.mat->streamed) continue;
+    if (it.main) wantPictures(it, 1.f);
+    else if (it.span >= 0) wantPictures(it, 0.5f);
+  }
+  if (stream->waits()) stream->frame(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());   // (tests: there in this very picture)
+}
+
 void Renderer::submitModel(const Model& m, const dvec3& origin, const mat4& local, const Pose* pose, bool castShadow, int lod, bool visible) {
   mat4 rel = glm::translate(mat4(1), vec3(origin - cam_.pos)) * local;
   for (size_t i = 0; i < m.nodes.size(); i++) {
@@ -1133,6 +1188,7 @@ void Renderer::submitModel(const Model& m, const dvec3& origin, const mat4& loca
         it.model = rel * g;
       }
       it.sphere = it.skinned ? vec4(vec3(rel[3]), 2.5f) : boundsSphere(it.model, p.bmin, p.bmax);
+      if (it.mat->streamed && p.uvSpan > 0) it.span = p.uvSpan * sizeOf(it.model) / std::max(0.5f, glm::length(vec3(it.sphere)) - it.sphere.w);
       it.shadow = castShadow;
       it.main = visible;
       it.occl = occlusionTag;
@@ -1189,6 +1245,7 @@ void Renderer::submitInstances(const MatrixInstanceBatch& b, const dvec3& origin
   const Model& m = *b.model();
   size_t k = 0;
   vec3 o = vec3(origin - cam_.pos);
+  const float near = (visible || castShadow) && stream ? b.nearness(o) : -1.f;
   for (size_t i = 0; i < m.nodes.size(); i++) {
     if (m.nodes[i].mesh < 0) continue;
     mat4 g(1);
@@ -1208,6 +1265,7 @@ void Renderer::submitInstances(const MatrixInstanceBatch& b, const dvec3& origin
       it.sFirst = SL.first; it.sCount = SL.count;
       it.mat = matOverride ? matOverride : &m.materialFor(p.material, std::min<int>(lod, int(p.lods.size()) - 1));
       it.model = g;
+      if (near >= 0 && p.uvSpan > 0) it.span = p.uvSpan * sizeOf(g) * near;
       it.origin = o;
       it.shadow = castShadow && it.mat->alpha != Material::Alpha::Blend;
       it.main = visible;
@@ -1273,6 +1331,7 @@ void Renderer::setMaterial(const Material& m, bool pine, float height) {
   else if (m.shading == 15) kind = 15;   // (icicles)
   else if (m.shading == 17) kind = 17;   // (the stations' paving and the snow on it: world/platforms)
   else if (m.shading == 16) kind = 16;   // (the railways' ballast and the snow in it: world/track_near)
+  else if (m.shading == 18) kind = 18;   // (the houses' windows: their own program, kHouseFS)
   else if (m.shading == 12) kind = 12;   // (a house's window panes: lit from inside at night, some of them)
   else if (m.shading == 13) kind = 13;   // (the village's streets, their setts and the snow on them: world/village_paving)
   else if (m.shading == 11) kind = 11;   // (the streets' setts: the snow on them by the place in the world)
@@ -1293,8 +1352,12 @@ void Renderer::setMaterial(const Material& m, bool pine, float height) {
 
 // (dev: SKI_LEGACY_TRILOG=1: what the frame's triangles are spent on, by model, the main pass and the shadows apart)
 static const bool TRILOG = std::getenv("SKI_LEGACY_TRILOG") != nullptr;
-static std::map<std::string, std::array<uint64_t, 3>> triLog;
-static void triCount(const Model* m, const char* kind, int pass, uint64_t n) { triLog[m && !m->name.empty() ? m->name : std::string(kind)][size_t(pass)] += n / 3; }
+static std::map<std::string, std::array<uint64_t, 3>> triLog, drawLog;
+static uint64_t progLog = 0, matLog = 0;
+static void triCount(const Model* m, const char* kind, int pass, uint64_t n) {
+  const std::string k = m && !m->name.empty() ? m->name : std::string(kind);
+  triLog[k][size_t(pass)] += n / 3; drawLog[k][size_t(pass)]++;
+}
 static void triReport() {
   std::vector<std::pair<std::string, std::array<uint64_t, 3>>> v(triLog.begin(), triLog.end());
   auto sum = [](const std::array<uint64_t, 3>& a) { return a[0] + a[1] + a[2]; };
@@ -1306,16 +1369,29 @@ static void triReport() {
   for (size_t i = 0; i < v.size() && i < 24; i++) { std::snprintf(b, sizeof b, "  %s %llu+%llu+%llu", v[i].first.c_str(), (unsigned long long)v[i].second[0] / 1000, (unsigned long long)v[i].second[1] / 1000, (unsigned long long)v[i].second[2] / 1000); o += b; }
   SL_INFO("[tris] %lluk (model main+shadows+depth, thousands):%s", (unsigned long long)all / 1000, o.c_str());
   triLog.clear();
+  v.assign(drawLog.begin(), drawLog.end());
+  std::sort(v.begin(), v.end(), [&](const auto& a, const auto& b) { return sum(a.second) > sum(b.second); });
+  std::array<uint64_t, 3> t{};
+  for (auto& e : v) for (size_t k = 0; k < 3; k++) t[k] += e.second[k];
+  o.clear();
+  for (size_t i = 0; i < v.size() && i < 60; i++) { std::snprintf(b, sizeof b, "  %s %llu+%llu+%llu", v[i].first.c_str(), (unsigned long long)v[i].second[0], (unsigned long long)v[i].second[1], (unsigned long long)v[i].second[2]); o += b; }
+  SL_INFO("[draws] %llu main + %llu shadows + %llu depth, %zu models, %llu changes of program, %llu of material:%s", (unsigned long long)t[0], (unsigned long long)t[1], (unsigned long long)t[2], v.size(),
+          (unsigned long long)progLog, (unsigned long long)matLog, o.c_str());
+  drawLog.clear(); progLog = matLog = 0;
 }
 
 void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps, gfx::Program& cur) {
-  auto use = [&](gfx::Program p) { if (p.id != cur.id) { dev_->useProgram(p); cur = p; lastMat_ = nullptr; } };
+  auto use = [&](gfx::Program p) { if (p.id != cur.id) { dev_->useProgram(p); cur = p; lastMat_ = nullptr; progLog++; } };
   if (it.kind == Item::Kind::Terrain) {
     const uint32_t was = cur.id;
     use(shadowPass ? depthTerrain_ : abB_ && terrainB_ ? terrainB_ : terrain_);
     if (!shadowPass && was != cur.id) {
       const vec4 tf(float(fineCenter_.x), float(fineCenter_.y), fine_ && !inPortal_ && fineCenter_.x < 1e17 ? float(1.0 / fineRange_) : 0.f, float(fineRange_ / std::max(1, fineN_)));
       dev_->setVec4("uTrailF", glm::value_ptr(tf));
+      const bool race = raceMap.on && raceMap.tex;
+      const vec4 rm(float(raceMap.at.x), float(raceMap.at.y), race ? 1.f : 0.f, 0.f);
+      dev_->setVec4("uRace", glm::value_ptr(rm));
+      dev_->bindTexture(U_EMISSIVE, race ? raceMap.tex : blackTex_);
     }
     if (!shadowPass && was != cur.id) dev_->bindTexture(U_MR, tracksTex_);   // (the meshes' slot: they bind their own again after a change of program)
     ps.cull = shadowPass ? gfx::Cull::None : gfx::Cull::Back;
@@ -1344,7 +1420,7 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
   // map): the pine shading without any discard; the GPU removes the hidden pixels before shading them)
   const bool pineOpq = pine && !it.hurt && !shadowPass && !eq && it.solid && !inPortal_ && meshInstEq_ && it.mat->alpha == Material::Alpha::Opaque && !dbgNoSolid_ && !(abB_ && abNoSolid_);
   gfx::Program p = it.hurt ? (shadowPass ? depthHurt_ : pineHurt_) : it.kind == Item::Kind::Instanced ? (shadowPass ? depthInst_ : eq || pineOpq ? meshInstEq_ : pine ? meshPine_ : meshInst_)
-                 : it.kind == Item::Kind::InstMat ? (shadowPass ? depthInstM_ : opq ? meshInstMOpq_ : meshInstM_)
+                 : it.kind == Item::Kind::InstMat ? (shadowPass ? depthInstM_ : it.mat->shading == 18 && meshHouse_ ? meshHouse_ : opq ? meshInstMOpq_ : meshInstM_)
                  : it.skinned ? (shadowPass ? depthSkin_ : meshSkin_) : (shadowPass ? depthMesh_ : opq ? meshOpq_ : mesh_);
   use(p);
   if (it.hurt) dev_->setMat4("uHurt[0]", glm::value_ptr(hurt_[0]), 24);
@@ -1352,6 +1428,7 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
   // cells, a car's instances, a model's primitives sharing a material follow each other)
   const bool sameMat = it.mat == lastMat_ && pine == lastPine_ && it.height == lastHeight_;
   lastMat_ = it.mat; lastPine_ = pine; lastHeight_ = it.height;
+  if (!sameMat) matLog++;
   if (!shadowPass) {
     if (!sameMat) setMaterial(*it.mat, pine, it.height);
     ps.cull = it.mat->doubleSided ? gfx::Cull::None : gfx::Cull::Back;
@@ -2063,6 +2140,7 @@ void Renderer::bloomPass() {
 // the scene into the HDR target: the trail map, the environment, the shadow cascades, the main pass, the sky, the
 // transparent meshes, mist, clouds, particles, snowfall (portal: a window's view of the world, without the lens glare)
 void Renderer::scenePasses(bool portal) {
+  askPictures();
   uploadLights();
   dev_->bindUniformBuffer(1, lightsUbo_);
   if (!portal) {   // (a window's view: the frame's own trail map and sky light, drawn for the room's pass)
@@ -2192,6 +2270,7 @@ void Renderer::endFrame() {
   // still hold the last frame and the final pass shows it again)
   const bool held = holdFrame && frameDrawn_;
   if (!held) { scenePasses(false); frameDrawn_ = true; }
+  if (stream && !held && !stream->waits()) stream->frame(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
   readOcclusion();
   // (the windows' picture let go of a few seconds after the last room with a view)
   if (portal_ && ++portalIdle_ > 240) freePortal();
@@ -2205,8 +2284,9 @@ void Renderer::endFrame() {
   if (bloom && !held) bloomPass();
   dev_->gpuPass("tone map + sharpen + HUD");
   // final: tone map + grade (into the LDR target when FXAA / sharpening follow)
-  bool aa = set_.fxaa || set_.sharpen > 0;
-  if (aa) dev_->bindRenderTarget(ldr_, w_, h_); else dev_->bindRenderTarget({}, w_, h_);
+  const bool up = small_ && !oldUp_;   // (the 3D is smaller than the screen: tone-mapped at its size, then brought up and sharpened)
+  bool aa = !up && (set_.fxaa || set_.sharpen > 0);
+  if (up) dev_->bindRenderTarget(small_, rw_, rh_); else if (aa) dev_->bindRenderTarget(ldr_, w_, h_); else dev_->bindRenderTarget({}, w_, h_);
   {
     gfx::PipelineState ps;
     ps.depth = gfx::DepthTest::Off; ps.depthWrite = false; ps.cull = gfx::Cull::None;
@@ -2219,14 +2299,29 @@ void Renderer::endFrame() {
     dev_->setInt("uToneMap", light_.toneMap >= 0 ? light_.toneMap : set_.toneMap);
     vec4 p1(bloom ? bloomStrength * 0.42f : 0.f, fx.vignette, fx.streaks, fx.flash);
     vec4 p2(fx.hit, float(time_), ao && aoLevel() > 0 ? (dbgAoView_ ? 2.f : 0.85f) : 0.f, ao ? shaftsK_ * 0.07f : 0.f);
-    vec4 p3(float(set_.grade), float(w_) / float(h_), set_.fx >= 1 ? 1.f : 0.f, aa ? 1.f : 0.f);
+    vec4 p3(float(set_.grade), float(w_) / float(h_), set_.fx >= 1 && !up ? 1.f : 0.f, aa ? 1.f : 0.f);
     dev_->setVec4("uPost", glm::value_ptr(p1));
     dev_->setVec4("uPost2", glm::value_ptr(p2));
     dev_->setVec4("uPost3", glm::value_ptr(p3));
     dev_->setVec3("uSunCol", glm::value_ptr(sunCol_));
-    bool up = rw_ < w_ || rh_ < h_;
-    dev_->setFloat("uUpscale", up ? 1.f : 0.f);
+    dev_->setFloat("uUpscale", !up && (rw_ < w_ || rh_ < h_) ? 1.f : 0.f);
     dev_->draw(emptyVi_, 3);
+    if (up) {
+      dev_->bindRenderTarget(ldr_, w_, h_);
+      dev_->setPipeline(ps);
+      dev_->useProgram(upscale_);
+      dev_->bindTexture(0, dev_->renderTargetColor(small_));
+      vec2 ratio(float(rw_) / float(w_), float(rh_) / float(h_));
+      dev_->setVec2("uRatio", glm::value_ptr(ratio));
+      dev_->draw(emptyVi_, 3);
+      dev_->bindRenderTarget({}, w_, h_);
+      dev_->setPipeline(ps);
+      dev_->useProgram(crisp_);
+      dev_->bindTexture(0, dev_->renderTargetColor(ldr_));
+      dev_->setFloat("uSharpen", 0.87f);
+      dev_->setFloat("uDither", set_.fx >= 1 ? 1.f : 0.f);
+      dev_->draw(emptyVi_, 3);
+    }
     if (aa) {
       dev_->bindRenderTarget({}, w_, h_);
       dev_->setPipeline(ps);
@@ -2235,7 +2330,7 @@ void Renderer::endFrame() {
       vec2 t(1.f / float(w_), 1.f / float(h_));
       dev_->setVec2("uTexel", glm::value_ptr(t));
       // (a reduced 3D resolution gets a firmer contrast-adaptive sharpen after its upscale, RCAS-style)
-      dev_->setFloat("uSharpen", std::min(1.f, set_.sharpen + (up ? 0.25f * (1.f - float(rw_) / float(w_)) / 0.4f : 0.f)));
+      dev_->setFloat("uSharpen", std::min(1.f, set_.sharpen + (rw_ < w_ ? 0.25f * (1.f - float(rw_) / float(w_)) / 0.4f : 0.f)));
       dev_->setFloat("uAA", set_.fxaa ? 1.f : 0.f);
       dev_->draw(emptyVi_, 3);
     }

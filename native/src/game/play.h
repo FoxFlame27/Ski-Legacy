@@ -42,6 +42,7 @@ struct PlayCtx {
   gfx::Device* dev = nullptr;
   const struct FontSet* fonts = nullptr;   // the signs' faces (Resort::fonts)
   const PlayData* data = nullptr;
+  class RaceCourses* courses = nullptr;    // the races' own hill: start halls, gates, nets, finishes, race offices (game/race_course)
   std::vector<std::pair<std::string, std::vector<dvec2>>> pistes;   // layout.pistes: name, polyline
   double now = 0;               // simulation time (s)
   bool autotest = false;

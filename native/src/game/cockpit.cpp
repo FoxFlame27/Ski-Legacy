@@ -178,7 +178,7 @@ void Cockpit::buffers() {
   for (uint32_t q = 0; q < uint32_t(MAXQ); q++) for (uint32_t k : {0u, 1u, 2u, 0u, 2u, 3u}) idx.push_back(q * 4 + k);
   constexpr uint32_t st = 28;
   vbo_ = dev.createBuffer(gfx::BufferUsage::Vertex, nullptr, size_t(MAXQ) * 4 * st, true);
-  ibo_ = dev.createBuffer(gfx::BufferUsage::Index, idx.data(), idx.size() * sizeof(uint32_t));
+  ibo_ = dev.createIndices(idx.data(), idx.size());
   vi_ = dev.createVertexInput({{0, 0, 3, gfx::AttribType::Float, false, 0, st}, {1, 0, 3, gfx::AttribType::Byte, true, 12, st},
                                {2, 0, 2, gfx::AttribType::Float, false, 16, st}, {7, 0, 3, gfx::AttribType::UByte, true, 24, st}}, {vbo_}, ibo_);
   batch_ = std::make_shared<Model>();

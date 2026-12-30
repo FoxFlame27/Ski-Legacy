@@ -27,6 +27,9 @@ struct ModelLoadOptions {
   /// (the skiers) a change to a skinned mesh before it goes to the graphics card: 16 floats a vertex (position, normal, uv,
   /// joints, weights); the model has its nodes and skins already
   std::function<void(Model&, std::vector<float>&)> reshape;
+  /// (the houses' windows, world/house_windows) a change to one part of a plain mesh before it goes to the graphics card:
+  /// its material's name, `stride` floats a vertex (position, normal, uv first) and its triangles; false: left out
+  std::function<bool(const std::string&, std::vector<float>&, int, std::vector<uint32_t>&)> part;
   bool keepCpu = false;           // (Phase 7) keep the vertices / indices on the CPU (the cars' wheels are split off)
   // (the cars) never simplified to the triangle budget: seen from 40 cm away inside, a thinned cabin is shards; they
   // get lighter by their own levels of detail far away (game/vehicles)
@@ -59,6 +62,8 @@ public:
   /// a file's bytes (the platform's reader: the bundle's assets too)
   bool readBytes(const std::string& path, std::vector<uint8_t>& out) const;
   gfx::Device& device() { return dev_; }   // (models built on the side: the crowd people, player/fans_rig)
+  /// big pictures come and go with the distance (engine/tex_stream); nullptr: all of them whole, all the time
+  class TexStream* stream = nullptr;
   /// (Phase 7) a cap on every texture's size (the quality preset: 512 on Switch), whatever the load options ask
   int textureCap = 4096;
   int textureScale = 1;            // the models' own colour-map budgets x this (Balanced and up: 2, with block compression)

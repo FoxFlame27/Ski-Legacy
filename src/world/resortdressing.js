@@ -734,11 +734,14 @@ export function buildResortDressing(scene, models = {}) {
 
   buildSignposts(group, colliders, index, nets, models);
   buildMarkers(group, index, hazardNets, nearCannon, nearStation, inVillage, colliders);
-  const netBuild = buildNetRuns(layout.nets.filter((n) => !n.fence));
+  // (the native game sets the poles and nets of its runs itself, on the edge they really have at that spot, not at one
+  // fixed distance from the middle: native/src/world/piste_edges.cpp; the planned lines stay for the roads' sake)
+  const planned = globalThis.SL_FOREST_RUNS ? [] : layout.nets;
+  const netBuild = buildNetRuns(planned.filter((n) => !n.fence));
   group.add(netBuild.group);
   colliders.push(...netBuild.colliders);
   // the continuous fences along every run (instanced, streamed round the camera; a pool of soft colliders)
-  const fences = buildPisteFences(layout.nets.filter((n) => n.fence), { netMaterial: getNetMaterials().B });
+  const fences = buildPisteFences(planned.filter((n) => n.fence), { netMaterial: getNetMaterials().B });
   group.add(fences.group);
   colliders.push(...fences.colliders);
   buildArenas(group, colliders, models);
@@ -1008,6 +1011,7 @@ function nearestArc(p, x, z) {
 
 // ------------------------------------------------------------------ piste border markers
 function buildMarkers(group, index, nets, nearCannon, nearStation, inVillage, colliders = null) {
+  if (globalThis.SL_FOREST_RUNS) return;   // (the native game sets them itself: native/src/world/piste_edges.cpp)
   const spots = [];
   for (const p of layout.pistes) {
     if (p.lane) continue; // the nets mark a lane's edges

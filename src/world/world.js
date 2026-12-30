@@ -87,12 +87,22 @@ function reliefWeight(x, z) {
   const f = u - i, g = w - j, k = j * R.n + i, W = R.w;
   return smoothstep(4, 44, ((W[k] * (1 - f) + W[k + 1] * f) * (1 - g) + (W[k + R.n] * (1 - f) + W[k + R.n + 1] * f) * g) * 0.25);
 }
+// How steep a height map's smooth surface is at this very point, per cell (world.cpp slopeAt, exactly). By its cell's corners
+// alone the rock on the faces jumps from cell to cell, in steps of metres. The C++ version's export turns this on
+// (globalThis.SL_SMOOTH_ROCK) once everything is laid out and built on the old ground: the tiles of the cuts and of the
+// courses' regions are then measured against the ground that version really has.
+function slopeAt(V, o, n, q0, q1, q2, q3, f, g) {
+  const dr = (a, b, c, d, t) => 0.5 * (c - a) + t * (2 * a - 5 * b + 4 * c - d) + 1.5 * t * t * (3 * (b - c) + d - a);
+  const row = (k) => { const r = o + k * n; return dr(V[r - 1], V[r], V[r + 1], V[r + 2], f); };
+  const p0 = row(-1), p1 = row(0), p2 = row(1), p3 = row(2);
+  return Math.hypot(p1 + 0.5 * g * (p2 - p0 + g * (2 * p0 - 5 * p1 + 4 * p2 - p3 + g * (3 * (p1 - p2) + p3 - p0))), dr(q0, q1, q2, q3, g));
+}
 function reliefHeight(x, z, spacing) {
   const R = globalThis.SL_RELIEF, u = (x - R.x0) / R.cell, w = (z - R.x0) / R.cell, i = Math.floor(u), j = Math.floor(w), f = u - i, g = w - j, V = R.v;
   const cr = (a, b, c, d, t) => b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)));
   const row = (k) => { const o = k * R.n + i; return cr(V[o - 1], V[o], V[o + 1], V[o + 2], f); };
-  const q1 = row(j), q2 = row(j + 1), h = cr(row(j - 1), q1, q2, row(j + 2), g) * 0.1;
-  const steep = Math.hypot(q2 - q1, V[j * R.n + i + 1] - V[j * R.n + i]) * 0.1 / R.cell;
+  const q0 = row(j - 1), q1 = row(j), q2 = row(j + 1), q3 = row(j + 2), h = cr(q0, q1, q2, q3, g) * 0.1;
+  const steep = (globalThis.SL_SMOOTH_ROCK ? slopeAt(V, j * R.n + i, R.n, q0, q1, q2, q3, f, g) : Math.hypot(q2 - q1, V[j * R.n + i + 1] - V[j * R.n + i])) * 0.1 / R.cell;
   return h + (N.ridged(x * 0.0052 + 1.7, z * 0.0052 - 8.3, Math.max(1, oct(190, 4, spacing)), 2.1, 0.5, 4) - 0.55) * 20 * smoothstep(0.55, 1.05, steep);
 }
 function demHeight(x, z, spacing) {
@@ -103,7 +113,7 @@ function demHeight(x, z, spacing) {
   for (let k = -1; k < 3; k++) { const o = (j + k) * D.nx + i; q.push(cr(D.v[o - 1], D.v[o], D.v[o + 1], D.v[o + 2], f)); }
   const h = cr(q[0], q[1], q[2], q[3], g) * 0.1;
   if (h <= 0) return 0;
-  const steep = Math.hypot(q[2] - q[1], D.v[j * D.nx + i + 1] - D.v[j * D.nx + i]) * 0.1 / D.cell;
+  const steep = (globalThis.SL_SMOOTH_ROCK ? slopeAt(D.v, j * D.nx + i, D.nx, q[0], q[1], q[2], q[3], f, g) : Math.hypot(q[2] - q[1], D.v[j * D.nx + i + 1] - D.v[j * D.nx + i])) * 0.1 / D.cell;
   return h + (N.ridged(x * 0.0052 + 1.7, z * 0.0052 - 8.3, Math.max(1, oct(190, 4, spacing)), 2.1, 0.5, 4) - 0.55) * 26 * smoothstep(0.35, 0.95, steep) * smoothstep(80, 420, h);
 }
 

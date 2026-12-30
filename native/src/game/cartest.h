@@ -60,7 +60,7 @@ public:
   void releaseAll();
 
 private:
-  enum class St { Setup, WalkToDoor, EnterHall, WalkToSale, OpenSale, ConfirmBuy, LeaveHall, WalkToCar, GetIn, Drive, Stop, GetOut, PadIn, PadDrive, PadStop, PadOut, Village, Traffic, Shot, Done } st_ = St::Setup;
+  enum class St { Setup, WalkToDoor, EnterHall, WalkToSale, OpenSale, Pages, ConfirmBuy, LeaveHall, WalkToCar, GetIn, Drive, Stop, GetOut, PadIn, PadDrive, PadStop, PadOut, Village, Traffic, Shot, Done } st_ = St::Setup;
   void go(St s) { st_ = s; t_ = 0; n_ = 0; }
   void key(platform::Key k, bool down);
   void tap(platform::Key k) { key(k, true); tapUp_.push_back(k); }

@@ -494,6 +494,18 @@ bool BusLine::callIn(int from, int to) {
   return true;
 }
 bool BusLine::ready(int from) const { return call_.on && call_.in && call_.from == from && fleet_[size_t(call_.bus)].door > 0.55; }
+dvec2 BusLine::wayIn(int stop, const dvec3& p) const {
+  if (stop < 0 || size_t(stop) >= t_.stops.size()) return dvec2(0);
+  for (const Bus& b : fleet_) {
+    if (b.at != stop || !b.visible || b.door < 0.5) continue;
+    const glm::dmat4 M = frameOf(b.pose);
+    const dvec3 q = dvec3(glm::inverse(M) * glm::dvec4(p, 1)), in = dvec3(M * glm::dvec4(0.4, q.y, BUS_DOOR_Z, 1));
+    if (q.x < -0.9 && q.x > -2.9 && std::fabs(q.z - BUS_DOOR_Z) < 1.1) return {in.x - p.x, in.z - p.z};
+  }
+  const StopInfo& s = t_.stops[size_t(stop)];
+  const dvec2 d(s.x - p.x, s.z - p.z);
+  return glm::length(d) < 2.4 ? d + dvec2(1e-3, 0) : dvec2(0);
+}
 TrainRide BusLine::walkRide() const {
   TrainRide tr;
   if (!ride_.on) return tr;

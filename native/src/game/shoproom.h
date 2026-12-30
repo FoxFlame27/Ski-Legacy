@@ -54,6 +54,8 @@ public:
   bool mirrorView(const Renderer& r, const Camera& cam, Camera& mc, vec4& ndc) const;
   /// the glass, showing the picture drawn for it this frame
   void drawGlass(Renderer& r);
+  /// from outside: the real room behind the shop's windows (its own models, by the light of its lamps)
+  void drawOutside(Renderer& r, const dvec3& cam);
   /// the conversation's bars (drawn with the HUD)
   void hud(Ui& ui);
   /// (tests) the swing finished
@@ -80,6 +82,7 @@ private:
   int part_ = 0;
   double partY_ = 1.06, partD_ = 2.35;   // the outfit view: the height it looks at, how far off it stands (they follow the department)
   bool pending_ = false;
+  std::vector<std::shared_ptr<Model>> litRoom_;   // (drawOutside: copies that shine a little by themselves)
   double dist_ = 2.3, walk_ = 0;         // the follow camera's distance; your pace onto the podium
   dvec3 focus_{0};
   bool focusOk_ = false;

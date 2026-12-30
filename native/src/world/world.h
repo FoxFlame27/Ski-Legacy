@@ -79,6 +79,11 @@ public:
   /// on foot: with the drawn floors too (a porch, a step, a platform up to 42 cm over yHint)
   double standHeight(double x, double z, double yHint = 1e30);
   void addSurface(SampledSurface s);
+  /// a trodden way through the snow, dug and filled to an even slope (from a station to a race's start): its middle
+  /// (x, height, z), its half width. Before anything asks for heights there.
+  void addSnowWay(const std::vector<dvec3>& p, double half);
+  /// how far (x, z) is from the middle of such a way, less its half width (1e9: none within 8 m)
+  double snowWayGap(double x, double z) const;
   void addStationFloor(double x, double z, double yaw, double y, const glm::dvec4& pad = glm::dvec4(0));   // (pad: level snow under a chairlift's or button lift's boarding place)
   /// the floors of the gondola cabins people are stepping into or out of (game/lift_crowd.cpp keeps them, every frame):
   /// one walks up onto them through the open doors
@@ -137,6 +142,9 @@ public:
   /// trees, the ground met by the roads, the belts of trees along the lanes): off only while --verify-heights compares
   /// the exported mountains with their source.
   bool ownLayers = true;
+  bool levelRuns = true;   // (set before load: the runs levelled across, tools/pistes/level.py; --verify-heights goes without)
+  /// the race courses' lanes (native/data/races.json): off gives the exported bands back (--verify-heights)
+  void raceLanes(bool on);
 
   const std::vector<Massif>& massifs() const { return massifs_; }
   const std::vector<Pad>& pads() const { return pads_; }
@@ -154,10 +162,13 @@ private:
   std::vector<Massif> massifs_;
   double shoulderH_ = 0;
   bool shoulderLock_ = false;
+  bool steppedRock_ = false;   // (only while the shoulder's height is taken: world.js's old rock, in steps from cell to cell)
 
   std::vector<Pad> pads_;
   std::unordered_map<int64_t, std::vector<int>> padGrid_;       // 256 m cells
   std::vector<CorridorSeg> corridors_;
+  std::vector<double> raceW_;   // (the race pieces' other half widths, in their order: raceLanes swaps them in and out)
+  bool lanes_ = false;
   std::vector<RunIsland> islands_;
   std::unordered_map<int64_t, std::vector<int>> islandGrid_;   // 64 m cells
   std::unordered_map<int64_t, std::vector<int>> corridorGrid_;  // 64 m cells
@@ -176,7 +187,7 @@ private:
   double rangeWeight(double x, double z) const;
   double rangeHeight(double x, double z, double spacing) const;
   struct Crag { double x0 = 0, z0 = 0, cell = 10; int nx = 0, nz = 0; std::vector<float> d; } crag_;
-  struct CutTile { float scale; std::vector<int16_t> v; };
+  struct CutTile { float scale = 1; std::vector<int16_t> v; };
   struct RegTile { float scale; std::vector<int16_t> v; std::vector<uint8_t> f; };
   int regCell_ = 8, regTile_ = 32;
   std::unordered_map<int64_t, RegTile> regs_;
@@ -198,6 +209,10 @@ private:
   /// as a ramp at its back, so that one walks from the snow onto the deck
   struct StationFloor { double x, z, c, s, y; glm::dvec4 pad{0}; };   // (pad: a level piece x0, x1, z0, z1 in its own frame; all 0: a gondola's hall)
   std::vector<StationFloor> stationFloors_;
+  struct WaySeg { dvec3 a, b; double half; };
+  std::vector<WaySeg> waySegs_;
+  std::unordered_map<int64_t, std::vector<int>> wayGrid_;   // (16 m cells, each with the segments within 8 m of it)
+  bool wayAt(double x, double z, double& gap, double& y) const;
   std::unordered_map<int64_t, std::vector<int>> stationGrid_;   // (64 m cells)
   double stationGround(double x, double z, double h) const;
 

@@ -69,7 +69,7 @@ gfx::Texture screens(gfx::Device& dev, const FontSet& fonts, const std::string& 
   std::vector<uint8_t> flip(p.size());
   for (int y = 0; y < SH; y++) std::memcpy(&flip[size_t(y) * SW * 4], &p[size_t(SH - 1 - y) * SW * 4], size_t(SW) * 4);
   gfx::TextureDesc d;
-  d.width = SW; d.height = SH; d.format = gfx::TexFormat::SRGBA8; d.anisotropy = 8; d.wrap = gfx::Wrap::Clamp;
+  d.width = SW; d.height = SH; d.format = gfx::TexFormat::SRGBA8; d.pack = true; d.anisotropy = 8; d.wrap = gfx::Wrap::Clamp;
   return dev.createTexture(d, flip.data());
 }
 void show(Model& m, gfx::Texture t) {

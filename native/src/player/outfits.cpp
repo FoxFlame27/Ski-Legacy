@@ -154,8 +154,9 @@ std::shared_ptr<OutfitZones> analyze(const RigModel& rig) {
   const Primitive& prim = md.meshes[size_t(rig.skinMesh)].primitives[size_t(rig.skinPrim)];
   if (!prim.cpuVerts || !prim.cpuIdx) return nullptr;
   const Material& mat = md.materials[size_t(std::max(0, prim.material))];
-  if (mat.baseImage < 0 || size_t(mat.baseImage) >= md.images.size() || !md.images[size_t(mat.baseImage)]) return nullptr;
-  const CpuImage& img = *md.images[size_t(mat.baseImage)];
+  const auto opened = md.pixels(mat.baseImage);
+  if (!opened || opened->w < 1) return nullptr;
+  const CpuImage& img = *opened;
   // readPixels: box-filtered to 512 x 512
   const int SZ = 512;
   std::vector<uint8_t> pxd(size_t(SZ) * SZ * 4);
@@ -784,8 +785,10 @@ std::shared_ptr<Model> dressModel(gfx::Device& dev, const RigModel& rig, const O
   const Primitive& prim = md.meshes[size_t(rig.skinMesh)].primitives[size_t(rig.skinPrim)];
   int mi = std::max(0, prim.material);
   const Material& mat = md.materials[size_t(mi)];
-  const CpuImage& alb = *md.images[size_t(mat.baseImage)];
-  const CpuImage* rm = mat.mrImage >= 0 && size_t(mat.mrImage) < md.images.size() ? md.images[size_t(mat.mrImage)].get() : nullptr;
+  const auto cloth = md.pixels(mat.baseImage), finish = md.pixels(mat.mrImage);
+  if (!cloth || cloth->w < 1) return nullptr;
+  const CpuImage& alb = *cloth;
+  const CpuImage* rm = finish.get();
   const Uni U = uniformsFor(*Z, look);
   const std::vector<float>& V = *prim.cpuVerts;
   const std::vector<uint32_t>& I = *prim.cpuIdx;
@@ -877,7 +880,7 @@ std::shared_ptr<Model> dressModel(gfx::Device& dev, const RigModel& rig, const O
         o[3] = 255;
       }
     gfx::TextureDesc d;
-    d.width = size; d.height = size; d.format = pass == 0 ? gfx::TexFormat::SRGBA8 : gfx::TexFormat::RGBA8; d.anisotropy = 8;
+    d.width = size; d.height = size; d.format = pass == 0 ? gfx::TexFormat::SRGBA8 : gfx::TexFormat::RGBA8; d.anisotropy = 8; d.pack = true;
     owned.push_back(dev.createTexture(d, img.data()));
   }
   auto dressed = std::make_shared<Model>(md);

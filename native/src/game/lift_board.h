@@ -23,6 +23,8 @@ public:
   LiftBoarding(Player& p, World& w, Lifts& l, LiftCrowd& c) : player_(p), world_(w), lifts_(l), crowd_(c) {}
   /// at the end of that lift's queue? (only there you can join it; from the side or from far away nobody gets in)
   bool atQueue(const LiftLine& line, bool up, const dvec3& p) const;
+  /// the way in from p (level): up the ramp to a gondola's gates, along the nets to a chairlift's mat
+  dvec2 inward(const LiftLine& line, bool up, const dvec3& p) const;
   static int laneAt(const dvec2& q);   // (a chairlift's lane at a place in the station's frame; -1 before the nets part)
   /// to the line's next car (up from the bottom, or a chairlift down from its top). onSeat(car): the ride starts there
   void start(LiftLine& line, bool up, std::function<void(int car)> onSeat);

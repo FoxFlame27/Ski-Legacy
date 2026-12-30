@@ -214,9 +214,20 @@ bool CarFlowTest::frame(CarFlowEnv& e) {
         SL_INFO("[autotest] cars: E -> the configurator is open on the car (the camera on its turntable: %s), focus on '%s'", e.configuring ? "yes" : "NO", e.menus->focusedLabel().c_str());
         if (!e.configuring) { fail(buyOk, "the configurator did not take the showroom's car"); break; }
         e.png("config");
-        go(St::ConfirmBuy);
+        go(std::getenv("SKI_LEGACY_CARPAGES") ? St::Pages : St::ConfirmBuy);
       }
       break;
+    case St::Pages: {   // (debug SKI_LEGACY_CARPAGES: a photo of each page of the garage's sheet, then the end)
+      struct Do { int at; Key key; const char* shot; };
+      static const Do D[] = {{8, Key::ArrowDown, nullptr}, {20, Key::ArrowRight, nullptr}, {80, Key::Enter, "garage1"}, {100, Key::ArrowRight, nullptr}, {112, Key::ArrowRight, nullptr}, {180, Key::Enter, "garage2"},
+                             {280, Key::Enter, "garage3"}, {380, Key::ArrowDown, "garage4"}, {400, Key::ArrowDown, nullptr}, {480, Key::Escape, "garage5"}};
+      for (const Do& d : D) {
+        if (d.shot && n_ == d.at - 24) e.png(d.shot);
+        if (n_ == d.at) tap(d.key);
+      }
+      if (n_ > 500) go(St::Done);
+      break;
+    }
     case St::ConfirmBuy:
       // (the menus read their keys on the frames they draw: the autotest draws every 4th, so the taps come 5 frames apart)
       if (e.menus->dialogOpen() && e.menus->focusedLabel() != "Buy it") { if (n_ % 5 == 1) e.menus->focusLabel("Buy it"); if (n_ > 40) { fail(buyOk, "no 'Buy it' on the configurator's summary"); } break; }   // (straight to its summary)

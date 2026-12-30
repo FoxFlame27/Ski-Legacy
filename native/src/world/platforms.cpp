@@ -41,7 +41,7 @@ void RailSweep::buildPlatforms(gfx::Device& dev, const Transport& t) {
           SL_WARN("platforms: %s%s.webp missing (tools/ground/make_platform.py)", m->name.c_str(), k ? "_n" : "");
           return false;
         }
-        td.format = k ? gfx::TexFormat::RGBA8 : gfx::TexFormat::SRGBA8;
+        td.format = k ? gfx::TexFormat::RGBA8 : gfx::TexFormat::SRGBA8; td.pack = !k;
         td.anisotropy = float(dev.info().maxAnisotropy);
         (k ? m->normalTex : m->baseTex) = dev.createTexture(td, px.data());
       }

@@ -11,6 +11,7 @@
 #include "game/racehud.h"
 #include "game/jobboardui.h"
 #include "game/race_bots.h"
+#include "game/race_course.h"
 #include "world/snowtrails.h"
 #include <cctype>
 #include <cstring>
@@ -31,10 +32,10 @@ namespace sl {
 namespace {
 constexpr double PHOTO_GAP = 0.3;       // s between the player and a rival at the line = photo finish
 constexpr double INTRO_LEAD_IN = 0.7;   // s on the grid before the "3" after the intro (the camera is already behind the racer)
-constexpr double LEAD_IN = 1.4, GATE_PENALTY = 0.5, GATE_FLAG = 0.75, GATE_TOL = 4, RESULTS_DELAY = 2.6, RESULTS_MAX_WAIT = 6;
+constexpr double LEAD_IN = 1.4, GATE_PENALTY = 0.5, GATE_FLAG = 0.3, GATE_TOL = 0.35, RESULTS_DELAY = 2.6, RESULTS_MAX_WAIT = 6;
 constexpr double STUCK_TIME = 5, STUCK_PROGRESS = 3, OFF_MARGIN = 9, OFF_TIME = 1.5, FAR_MARGIN = 40, FAR_TIME = 0.8, FALL_BELOW = 7, FALL_TIME = 0.35;
 constexpr double RESPAWN_SPEED = 8, FINISH_BRAKE = 9, START_R = 24, BOARD_R = 3.0, STAND_R = 3.0;
-constexpr double GRID_FIRST = 3.1, GRID_SPACING = 2.4, GRID_ROW = 2.4;
+constexpr double GRID_BACK = 0.5;   // m from the wand to the racer's boots
 constexpr int FIELD_BOTS = 14;
 // freeworld.js AI_LEVELS (the prize multipliers); the fields themselves: race_bots (bots.js DIFFICULTY)
 const char* AI_KEY[4] = {"easy", "medium", "hard", "superhard"};
@@ -45,7 +46,7 @@ const double AI_MULT[4] = {0.6, 1, 1.6, 2.5};
 // BOT_SEP: m between two AI racers' centres (shoulder to shoulder, poles out)
 // (HOUSE_REACH: session.js keeps 2.6 m of the house record clear, or, with the course meshes, the cells its real
 // triangles cover: the racers behind the front row stand beside the house, not in its open front: 2.8 m here)
-constexpr double GRID_GAP = 2.3, GRID_EDGE = 1.2, HOUSE_HALF = 3.7, HOUSE_REACH = 2.8;
+constexpr double GRID_EDGE = 1.2;
 constexpr double LOD_FULL = 30, LOD_HALF = 70, LOD_KEEP = 12, LOD_GONE = 900, BOT_SEP = 1.15;
 constexpr int FX_MAX = 6;                       // snow FX (spray, tracks) for the nearest FX_MAX racers
 constexpr double FAR_IN = 150, FAR_OUT = 135;   // m (farbots.js): rig -> stand-in beyond FAR_IN, back to the rig inside FAR_OUT
@@ -72,27 +73,6 @@ std::shared_ptr<Model> farFigure(gfx::Device& dev, const vec3& suit) {
   return buildModel(dev, {{std::move(all), m}}, "far-racer");
 }
 const char* BOT_CHARS[6] = {"skier_orange", "skier_black", "skier_purple", "skier_red", "skier_blue", "skier_green"};
-// gatebars.js: the ribbon's lower and upper edge above the snow (knee high), short of each pole, m per stripe pair
-constexpr double BAR_LOW = 0.36, BAR_HIGH = 0.68, BAR_INSET = 0.05, BAR_STRIPE = 0.9;
-const char* BAR_COLORS[4] = {"#29d36a", "#8e959e", "#ff3b30", "#5dff8f"};   // ahead, passed, missed, next
-// the barrier-tape texture (gatebars.js tapeTexture): white with pale diagonal stripes and darker hems, 128 x 32
-gfx::Texture tapeTexture(gfx::Device& dev) {
-  const int W = 128, H = 32;
-  std::vector<uint8_t> px(size_t(W) * H * 4);
-  for (int y = 0; y < H; y++)
-    for (int x = 0; x < W; x++) {
-      // (canvas row y from the top; the parallelograms (X, 32) (X + 32, 0) (X + 64, 0) (X + 32, 32) every 64 px)
-      const int k = ((x + y) % 64 + 64) % 64;
-      const bool stripe = k >= 32;
-      const bool hem = y < 3 || y >= 29;
-      const uint8_t c[3] = {uint8_t(hem ? 0x7f : stripe ? 0xc4 : 0xff), uint8_t(hem ? 0x8c : stripe ? 0xd2 : 0xff), uint8_t(hem ? 0x82 : stripe ? 0xc6 : 0xff)};
-      uint8_t* q = &px[(size_t(H - 1 - y) * W + x) * 4];   // (CanvasTexture flipY: the first row uploaded is the canvas's bottom)
-      q[0] = c[0]; q[1] = c[1]; q[2] = c[2]; q[3] = 255;
-    }
-  gfx::TextureDesc d;
-  d.width = W; d.height = H; d.format = gfx::TexFormat::SRGBA8; d.wrap = gfx::Wrap::Repeat; d.anisotropy = 8;
-  return dev.createTexture(d, px.data());
-}
 uint32_t hashStr(const std::string& str) {
   uint32_t h = 2166136261u;
   for (unsigned char ch : str) { h ^= ch; h *= 16777619u; }
@@ -138,20 +118,14 @@ struct Races::Session {
   std::vector<std::shared_ptr<Model>> farModel;   // (farbots.js: one stand-in figure per racer, in its suit's colour)
   std::vector<racebots::Racer> racers;
   std::vector<double> avoid;
+  std::vector<size_t> botGate;   // the next gate of each racer
+  bool away = false;             // signed up at a race office (or walked up from it): back there afterwards
   int parkCount = 0;
   double platL = 0, pSpeed = 0;   // your lateral (left +) and speed, for the racers
   bool went = false;
   std::vector<float> first;   // the clock as the first racer came by, every GAP_STEP m from the start: the live gaps
-  // gatebars.js: a glowing green ribbon strung between the two flags of every gate; the next gate's ribbon pulses,
-  // once you are through a gate its ribbon turns grey, a missed one turns red. The states are merged meshes.
-  struct Bar { dvec3 a, b; double len; int state; };   // state 0 ahead, 1 passed, 2 missed
-  std::vector<Bar> bars;
-  bool barsDirty = true;
-  int barsNext = -2;
-  dvec3 barOrigin{0};
-  std::shared_ptr<Model> barModel[3], barNext[4];
-  gfx::Texture tape;
   int respawns = 0;
+  int againAt = -1, again = 0;   // (the last gate passed at the last respawn; how often since then without getting past it)
   double fadeT = -1;
   // the race HUD (ui/racehud.js): when the panels came up, the last checkpoint's split card, the results screen
   double shownAt = 0, prevBest = -1;
@@ -188,6 +162,7 @@ racebots::Track& Races::trackOf(const Course& c) {
   return *tracks_.back().second;
 }
 
+std::string Races::courseId() const { return s_ && s_->c ? s_->c->id : std::string(); }
 bool Races::nightCourse() const { return s_ && s_->c->night; }
 bool Races::frozen() const { return s_ && s_->st == Session::St::Grid; }
 bool Races::introPlaying() const { return s_ && s_->intro; }
@@ -208,7 +183,7 @@ void Races::abort() {
 }
 
 // ---------------------------------------------------------------- the race card, the stand
-void Races::openCard(const Course& co, bool fromStand) {
+void Races::openCard(const Course& co, bool fromStand, bool away) {
   Dialog d;
   const Course* cp = &co;
   // (Phase 6, main.js mpCourseInteraction) multiplayer: the race with the other players in the world (the queue: the
@@ -236,7 +211,7 @@ void Races::openCard(const Course& co, bool fromStand) {
         DialogOption a; a.label = std::string("Race the AI field alone \xC2\xB7 ") + AI_LABEL[ai];
         a.sub = "14 AI racers \xC2\xB7 1st " + fmtMoney(prizeFor(co, ai)) + ", 2nd " + fmtMoney(int64_t(std::round(prizeFor(co, ai) * 0.4))); a.price = co.entry;
         a.disabled = c_.save->money < co.entry;
-        a.act = [this, cp, ai]() { start(*cp, ai, true, false, false); };
+        a.act = [this, cp, ai, away]() { start(*cp, ai, true, false, away); };
         d.options.push_back(a);
       } else {
         DialogOption a; a.label = "Race the field alone"; a.sub = "Free entry \xC2\xB7 every finisher is paid \xC2\xB7 win " + fmtMoney(co.reward); a.price = 0;
@@ -244,7 +219,7 @@ void Races::openCard(const Course& co, bool fromStand) {
         d.options.push_back(a);
       }
       DialogOption pr; pr.label = "Practice race (no prize)"; pr.sub = "free \xC2\xB7 just you \xC2\xB7 starts at once"; pr.price = 0;
-      pr.act = [this, cp]() { start(*cp, 0, false, true, cp->bus); };
+      pr.act = [this, cp, away]() { start(*cp, 0, false, true, cp->bus || away); };
       d.options.push_back(pr);
     }
     DialogOption n; n.label = "Not now"; n.secondary = true;
@@ -254,7 +229,7 @@ void Races::openCard(const Course& co, bool fromStand) {
   }
   d.kicker = co.bus ? "Free race \xC2\xB7 ski bus" : fromStand ? "RACING \xC2\xB7 just for fun \xC2\xB7 no prize money" : "World Racing \xC2\xB7 " + co.diff;
   d.title = co.name;
-  d.rebuild = [this, cp, fromStand](Dialog& D) {
+  d.rebuild = [this, cp, fromStand, away](Dialog& D) {
     const Course& c = *cp;
     char b[256];
     std::snprintf(b, sizeof b, "%.1f km \xC2\xB7 %d m drop \xC2\xB7 par %s", c.length / 1000, c.drop, fmtRaceTime(c.par).c_str());
@@ -284,13 +259,13 @@ void Races::openCard(const Course& co, bool fromStand) {
         if (fromStand) { o.sub = "14 AI racers \xC2\xB7 just for fun"; o.price = 0; }
         else { o.sub = "14 AI racers \xC2\xB7 1st " + fmtMoney(prizeFor(c, ai)) + ", 2nd " + fmtMoney(int64_t(std::round(prizeFor(c, ai) * 0.4))); o.price = c.entry; }
         o.disabled = !fromStand && c_.save->money < c.entry;
-        o.act = [this, cp, ai, fromStand]() { start(*cp, ai, !fromStand, false, fromStand); };
+        o.act = [this, cp, ai, fromStand, away]() { start(*cp, ai, !fromStand, false, fromStand || away); };
         D.options.push_back(o);
       }
     }
     DialogOption pr;
     pr.label = "Practice run"; pr.sub = "Alone on the course \xC2\xB7 no prize"; pr.price = 0;
-    pr.act = [this, cp, fromStand]() { start(*cp, 0, false, true, fromStand || cp->bus); };
+    pr.act = [this, cp, fromStand, away]() { start(*cp, 0, false, true, fromStand || cp->bus || away); };
     D.options.push_back(pr);
     DialogOption n; n.label = "Not now"; n.secondary = true;
     D.options.push_back(n);
@@ -344,9 +319,45 @@ void Races::openStand() {
   M->customFocusLabel = [this](const std::string& label) { for (size_t i = 0; i < stand_.courses.size(); i++) if (stand_.courses[i].name == label) { stand_.i = int(i); return true; } return false; };
 }
 
+// the race office at a station: its own course, and the ones up on the mountain it takes you to
+void Races::openOffice(const RaceCourses::Office& o) {
+  std::vector<const Course*> list{c_.data->course(o.course)};
+  for (const std::string& id : o.far) list.push_back(c_.data->course(id));
+  list.erase(std::remove(list.begin(), list.end(), nullptr), list.end());
+  if (list.empty()) return;
+  if (list.size() == 1) { openCard(*list[0], false, true); return; }
+  Dialog d;
+  d.kicker = "World Racing"; d.title = "Race office"; d.say = "Which race?";
+  for (const Course* c : list) {
+    DialogOption q;
+    char b[160];
+    std::snprintf(b, sizeof b, "%s \xC2\xB7 %.1f km \xC2\xB7 %d m drop \xC2\xB7 1st %s%s", c->diff.c_str(), c->length / 1000, c->drop, fmtMoney(c->reward).c_str(), c == list[0] ? "" : " \xC2\xB7 helicopter shuttle to the start");
+    q.label = c->name; q.sub = b; q.price = -1;
+    q.act = [this, c]() { openCard(*c, false, true); };
+    d.options.push_back(q);
+  }
+  DialogOption n; n.label = "Not now"; n.secondary = true;
+  d.options.push_back(n);
+  c_.menus->openDialog(d);
+}
+
+const RaceCourses::Office* Races::officeAt(const dvec3& p) const {
+  if (!c_.courses) return nullptr;
+  for (const RaceCourses::Office& o : c_.courses->offices()) {
+    const double dx = p.x - o.at.x, dz = p.z - o.at.z, a = dx * std::cos(o.yaw) - dz * std::sin(o.yaw), b = dx * std::sin(o.yaw) + dz * std::cos(o.yaw);
+    if (a > -3.6 && a < 7.0 && b > -0.3 && b < 4.4 && std::fabs(p.y - o.at.y) < 4) return &o;   // (before its counter or its board)
+  }
+  return nullptr;
+}
+
 bool Races::interact(std::string& prompt, bool pressed) {
   if (s_ || !c_.data) return false;
   const dvec3& p = c_.player->pos;
+  if (const RaceCourses::Office* o = officeAt(p)) if (const Course* c = c_.data->course(o->course)) {
+    prompt = "RACE OFFICE \xC2\xB7 " + c->name + " (" + c->diff + ", 1st " + fmtMoney(c->reward) + ")" + (o->far.empty() ? "" : " and more");
+    if (pressed) openOffice(*o);
+    return true;
+  }
   if (c_.data->hasStand && std::hypot(p.x - c_.data->standX, p.z - c_.data->standZ) < STAND_R + 1) {
     prompt = "RACING \xC2\xB7 race the AI just for fun";
     if (pressed) openStand();
@@ -389,22 +400,14 @@ bool Races::start(const Course& co, int ai, bool forMoney, bool practice, bool t
   s->practice = practice;
   s->stand = !forMoney && !practice;
   const CourseLine& L = co.line;
-  double s0 = co.start.s;
-  // the gates: between the turning pole and the outer pole 5 m on the gate's side (bots.js)
+  double s0 = co.start.s - GRID_BACK, lat0 = 0;   // (your boots a little behind the wand)
+  // the gates: between the turning pole and the outer pole
   for (const CourseGate& g : co.gates) {
     double latA = L.project(g.x, g.z, g.s, 30).lat;
-    double latB = L.project(g.x + g.nx * g.side * 5, g.z + g.nz * g.side * 5, g.s, 30).lat;
-    if (std::fabs(latB) > L.width(g.s) + 0.5) latB = latA - (latB - latA);
+    const double wd = g.width > 0 ? g.width : 5, latB = L.project(g.x + g.nx * g.side * wd, g.z + g.nz * g.side * wd, g.s, 30).lat;
     s->gates.push_back({g.s, latA, latB >= latA ? 1.0 : -1.0, std::fabs(latB - latA)});
-    // (session.js buildGateBars: from the turning pole to the pole `width` along the gate's axis, on the drawn snow)
-    const double wd = g.width > 0 ? g.width : 5, bx = g.x + g.nx * g.side * wd, bz = g.z + g.nz * g.side * wd;
-    const double dx = bx - g.x, dz = bz - g.z, len0 = std::hypot(dx, dz), len = len0 > 0 ? len0 : 1, ux = dx / len, uz = dz / len;
-    const double x0 = g.x + ux * BAR_INSET, z0 = g.z + uz * BAR_INSET, x1 = bx - ux * BAR_INSET, z1 = bz - uz * BAR_INSET;
-    s->bars.push_back({dvec3(x0, c_.world->meshHeight(x0, z0), z0), dvec3(x1, c_.world->meshHeight(x1, z1), z1), len, 0});
   }
-  // the field (session.js spawnBots: the same rivals on every retry) on the start grid (gridSlots): slot 0 is you at
-  // the start wand; the racers line up abreast on both sides like a ski-cross start and in staggered rows behind
-  // where the track is too narrow, clear of the start house, each other and the barriers
+  // the field (session.js spawnBots: the same rivals on every retry) on the start grid
   s->mp = noField_;
   if (noField_) s->stand = false;
   if (!practice && !noField_) {
@@ -414,32 +417,16 @@ bool Races::start(const Course& co, int ai, bool forMoney, bool practice, bool t
     s->field = racebots::createField(tr, s->ai, FIELD_BOTS, hashStr(co.id + ":" + AI_KEY[s->ai]), c_.player->skiSpeed, c_.player->skiGrip);
     SL_INFO("race: the %s field of %d on %s: reference run %.2f s, %d line samples, finish at %.0f m, %zu take-offs, calibrated in %.2f s", AI_KEY[s->ai], FIELD_BOTS, co.name.c_str(),
             s->field.refTime, tr.n, tr.finishS, tr.jumps.size(), (c_.plat ? c_.plat->timeSeconds() : 0) - tField);
+    // (the start hall's places behind its wands, in rows; on a bus race's narrower start as many abreast as fit)
     struct Slot { double s, lat; };
-    std::vector<Slot> slots{{s0, 0}};
+    std::vector<Slot> slots;
     const size_t want = s->field.specs.size() + 1;
-    const double side = hashStr(co.id) & 1 ? 1 : -1;   // which side an odd racer out stands on
-    auto fits = [&](double q, double lat) {
-      if (std::fabs(lat) > tr.halfWidth(q) - GRID_EDGE) return false;
-      if (co.houseS > -1e8 && std::fabs(q - co.houseS) < HOUSE_REACH && std::fabs(lat) < HOUSE_HALF) return false;
-      for (const Slot& o : slots) if (std::hypot(o.s - q, o.lat - lat) < GRID_GAP) return false;
-      return true;
-    };
-    for (int row = 0; row < 10 && slots.size() < want; row++) {
-      // lanes of a row, nearest the centre first: even rows 0, 3.1, 5.5 ... (you own 0 in the front row), odd rows in
-      // the gaps of the row in front: 1.55, 4.3, 6.7 ...
-      std::vector<double> lanes;
-      if (row % 2) { lanes.push_back(GRID_FIRST / 2); for (double l = GRID_FIRST + GRID_SPACING / 2; l < 30; l += GRID_SPACING) lanes.push_back(l); }
-      else { if (row > 0) lanes.push_back(0); for (double l = GRID_FIRST; l < 30; l += GRID_SPACING) lanes.push_back(l); }
-      const double q = s0 - row * GRID_ROW;
-      for (double l : lanes)
-        for (double lat : {side * l, -side * l}) {
-          if (slots.size() >= want) break;
-          if (fits(q, lat)) slots.push_back({q, lat});
-          if (l == 0) break;
-        }
+    for (const dvec2& g : RaceCourses::grid(160)) {
+      if (slots.size() >= want) break;
+      const double q = s0 - g.x;
+      if (std::fabs(g.y) <= std::max(1.0, tr.halfWidth(q) - GRID_EDGE)) slots.push_back({q, -g.y});   // (a racer's lateral: left +)
     }
-    // a track too narrow for the whole field: the rest queue up behind on the centre line
-    for (int k = 1; slots.size() < want; k++) slots.push_back({s0 - (10 + k) * GRID_ROW, 0});
+    s0 = slots[0].s; lat0 = -slots[0].lat;
     // outfits: rotate the racer characters, avoiding your own look where possible
     std::vector<int> chars;
     if (c_.people) {
@@ -479,11 +466,12 @@ bool Races::start(const Course& co, int ai, bool forMoney, bool practice, bool t
   s_ = std::move(s);
   // (modes.js start: the title card `RACE · <course>` covers the move to the start)
   if (teleport) { if (c_.titleCard) c_.titleCard("RACE \xC2\xB7 " + co.name); else if (c_.fade) c_.fade(); }
-  dvec3 sp = L.point(s0, 0);
+  dvec3 sp = L.point(s0, lat0);
   c_.player->setSkisOn(true);
-  c_.player->teleport(sp.x, sp.z, co.start.heading);
+  c_.player->teleport(sp.x, sp.z, co.start.heading, sp.y + 4);   // (+4: under a railway bridge you stand on the course, not on the bridge)
   c_.player->setSkisOn(true);
-  s_->prevS = s0; s_->progS = s0;
+  s_->prevS = s0; s_->progS = s0; s_->prevLat = lat0; s_->platL = -lat0;
+  if (c_.courses) c_.courses->wands(co, false);
   botJump = botLatV = 0;
   updateBots(0.0001);   // (the first frame of the field: it stands on the grid right away)
   // (session.js start: the intro on the first start of a session; else the announcer names the course right away)
@@ -509,7 +497,7 @@ void Races::debugSkip(double toFinish) {
   while (s.nextGate < int(s.gates.size()) && s.gates[size_t(s.nextGate)].s <= q) s.nextGate++;
   const dvec3 p = c.line.point(q, 0);
   const double h = c.line.heading(q);
-  c_.player->teleport(p.x, p.z, h);
+  c_.player->teleport(p.x, p.z, h, p.y + 4);
   c_.player->setSkisOn(true);
   c_.player->vel = dvec3(std::sin(h), 0, std::cos(h)) * 15.0;
   s.prevS = s.progS = q; s.progT = s.clock;
@@ -524,16 +512,15 @@ bool Races::startMp(const Course& co, int slot, double secondsToGo, bool practic
   if (!ok || !s_) return false;
   Session& s = *s_;
   s.mp = true; s.stand = false;
-  // (main.js mpRaceStart: grid { slot, n }) your place on the grid: abreast in rows of five behind the start wand
-  static const double LANE[5] = {0, GRID_FIRST, -GRID_FIRST, 2 * GRID_FIRST, -2 * GRID_FIRST};
-  const int row = std::max(0, slot) / 5;
-  const double q = co.start.s - row * GRID_ROW * 2;
+  // (main.js mpRaceStart: grid { slot, n }) your place on the grid
+  const std::vector<dvec2> places = RaceCourses::grid(size_t(std::max(0, slot)) + 1);
+  const double q = co.start.s - GRID_BACK - places.back().x;
   const double hw = std::max(0.0, co.line.width(q) - GRID_EDGE);
-  const double lat = std::clamp(LANE[std::max(0, slot) % 5], -hw, hw);
+  const double lat = std::clamp(places.back().y, -hw, hw);
   const dvec3 sp = co.line.point(q, lat);
-  c_.player->teleport(sp.x, sp.z, co.start.heading);
+  c_.player->teleport(sp.x, sp.z, co.start.heading, sp.y + 4);
   c_.player->setSkisOn(true);
-  s.prevS = s.progS = q;
+  s.prevS = s.progS = q; s.prevLat = lat; s.platL = -lat;
   // (session.js syncGo) the 3-2-1-GO ends at the server's start: the same moment for everyone in the race
   const double goAt = LEAD_IN + 3;
   s.t = goAt - std::max(0.0, secondsToGo);
@@ -545,22 +532,26 @@ void Races::respawn(const char* why) {
   Session& s = *s_;
   const Course& c = *s.c;
   double cs = (s.lastCp > 0 && s.lastCp < int(c.checkpoints.size()) ? c.checkpoints[size_t(s.lastCp)].s : c.start.s) + 2;   // (session.js respawnNow: cp.s + 2)
+  // (Dec 30 2026) from the last gate you passed: a fall 320 m down the forest course put you back at the start. The same
+  // place again before the next gate: one gate further up each time
+  if (const int g = s.nextGate - 1; g > s.againAt) { s.againAt = g; s.again = 0; } else s.again++;
+  if (const int g = s.againAt - s.again; g >= 0 && size_t(g) < s.gates.size()) cs = std::max(cs, s.gates[size_t(g)].s + 3);
   dvec3 p = c.line.point(cs, 0);
   double h = c.line.heading(cs);
   if (c_.fade) c_.fade();
   c_.player->setSkisOn(true);
-  c_.player->teleport(p.x, p.z, h);
+  c_.player->teleport(p.x, p.z, h, p.y + 4);
   c_.player->setSkisOn(true);
   c_.player->vel = dvec3(std::sin(h), 0, std::cos(h)) * RESPAWN_SPEED;
   s.prevS = cs; s.progS = cs; s.progT = s.clock; s.offT = s.fellT = 0; s.crashT = -1;
   // gates behind the checkpoint stay as they were; the ones after it are taken again
   while (s.nextGate > 0 && s.gates[size_t(s.nextGate - 1)].s > cs) s.nextGate--;
-  for (size_t k = size_t(s.nextGate); k < s.bars.size(); k++) s.bars[k].state = 0;   // (their ribbons green again)
-  s.barsDirty = true;
+  s.missed.erase(std::remove_if(s.missed.begin(), s.missed.end(), [&](int g) { return g >= s.nextGate; }), s.missed.end());
+  s.penalty = double(s.missed.size()) * GATE_PENALTY;
   s.respawns++;
   if (s.rep) s.rep->cut(0);   // (the replay snaps over the teleport)
   s.notice = "RESPAWN"; s.noticeT = c_.now; s.noticeBad = false;   // (session.js respawnNow: notice('RESPAWN', 'info'))
-  SL_INFO("race: respawn (%s) at s=%.0f (%s)", why, cs, s.lastCp > 0 && s.lastCp < int(c.checkpoints.size()) ? c.checkpoints[size_t(s.lastCp)].name.c_str() : "the start");
+  SL_INFO("race: respawn (%s) at s=%.0f (gate %d of %zu, after %s)", why, cs, s.nextGate, s.gates.size(), s.lastCp > 0 && s.lastCp < int(c.checkpoints.size()) ? c.checkpoints[size_t(s.lastCp)].name.c_str() : "the start");
 }
 
 void Races::finishPlayer() {
@@ -1034,8 +1025,15 @@ void Races::confirmResults() {
   if (c_.slowCancel) c_.slowCancel();
   endCine();   // (the podium behind the results)
   if (c_.menus->dialogOpen()) c_.menus->close();
+  const RaceCourses::Office* home = s_->c && !s_->stand && c_.courses ? c_.courses->officeOf(s_->c->id) : nullptr;
   s_.reset();
   if (c_.weather) c_.weather->frozen = c_.autotest;
+  if (home) {   // (the race's office at the station: the next race, or the train)
+    if (c_.fade) c_.fade();
+    c_.player->setSkisOn(false);
+    c_.teleport(home->at.x + std::sin(home->yaw) * 3.6, home->at.z + std::cos(home->yaw) * 3.6, home->yaw + PI, false);
+    return;
+  }
   // (modes.js exitFree: OK and a fade, and you stand in Legacy Village)
   if (c_.fade) c_.fade();
   c_.player->setSkisOn(false);
@@ -1047,9 +1045,9 @@ void Races::update(double dt) {
   if (guide_.on) {
     guide_.t += dt;
     double d = std::hypot(c_.player->pos.x - guide_.target.x, c_.player->pos.z - guide_.target.z);
-    if (d < 8 || guide_.t > 180 || d > std::max(200.0, guide_.d0 * 1.5) || c_.riding || c_.driving || s_) {
+    if (d < 5 || guide_.t > 180 || d > std::max(200.0, guide_.d0 * 1.5) || c_.riding || c_.driving || s_) {
       guide_.on = false;
-      if (d < 8) c_.flash(guide_.label + " \xC2\xB7 " + c_.K(Action::Interact) + " to race", 0);
+      if (d < 5) c_.flash(guide_.label + " \xC2\xB7 " + c_.K(Action::Interact) + " to race", 0);
     }
   }
   nearCheckT_ -= dt;
@@ -1061,6 +1059,7 @@ void Races::update(double dt) {
   }
   if (!s_) return;
   Session& s = *s_;
+  const int respawned = s.respawns;
   // (session.js raceResult) finished before the others: the server's prize comes with its result, once everyone is in
   // (or out); the results screen shows it as it arrives
   if (s.hasResults && s.mp && !s.practice && c_.racePrize) {
@@ -1083,8 +1082,9 @@ void Races::update(double dt) {
     pl.vel = dvec3(0);
     int k = int(std::ceil(goAt - s.t));
     if (k >= 1 && k <= 3 && k != lastCount_) { lastCount_ = k; sounds.push_back("count:" + std::to_string(k)); }
-    if (s.t >= goAt) { s.st = Session::St::Race; s.clock = s.t - goAt; s.progT = 0; s.notice = "GO"; s.noticeT = c_.now; s.noticeBad = false; lastCount_ = 0; sounds.push_back("go"); }
+    if (s.t >= goAt) { s.st = Session::St::Race; s.clock = s.t - goAt; s.progT = 0; s.notice = "GO"; s.noticeT = c_.now; s.noticeBad = false; lastCount_ = 0; sounds.push_back("go"); if (c_.courses) c_.courses->wands(c, true); }
   } else s.clock = s.t - goAt;
+  if (c_.courses && s.st == Session::St::Race && s.clock > 4 && s.clock < 5) c_.courses->wands(c, false);
   // ---- the AI field
   if (s.st != Session::St::Grid && !s.went) { s.went = true; for (auto& b : s.bots) b->go(); }
   updateBots(dt);
@@ -1120,11 +1120,11 @@ void Races::update(double dt) {
       double u = (l - g.latA) * g.dir;
       if (u < -GATE_TOL || u > g.span + GATE_FLAG + GATE_TOL) {
         s.missed.push_back(s.nextGate - 1);
-        s.bars[size_t(s.nextGate - 1)].state = 2; s.barsDirty = true;
         s.penalty = double(s.missed.size()) * GATE_PENALTY;
         s.notice = "MISSED GATE \xC2\xB7 PENALTY +0.50"; s.noticeT = c_.now; s.noticeBad = true;
         sounds.push_back("miss");
-      } else { sounds.push_back("gate"); s.bars[size_t(s.nextGate - 1)].state = 1; s.barsDirty = true; }
+      } else sounds.push_back("gate");
+      if (c_.courses) c_.courses->brush(c, size_t(s.nextGate - 1), l, vS);   // (a pole touched swings away)
     }
     // A rival reaching the line within PHOTO_GAP of the player: slow motion through the finish (checkPhotoFinish).
     if (!s.photoDone && !s.bots.empty() && s.track && c_.slowMo) {
@@ -1145,8 +1145,8 @@ void Races::update(double dt) {
       s.rawTime = s.clock - (pr.s - c.finish.s) / vS;
       finishPlayer();
     } else {
-      // the B-nets: bounced back into the track (session.js barrierContact, softened)
-      if (!pl.air && std::fabs(pr.lat) > w + 0.4 && std::fabs(pr.lat) < w + 6 && pl.mode == PlayerMode::Ski) {
+      // the nets, tunnels' walls and bridges' railings: bounced back into the track (session.js barrierContact, softened)
+      if (!pl.air && c_.courses && c_.courses->fenced(c, pr.lat > 0 ? 1 : 0, pr.s) && std::fabs(pr.lat) > w + 0.4 && std::fabs(pr.lat) < w + 6 && pl.mode == PlayerMode::Ski) {
         double h = L.heading(pr.s);
         dvec2 lv(-std::cos(h), std::sin(h));   // + lateral
         double sgn = pr.lat > 0 ? 1 : -1;
@@ -1165,7 +1165,7 @@ void Races::update(double dt) {
         // (session.js projectFull: the track's designed surface where you are, track.js surfaceY: the bank applied
         // across the lateral, clamped to the edges; a bus race's line lies on the terrain: busraces.js surfaceY)
         double yLine = L.sAt(L.Y, pr.s);
-        if (c.bus && c_.world) { const dvec3 q = L.point(pr.s, std::clamp(pr.lat, -w, w)); yLine = c_.world->height(q.x, q.z); }
+        if (c.bus && c_.world) { const dvec3 q = L.point(pr.s, std::clamp(pr.lat, -w, w)); yLine = c_.world->meshHeight(q.x, q.z); }
         else if (!L.B.empty()) yLine -= std::tan(L.sAt(L.B, pr.s)) * std::clamp(pr.lat, -w, w);
         bool below = pl.pos.y < yLine - FALL_BELOW && !(pl.air && pl.vel.y > 0);
         s.fellT = below ? s.fellT + dt : 0;
@@ -1190,8 +1190,10 @@ void Races::update(double dt) {
       if (c_.online || s.podiumDone || !startPodium()) showResults();
     }
   }
-  s.prevS = pr.s; s.prevLat = pr.lat;
-  s.platL = -pr.lat; s.pSpeed = glm::length(dvec2(pl.vel.x, pl.vel.z));
+  // (a respawn in this very frame has set them to where you stand now: with the old place kept, the next frame looked
+  // for you there, called gates near it missed, and five seconds later you were "stuck" and set back a second time)
+  if (s.respawns == respawned) { s.prevS = pr.s; s.prevLat = pr.lat; }
+  s.platL = -s.prevLat; s.pSpeed = glm::length(dvec2(pl.vel.x, pl.vel.z));
 }
 
 // ---------------------------------------------------------------- the AI field (session.js updateBots)
@@ -1227,6 +1229,11 @@ void Races::updateBots(double dt) {
     }
   }
   if (s.st != Session::St::Grid) botSeparation();
+  if (c_.courses) for (size_t i = 0; i < s.bots.size(); i++) {
+    if (s.botGate.size() < s.bots.size()) s.botGate.assign(s.bots.size(), 0);
+    racebots::BotRacer& b = *s.bots[i];
+    for (size_t& g = s.botGate[i]; g < c.gates.size() && b.s >= c.gates[g].s; g++) if (b.s < c.gates[g].s + 6 && !b.air) c_.courses->brush(c, g, -b.lat, b.v);
+  }
   // splits, finishes, parking lanes in the finish area
   const bool playerHome = s.st >= Session::St::Finished;
   for (auto& b : s.bots) {
@@ -1358,24 +1365,7 @@ void Races::drawBots(Renderer& r, const dvec3& cam) {
 
 // ---------------------------------------------------------------- people, 3D, HUD
 void Races::addPeople(People& people, const dvec3& cam) const {
-  // the crowd at the finish of the course you are near (crowds.js): both sides of the run-out
-  const Course* c = s_ ? s_->c : nearCourse_;
-  if (c && !c->bus && !c_.people->fanKinds.empty() && std::hypot(cam.x - c->finish.x, cam.z - c->finish.z) < 700) {
-    Mulberry32 rng(uint32_t(c->line.n * 7919));
-    for (int i = 0; i < 60; i++) {
-      double s = c->finish.s - 110 + rng.next() * 150;
-      double side = rng.next() < 0.5 ? -1 : 1;
-      double lat = side * (c->line.width(s) + 3 + rng.next() * 5);
-      dvec3 p = c->line.point(s, lat);
-      Person q;
-      q.kind = c_.people->fanKinds[size_t(i) % c_.people->fanKinds.size()];
-      q.pos = dvec3(p.x, c_.world->height(p.x, p.z), p.z);
-      q.yaw = c->line.heading(s) - side * PI / 2;
-      q.anim = (i % 3 == 0) ? PAnim::Wave : PAnim::Idle;
-      q.phase = c_.now * 0.8 + rng.next() * 5;
-      people.add(q);
-    }
-  }
+  (void)people; (void)cam;   // (the spectators: game/race_course)
 }
 
 void Races::draw(Renderer& r, const dvec3& cam) {
@@ -1398,51 +1388,10 @@ void Races::draw(Renderer& r, const dvec3& cam) {
       sh.sphere(r, l.pos + dvec3(0, 0.15, 0), 0.34, vec4(1.0f, 0.9f, 0.72f, 1), 9);
     }
   }
-  // the gates' ribbons (gatebars.js): every gate of the course, green ahead (the next one brighter and pulsing), grey
-  // once passed, red when missed; unlit (they glow by night and stand out against the snow by day), striped like
-  // barrier tape
-  if (s_ && !s_->bars.empty() && c_.dev) {
-    Session& s = *s_;
-    const int next = s.st != Session::St::Results && s.nextGate < int(s.bars.size()) && s.bars[size_t(s.nextGate)].state == 0 ? s.nextGate : -1;
-    if (s.barsDirty || next != s.barsNext) {
-      s.barsDirty = false; s.barsNext = next;
-      if (!s.tape) s.tape = tapeTexture(*c_.dev);
-      s.barOrigin = s.bars[0].a;
-      auto build = [&](int state, bool isNext, float k) -> std::shared_ptr<Model> {
-        Geo g;
-        for (size_t i = 0; i < s.bars.size(); i++) {
-          const Session::Bar& q = s.bars[i];
-          if (isNext ? int(i) != next : (q.state != state || int(i) == next)) continue;
-          const vec3 a(q.a - s.barOrigin), b(q.b - s.barOrigin);
-          const float L = float(std::max(0.5, q.len - 2 * BAR_INSET) / BAR_STRIPE);
-          const uint32_t base = uint32_t(g.pos.size());
-          const vec3 nrm = glm::normalize(glm::cross(b - a, vec3(0, 1, 0)));
-          g.pos.insert(g.pos.end(), {a + vec3(0, float(BAR_LOW), 0), b + vec3(0, float(BAR_LOW), 0), a + vec3(0, float(BAR_HIGH), 0), b + vec3(0, float(BAR_HIGH), 0)});
-          g.uv.insert(g.uv.end(), {vec2(0, 0), vec2(L, 0), vec2(0, 1), vec2(L, 1)});
-          for (int v = 0; v < 4; v++) { g.nor.push_back(nrm); g.col.push_back(vec3(1)); }
-          g.idx.insert(g.idx.end(), {base, base + 1, base + 2, base + 2, base + 1, base + 3});
-        }
-        if (g.idx.empty()) return nullptr;
-        Material m;   // (MeshBasicMaterial: the colour x the tape, unlit: all of it emissive)
-        m.baseColor = vec4(0, 0, 0, 1); m.metallic = 0; m.roughness = 1; m.doubleSided = true; m.shading = 3;
-        m.emissive = hexColor(BAR_COLORS[isNext ? 3 : state]) * k;
-        m.emissiveTex = s.tape;
-        return buildModel(*c_.dev, {{std::move(g), m}}, "gate-bars");
-      };
-      for (int st = 0; st < 3; st++) s.barModel[st] = build(st, false, 1);
-      for (int k = 0; k < 4; k++) s.barNext[k] = next >= 0 ? build(0, true, 0.64f + 0.12f * float(k)) : nullptr;
-    }
-    if (glm::length(s.barOrigin - cam) < 6000) {
-      for (auto& m : s.barModel) if (m) r.submitModel(*m, s.barOrigin, mat4(1), nullptr, false);
-      // (gatebars.js update: 0.82 + 0.18 sin(7 t))
-      const int k = std::clamp(int(std::lround((0.82 + 0.18 * std::sin(c_.now * 7) - 0.64) / 0.12)), 0, 3);
-      if (s.barNext[k]) r.submitModel(*s.barNext[k], s.barOrigin, mat4(1), nullptr, false);
-    }
-  }
   // the race guide: a tall soft pillar of light over the race and pennant poles on the way (raceguide.js)
   if (guide_.on) {
     dvec3 t = guide_.target;
-    t.y = c_.world->height(t.x, t.z);
+    t.y = c_.world->meshHeight(t.x, t.z);
     sh.cylinder(r, t, 1.6, 60, vec4(1.0f, 0.62f, 0.15f, 0.28f), 3, false);
     dvec3 p = c_.player->pos;
     dvec2 d(t.x - p.x, t.z - p.z);
@@ -1480,10 +1429,13 @@ void Races::guideFrom(const dvec3& p, const std::string& stop) {
     if (d < bd) { bd = d; best = &c; tgt = t; }
   }
   for (const Course& c : c_.data->courses) {
-    double d = std::hypot(c.start.x - p.x, c.start.z - p.z);
-    if (d < bd) { bd = d; best = &c; tgt = dvec3(c.start.x, 0, c.start.z); }
+    const RaceCourses::Office* o = c_.courses ? c_.courses->officeOf(c.id) : nullptr;
+    if (o && o->course != c.id) continue;   // (a race its host's office takes you to)
+    const dvec3 t = o ? o->at + dvec3(std::sin(o->yaw), 0, std::cos(o->yaw)) * 2.4 : dvec3(c.start.x, 0, c.start.z);
+    double d = std::hypot(t.x - p.x, t.z - p.z);
+    if (d < bd) { bd = d; best = &c; tgt = dvec3(t.x, 0, t.z); }
   }
-  if (!best || bd < 8) return;
+  if (!best || bd < 5) return;
   guide_.on = true; guide_.target = tgt; guide_.label = best->name; guide_.t = 0;
   guide_.d0 = std::hypot(tgt.x - p.x, tgt.z - p.z);
   if (c_.mark) c_.mark(tgt.x, tgt.z, best->name);

@@ -105,7 +105,7 @@ nlohmann::json settingDefaults() {
     {"fov", 65.0}, {"camShake", true}, {"speedFx", true}, {"vignette", true}, {"defaultView", "third"},
     {"speedUnit", "kmh"}, {"clock12", false}, {"showSpeedo", true}, {"showInfo", true}, {"showMoney", true}, {"showForecast", true},
     {"showFps", false}, {"hudScale", 1.0}, {"flashSize", "m"}, {"nameTags", true},
-    {"volume", 0.8}, {"sensitivity", 1.0}, {"fullscreen", false}};
+    {"volume", 0.8}, {"sensitivity", 1.0}, {"fullscreen", false}, {"dynRes", 0.0}};
 }
 
 // keys stored at the top level of the save that are device settings (DEVICE_PREFS + SETTING_KEYS)

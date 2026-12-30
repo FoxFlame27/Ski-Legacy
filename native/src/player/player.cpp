@@ -74,10 +74,10 @@ const char* Player::modeName() const {
   return "";
 }
 
-void Player::teleport(double x, double z, double h) {
+void Player::teleport(double x, double z, double h, double yHint) {
   stepInit_ = false; changeT_ = -1;
   teleportCount++;
-  pos = dvec3(x, world_.groundHeight(x, z), z);
+  pos = dvec3(x, world_.groundHeight(x, z, yHint), z);
   prevPos = renderPos = pos;
   vel = dvec3(0);
   heading = h;
@@ -97,7 +97,7 @@ void Player::teleport(double x, double z, double h) {
   footAir_ = false; footJumpY = footJumpV_ = 0; footWind_ = 0; walkSlip_ = 0; steepT_ = 0; brakeStopT_ = 0;
   parked = true;
   launch_ = 0;
-  normal = dvec3(world_.groundNormal(x, z));
+  normal = dvec3(world_.groundNormal(x, z, pos.y + 0.5));
 }
 
 void Player::sitOn(const dvec3& seat, const dvec3& fwd) {
@@ -126,7 +126,8 @@ void Player::setSeat(const dvec3& seat, const dvec3& fwd) {
 }
 void Player::standUp(double x, double z, double h) {
   mode = skisOn ? PlayerMode::Ski : PlayerMode::Walk;
-  teleport(x, z, h);
+  // (beside where you sat: getting off under a railway bridge set you down on top of the bridge)
+  teleport(x, z, h, std::hypot(x - pos.x, z - pos.z) < 40 ? pos.y + 1.6 : 1e30);
 }
 
 void Player::scriptTo(const dvec3& p, double h, double speed, bool ski) {
@@ -136,7 +137,7 @@ void Player::scriptTo(const dvec3& p, double h, double speed, bool ski) {
   vel = dvec3(std::sin(h), 0, std::cos(h)) * speed;
   prevVelYaw_ = h; parked = speed < 0.05;
   air = ballistic = false; airTime = 0; charging = false; charge = 0; steer = edge = lean = 0; sideslip = 0; tuck = false;
-  normal = dvec3(world_.groundNormal(p.x, p.z));
+  normal = dvec3(world_.groundNormal(p.x, p.z, p.y + 0.5));
 }
 
 void Player::setSkisOn(bool on) {
@@ -287,9 +288,11 @@ void Player::pop(double ch) {
 }
 
 dvec3 Player::surfNormal(double x, double z, double h0) {
-  const double e = 0.35;
-  double hxp = world_.groundHeight(x + e, z), hxm = world_.groundHeight(x - e, z);
-  double hzp = world_.groundHeight(x, z + e), hzm = world_.groundHeight(x, z - e);
+  // (Dec 30 2026) the snow you stand on, not the deck of a railway bridge 20 m overhead: with that taken for the ground,
+  // its edge was an invisible cliff right across the run below (every race course under the Express stopped there)
+  const double e = 0.35, up = h0 + 0.05;
+  double hxp = world_.groundHeight(x + e, z, up), hxm = world_.groundHeight(x - e, z, up);
+  double hzp = world_.groundHeight(x, z + e, up), hzm = world_.groundHeight(x, z - e, up);
   double ax = hxp - h0, bx = h0 - hxm, az = hzp - h0, bz = h0 - hzm;
   double ny = std::max(0.05, normal.y);
   double px = (-normal.x / ny) * e, pz = (-normal.z / ny) * e;
@@ -1075,10 +1078,17 @@ void Player::updateCamera(double dt, const PlayerFrameControls& f) {
     }
   treeCam_ = glm::mix(treeCam_, treeDodgeT_ > 0 ? treeDodge_ : dvec3(0), 1 - std::exp(-dt * (treeDodgeT_ > 0 ? 9 : 1.8)));
   desired += treeCam_;
-  double gy = world_.groundHeight(desired.x, desired.z) + 0.5;
+  // (the ground on the way from your feet to the camera, step by step: a bridge overhead is not part of it, or the camera
+  // jumped up onto the bridge as you went under it)
+  double gAt[2] = {0, 0}, gWay = renderPos.y;
+  for (int k = 1; k <= 4; k++) {
+    gWay = world_.groundHeight(glm::mix(camFocus_.x, desired.x, k * 0.25), glm::mix(camFocus_.z, desired.z, k * 0.25), gWay + 2.6);
+    if (k == 2) gAt[0] = gWay; else if (k == 4) gAt[1] = gWay;
+  }
+  double gy = gAt[1] + 0.5;
   if (desired.y < gy) desired.y = gy;
-  double mx = (desired.x + camFocus_.x) / 2, mz = (desired.z + camFocus_.z) / 2, my = (desired.y + camFocus_.y) / 2;
-  double gm = world_.groundHeight(mx, mz) + 0.35;
+  double my = (desired.y + camFocus_.y) / 2;
+  double gm = gAt[0] + 0.35;
   if (my < gm) desired.y += (gm - my) * 2;
   // (player.js cameraBlockers) keep the camera out of buildings: pulled in front of the first wall between it and you
   // (here the buildings' solid colliders, walked along the ray every 0.2 m)

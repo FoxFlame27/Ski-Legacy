@@ -72,6 +72,9 @@ public:
   /// renderer's (window-narrowed) frustum or shading it
   void submit(Renderer& r, bool props = true, bool meshes = true, bool view = false);
   Lifts& lifts() { return lifts_; }
+  /// the concrete of the packed viaducts (the great ones are built anew: world/viaducts)
+  const Material& viaductMat() const { return viaductMat_; }
+  Material viaductMat_;
   /// (debug: SKI_LEGACY_DEBUG=railclear) what of the baked meshes and the placed props reaches into a clearance
   /// envelope (a train's swept volume): near(bmin, bmax) culls whole chunks / instances, inside(p) tests a point;
   /// hit(p, what) once per 4 m cell of each chunk / instance that reaches in (what: "<pack> mesh, mat <i> ..." or the

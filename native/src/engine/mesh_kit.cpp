@@ -318,7 +318,7 @@ std::shared_ptr<Model> buildModel(gfx::Device& dev, const std::vector<std::pair<
     }
     p.stride = st; p.hasColor = true; p.packed = true;
     p.vbo = dev.createBuffer(gfx::BufferUsage::Vertex, vb.data(), vb.size());
-    p.ibo = dev.createBuffer(gfx::BufferUsage::Index, g.idx.data(), g.idx.size() * sizeof(uint32_t));
+    p.ibo = dev.createIndices(g.idx.data(), g.idx.size());
     if (g.lods.empty()) p.lods.push_back({0, uint32_t(g.idx.size())});
     else { uint32_t at = 0; for (uint32_t c : g.lods) { p.lods.push_back({at, c}); at += c; } }
     p.input = dev.createVertexInput({{0, 0, 3, gfx::AttribType::Float, false, 0, st}, {1, 0, 3, gfx::AttribType::Byte, true, 12, st},
@@ -330,6 +330,8 @@ std::shared_ptr<Model> buildModel(gfx::Device& dev, const std::vector<std::pair<
       so->i.assign(g.idx.begin(), g.idx.begin() + (g.lods.empty() ? g.idx.size() : size_t(g.lods[0])));
       p.solid = std::move(so);
     }
+    if (mat.streamed && !g.uv.empty())
+      p.uvSpan = uvSpanOf(g.idx.data(), g.lods.empty() ? g.idx.size() : size_t(g.lods[0]), [&g = g](uint32_t i) { return g.pos[i]; }, [&g = g](uint32_t i) { return i < g.uv.size() ? g.uv[i] : vec2(0); });
     p.material = int(m->materials.size());
     m->materials.push_back(mat);
     m->materials.back().colorSqrt = true;

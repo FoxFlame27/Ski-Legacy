@@ -59,7 +59,8 @@ public:
   Player(World& world, Scenery* scenery);
   bool steadyStraight = false;   // (the autotest's scripted skier runs straight: no flutter, no fall for it)
 
-  void teleport(double x, double z, double heading);
+  /// yHint: only floors up to about here count (a bridge overhead is not the ground); none given: the highest there is
+  void teleport(double x, double z, double heading, double yHint = 1e30);
   /// Riding: seated in a cabin / chair (player.js sitOn / updateSit / standUp). The seat moves with the car: the game
   /// sets it every frame after the lifts moved.
   void sitOn(const dvec3& seat, const dvec3& fwd);

@@ -45,6 +45,9 @@ export async function exportPlay({ THREE, SRC, world, L, busRoads, skibus, model
       checkpoints: (c.checkpoints || []).map((q) => ({ ...pt(q), name: q.name })),
       gates: (c.gates || []).map((g) => ({ s: r4(g.s), x: r4(g.x), y: r4(g.y ?? world.height(g.x, g.z)), z: r4(g.z), side: g.side, color: g.color, nx: r4(g.nx), nz: r4(g.nz), width: g.width || 8 })),
       line: { n, ds: 2, X: f32(X), Y: f32(Y), Z: f32(Z), W: f32(W), H: f32(H), K: f32(K), B: f32(B), F: f32(F) },
+      // (what bounds the piste at every sample, left and right: track.js BARRIER as letters a..j; the high nets' distance)
+      bar: T.BAR ? [0, 1].map((k) => Array.from(T.BAR[k], (v) => String.fromCharCode(97 + v)).join('')) : null,
+      high: T.AN ? [0, 1].map((k) => f32(Array.from({ length: n }, (_, i) => (T.AN[k][i] ? (T.AOFF ? T.AOFF[k][i] : 4) : 0)))) : null,
       night: !!(c.def?.night), masts: (c.floodlights || []).map((m) => [m.x, m.y, m.z, m.yaw, m.lx, m.ly, m.lz, m.ax, m.ay, m.az].map(r4)),
     };
     if (bus) { o.stop = e.stop; o.end = e.end; o.board = e.board ? { x: r4(e.board.x), z: r4(e.board.z), yaw: r4(e.board.yaw) } : null; }

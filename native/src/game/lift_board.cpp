@@ -49,6 +49,14 @@ bool LiftBoarding::atQueue(const LiftLine& line, bool up, const dvec3& p) const 
   if (q.y > NET_MID_END) return q.x > NET_L + 0.6 && q.x < NET_R - 0.4;
   return q.x > NET_L + 0.6 && q.x < NET_R - 0.4 && q.y > crowd_.tail(int(&line - lifts_.lines().data()), false, laneAt(q)).y - 1.6;
 }
+dvec2 LiftBoarding::inward(const LiftLine& line, bool up, const dvec3& p) const {
+  LiftBoarding t(player_, world_, lifts_, crowd_);
+  t.frame(line, up);
+  // (the lane's own direction, wherever across it you stand)
+  const dvec2 q = t.into(p), to = line.gondola ? dvec2(q.x, q.y + 6) : dvec2(q.x, q.y - 6);
+  const double c = std::cos(t.yaw_), s = std::sin(t.yaw_), dx = to.x - q.x, dz = to.y - q.y;
+  return {dx * c + dz * s, -dx * s + dz * c};
+}
 int LiftBoarding::ahead() const { return phase_ == Phase::Queue || phase_ == Phase::Gear ? crowd_.ahead() : 0; }
 
 void LiftBoarding::path(LiftLine& line, bool up) {

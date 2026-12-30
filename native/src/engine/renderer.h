@@ -160,7 +160,11 @@ public:
   const Model* model() const { return model_; }
   const std::vector<gfx::VertexInput>& inputs() const { return inputs_; }
   static Inst pack(const glm::dmat4& world, const dvec3& origin, const vec4& tint = vec4(1, 1, 1, 0));
+  /// the biggest size : distance of its instances from a camera at -o (o: the batch's origin seen from the camera): Renderer::Item::span
+  float nearness(const vec3& o) const;
 private:
+  std::vector<vec4> at_;   // (the instances' places and sizes, for nearness; empty: none of its pictures comes and goes)
+  float reach_ = 1;
   const Model* model_ = nullptr;
   gfx::Buffer buf_;
   std::vector<gfx::VertexInput> inputs_;
@@ -169,6 +173,11 @@ private:
 
 class Renderer {
 public:
+  /// What a race leaves on the snow round the camera (game/race_course): 1024 x 1024, R / G the sprayed blue lines and
+  /// the worn snow at 0.2 m a texel, B / A the same at 0.8 m; centred on `at` (world x, z).
+  struct RaceMap { gfx::Texture tex; dvec2 at{0}; bool on = false; } raceMap;
+  /// (engine/tex_stream) told of every picture drawn and from how near; nullptr: none
+  class TexStream* stream = nullptr;
   /// the game's own time (s; it stands still in a pause): the marks in the snow fill in by it
   double gameTime = 0;
   /// The scanned surfaces of the snow (RG powder's slope, BA wind crust's slope) and the cliffs (RG slope, B hollows,
@@ -308,7 +317,11 @@ private:
     int8_t layer = 0;           // (blendLayer)
     float height = 1;           // (pines) model height for the sway
     bool hurt = false;   // (submitHurt)
+    float span = -1;     // (Material::streamed) the metres its pictures' whole width covers : its distance; < 0: not known
   };
+  void wantPictures(const Item& it, float share);
+  void askPictures();
+  float pxPerRad_ = 1000;     // (the screen's pixels a metre covers, a metre away)
   struct Cascade { mat4 viewProj{1}, view{1}; float radius = 1, end = 1, texel = 1; vec4 rect{0, 0, 1, 1}; };
   void drawItems(bool shadowPass, int cascade);
   void drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps, gfx::Program& cur);
@@ -332,6 +345,7 @@ private:
   void cloudPass();
   bool noClouds_ = false;
   int dbgW_ = 0, dbgH_ = 0;   // (dev: SKI_LEGACY_GFX=res=2560x1440: the 3D drawn at this size whatever the window: profiling a display not attached)
+  bool oldUp_ = false;   // (dev: SKI_LEGACY_GFX=oldup: the former upscale, to compare)
   bool dbgAoView_ = false;   // (dev: SKI_LEGACY_GFX=aoview: the AO term alone, grey)
   bool dbgNoRoomAo_ = false, dbgNoGrain_ = false, dbgNoPlank_ = false;   // (dev: SKI_LEGACY_GFX=noroomao,nograin,noplank)
   // the forests' depth prepass: their alpha-tested crowns (discard / alpha to coverage) defeated the GPU's hidden-
@@ -368,7 +382,7 @@ private:
   RenderSettings set_;
   int w_ = 1, h_ = 1, rw_ = 1, rh_ = 1;
   bool frameDrawn_ = false;   // the targets hold a finished frame (holdFrame)
-  gfx::RenderTarget hdr_, msaa_, depthCopy_, shadow_, ldr_, env_, envRoom_, aoRaw_, aoTex_, trail_, portal_;
+  gfx::RenderTarget hdr_, msaa_, depthCopy_, shadow_, ldr_, small_, env_, envRoom_, aoRaw_, aoTex_, trail_, portal_;
   int pw_ = 0, ph_ = 0, portalIdle_ = 0;
   // (the portal's own small targets, swapped in for hdr_ / depthCopy_ / the mist's while its view is drawn)
   gfx::RenderTarget pDepth_, pMist_, pMist2_;
@@ -395,7 +409,7 @@ private:
   int aw_ = 1, ah_ = 1, atlasW_ = 1, atlasH_ = 1;
   gfx::Buffer frameUbo_, shadowUbo_[4], hudVbo_, lightsUbo_, stampVbo_, stampQuad_, stampIdx_, partVbo_;
   gfx::VertexInput stampVi_, partVi_;
-  gfx::Program glare_, bloomDown_, bloomUp_, ao_, aoBlur_, final_, fxaa_, env_p_, stamp_, trailFade_, particle_, impostor_, depthImp_;
+  gfx::Program glare_, bloomDown_, bloomUp_, ao_, aoBlur_, final_, fxaa_, upscale_, crisp_, env_p_, stamp_, trailFade_, particle_, impostor_, depthImp_;
   std::vector<PointLight> lights_;
   std::vector<TrailStamp> stamps_;
   // the trail map's centimetre-fine twin round you: rebuilt from the list of marks when it moves on, so they stay
@@ -414,7 +428,7 @@ private:
   void uploadLights();
   void bloomPass();
   gfx::VertexInput hudVi_, emptyVi_;
-  gfx::Program mesh_, meshOpq_, meshSkin_, meshInst_, meshPine_, meshInstEq_, preInst_, meshInstMOpq_, meshInstM_, terrain_, depthMesh_, depthSkin_, depthInst_, depthInstM_, depthTerrain_, sky_, hud_;
+  gfx::Program mesh_, meshOpq_, meshSkin_, meshInst_, meshPine_, meshInstEq_, preInst_, meshInstMOpq_, meshInstM_, meshHouse_, terrain_, depthMesh_, depthSkin_, depthInst_, depthInstM_, depthTerrain_, sky_, hud_;
   bool snowScan_ = false;
   gfx::Texture noise_, white_, flatN_, skyNoise_, detail_, snowTex_, rockTex_, blackTex_, tracksTex_;
   void bakeTracks();

@@ -64,7 +64,7 @@ void RailSweep::initNear(gfx::Device& dev, const Transport& t, AssetManager& ass
       SL_WARN("track: public/textures/ground/ballast%s.webp missing (tools/ground/make_ballast.py)", k ? "_n" : "");
       continue;
     }
-    td.format = k ? gfx::TexFormat::RGBA8 : gfx::TexFormat::SRGBA8;
+    td.format = k ? gfx::TexFormat::RGBA8 : gfx::TexFormat::SRGBA8; td.pack = !k;
     td.anisotropy = float(dev.info().maxAnisotropy);
     (k ? bedMat_.mrTex : bedMat_.baseTex) = dev.createTexture(td, px.data());
   }

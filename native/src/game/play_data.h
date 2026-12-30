@@ -50,6 +50,14 @@ struct Course {
   bool night = false;
   struct Mast { double x, y, z, yaw, lx, ly, lz, ax, ay, az; };
   std::vector<Mast> masts;
+  /// (native/data/races.json) downhill DH, super-G SG, giant slalom GS, slalom SL, ski cross SX; what guards the lane's
+  /// left (0) and right (1) side at every sample: a none, b B-net, c fence, d rock, e ice, f snow bank, g railing,
+  /// h tunnel, i arena, j A-net; how far beyond the edge its high A-net hangs (0: none)
+  std::string kind = "GS";
+  std::string bar[2];
+  std::vector<float> high[2];
+  bool hasOffice = false; double officeX = 0, officeZ = 0;   // its race office at the station (races.json: ways)
+  char guard(int side, double s) const { const std::string& b = bar[side]; const int i = int(s / line.ds + 0.5); return i >= 0 && i < int(b.size()) ? b[size_t(i)] : 'a'; }
   bool hasBoard = false;
   double boardX = 0, boardZ = 0, boardYaw = 0;
   /// the course's set pieces along its line (courses.js features: kicker, tabletop, roller, bridge, tunnel, lake, slalom,
@@ -239,6 +247,8 @@ struct PlayData {
   double sellRefund = 0.5;
 
   bool load(const nlohmann::json& j, const std::vector<uint8_t>& bin);
+  /// the courses' lanes (narrow between the trees, wide in the open) and gates as they are set now (native/data/races.json)
+  void setLanes(const nlohmann::json& races);
   const Course* course(const std::string& id) const;
   const FurnitureDef* furnitureById(const std::string& id) const;
 };

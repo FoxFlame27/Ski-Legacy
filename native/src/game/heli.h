@@ -65,7 +65,7 @@ private:
   struct At { double x, z, tx, tz; int i; };
   At at(double s) const;
   void scan();
-  void place();
+  void place(double yHint = 1e30);
   PlayCtx& c_;
   std::shared_ptr<Model> model_;
   vec3 size_{2.1f, 2.7f, 5.9f};

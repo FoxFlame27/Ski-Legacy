@@ -3,6 +3,7 @@
 #pragma once
 #include "core/math.h"
 #include "gfx/gfx.h"
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -29,6 +30,7 @@ struct Material {
   float glow = 0;                  // village.js addNightGlow: warm bright texels glow at night x this
   vec2 emissiveNight{1, 0};        // emissive x (x + y * night) (lights dim by day, signs lit at night)
   enum class Alpha : uint8_t { Opaque, Mask, Blend } alpha = Alpha::Opaque;
+  bool streamed = false;           // one of its pictures is fetched whole only from near by (engine/tex_stream)
   std::string name;                // (Phase 7) the glTF material's name (car paint, wheels)
   int baseImage = -1;              // (Phase 7, keepCpu) index of the base colour image in Model::images
   int mrImage = -1;                // (keepCpu) index of the metallic-roughness image (the outfits' baked finish)
@@ -64,16 +66,26 @@ struct Primitive {
   bool skinned = false;
   uint32_t tail = 0;                // (extras.tail) the last so many of LOD 0's indices: a ponytail, left out when you look out of this body
   uint32_t stride = 32;             // bytes per vertex: pos, normal, uv (+ rgb colour when hasColor)
+  std::vector<gfx::VertexAttrib> layout;   // how the vertex buffer is really laid out (engine/vertex_pack.h); empty: as stride, hasColor and packed say
   bool hasColor = false;
   bool packed = false;              // (Phase 7) the 28-byte layout: pos f32 x3, normal i8 x3 (+pad), uv f32 x2, colour u8 x3 sqrt (+pad)
   vec3 bmin{1e30f}, bmax{-1e30f};   // in the mesh's own space
+  float uvSpan = 0;                 // the metres (of the mesh's own space) a picture's whole width covers where it is stretched the most; 0: not known (uvSpanOf)
   // (Phase 7, ModelLoadOptions::keepCpu) the vertices (pos, normal, uv: 8 floats) and LOD 0 indices on the CPU
   std::shared_ptr<std::vector<float>> cpuVerts;    // 8 floats a vertex; skinned: 16 (+ joints, weights)
   std::shared_ptr<std::vector<uint32_t>> cpuIdx;
   std::shared_ptr<const SolidTris> solid;          // (ModelLoadOptions::solid) the shape somebody on foot runs into (world/solid_map)
 };
-/// (Phase 7, keepCpu) a decoded texture kept on the CPU (RGBA8, top row first)
+/// Primitive::uvSpan from the triangles (idx: n indices; at, uv: a vertex's place and its place on the picture): the
+/// span a sixth of the surface goes beyond
+float uvSpanOf(const uint32_t* idx, size_t n, const std::function<vec3(uint32_t)>& at, const std::function<vec2(uint32_t)>& uv);
+/// how its vertex buffer is laid out, for another vertex input on the same vertices (renderer.cpp)
+std::vector<gfx::VertexAttrib> vertexLayout(const Primitive& p);
+/// a decoded texture on the CPU (RGBA8, top row first)
 struct CpuImage { int w = 0, h = 0; std::vector<uint8_t> rgba; };
+/// (keepCpu) a texture as it lies in its file (WebP, PNG), opened only while somebody reads it: a car's trim, an
+/// outfit's cloth, a glove's colour. Kept open beside the graphics card's own copy they were 590 MB
+struct PackedImage { std::vector<uint8_t> data; std::string mime; int cap = 4096; };
 
 struct Mesh { std::string name; std::vector<Primitive> primitives; };
 
@@ -121,7 +133,9 @@ struct Model {
     size_t i = size_t(index < 0 ? 0 : index);
     return lod >= lodMaterialFrom && i < lodMaterials.size() ? lodMaterials[i] : materials[i];
   }
-  std::vector<std::shared_ptr<CpuImage>> images;   // (Phase 7, keepCpu) per glTF texture
+  std::vector<std::shared_ptr<const PackedImage>> images;   // (keepCpu) per glTF texture: the colour and the metal-roughness maps
+  /// one of them opened, at the size the graphics card has it; nullptr: not kept
+  std::shared_ptr<const CpuImage> pixels(int image) const;
 
   int findNode(const std::string& n) const {
     for (size_t i = 0; i < nodes.size(); i++) if (nodes[i].name == n) return int(i);

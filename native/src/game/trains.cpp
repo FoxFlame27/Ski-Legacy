@@ -56,7 +56,7 @@ gfx::Texture tripScreen(gfx::Device& dev, const FontSet& fonts, const Trip& T) {
   std::vector<uint8_t> flip(px.size());
   for (int yy = 0; yy < int(H); yy++) std::memcpy(&flip[size_t(yy) * size_t(W) * 4], &px[size_t(int(H) - 1 - yy) * size_t(W) * 4], size_t(W) * 4);
   gfx::TextureDesc d;
-  d.width = int(W); d.height = int(H); d.format = gfx::TexFormat::SRGBA8; d.anisotropy = 8; d.wrap = gfx::Wrap::Clamp;
+  d.width = int(W); d.height = int(H); d.format = gfx::TexFormat::SRGBA8; d.pack = true; d.anisotropy = 8; d.wrap = gfx::Wrap::Clamp;
   return dev.createTexture(d, flip.data());
 }
 void setScreen(gfx::Device& dev, Material& M, gfx::Texture& held, gfx::Texture t) {
@@ -367,6 +367,40 @@ int Railway::doorNear(const dvec3& p, double* dist) const {
 }
 int Express::doorNear(const dvec3& p, double* dist) const {
   return ride_.on ? nearestDoor(p, 0, 4, [&](int c, glm::dmat4& M) { carMatrix(ride_.train, c, M); }, dist) : -1;
+}
+// (Dec 30 2026: walk up to an open door and you get on: the way from p into that doorway)
+template <class CarM> static dvec2 intoDoor(const dvec3& p, int cars, double r, const CarM& carM) {
+  double d = 1e9;
+  const int k = nearestDoor(p, 0, cars, carM, &d);
+  if (k < 0 || d > r) return dvec2(0);
+  glm::dmat4 M;
+  carM(k / 2, M);
+  const dvec3 q = dvec3(glm::inverse(M) * glm::dvec4(p, 1));
+  if (std::fabs(q.y) > 2.6 || std::fabs(q.x) < 1.2) return dvec2(0);
+  const dvec3 a = dvec3(M * glm::dvec4(0, q.y, TRAIN_DOORS[k % 2], 1));
+  return {a.x - p.x, a.z - p.z};
+}
+dvec2 Railway::openDoor(int st, const dvec3& p, double r) const {
+  for (size_t i = 0; i < trains_.size(); i++)
+    if (trains_[i].st.at == st && trains_[i].doors > 0.6) if (const dvec2 d = intoDoor(p, ncars_, r, [&](int c, glm::dmat4& M) { carMatrix(int(i), c, M); }); glm::length(d) > 0.1) return d;
+  return dvec2(0);
+}
+dvec2 Express::openDoor(int st, const dvec3& p, double r) const {
+  for (size_t i = 0; i < trains_.size(); i++)
+    if (trains_[i].st.at == st && trains_[i].doors > 0.6) if (const dvec2 d = intoDoor(p, 4, r, [&](int c, glm::dmat4& M) { carMatrix(int(i), c, M); }); glm::length(d) > 0.1) return d;
+  return dvec2(0);
+}
+dvec2 Railway::edge(int st, const dvec3& p) const {
+  const Line::Near n = t_.rail.line.nearest(p.x, p.z, 8);
+  if (st < 0 || n.d > 3.7 || n.d < 1.5 || std::fabs(n.s - t_.rail.stations[size_t(st)].s) > 34) return dvec2(0);
+  const Line::P q = t_.rail.line.at(n.s);
+  return {q.x - p.x, q.z - p.z};
+}
+dvec2 Express::edge(int st, const dvec3& p) const {
+  const Line::Near n = t_.express.line.nearest(p.x, p.z, 12);
+  if (st < 0 || n.d > 7.3 || n.d < 3.5 || std::fabs(std::remainder(n.s - t_.express.stations[size_t(st)].s, t_.express.line.length)) > 60) return dvec2(0);
+  const Line::P q = t_.express.line.at(n.s);
+  return {q.x - p.x, q.z - p.z};
 }
 // (friends getting on together go into the same carriage, each by its door nearest to them)
 void Railway::byDoor(const dvec3& p, const std::vector<dvec3>& with) {

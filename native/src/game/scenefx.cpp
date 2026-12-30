@@ -31,7 +31,7 @@ gfx::Texture canvasTexture(gfx::Device& dev, const Canvas2D& g) {
   std::vector<uint8_t> flip(px.size());
   for (int y = 0; y < H; y++) std::memcpy(&flip[size_t(y) * W * 4], &px[size_t(H - 1 - y) * W * 4], size_t(W) * 4);
   gfx::TextureDesc d;
-  d.width = W; d.height = H; d.format = gfx::TexFormat::SRGBA8; d.anisotropy = 4; d.wrap = gfx::Wrap::Clamp;
+  d.width = W; d.height = H; d.format = gfx::TexFormat::SRGBA8; d.pack = true; d.anisotropy = 4; d.wrap = gfx::Wrap::Clamp;
   return dev.createTexture(d, flip.data());
 }
 // a quad in x [x0, x1], y [y0, y1] facing +z with uv [u0, u1] x [0, 1]

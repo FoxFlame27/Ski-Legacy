@@ -2075,6 +2075,7 @@ void TrailMap::setPlay(const PlayData* play) {
     for (int i = 0; i < c.line.n; i += 4) r.pts.push_back(dvec2(c.line.X[size_t(i)], c.line.Z[size_t(i)]));
     if (c.line.n > 0 && (c.line.n - 1) % 4) r.pts.push_back(dvec2(c.line.X[size_t(c.line.n - 1)], c.line.Z[size_t(c.line.n - 1)]));
     M.races.push_back(std::move(r));
+    if (c.hasOffice) { Marker m; m.x = c.officeX; m.z = c.officeZ; m.kind = "board"; m.label = "Race office \xC2\xB7 " + c.name; m.what = "Sign up here \xC2\xB7 at the station"; M.boards.push_back(std::move(m)); }
     if (bus && c.hasBoard) { Marker m; m.x = c.boardX; m.z = c.boardZ; m.kind = "board"; m.label = "Race board \xC2\xB7 " + c.name; m.what = "Free race \xC2\xB7 at the board"; M.boards.push_back(std::move(m)); }
   };
   for (const Course& c : play->courses) add(c, false);

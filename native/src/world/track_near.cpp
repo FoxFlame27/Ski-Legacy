@@ -312,7 +312,7 @@ void RailSweep::submitNear(Renderer& r, const dvec3& cam) {
           // would stand out of it bare, a dark ladder ahead of a line that is white around you)
           int l = d < RING[1] ? 0 : d < RING[2] ? 1 : d < RING[3] ? 2 : 3;
           const double h = hash1(i, 7);
-          const int kind = (sp.concrete ? 2 : 0) + (h < 0.5 * sp.snow + 0.05 ? 1 : 0);
+          const int kind = (sp.concrete ? 2 : 0) + (sp.snow > 0 && h < 0.5 * sp.snow + 0.05 ? 1 : 0)   /* (none with snow on it in a tunnel) */;
           const glm::dmat4 M = glm::translate(glm::dmat4(1), sp.p) * glm::rotate(glm::dmat4(1), sp.yaw + (hash1(i, 3) < 0.5 ? PI : 0.0) + (hash1(i, 5) - 0.5) * 0.02, dvec3(0, 1, 0)) *
                                glm::rotate(glm::dmat4(1), hash1(i, 3) < 0.5 ? sp.pitch : -sp.pitch, dvec3(1, 0, 0));
           if (l < 3) inst[kind][l].push_back(MatrixInstanceBatch::pack(M, tieOrigin_[0]));

@@ -44,7 +44,8 @@ void sweep(Geo& g, const std::vector<dvec2>& sec, double s0, double s1, F frame,
   for (int i = 0; i < n; i++)
     for (size_t k = 0; k + 1 < m; k++) {
       uint32_t a = base + uint32_t(i * m + k), b = a + 1, c = a + uint32_t(m), d = c + 1;
-      if (!flip) { g.idx.insert(g.idx.end(), {a, c, b, b, c, d}); }
+      // (seen from the side its normal points to: the other way round, the tunnels' floors and the rails far off were not drawn at all)
+      if (flip) { g.idx.insert(g.idx.end(), {a, c, b, b, c, d}); }
       else { g.idx.insert(g.idx.end(), {a, b, c, b, d, c}); }
     }
 }
@@ -132,6 +133,7 @@ void RailSweep::build(gfx::Device& dev, const Transport& t) {
               const std::vector<dvec2> wide = tube(1), slim = tube(0);
               auto part = [&](const std::vector<dvec2>& q, double x0, double x1) { if (std::max(a, x0) < std::min(e, x1)) sweep(lin, q, std::max(a, x0), std::min(e, x1), fr, o, cLining, true); };
               part(wide, RAIL_MOUTH + 0.2, F); part(slim, F, G); part(wide, G, RAIL_MOUTH_OLD + 1.6);
+              part({{2.25, -0.8}, {-2.25, -0.8}}, RAIL_MOUTH + 0.2, RAIL_MOUTH_OLD + 1.6);   // (the gutters' ground beside the slab)
               for (double s : {F, G}) if (s >= a && s < e) {
                 dvec3 p, r; fr(s, p, r);
                 const uint32_t k0 = uint32_t(lin.pos.size());
@@ -148,6 +150,32 @@ void RailSweep::build(gfx::Device& dev, const Transport& t) {
           }
           (void)track;
         }
+      }
+      // the step from the stone entrance's arch to the narrower concrete tube behind it: closed all round, or you look past
+      // the tube at the woods over the mountain
+      for (const Span& sp : tunnels) for (int e = 0; e < 2; e++) {
+        const double mouth = e ? sp.s1 : sp.s0;
+        if (!express && (std::fabs(mouth - RAIL_MOUTH) < 1 || mouth > L.length - 30)) continue;   // (the widened mouth; the top station's hall)
+        double s = mouth + (e ? -0.3 : 0.3);
+        if (L.ring) s = std::fmod(std::fmod(s, L.length) + L.length, L.length);
+        if (s < c0 || s >= c1) continue;
+        const double hw = express ? 5.7 : 2.55, spring = express ? 2.6 : 3.4, crown = express ? 7.0 : 6.2, foot = -0.8, W = 0.75;
+        dvec3 p, r; centre(s, p, r);
+        const vec3 nn = vec3(glm::normalize(glm::cross(dvec3(0, 1, 0), r))) * (e ? 1.f : -1.f);
+        const uint32_t k0 = uint32_t(lin.pos.size());
+        std::vector<dvec2> q{{-hw, foot}, {-hw, spring}};
+        for (int i = 1; i < 16; i++) { const double th = PI * i / 16; q.push_back({-hw * std::cos(th), spring + (crown - spring) * std::sin(th)}); }
+        q.push_back({hw, spring}); q.push_back({hw, foot});
+        double arc = 0;
+        for (size_t k = 0; k < q.size(); k++) {
+          if (k) arc += glm::length(q[k] - q[k - 1]);
+          const dvec2 w(q[k].x * (hw + W) / hw, q[k].y > spring ? spring + (q[k].y - spring) * (crown - spring + W) / (crown - spring) : q[k].y);
+          for (int j = 0; j < 2; j++) {
+            const dvec2 v = j ? w : q[k];
+            lin.pos.push_back(vec3(p + r * v.x + dvec3(0, v.y, 0) - o)); lin.nor.push_back(nn); lin.col.push_back(vec3(0.85f)); lin.uv.push_back(vec2(float(arc), float(3 + j * W)));
+          }
+        }
+        for (uint32_t k = 0; k + 1 < uint32_t(q.size()); k++) for (uint32_t i : {0u, 1u, 2u, 1u, 3u, 2u}) lin.idx.push_back(k0 + k * 2 + i);
       }
       Chunk c;
       c.origin = o;

@@ -148,6 +148,8 @@ private:
   mutable std::unordered_map<const VehicleModel*, const VehicleModel*> rimBase_;
   struct CabinMat { Model* model; size_t i; vec3 lamp; };
   std::vector<CabinMat> cabinMats_;
+  struct CoachLamp { Model* model; size_t i; vec3 lamp; float day, dark; };
+  std::vector<CoachLamp> coachLamps_;   // (head and tail lamps, the ones at the doors: brighter at night and in a tunnel)
   std::vector<CabinMat> busInMats_;   // (the ski bus's inside: its walls, seats and fittings)
   void loadBusInside();
   float cabinK_ = -1;

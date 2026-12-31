@@ -5290,6 +5290,15 @@ int runGame(const GameOptions& opt) {
       double gap = 99; const Collider* w = nullptr;
       for (const Collider& c : cars) { if (std::hypot(c.x - me.x, c.z - me.z) > 25) continue; const double q = apart(me, c); if (q < gap) { gap = q; w = &c; } }
       frames++; nearest = std::min(nearest, gap);
+      static std::vector<std::string> trail;   // (the last 40 frames before a touch: where the bus was, and what it ran into)
+      if (w) {
+        char s[200];
+        const double sy = std::sin(-me.rot), cy = std::cos(-me.rot), dx = w->x - me.x, dz = w->z - me.z;
+        std::snprintf(s, sizeof s, "gap %.2f, ahead %.1f, side %.1f, heading %+.2f to its own; ", gap, dx * sy + dz * cy, dx * cy - dz * sy, std::remainder(me.rot - w->rot, 2 * PI));
+        trail.push_back(s + buses.debugRide());
+        if (trail.size() > 40) trail.erase(trail.begin());
+      }
+      if (gap < -0.02 && !touching) for (size_t i = 0; i < trail.size(); i += 3) SL_INFO("[buscheck]   %s", trail[i].c_str());
       if (gap < -0.02) { if (!touching++) { hits++; SL_INFO("[buscheck] TOUCHES %s at (%.1f, %.1f): %.2f m into it, %s", w->hd > 3.2 ? "a bus" : "a car", w->x, w->z, -gap, buses.debugRide().c_str()); } }
       else { if (touching) SL_INFO("[buscheck] ... for %d frames", touching); touching = 0; }
       if (frames % 600 == 0) SL_INFO("[buscheck] %d frames at %dx: touched %d times, closest %.2f m, overtakes %d, pushed through %d, %s", frames, fastHeld ? 8 : 1, hits, nearest, buses.overtakes, buses.rams, buses.debugRide().c_str());
@@ -7495,6 +7504,10 @@ int runGame(const GameOptions& opt) {
     if (camUnderground && rideKind == Ride::Rail) railway.tunnelLights(renderer);
     else if (camUnderground && rideKind == Ride::Express) express.tunnelLights(renderer);
     bool indoor = rooms.inside() && pass == 1;
+    if (const float dk = clamp((vmodels.cabinLight() - 0.3f) / 0.9f, 0.f, 1.f); dk > 0.05f && !indoor) {   // (the trains' headlights, tail lamps and lit windows)
+      railway.lamps(renderer, cam.pos, dk, seatView && rideKind == Ride::Rail);
+      express.lamps(renderer, cam.pos, dk, seatView && rideKind == Ride::Express);
+    }
     if (drawTerrain && (!camUnderground || nearDay) && !indoor) terrain.submit(renderer, 512, pass == 0);   // (a window's view: the coarse grid)
     if (!indoor) scenery.submit(renderer, drawTrees && (!camUnderground || nearDay), drawVillage && !haveResort, pass == 0);
     if (drawVillage && !indoor) resort.submit(renderer, true, true, pass == 0);

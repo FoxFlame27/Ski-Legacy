@@ -101,6 +101,47 @@ void tubeLamps(Renderer& r, const std::vector<Span>& tunnels, double s, double m
 }
 } // namespace
 
+namespace {
+/// one train's: `lead` its first car, `mine` the car whose own ceiling lamps are on already (-1: none)
+template <class Car>
+void trainLamps(Renderer& r, const dvec3& cam, float dark, int n, int lead, int mine, double half, Car car) {
+  glm::dmat4 A(1), Z(1);
+  car(lead, A); car(n - 1 - lead, Z);
+  const dvec3 a(A[3]), z(Z[3]);
+  if (std::min(glm::length(a - cam), glm::length(z - cam)) > 260 || n < 2) return;
+  const dvec3 fa = dvec3(A[2]) * (glm::dot(dvec3(A[2]), a - z) > 0 ? 1.0 : -1.0), fz = dvec3(Z[2]) * (glm::dot(dvec3(Z[2]), z - a) > 0 ? 1.0 : -1.0);
+  PointLight h;
+  h.pos = a + fa * (half + 0.35) + dvec3(A[1]) * 1.25;
+  h.dir = glm::normalize(vec3(fa - dvec3(A[1]) * 0.07));
+  h.color = vec3(1.0f, 0.95f, 0.85f) * (340.f * dark); h.range = 62.f;
+  h.cosOuter = std::cos(0.5f); h.cosInner = std::cos(0.22f);
+  r.addLight(h);
+  PointLight t;
+  t.pos = z + fz * (half + 0.55) + dvec3(Z[1]) * 1.25; t.color = vec3(1.0f, 0.06f, 0.03f) * (5.f * dark); t.range = 7.f;
+  r.addLight(t);
+  for (int k = 0; k < n; k++) {
+    glm::dmat4 M;
+    car(k, M);
+    if (k == mine || glm::length(dvec3(M[3]) - cam) > 60) continue;
+    for (double q : {-4.4, 4.4}) {
+      PointLight l;
+      l.pos = dvec3(M * glm::dvec4(0, 2.85, q, 1)); l.color = vec3(1.0f, 0.86f, 0.68f) * (30.f * dark); l.range = 8.5f;
+      r.addLight(l);
+    }
+  }
+}
+} // namespace
+
+void Railway::lamps(Renderer& r, const dvec3& cam, float dark, bool seat) const {
+  for (int i = 0; i < int(trains_.size()); i++)
+    trainLamps(r, cam, dark, ncars_, trains_[size_t(i)].st.dir >= 0 ? 0 : ncars_ - 1, seat && ride_.on && ride_.train == i ? ride_.car : -1, t_.rail.car.half, [&](int k, glm::dmat4& M) { carMatrix(i, k, M); });
+}
+
+void Express::lamps(Renderer& r, const dvec3& cam, float dark, bool seat) const {
+  for (int i = 0; i < int(trains_.size()); i++)
+    trainLamps(r, cam, dark, 4, 0, seat && ride_.on && ride_.train == i ? ride_.car : -1, t_.rail.car.half, [&](int k, glm::dmat4& M) { carMatrix(i, k, M); });
+}
+
 void Railway::tunnelLights(Renderer& r) const {
   if (!ride_.on) return;
   const State& st = trains_[size_t(ride_.train)].st;

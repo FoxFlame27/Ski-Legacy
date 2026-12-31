@@ -44,6 +44,8 @@ public:
   /// the tunnel's lamps near the train you ride as light pools on the lining, the track and the train (railtrack.js /
   /// expresstrack.js: a lamp at the crown every 18 m / 24 m, the lining lit by them where the daylight does not reach)
   void tunnelLights(Renderer& r) const;
+  /// the trains' own light in the dark (0..1), those near the camera: headlights, tail lamps, the light out of the windows
+  void lamps(Renderer& r, const dvec3& cam, float dark, bool seat) const;
   void resetChase() { chase_ = TrainChase{}; }
   std::vector<dvec3> departures;   // (Phase 7, audio) trains that left a station since the game last took them
   Railway(World& w, Transport& t, VehicleModels& m) : world_(w), t_(t), models_(m) {}
@@ -167,6 +169,8 @@ public:
   /// the tunnel's lamps near the train you ride as light pools on the lining, the track and the train (railtrack.js /
   /// expresstrack.js: a lamp at the crown every 18 m / 24 m, the lining lit by them where the daylight does not reach)
   void tunnelLights(Renderer& r) const;
+  /// the trains' own light in the dark (0..1), those near the camera: headlights, tail lamps, the light out of the windows
+  void lamps(Renderer& r, const dvec3& cam, float dark, bool seat) const;
   void resetViews() { chase_ = TrainChase{0, 0.16, 46}; spot_.on = false; walk_.on = false; seat_ = -1; }
   void standUp(bool firstPerson);
   bool sitDown();

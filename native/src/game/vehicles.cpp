@@ -474,6 +474,8 @@ void VehicleModels::setCabinLight(float k) {
   if (std::fabs(k - cabinK_) < 0.004f) return;
   cabinK_ = k;
   for (const CabinMat& c : cabinMats_) c.model->materials[c.i].emissive = c.lamp * (0.8f + 3.2f * k);
+  const float dark = clamp((k - 0.3f) / 0.9f, 0.f, 1.f);
+  for (const CoachLamp& c : coachLamps_) c.model->materials[c.i].emissive = c.lamp * (c.day + c.dark * dark);
   for (const CabinMat& c : busInMats_) c.model->materials[c.i].emissive = vec3(0.05f + 0.20f * k);
   for (Model* bm : {bus.model.get(), busDoor.get()}) if (bm) for (int i : busCabinMats_) {
     Material& q = bm->materials[size_t(i)];

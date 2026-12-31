@@ -23,8 +23,8 @@ void coachMaterials(Model& m, bool livery) {
     if (n.rfind("glass", 0) == 0) {
       q.baseColor = vec4(0.46f, 0.56f, 0.61f, n == "glass_lamp_cover" ? 0.10f : 0.15f);
       q.roughness = 0.05f; q.metallic = 0.05f; q.alpha = Material::Alpha::Blend; q.doubleSided = true;
-    } else if (n == "lamp_white") { q.emissive = hexColor("#fff1d6") * 1.5f; q.emissiveNight = vec2(0.6f, 1.4f); }
-    else if (n == "lamp_red") { q.baseColor = vec4(hexColor("#5a0c0a"), 1); q.emissive = hexColor("#ff1408") * 0.7f; q.emissiveNight = vec2(0.5f, 0.8f); }
+    } else if (n == "lamp_white") { q.emissive = hexColor("#fff1d6") * 0.9f; }   // (the lamps: setCabinLight)
+    else if (n == "lamp_red") { q.baseColor = vec4(hexColor("#5a0c0a"), 1); q.emissive = hexColor("#ff1408") * 0.35f; }
     else if (n == "lamp_door") { q.emissive = hexColor("#ffb437") * 0.8f; q.emissiveNight = vec2(0.5f, 0.6f); }
     else if (n == "lamp_request") { q.emissive = hexColor("#2fd86a") * 0.7f; q.emissiveNight = vec2(0.7f, 0.4f); }
     else if (livery && n == "baked") q.paint = 2;
@@ -76,6 +76,11 @@ void VehicleModels::loadCoach() {
   // the ceiling's strips with the cabin light (setCabinLight), and the screens over the front partition and at the rear
   for (size_t i = 0; i < c.shell->materials.size(); i++)
     if (c.shell->materials[i].name.find("lamp_warm") != std::string::npos) cabinMats_.push_back({c.shell.get(), i, hexColor("#ffe4c0") * 0.8f});
+  for (const auto& m : {c.out, c.outX}) if (m) for (size_t i = 0; i < m->materials.size(); i++) {
+    const std::string& n = m->materials[i].name;
+    if (n.find("lamp_white") != std::string::npos) coachLamps_.push_back({m.get(), i, hexColor("#fff1d6"), 0.9f, 5.0f});
+    else if (n.find("lamp_red") != std::string::npos) coachLamps_.push_back({m.get(), i, hexColor("#ff1408"), 0.35f, 2.4f});
+  }
   for (auto* m : {&c.info, &c.infoX}) {
     Geo g = screen(vec3(0.6f, 3.10f, 7.235f), vec3(-0.6f, 3.10f, 7.235f), 0.30f);
     g.append(screen(vec3(-0.42f, 3.10f, -8.385f), vec3(0.42f, 3.10f, -8.385f), 0.21f));

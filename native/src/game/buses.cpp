@@ -937,7 +937,7 @@ void BusLine::setRideSeat(int n) { if (ride_.on) ride_.seat = n; }
 std::string BusLine::debugRide() const {
   char s[220];
   const Bus& b = fleet_[size_t(ride_.on ? ride_.bus : call_.on ? call_.bus : 0)];
-  std::snprintf(s, sizeof s, "%s at %d, s %.1f, %.1f m/s, door %.2f, turn %.2f, (%.1f, %.1f, %.1f) yaw %.2f; call %d in %d", b.id.c_str(), b.at, b.s, b.v, b.door, b.turn, b.pose.pos.x, b.pose.pos.y, b.pose.pos.z, b.pose.yaw, int(call_.on), int(call_.in));
+  std::snprintf(s, sizeof s, "%s at %d, s %.1f of %.1f, %.1f m/s, out %.2f%s%s, door %.2f, turn %.2f, (%.1f, %.1f, %.1f) yaw %.2f; call %d in %d", b.id.c_str(), b.at, b.s, b.li >= 0 && size_t(b.li) < b.legs.size() ? b.legs[size_t(b.li)].s1 : 0.0, b.v, b.shift, b.passing ? " passing" : "", b.ram ? " pushing" : "", b.door, b.turn, b.pose.pos.x, b.pose.pos.y, b.pose.pos.z, b.pose.yaw, int(call_.on), int(call_.in));
   return s;
 }
 std::string BusLine::debugFleet() const {

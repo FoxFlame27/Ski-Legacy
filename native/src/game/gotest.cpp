@@ -1,6 +1,8 @@
 #include "game/gotest.h"
 #include "game/bot_rescue.h"
 #include "game/people.h"
+#include "game/people_bump.h"
+#include "world/piste_edges.h"
 #include <string>
 #include "core/log.h"
 #include "player/player.h"
@@ -99,6 +101,73 @@ void rescueTest(Npcs& npcs, BotRescue& heli) {
     if (heli.active()) heli.clear();
   }
   SL_INFO("[rescuesim] taken %d, still there %d, %.0f s on average, %.0f s at worst", took, lost, sum / std::max(1, took), worst);
+}
+
+void softTest(Player& P, World& W, PisteEdges& edges) {
+  constexpr double H = 1.0 / 120, F = 1.0 / 60;
+  (void)W;
+  // people: on the village's square
+  const dvec2 at(4, 34);
+  static const char* WHAT[4] = {"one person in your way", "a row of nine shoulder to shoulder", "a closed ring round you", "two in a doorway's width, walls beside them left out"};
+  for (int what = 0; what < 4; what++) {
+    P.doll.letGo(); P.teleport(at.x, at.y, PI); P.setSkisOn(false);
+    std::vector<dvec3> men;
+    const dvec3 p0 = P.pos;
+    if (what == 0) men.push_back(p0 + dvec3(0.05, 0, -2));
+    else if (what == 1) for (int i = -4; i <= 4; i++) men.push_back(p0 + dvec3(i * 0.55, 0, -2));
+    else if (what == 2) for (int i = 0; i < 8; i++) men.push_back(p0 + dvec3(std::sin(i * PI / 4) * 0.72, 0, std::cos(i * PI / 4) * 0.72));
+    else { men.push_back(p0 + dvec3(-0.3, 0, -2)); men.push_back(p0 + dvec3(0.3, 0, -2)); }
+    PeopleBump bump;
+    PlayerControls c; c.moveY = 1;
+    double t = 0, past = -1, nearest = 9, throughT = 0;
+    for (; t < 12; t += F) {
+      for (double s = 0; s < F - 1e-6; s += H) P.fixedUpdate(H, c);
+      bump.begin(P.pos);
+      for (const dvec3& m : men) { bump.add(m); const double d = std::hypot(m.x - P.pos.x, m.z - P.pos.z); nearest = std::min(nearest, d); if (d < 0.3) throughT += F; }
+      const PeopleBump::Out o = bump.step(std::hypot(P.vel.x, P.vel.z), true, F);
+      if (o.on) P.softBump(o.away, o.depth, o.fresh, false);
+      if (std::hypot(P.pos.x - p0.x, P.pos.z - p0.z) > 3.2) { past = t; break; }
+    }
+    SL_INFO("[softtest] %s: %s after %.1f s, nearest %.2f m, %.1f s closer than 0.3 m, %s", WHAT[what], past >= 0 ? "past" : "STILL HELD UP", t, nearest, throughT, P.mode == PlayerMode::Walk ? "standing" : "NOT ON FOOT");
+  }
+  // the piste's poles
+  uint32_t seed = 5;
+  auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return double(seed >> 8) / double(1u << 24); };
+  for (double kmh : {4.0, 10.0, 25.0, 60.0, 110.0}) {
+    int n = 0, touched = 0, fell = 0, stuck = 0; double keep = 0, through = 0;
+    for (int k = 0; k < 160; k++) {
+      dvec3 q; dvec2 al; edges.pole(size_t(rnd() * double(edges.poles() - 1)), q, al);
+      const bool foot = kmh < 5;
+      const double v = kmh / 3.6, off = (rnd() - 0.5) * 0.4, back = std::max(1.2, v * 0.4);
+      const dvec2 dir = glm::normalize(al), side(dir.y, -dir.x), s0 = dvec2(q.x, q.z) - dir * back + side * off;
+      P.doll.letGo(); P.teleport(s0.x, s0.y, std::atan2(dir.x, dir.y)); P.setSkisOn(!foot);
+      if (!foot) { P.parked = false; P.vel = dvec3(dir.x, 0, dir.y) * v; }
+      PlayerControls c; if (foot) c.moveY = 1; else c.front = true;
+      bool on = false; double before = -1, after = -1, in = 0; dvec3 last = P.pos;
+      const double T = foot ? 3 : 1.2;
+      for (double t = 0; t < T; t += F) {
+        const double sp = std::hypot(P.vel.x, P.vel.z);
+        for (double s = 0; s < F - 1e-6; s += H) P.fixedUpdate(H, c);
+        const PisteEdges::Touch h = edges.brush(P.pos, dvec2(P.vel.x, P.vel.z), F);
+        edges.update(F);
+        if (h.on && !on) { on = true; before = sp; }
+        if (h.on && P.mode != PlayerMode::Fall) { const bool round = foot || sp < 1.4; if (!round || h.depth > 0) P.softBump(h.away, round ? h.depth : 0, h.fresh, true); }
+        if (on && after < 0) after = std::hypot(P.vel.x, P.vel.z);
+        if (std::hypot(P.pos.x - q.x, P.pos.z - q.z) < 0.2) in += F;
+        last = P.pos;
+        if (P.mode == PlayerMode::Fall) break;
+      }
+      (void)last;
+      n++;
+      if (!on) continue;
+      touched++; if (P.mode == PlayerMode::Fall) fell++;
+      if (before > 0.5) keep += after / before; else keep += 1;
+      through += in;
+      if ((P.pos.x - q.x) * dir.x + (P.pos.z - q.z) * dir.y < 0.1 && P.mode != PlayerMode::Fall) stuck++;
+      edges.update(3);
+    }
+    SL_INFO("[softtest] poles at %.0f km/h: %d tries, %d touched, %d falls, %d not past it, %.0f %% of the speed kept, %.2f s inside a pole on average", kmh, n, touched, fell, stuck, 100 * keep / std::max(1, touched), through / std::max(1, touched));
+  }
 }
 
 } // namespace sl

@@ -13,7 +13,7 @@ class PeopleBump {
 public:
   static constexpr double R = 0.46;   // (between the two of you, middle to middle)
   struct Out { bool on = false, fresh = false; dvec2 away{0}; double depth = 0; };
-  void begin(const dvec3& me) { me_ = me; push_ = dvec2(0); touch_ = near_ = false; r_ = R * (1 - 0.8 * ease(held_, 0.7, 1.6)); }
+  void begin(const dvec3& me) { me_ = me; push_ = dvec2(0); touch_ = near_ = false; r_ = R * (1 - ease(held_, 0.7, 1.7)); }
   void add(const dvec3& p) {
     const double dx = me_.x - p.x, dz = me_.z - p.z;
     if (std::fabs(dx) > R || std::fabs(dz) > R || std::fabs(me_.y - p.y) > 1.5) return;

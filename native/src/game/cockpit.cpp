@@ -131,7 +131,7 @@ void Cockpit::atlas() {
   for (int f = 0; f < 3; f++) {
     c.font(std::string(f == 0 ? "500 " : "700 ") + std::to_string(int(PX[f])) + "px Barlow Condensed");
     for (int ch = 32; ch < 128; ch++) {
-      if (f == 2 && !(std::isdigit(ch) || std::strchr("PRNDS-+ ", ch))) { continue; }
+      if (f == 2 && !(std::isdigit(ch) || std::strchr("PRNDS-+ .:", ch) || ch == 127)) { continue; }
       const std::string s = ch == 127 ? std::string("\xC2\xB0") : std::string(1, char(ch));
       const float adv = c.measureText(s), w = adv + 6, h = PX[f] * 1.16f;
       const vec2 p = place(w, h);
@@ -338,6 +338,13 @@ void Cockpit::gatherMap(double) {
 }
 // heading up, you in the lower third; `across`: metres over its width; w: the roads' width on the glass
 void Cockpit::map(float a0, float b0, float a1, float b1, float across, float w, Col edge, Col me) {
+  const bool centre = kind_ != H125 && a1 - a0 > 0.1f;   // (the BMW has a second, small map between its scales: that one stays a map)
+  if (centre) {
+    const float foot = 0.0098f;
+    tabs(a0, b0, a1, Dark);
+    if (page_) { rect(0, Dark, a0, b0 + foot, a1, b1); pages(a0, b0 + foot, a1, b1); return; }
+    across *= 1; b0 += foot;
+  }
   const float k = (a1 - a0) / across, ca = (a0 + a1) / 2, cb = b0 + (b1 - b0) * 0.33f;
   const float sy = float(std::sin(s_.yaw)), cy = float(std::cos(s_.yaw));
   auto to = [&](float x, float z) { const float dx = float(double(x) - s_.pos.x), dz = float(double(z) - s_.pos.z); return vec2(ca + (-dx * cy + dz * sy) * k, cb + (dx * sy + dz * cy) * k); };
@@ -368,6 +375,87 @@ void Cockpit::map(float a0, float b0, float a1, float b1, float across, float w,
   disc(2, Main, {ca, cb}, w * 2.3f); icon(3, kind_ == Tesla ? Red : me, Arrow, {ca, cb}, w * 3.0f);
   const vec2 n = vec2(a1, b1) - vec2(w * 3.4f);
   icon(2, Grey, Arrow, n, w * 2.6f, float(s_.yaw) + float(PI));
+}
+
+// ---------------------------------------------------------------- the other pages of the centre screen
+void Cockpit::tabs(float a0, float b0, float a1, Col back) {
+  static const char* NAME[PAGES] = {"MAP", "TRIP", "CAR", "WEATHER"};
+  const float h = 0.0098f, W = a1 - a0, key = 0.0150f, w = (W - key) / PAGES, m = b0 + h * 0.5f, t = std::min(0.0058f, w * 0.185f);
+  rect(1, back, a0, b0, a1, b0 + h);
+  for (int i = 0; i < PAGES; i++) {
+    const float x = a0 + w * (float(i) + 0.5f);
+    text(3, i == page_ ? White : Grey, NAME[i], {x, m - 0.0004f}, t);
+    if (i == page_) rect(3, Accent, x - w * 0.36f, b0 + h - 0.0011f, x + w * 0.36f, b0 + h);
+  }
+  if (!s_.key.empty()) {   // (the key that turns the page, as a key)
+    const float r = 0.0036f, x = a1 - key * 0.5f;
+    rect(3, turned_ < 0.25 ? Accent : White, x - r * 1.25f, m - r, x + r * 1.25f, m + r);
+    text(4, Dark, s_.key.substr(0, 3), {x, m}, 0.0056f / std::max(1.f, float(std::min<size_t>(3, s_.key.size())) * 0.62f));
+  }
+}
+void Cockpit::pages(float a0, float b0, float a1, float b1) {
+  const float W = a1 - a0, H = b1 - b0, u = std::min(H / 0.075f, W / 0.135f);   // (u: the letters' measure on this screen)
+  char buf[48];
+  auto X = [&](float f) { return a0 + W * f; };
+  auto Y = [&](float f) { return b0 + H * f; };
+  auto fact = [&](float fx, float fy, const char* name, const std::string& value, const char* unit, Col c = White) {
+    const float x = X(fx);
+    text(2, Grey, name, {x, Y(fy) + 0.0098f * u}, 0.0052f * u, -1, 0);
+    const float e = text(2, c, value, {x, Y(fy)}, 0.0112f * u, -1, 2);
+    if (*unit) text(2, Grey, unit, {x + e + 0.0014f * u, Y(fy) - 0.0012f * u}, 0.0054f * u, -1, 0);
+  };
+  auto bar = [&](float fx0, float fx1, float fy, float v, Col c) {
+    rect(1, Dim, X(fx0), Y(fy), X(fx1), Y(fy) + 0.0022f * u);
+    rect(2, c, X(fx0), Y(fy), X(fx0) + (X(fx1) - X(fx0)) * sat(v), Y(fy) + 0.0022f * u);
+  };
+  if (page_ == 1) {   // ---- your trip: how far, how long, how fast, the last three minutes as a line
+    std::snprintf(buf, sizeof buf, trip_ < 100 ? "%.1f" : "%.0f", trip_); fact(0.05f, 0.72f, "Distance", buf, "km");
+    const int t = int(tripT_);
+    if (t >= 3600) std::snprintf(buf, sizeof buf, "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60); else std::snprintf(buf, sizeof buf, "%d:%02d", t / 60, t % 60);
+    fact(0.40f, 0.72f, "Driving time", buf, "");
+    std::snprintf(buf, sizeof buf, "%d", tripT_ > 3 ? int(std::lround(trip_ / tripT_ * 3600)) : 0); fact(0.05f, 0.42f, "Average", buf, "km/h");
+    std::snprintf(buf, sizeof buf, "%d", int(std::lround(top_))); fact(0.40f, 0.42f, "Fastest", buf, "km/h", Accent);
+    std::snprintf(buf, sizeof buf, "%d", int(std::lround(s_.pos.y))); fact(0.72f, 0.72f, "Altitude", buf, "m");
+    std::snprintf(buf, sizeof buf, "%.1f", s_.dyn && s_.dyn->electric ? use_ * 2.1 : use_); fact(0.72f, 0.42f, "Now", buf, s_.dyn && s_.dyn->electric ? "kWh/100" : "l/100");
+    const float g0 = X(0.05f), g1 = X(0.95f), y0 = Y(0.06f), y1 = Y(0.29f);
+    line(1, Dim, {g0, y0}, {g1, y0}, 0.0004f * u);
+    float most = 60;
+    for (float s : log_) most = std::max(most, s);
+    for (size_t i = 1; i < log_.size(); i++) {
+      auto p = [&](size_t k) { return vec2(g1 - (g1 - g0) * float(log_.size() - 1 - k) / 119.f, y0 + (y1 - y0) * log_[k] / most); };
+      line(2, Accent, p(i - 1), p(i), 0.0009f * u);
+    }
+  } else if (page_ == 2) {   // ---- the car: what is hurt, what the engine gives, the tyres' grip
+    const float hurt = float(s_.damage), pw = float(power_);
+    std::snprintf(buf, sizeof buf, "%d", 100 - int(std::lround(hurt * 100))); fact(0.05f, 0.72f, "Condition", buf, "%", hurt > 0.4f ? Red : hurt > 0.12f ? Amber : Green);
+    bar(0.05f, 0.44f, 0.60f, 1 - hurt, hurt > 0.4f ? Red : hurt > 0.12f ? Amber : Green);
+    std::snprintf(buf, sizeof buf, "%d", int(std::lround(std::fabs(pw) * 100))); fact(0.05f, 0.36f, pw < -0.02f ? "Braking" : "Power", buf, "%");
+    bar(0.05f, 0.44f, 0.24f, std::fabs(pw), pw < 0 ? Green : Accent);
+    const char* say = hurt > 0.4f ? "Drive to the garage" : hurt > 0.12f ? "Bodywork damaged" : s_.hand ? "Handbrake on" : s_.icy > 0.4 ? "Icy road ahead" : "All systems fine";
+    text(2, hurt > 0.4f ? Red : hurt > 0.12f || s_.hand || s_.icy > 0.4 ? Amber : White, say, {X(0.05f), Y(0.09f)}, 0.0066f * u, -1, 0);
+    const vec2 m(X(0.75f), Y(0.50f));   // (the g meter)
+    const float r = 0.0245f * u;
+    arc(1, Dim, m, r - 0.0006f * u, r, 0, float(TAU)); arc(1, Dim, m, r * 0.5f - 0.0005f * u, r * 0.5f, 0, float(TAU));
+    line(1, Dim, m - vec2(r, 0), m + vec2(r, 0), 0.0004f * u); line(1, Dim, m - vec2(0, r), m + vec2(0, r), 0.0004f * u);
+    disc(3, s_.slip > 0.35 ? Red : Accent, m + vec2(gx_, -gz_) * r * 0.8f, 0.0026f * u);
+    std::snprintf(buf, sizeof buf, "%.1f g", double(std::sqrt(gx_ * gx_ + gz_ * gz_))); text(2, White, buf, {m.x, m.y - r - 0.0066f * u}, 0.0066f * u);
+  } else {   // ---- the weather up here and what is coming
+    std::snprintf(buf, sizeof buf, "%d\xC2\xB0", temp_);
+    const float e = text(2, White, buf, {X(0.05f), Y(0.74f)}, 0.0215f * u, -1, 2);
+    text(2, White, s_.weather, {X(0.05f) + e + 0.0060f * u, Y(0.80f)}, 0.0098f * u, -1);
+    if (!s_.later.empty()) text(2, Grey, s_.later, {X(0.05f) + e + 0.0060f * u, Y(0.66f)}, 0.0062f * u, -1, 0);
+    std::snprintf(buf, sizeof buf, "%d", int(std::lround(s_.wind * 72))); fact(0.05f, 0.32f, "Wind", buf, "km/h");
+    std::snprintf(buf, sizeof buf, "%d", int(std::lround(s_.pos.y))); fact(0.38f, 0.32f, "Altitude", buf, "m");
+    text(2, Grey, "Road", {X(0.70f), Y(0.32f) + 0.0098f * u}, 0.0052f * u, -1, 0);
+    const char* road = s_.icy > 0.4 ? "Icy" : s_.snow > 0.35 ? "Snowy" : s_.wet > 0.3 ? "Wet" : "Clear";
+    text(2, s_.icy > 0.4 ? Red : s_.snow > 0.35 || s_.wet > 0.3 ? Amber : Green, road, {X(0.70f), Y(0.32f)}, 0.0100f * u, -1);
+    // (the days's height profile of the weather: how cold it is from the valley to the top)
+    for (int i = 0; i < 4; i++) {
+      const int at = 500 + i * 1000; const float x = X(0.05f + 0.24f * float(i));
+      std::snprintf(buf, sizeof buf, "%d m", at); text(2, Grey, buf, {x, Y(0.13f)}, 0.0052f * u, -1, 0);
+      std::snprintf(buf, sizeof buf, "%d\xC2\xB0", int(std::lround(2 - at * 0.0065))); text(2, White, buf, {x, Y(0.13f) - 0.0070f * u}, 0.0066f * u, -1);
+    }
+  }
 }
 
 // ---------------------------------------------------------------- the helicopter's
@@ -491,6 +579,11 @@ void Cockpit::update(double dt, const State& s) {
   sweep_ = s.start > 0.5 && s.start < 1.9 ? std::pow(std::sin((s.start - 0.5) / 1.4 * PI), 2.0) : 0;
   blink_ = std::fmod(blink_ + dt, 0.6);
   trip_ += s.speed * dt / 1000;
+  if (s.start < 0.05) { trip_ = 0; tripT_ = 0; top_ = 0; log_.clear(); }   // (a new trip)
+  turned_ += dt;
+  if (s.speed > 0.3) tripT_ += dt;
+  top_ = std::max(top_, s.speed * 3.6);
+  if ((logT_ -= dt) <= 0) { logT_ = 1.5; log_.push_back(float(s.speed * 3.6)); if (log_.size() > 120) log_.erase(log_.begin()); }
   ease(use_, s.speed > 1 ? clamp(4 + 18 * s.load * (8 / std::max(4.0, s.speed)) * 2 - 6 * s.brake, 0.0, 40.0) : 0, 2.0);
   if ((tick_ -= dt) <= 0) {   // (digits that can be read)
     tick_ = 0.1;

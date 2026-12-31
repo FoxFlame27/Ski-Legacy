@@ -25,7 +25,7 @@ bool inBox(const Collider& c, double x, double z, double pad) {
 }
 
 void SnowDrifts::build(gfx::Device& dev, const std::vector<Collider>& cols, const std::function<double(double, double)>& ground,
-                       const std::function<bool(double, double)>& free) {
+                       const std::function<bool(double, double)>& free, const std::function<bool(double, double)>& room) {
   std::vector<const Collider*> houses;
   for (const Collider& c : cols)
     if (c.r < 0 && !c.soft && !c.rail && c.brk <= 0 && c.hw > 2.2 && c.hd > 2.2 && c.hw < 40 && c.hd < 40 && c.top > ground(c.x, c.z) + 2.5) houses.push_back(&c);
@@ -71,8 +71,10 @@ void SnowDrifts::build(gfx::Device& dev, const std::vector<Collider>& cols, cons
         const double s = L * i / N;
         // (round the corner: the ends lean out diagonally, so two walls' banks meet)
         const double lean = i == 0 ? -1 : i == N ? 1 : 0;
+        double least = out[0] * W[size_t(i)];
+        if (room) for (; least < 0.9; least += 0.06) { const dvec2 q = at((a + t * s + n * least).x, (a + t * s + n * least).y); if (!room(q.x, q.y)) break; }
         for (int j = 0; j < R; j++) {
-          const double o = out[j] * W[size_t(i)];
+          const double o = std::max(least, out[j] * W[size_t(i)]);
           const dvec2 l = a + t * (s + lean * std::max(0.0, o) * std::min(1.0, H[size_t(i)] / 0.14)) + n * o, w = at(l.x, l.y);
           const double g = ground(w.x, w.y), y = H[size_t(i)] < 0.02 ? g - 0.25 : g + up[j] * H[size_t(i)] - (j == R - 1 ? 0.05 : 0.0);
           G.second.pos.push_back(vec3(dvec3(w.x, y, w.y) - G.first));

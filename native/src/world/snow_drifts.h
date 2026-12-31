@@ -13,9 +13,10 @@ namespace sl {
 struct Collider;
 class SnowDrifts {
 public:
-  /// free(x, z): nothing may lie here (a door, a street, a car park)
+  /// free(x, z): nothing may lie here (a door, a street, a car park); room(x, z): inside a room you can walk into (none of
+  /// it reaches through the wall)
   void build(gfx::Device& dev, const std::vector<Collider>& cols, const std::function<double(double, double)>& ground,
-             const std::function<bool(double, double)>& free);
+             const std::function<bool(double, double)>& free, const std::function<bool(double, double)>& room = {});
   void submit(Renderer& r, const dvec3& cam) const;
   size_t walls() const { return walls_; }
   /// how high the drift lies over the ground at a place (you stand on it, not in it); 0 beside them

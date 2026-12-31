@@ -58,16 +58,18 @@ void main() {
   } else if (kind == 9) {
     // a ski's whole length gone over the snow (world/snowtrails skiSweep), extra: its angle to the way it went. Along itself
     // it cuts a groove; the more it lies across, the wider and shallower it scrapes, in fine ridges along the ski
+    // (W: the groove's half width, never less than the map can show, or it falls apart into beads; shallower for it)
     float sa = sin(vC.z), ca = cos(vC.z), as = abs(sa), HL = 0.16 + 0.64 * smoothstep(0.06, 0.32, as), W = max(0.048, uTexel * 1.2);
-    float hh = max(vHalfM.x - HL * ca - 0.12, 0.0);
+    float hh = max(vHalfM.x - HL * ca - 0.12, 0.0);   // (en: one mark runs well into the next, or a coarse map shows a dash for each)
     vec2 q = vec2(y * vHalfM.x, xm);
     float n = -q.x * sa + q.y * ca, u = q.x * ca + q.y * sa;
-    float eb = abs(q.y) - (HL * as + 0.048 * ca), en = abs(n) - (hh * as + 0.048), eu = abs(u) - (hh * ca + HL);
+    float eb = abs(q.y) - (HL * as + W * ca), en = abs(n) - (hh * as + 1.5 * W), eu = abs(u) - (hh * ca + HL);
     float U = 1.0 + max(max(eb, en), eu) / W, B = 1.0 + eb / W;
     float in2 = 1.0 - smoothstep(-0.03, 0.03, max(en, eu)), slide = smoothstep(0.05, 0.40, as);
     float trough = 1.0 - smoothstep(0.55, 1.0, U);
     float edgeCut = smoothstep(0.75, 1.0, B) * (1.0 - smoothstep(1.0, 1.15, B)) * 0.4 * in2;
     float bw = 1.0 + 0.6 * slide;
+    s *= mix(pow(0.048 / W, 0.7), 1.0, slide);
     float lumps = vn2(vec2(q.x * ca + vC.x * 3.0, n - vC.x) * 9.0 + vC.w);
     float berm = smoothstep(1.0, 1.0 + 0.25 * bw, B) * (1.0 - smoothstep(1.0 + 0.35 * bw, 1.0 + 1.0 * bw, B)) * in2 * mix(1.0, 0.45 + lumps, slide);
     float ph = n - vC.x, sharp = 1.0 - smoothstep(0.012, 0.045, uTexel);

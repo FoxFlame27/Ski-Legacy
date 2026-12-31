@@ -115,6 +115,9 @@ public:
   /// model's bounds), base height, height
   struct Placed { std::string m; double x = 0, z = 0, yaw = 0, hw = 0, hd = 0, y = 0, h = 0; };
   const std::vector<Placed>& placed() const { return placed_; }
+  /// the shops' real rooms behind their windows, as placed (game/shop_walk): the room's model, room -> world
+  struct ShopRoom { std::string what; glm::dmat4 M{1}; };
+  const std::vector<ShopRoom>& shopRooms() const { return shopRooms_; }
   const nlohmann::json* data() const { return j_.get(); }
   const std::vector<dvec2>& walkNodes() const { return nodes_; }
   const std::vector<std::vector<int>>& walkAdj() const { return adj_; }
@@ -128,6 +131,7 @@ private:
   void newSkiShop(nlohmann::json& j, std::vector<uint8_t>& bin, World& world, const std::function<std::shared_ptr<Model>(const std::string&)>& model) const;
   std::vector<Move> moves_;
   mutable std::vector<Placed> placed_;
+  mutable std::vector<ShopRoom> shopRooms_;
   bool loaded_ = false;
   double x0_ = 0, z0_ = 0, step_ = 2;
   int nx_ = 0, nz_ = 0;

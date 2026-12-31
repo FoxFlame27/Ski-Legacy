@@ -66,8 +66,36 @@ void SceneFx::init(gfx::Device& dev, AssetManager& assets, const Resort& resort,
 
   // ---- flags: the plaza's row of three (flags.js: west of the tree, the row across the radius), each World Cup finish
   {
-    double a = -0.7, r = 25, x = std::sin(a) * r, z = -6 - std::cos(a) * r;
-    for (int k = 0; k < 3; k++) { double o = (k - 1) * 3.2; masts_.push_back({dvec3(x + std::cos(a) * o, 0, z + std::sin(a) * o), k}); }
+    // (Dec 31 2026, the user: "why are there flags in this building": the village grew over their place) the first place round
+    // the square, from the old one on, where no house, street or run is within reach of the poles and the cloth
+    int why[4] = {0, 0, 0, 0};
+    auto free = [&](dvec2 p, double room) {
+      for (const VillageBuilding& b : world.village().buildings()) {
+        const double c = std::cos(b.yaw), s = std::sin(b.yaw), dx = p.x - b.x, dz = p.y - b.z;
+        const double lx = std::fabs(dx * c - dz * s) - b.w / 2, lz = std::fabs(dx * s + dz * c) - b.d / 2;
+        if (std::hypot(std::max(lx, 0.0), std::max(lz, 0.0)) < room) { why[0]++; return false; }
+      }
+      if (world.roadGap && world.roadGap(p.x, p.y) < room - 1.4) { why[1]++; return false; }
+      { const CorridorHit run = world.runAt(p.x, p.y); if (run.any && run.d < 2.0) { why[2]++; return false; } }
+      for (const Village::Street& s : world.village().streets()) for (size_t i = 0; i + 1 < s.pts.size(); i++) {
+        const dvec2 a = s.pts[i], d = s.pts[i + 1] - a;
+        const double t = std::clamp(glm::dot(p - a, d) / std::max(1e-9, glm::dot(d, d)), 0.0, 1.0);
+        if (glm::length(p - a - d * t) < s.w / 2 + 0.9) { why[1]++; return false; }
+      }
+      if (std::fabs(world.groundHeight(p.x, p.y, 1e9) - world.height(p.x, p.y)) > 1.5) { why[3]++; return false; }
+      return true;
+    };
+    bool stood = false;
+    for (double room : {4.6, 3.6}) for (double r : {25.0, 22.0, 28.0, 19.0, 31.0, 16.0, 34.0, 13.0, 38.0, 42.0}) for (int i = 0; i < 63 && !stood; i++) {
+      const double a = -0.7 + (i % 2 ? 1 : -1) * ((i + 1) / 2) * 0.1, x = std::sin(a) * r, z = -6 - std::cos(a) * r;
+      dvec2 at[3]; bool ok = true;
+      for (int k = 0; k < 3; k++) { const double o = (k - 1) * 3.2; at[k] = dvec2(x + std::cos(a) * o, z + std::sin(a) * o); ok = ok && free(at[k], room); }
+      if (!ok) continue;
+      for (int k = 0; k < 3; k++) masts_.push_back({dvec3(at[k].x, 0, at[k].y), k});
+      stood = true;
+      SL_INFO("flags: the square's three at (%.1f, %.1f)", x, z);
+    }
+    if (!stood) SL_WARN("flags: no place round the square (houses %d, roads %d, runs %d, ground %d)", why[0], why[1], why[2], why[3]);
     if (play)
       for (const Course& c : play->courses) {
         if (c.bus) continue;

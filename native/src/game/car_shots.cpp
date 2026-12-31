@@ -82,6 +82,8 @@ int carShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
       const double turn = std::clamp(-w.steer * 3, -1.75, 1.75);
       Cockpit::State cs;
       cs.pos = dvec3(0); cs.speed = 17; cs.rpm = 2600; cs.gear = 'D'; cs.gi = 2; cs.start = 9; cs.dyn = nullptr;
+      cs.weather = "Snow flurries"; cs.later = "Later: Clear"; cs.key = "G"; cs.wind = 0.3; cs.snow = 0.4; cs.lat = 2; cs.along = 1.5;
+      if (const char* e = std::getenv("SKI_LEGACY_PAGE")) while (cockpit.page() != std::atoi(e) % 4) cockpit.nextPage();
       { static CarDyn dy; dy = carDyn(s.name); cs.dyn = &dy; }
       for (int k = 0; k < 60; k++) cockpit.update(1 / 30.0, cs);
       const dvec3 e0 = Drive::eyeAt(T, w.yaw, w.pitch, 0, 0);

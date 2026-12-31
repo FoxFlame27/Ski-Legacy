@@ -17,7 +17,7 @@ const WindowPlan* windowPlan(const std::string& model) {
     {"village/clinic", {W::Office, 1}}, {"village/fire_station", {W::Office, 1}}, {"village/garages", {W::House, 7}},
     {"village/hotel_lodge", {W::House, 18}}, {"village/hotel_tyrol", {W::House, 1}}, {"village/hotel_valais", {W::House, 9}},
     {"village/lift_hall", {W::Hall, 12.1, false, "village/lift_hall_lit", -5.25, 0.5, 99}}, {"village/restaurant_stube", {W::House, 8.4, false, "village/restaurant_stube_lit", -6.77, 0.8}},
-    {"village/shop_pastel", {W::House, 9.5, false, "village/shop_pastel_lit", -5.26, 0.47}}, {"village/shop_timber", {W::House, 1, true, "village/shop_timber_lit", -0.15, 0.45, 3.0, 0.5}}, {"village/shop_townhouse", {W::House, 7.8, false, "village/shop_townhouse_lit", -7.41}},
+    {"village/shop_pastel", {W::House, 9.5, false, "village/shop_pastel_lit", -5.26, 0.47}}, {"village/shop_timber", {W::House, 1, true, "village/shop_timber_lit", -0.15, 0.45, 3.0, 0.5, {{-7.2, 0.1, -6.2, 7.2, 3.7, 5.95}, {-7.2, 0.1, 5.90, -1.3, 3.7, 6.168}, {1.3, 0.1, 5.90, 7.2, 3.7, 6.168}}}}, {"village/shop_townhouse", {W::House, 7.8, false, "village/shop_townhouse_lit", -7.41}},
     {"village/skischool", {W::House, 1}}, {"village/town_hall", {W::House, 9.5}}};
   const auto it = P.find(model);
   return it == P.end() ? nullptr : &it->second;
@@ -34,9 +34,51 @@ struct Pane {
 };
 }
 
+/// what of these triangles lies in the box goes; those across its sides are cut there
+static void cutBox(std::vector<float>& vb, size_t st, std::vector<uint32_t>& idx, dvec3 lo, dvec3 hi) {
+  std::vector<uint32_t> out;
+  out.reserve(idx.size());
+  std::vector<std::vector<float>> poly, in, off;
+  auto emit = [&](const std::vector<std::vector<float>>& p) {
+    if (p.size() < 3) return;
+    const uint32_t base = uint32_t(vb.size() / st);
+    for (const auto& v : p) vb.insert(vb.end(), v.begin(), v.end());
+    for (uint32_t k = 1; k + 1 < p.size(); k++) for (uint32_t v : {base, base + k, base + k + 1}) out.push_back(v);
+  };
+  for (size_t t = 0; t + 2 < idx.size(); t += 3) {
+    dvec3 a(1e30), b(-1e30);
+    for (size_t c = 0; c < 3; c++) { const float* p = &vb[idx[t + c] * st]; a = glm::min(a, dvec3(p[0], p[1], p[2])); b = glm::max(b, dvec3(p[0], p[1], p[2])); }
+    if (a.x >= hi.x || b.x <= lo.x || a.y >= hi.y || b.y <= lo.y || a.z >= hi.z || b.z <= lo.z) { for (size_t c = 0; c < 3; c++) out.push_back(idx[t + c]); continue; }
+    poly.clear();
+    for (size_t c = 0; c < 3; c++) { const size_t v = idx[t + c] * st; poly.emplace_back(vb.begin() + std::ptrdiff_t(v), vb.begin() + std::ptrdiff_t(v + st)); }
+    for (int side = 0; side < 6 && poly.size() > 2; side++) {   // (what lies beyond this side stays, the rest goes on to the next)
+      const size_t ax = size_t(side % 3);
+      const double at = side < 3 ? lo[int(ax)] : hi[int(ax)], sg = side < 3 ? 1 : -1;
+      in.clear(); off.clear();
+      for (size_t k = 0; k < poly.size(); k++) {
+        const auto &p = poly[k], &q = poly[(k + 1) % poly.size()];
+        const double d0 = (double(p[ax]) - at) * sg, d1 = (double(q[ax]) - at) * sg;
+        (d0 >= 0 ? in : off).push_back(p);
+        if ((d0 >= 0) != (d1 >= 0)) {
+          std::vector<float> m(st);
+          const float f = float(d0 / (d0 - d1));
+          for (size_t z = 0; z < st; z++) m[z] = p[z] + (q[z] - p[z]) * f;
+          in.push_back(m); off.push_back(std::move(m));
+        }
+      }
+      emit(off);
+      poly.swap(in);
+    }
+  }
+  idx.swap(out);
+}
+
 bool windowPart(const WindowPlan& plan, const std::string& material, std::vector<float>& vb, int stride, std::vector<uint32_t>& idx) {
   if (material == "kit_curtain") return false;   // (the shader hangs its own, behind the glass)
-  if (!windowGlass(material)) return true;
+  if (!windowGlass(material)) {
+    for (const std::array<double, 6>& c : plan.cut) cutBox(vb, size_t(stride), idx, dvec3(c[0], c[1], c[2]) / plan.scale, dvec3(c[3], c[4], c[5]) / plan.scale);
+    return true;
+  }
   const size_t st = size_t(stride), n = vb.size() / st, T = idx.size() / 3;
   const double K = plan.scale;
   auto pos = [&](uint32_t v) { return dvec3(vb[v * st], vb[v * st + 1], vb[v * st + 2]) * K; };

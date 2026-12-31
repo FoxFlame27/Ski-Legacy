@@ -1100,6 +1100,17 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
     }
     return false;
   };
+  // (and everything in the flat disc the rim turns in: some models' picks leave out a part of the rim, which then stayed
+  // behind when the wheel turned)
+  auto inWheel = [&](const Tri& t) {
+    if (!sp || !sp->hasSteer || !sp->steerFit) return false;
+    const vec3 A(0, -std::sin(sp->steerTilt), std::cos(sp->steerTilt)), U(0, A.z, -A.y);
+    for (const vec3& p : t.p) {
+      const vec3 q = p - sp->steerC;
+      if (std::fabs(q.x) > 0.24f || std::fabs(glm::dot(q, A) - sp->steerAlong) > 0.040f || std::hypot(q.x, glm::dot(q, U)) > sp->steerRimR + 0.008f) return false;
+    }
+    return true;
+  };
   // the mirrors' glass: a material of its own each, turned the way its driver sets it (game/cabin)
   const CabinSpec* cab = sp ? cabinOf(sp->name) : nullptr;
   const size_t nMat = m.materials.size(), nMir = cab ? cab->mirrors.size() : 0;
@@ -1127,7 +1138,7 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
     vec3 cen = (t.p[0] + t.p[1] + t.p[2]) / 3.f;
     int part = 4;
     bool paint = size_t(t.mat) < m.materials.size() && m.materials[size_t(t.mat)].paint == 1;
-    if (isSteer(cen)) { part = 5; nSteer++; }
+    if (isSteer(cen) || inWheel(t)) { part = 5; nSteer++; }
     else if (byPiece) part = of[ti] < 0 ? 4 : of[ti] < 4 ? of[ti] : of[ti] + 2;
     else if (!paint)
       for (int i = 0; i < 4; i++) {
@@ -1245,6 +1256,7 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
         }
       }
       float out = 0;
+      if (sp->steerFit) std::erase_if(cut, [&](const vec2& c) { return std::fabs(c.y - sp->steerAlong) > 0.024f; });   // (the rim, not the paddles behind it)
       for (const vec2& c : cut) out = std::max(out, c.x);
       float lo = 1e9f, hi = -1e9f;
       for (const vec2& c : cut) if (c.x > out - 0.022f) { lo = std::min(lo, c.y); hi = std::max(hi, c.y); }

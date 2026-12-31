@@ -856,7 +856,7 @@ double Player::inBoxes(double x, double z, double feetY) const {
 }
 
 void Player::collide(double speed, double feetY, double above, double h) {
-  if (!scenery_) return;
+  if (!scenery_ || noWalls) return;
   dvec3& p = pos;
   const double R = 0.35;
   const std::vector<int>* near = scenery_->hasResort() ? scenery_->collidersNear(p.x, p.z) : nullptr;
@@ -982,7 +982,13 @@ void Player::softBump(const dvec2& away, double depth, bool fresh, bool heard) {
   if (depth > 0) {
     pos.x += away.x * depth; pos.z += away.y * depth;
     const double vn = vel.x * away.x + vel.z * away.y;
-    if (vn < 0) { vel.x -= away.x * vn; vel.z -= away.y * vn; }
+    if (vn < 0) {   // (you slide off round it, to the side you are on already)
+      vel.x -= away.x * vn; vel.z -= away.y * vn;
+      dvec2 side(away.y, -away.x);
+      if (side.x * vel.x + side.y * vel.z < 0) side = -side;
+      const double s = std::min(0.9, -vn * 0.7);
+      vel.x += side.x * s; vel.z += side.y * s;
+    }
   } else if (fresh) {
     const double keep = 1 - 0.14 / (1 + sp / 12);
     vel.x = vel.x * keep + away.x * std::min(1.0, sp * 0.05); vel.z = vel.z * keep + away.y * std::min(1.0, sp * 0.05);

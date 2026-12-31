@@ -662,6 +662,7 @@ void Drive::frame(double dt, const DriveFrameInput& in) {
     s.pos = pos(); s.yaw = at_.yaw; s.speed = speed(); s.rpm = d.rpm; s.load = d.load; s.brake = d.brkP; s.lat = d.lat; s.along = d.la;
     s.slip = slip(); s.damage = damage(); s.boost = d.boost; s.steer = d.steer; s.gear = d.gear; s.gi = d.gi;
     s.lights = d.lights; s.hand = d.hand; s.crashed = d.crash; s.start = d.start; s.hour = hour_; s.dyn = d.dyn;
+    s.weather = screen.weather; s.later = screen.later; s.key = screen.key; s.wind = screen.wind; s.snow = screen.snow; s.wet = screen.wet; s.icy = screen.icy;
     cockpit_->update(dt, s);
   }
   // a wreck: the car comes to rest, then you are out beside it (the game takes you out: exit is allowed)

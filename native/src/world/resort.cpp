@@ -1452,6 +1452,24 @@ int64_t Resort::hideHandle(int64_t h, KnockedProp& out) {
   return h;
 }
 
+int64_t Resort::hideAt(const std::string& model, const dvec3& at) {
+  for (size_t p = 0; p < props_.size(); p++) {
+    const PropSet& ps = props_[p];
+    if (!ps.model || ps.model->name != model) continue;
+    for (size_t c = 0; c < ps.cells.size(); c++) for (size_t i = 0; i < ps.cells[c].inst.size(); i++)
+      if (glm::length(dvec3(ps.cells[c].inst[i][3]) - at) < 0.5) { KnockedProp kp; const int64_t h = hideHandle(int64_t(p) << 40 | int64_t(c) << 20 | int64_t(i), kp); lastBuild_ = dvec3(1e18); return h; }
+  }
+  return -1;
+}
+
+void Resort::showAgain(int64_t h) {
+  if (h < 0 || size_t(h >> 40) >= props_.size()) return;
+  PropSet& ps = props_[size_t(h >> 40)];
+  if (size_t((h >> 20) & 0xfffff) >= ps.cells.size()) return;
+  Cell& c = ps.cells[size_t((h >> 20) & 0xfffff)];
+  if (const size_t i = size_t(h & 0xfffff); i < c.band.size()) { c.band[i] = 255; lastBuild_ = dvec3(1e18); }
+}
+
 bool Resort::partMatrix(int64_t h, glm::dmat4& M, vec3& bmin, vec3& bmax) const {
   if (h < 0 || size_t(h >> 40) >= props_.size()) return false;
   const PropSet& ps = props_[size_t(h >> 40)];

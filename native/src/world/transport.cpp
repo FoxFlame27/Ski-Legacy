@@ -29,6 +29,21 @@ void parseSteer(const nlohmann::json& c, const std::vector<uint8_t>& bin, CarSpe
   s.steerTilt = q.value("tilt", 0.38f); s.steerRimR = q.value("rimR", 0.185f);
   s.steerTris = arr<float>(q["cen"], bin);
   s.hasSteer = s.steerTris.size() >= 9;
+  // (Dec 31 2026) the wheels' own axes, fitted to every model's rim: the old ones were guesses, up to 5 cm and 16 degrees out,
+  // and the wheel wobbled when it turned
+  struct Fit { const char* name; vec3 c; float tilt, rim, along; };
+  static const Fit FITS[] = {
+    {"car_audi_etron_gt", {0.3668f, 0.8671f, 0.3822f}, 0.3658f, 0.1875f, -0.0184f}, {"car_audi_rs6", {0.3807f, 0.9029f, 0.4630f}, 0.3940f, 0.1860f, -0.0047f},
+    {"car_audi_rs6_full", {0.3805f, 0.9035f, 0.4618f}, 0.3855f, 0.1867f, -0.0046f}, {"car_bmw_x3", {0.3734f, 1.0655f, 0.3072f}, 0.4271f, 0.1861f, 0.0001f},
+    {"car_lamborghini_huracan", {0.3600f, 0.7340f, 0.3357f}, 0.3016f, 0.1824f, -0.0248f}, {"car_mercedes_gls", {0.3939f, 1.1698f, 0.6280f}, 0.4223f, 0.1771f, -0.0481f},
+    {"car_mercedes_sls", {0.4296f, 0.7574f, -0.1018f}, 0.3058f, 0.1863f, -0.0186f}, {"car_tesla_m3", {0.4617f, 0.8083f, 0.6094f}, 0.2618f, 0.2127f, -0.0010f},
+    {"car_tesla_m3_full", {0.4617f, 0.8083f, 0.6094f}, 0.2618f, 0.2128f, -0.0010f}, {"car_toyota_gr_yaris", {0.3277f, 0.9134f, 0.2744f}, 0.4185f, 0.1826f, -0.0105f},
+    {"car_vw_golf_gti", {0.3501f, 0.9131f, 0.3028f}, 0.3855f, 0.1895f, -0.0109f}, {"car_vw_golf_gti_full", {0.3501f, 0.9131f, 0.3028f}, 0.3855f, 0.1895f, -0.0109f},
+  };
+  for (const Fit& f : FITS) if (s.name == f.name) {
+    s.steerC = f.c; s.steerTilt = f.tilt; s.steerRimR = f.rim; s.steerAlong = f.along; s.steerFit = true;
+    s.steerAxis = vec3(0, -std::sin(f.tilt), std::cos(f.tilt));
+  }
 }
 void parsePlateDrop(const nlohmann::json& c, const std::vector<uint8_t>& bin, std::vector<float>& out) {
   if (c.contains("plateDrop") && c["plateDrop"].is_object()) out = arr<float>(c["plateDrop"], bin);

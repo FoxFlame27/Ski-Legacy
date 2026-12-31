@@ -31,7 +31,8 @@ struct CabinSpec {
   int gone = -1;
   vec3 keepLo{0}, keepHi{0};
   float tilt = 0, rimR = 0;
-  bool old(int mat, const vec3& c) const { return inside && mat == gone && !(c.x > keepLo.x && c.y > keepLo.y && c.z > keepLo.z && c.x < keepHi.x && c.y < keepHi.y && c.z < keepHi.z); }
+  int lid = -1;   // (a second material whose pieces above the mirror belong to the old roof)
+  bool old(int mat, const vec3& c) const { return inside && mat == lid && c.y > keepHi.y && c.y < keepHi.y + 0.09f && std::fabs(c.x) < 0.27f && c.z > keepLo.z && c.z < keepHi.z + 0.06f ? true : inside && mat == gone && !(c.x > keepLo.x && c.y > keepLo.y && c.z > keepLo.z && c.x < keepHi.x && c.y < keepHi.y && c.z < keepHi.z); }
 };
 inline const char* OLD_CABIN = "old cabin";   // (the name of that material on the split-up body)
 /// the cabin of a car model ("car_bmw_x3", "car_vw_golf_gti_full"), null when it has none described

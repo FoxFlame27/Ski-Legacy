@@ -87,7 +87,7 @@ void applyChase(TrainChase& C, Camera& cam, const World& world, const Scenery* s
   cam.lookAt(target + C.off, target);
   // (Dec 31 2026, the user: "before entering a tunnel the camera shows the inside of the mountain": it counted as in the tunnel
   // from 60 m before it, and there the mountain is not drawn. Only once the camera itself is under the ground)
-  C.underground = rigid && world.height(cam.pos.x, cam.pos.z) > cam.pos.y + 1.2;
+  C.underground = rigid && world.height(cam.pos.x, cam.pos.z) > cam.pos.y - 0.2;
   C.fov = C.fov < 0 ? fov0 : C.fov + (fov0 - C.fov) * k6;
   cam.fovY = float(C.fov); cam.nearZ = 0.1f;
 }

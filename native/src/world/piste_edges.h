@@ -37,6 +37,8 @@ public:
   void submit(Renderer& r, const dvec3& cam);
   /// (tests) every pole and net against the runs' edges: how many stand on a run or over 2 m off it
   int check(const World& world) const;
+  size_t poles() const { return poles_.size(); }
+  void pole(size_t i, dvec3& at, dvec2& along) const { at = poles_[i].at; along = poles_[i].along; }
 
 private:
   struct Pole { dvec3 at; dvec2 along; float yaw = 0, lean = 0; uint8_t kind = 0; float bend = 0, rate = 0; dvec2 to{0, 1}; };   // kind: diff * 2 + right

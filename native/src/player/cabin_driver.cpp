@@ -174,8 +174,30 @@ void CabinDriver::pose(double dt, const glm::dmat4& g, const CarTemplate& t, dou
     hand(i, H + dvec3(lean * glm::dvec4(SH[i], 0)), C + rad * r, B, glm::normalize(dvec3(side * 0.55, -1.0, -0.15)), dt, J);
   }
   // ---- the legs: down into this car's footwell, the right foot at the pedals
-  for (int i = 0; i < 2; i++)
-    leg(i, H, dvec3(H.x + AN[i].x, S.floor[0] + 0.095, std::max(H.z + 0.56, C.z + 0.24 + (i ? 0.03 : 0.0))), dvec3(i ? -0.20 : 0.24, 1.0, 0.12), J);
+  // (under the wheel: the rim's lowest point stays clear of the thigh and the shin; the foot goes further ahead, the
+  // knees a little apart, until it does)
+  const dvec3 low = C - Uw * (t.rimR - 0.018);
+  for (int i = 0; i < 2; i++) {
+    const double l1 = glm::length(KN[i] - HP[i]), l2 = glm::length(AN[i] - KN[i]);
+    dvec3 best(0), pole(0);
+    double most = -1e9;
+    for (int apart = 0; apart < 3 && most < 0; apart++) for (int k = 0; k <= 8 && most < 0; k++) {
+      const dvec3 h = H + HP[i], p((i ? -0.20 : 0.24) * (1 + 0.6 * apart), 1.0, 0.12);
+      dvec3 an(H.x + AN[i].x, S.floor[0] + 0.095, std::max(H.z + 0.56, C.z + 0.24 + (i ? 0.03 : 0.0)) + 0.025 * k);
+      const double reach = (l1 + l2) * 0.985, dy = an.y - h.y, dx = an.x - h.x;
+      an.z = std::min(an.z, h.z + std::sqrt(std::max(0.01, reach * reach - dy * dy - dx * dx)));
+      const dvec3 kn = bend(h, an, l1, l2, p);
+      auto gap = [&](const dvec3& a, const dvec3& b, double ra, double rb) {   // (seen from the side)
+        const dvec2 A2(a.z, a.y), D2 = dvec2(b.z, b.y) - A2, P2(low.z, low.y);
+        const double f = std::clamp(glm::dot(P2 - A2, D2) / std::max(1e-6, glm::dot(D2, D2)), 0.0, 1.0);
+        const dvec2 o = P2 - (A2 + D2 * f);
+        return (o.y >= 0 || std::fabs(o.x) > std::fabs(o.y) ? glm::length(o) : -glm::length(o)) - glm::mix(ra, rb, f);
+      };
+      const double room = std::min(gap(h, kn, 0.098, 0.078), gap(kn, an, 0.078, 0.055)) - 0.022;   // (a rim's half thickness and a finger)
+      if (room > most) { most = room; best = an; pole = p; }
+    }
+    leg(i, H, best, pole, J);
+  }
   finish(J, g);
 }
 

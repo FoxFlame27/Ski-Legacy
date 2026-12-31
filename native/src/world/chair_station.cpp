@@ -219,14 +219,6 @@ std::shared_ptr<Model> buildGondolaTerminal(gfx::Device& dev, const FontSet& fon
   };
   plate(0, "#0d57a6", "Einstieg", "Entrance", 1);
   plate(700, "#3c434a", "Ausgang", "Exit", -1);
-  // the screen by the gates
-  g.fillStyle("#0a1220"); g.fillRect(0, 600, 1024, 520);
-  g.textAlign("left");
-  g.fillStyle("#ffffff"); fitText(g, name, 50, 690, 78, 930);
-  g.fillStyle("#62d08a"); fitText(g, top ? "Talfahrt nur auf Ski" : "In Betrieb", 50, 780, 62, 930);
-  g.fillStyle("#a8c3dc"); fitText(g, top ? "Down on skis only" : "Open", 50, 846, 48, 930);
-  g.fillStyle("#ffd35a"); fitText(g, "Ski in den K\xc3\xb6" "cher an der T\xc3\xbc" "r", 50, 930, 54, 930);
-  g.fillStyle("#d7dee6"); fitText(g, "Skis into the rack on the door", 50, 992, 44, 930);
   auto uv = [](float x, float y, float w, float h) { return vec4(x / 2048, 1 - (y + h) / 1024, (x + w) / 2048, 1 - y / 1024); };
   const vec4 band = uv(0, 0, 2048, 128);
   for (float q : {-1.f, 1.f}) sign(S, vec3(q * 5.325f, 5.01f, 1.0f), vec3(q, 0, 0), 5.6f, 0.35f, band);
@@ -238,7 +230,7 @@ std::shared_ptr<Model> buildGondolaTerminal(gfx::Device& dev, const FontSet& fon
     K.box(METAL, x - 0.94f, x + 0.94f, 3.85f, 4.35f, float(RAMP_Z) - 0.05f, float(RAMP_Z) + 0.05f, hexColor("#2b3036"));
     for (float d : {-1.f, 1.f}) sign(S, vec3(x, 4.10f, float(RAMP_Z) + d * 0.062f), vec3(0, 0, d), 1.8f, 0.45f, uv(k ? 700.f : 0.f, 400, 640, 160));
   }
-  sign(S, vec3(-4.5f, 3.45f, -8.72f), vec3(0, 0, -1), 1.42f, 0.72f, uv(0, 600, 1024, 424));
+  (void)top;   // (the screen by the gates: game/live_screens)
   (void)deck;
   return assemble(dev, "gondola_terminal_own", K, nullptr, &S, upload(dev, g), 0.55f);
 }

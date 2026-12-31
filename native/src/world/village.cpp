@@ -1257,7 +1257,7 @@ void Village::applyToPack(const std::string& pack, nlohmann::json& j, std::vecto
   std::vector<Group> groups;
   size_t nAdd = 0, nCol = 0;
   std::map<std::string, nlohmann::json> steps, lit;
-  placed_.clear();
+  placed_.clear(); shopRooms_.clear();
   for (auto& p : V["props"]) {
     const std::string name = p["m"];
     auto M = model(name);
@@ -1291,8 +1291,10 @@ void Village::applyToPack(const std::string& pack, nlohmann::json& j, std::vecto
     gr->rows.push_back(toRows34(T));
     nAdd++;
     // (a shop's real room behind its windows: world/house_windows)
-    if (const WindowPlan* w = windowPlan(name); w && w->room && model(w->room))
-      lit[w->room].push_back(toRows34(T * glm::scale(glm::dmat4(1), dvec3(1.0 / w->scale)) * glm::translate(glm::dmat4(1), dvec3(0, w->foot + w->floor, -0.04))));   // (a little behind the glass: its sills end flush with the frames)
+    if (const WindowPlan* w = windowPlan(name); w && w->room && model(w->room)) {
+      shopRooms_.push_back({w->room, T * glm::scale(glm::dmat4(1), dvec3(1.0 / w->scale)) * glm::translate(glm::dmat4(1), dvec3(0, w->foot + w->floor, -0.04))});
+      lit[w->room].push_back(toRows34(shopRooms_.back().M));   // (a little behind the glass: its sills end flush with the frames)
+    }
     // what stands on the building's own steps (the potted spruces at the doors): given in the model's coordinates, so it
     // stands exactly on the step whatever the ground does
     if (V.contains("onSteps") && V["onSteps"].contains(name)) for (auto& o : V["onSteps"][name]) {

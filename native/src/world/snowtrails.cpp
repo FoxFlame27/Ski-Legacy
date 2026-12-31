@@ -59,7 +59,9 @@ void SnowTrails::skiSweep(Track& t, const dvec2& p, const dvec2& f, float streng
     // (a carving ski bends along its own arc, and a hand's width of wobble is no skid: its groove stays clean and narrow; a
     // stiff 1.6 m bar stuck its tip and tail out of the bend, a scallop at every mark. Across: (-go.y, go.x), the quad's way)
     double an = std::atan2(go.x * u.y - go.y * u.x, glm::dot(u, go));
-    an *= smoothT(std::fabs(an), 0.05, 0.20);
+    if (an - t.ang > PI / 2) t.ang += PI; else if (t.ang - an > PI / 2) t.ang -= PI;   // (lying right across: either end may lead)
+    t.ang += (an - t.ang) * (1 - std::exp(-L / 0.40));
+    an = t.ang * smoothT(std::fabs(t.ang), 0.05, 0.20);
     const double ca = std::cos(an), sa = std::sin(an), HL = 0.16 + (SKI_HALF - 0.16) * smoothT(std::fabs(sa), 0.06, 0.32);
     TrailStamp q;
     q.pos = t.last + d * ((k + 0.5) / n);

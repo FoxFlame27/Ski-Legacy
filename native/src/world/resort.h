@@ -109,6 +109,9 @@ public:
   /// its kind's set; prop: a GLB part too, knockProp at the collider; nid: its multiplayer id, breakables.js spotId)
   struct BreakParts { std::vector<int64_t> parts; bool prop = false; std::string nid; };
   const BreakParts* breakParts(int collider) const { auto it = brk_.find(collider); return it == brk_.end() ? nullptr : &it->second; }
+  /// a placed model not drawn for a while (the shop's room you stand in is drawn whole instead: game/shop_walk): the one at `at`
+  int64_t hideAt(const std::string& model, const dvec3& at);
+  void showAgain(int64_t h);
   /// each part hidden where it stands (as knockProp), its model and world matrix appended to `out`
   void hideParts(const BreakParts& b, std::vector<KnockedProp>& out);
   /// (debug brkdrive) a part's world matrix and its model's box

@@ -96,6 +96,7 @@ struct CarSpec {
   vec3 steerC{0}, steerAxis{0, -0.37f, 0.93f};
   float steerTilt = 0.38f, steerRimR = 0.185f;   // the column's rake, the rim's radius (the driver's hands go by them)
   std::vector<float> steerTris;
+  bool steerFit = false; float steerAlong = 0;   // (measured: the rim's middle plane lies this far along the column from steerC)
   // (cars.js dropPlates, exported) the middles of the model's own number plate triangles (isPlateMat materials and the
   // PLATE_PIECES boxes): left out of the car as the web game leaves them out of its template (ours go on instead)
   std::vector<float> plateTris;

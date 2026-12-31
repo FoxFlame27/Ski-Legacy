@@ -31,6 +31,9 @@ public:
     double start = 9;        // s since you got in
     double hour = 12;
     const CarDyn* dyn = nullptr;
+    /// (Dec 31 2026, the user: "make all screens function too") what the weather page shows, and the key that turns the pages
+    std::string weather, later, key;
+    double wind = 0, snow = 0, wet = 0, icy = 0, clock = 0;   // (clock: s, real time)
     /// the helicopter's (pitch + nose down, roll + right side down, heading 0 .. 2 pi clockwise from north, heights in metres above the sea)
     struct Air { double pitch = 0, roll = 0, heading = 0, alt = 0, agl = 0, climb = 0, rotor = 0, power = 0, fuel = 0.8; bool landed = true; } air;
   };
@@ -42,6 +45,9 @@ public:
   /// (a worker thread, VehicleModels::fetchFull) the same instruments made beside the game; ready(): what all cars share, before it
   void prepare(const std::string& car, const VehicleModel* vm, gfx::Device& dev, AssetManager* assets);
   void ready();
+  /// the centre screen's next page: the map, your trip, the car, the weather (every car; kept from car to car)
+  void nextPage() { page_ = (page_ + 1) % PAGES; turned_ = 0; }
+  int page() const { return page_; }
   void update(double dt, const State& s);
   /// M: the car's frame; wheelTurn: the steering wheel's angle as drawn
   void draw(Renderer& r, const glm::dmat4& M, double wheelTurn, bool fromSeat = true);
@@ -93,6 +99,8 @@ private:
   void lamps(vec2 p, float size, float gap);
   void map(float a0, float b0, float a1, float b1, float across, float w, Col edge = Dark, Col me = Accent);
   void gatherMap(double dt);
+  void pages(float a0, float b0, float a1, float b1);        // the page in place of the map
+  void tabs(float a0, float b0, float a1, Col back);         // the names of the pages along its foot, the key
   std::string gearText() const;
 
   VehicleModels& models_;
@@ -120,6 +128,11 @@ private:
   float proud_ = 0;
 
   State s_;
+  static constexpr int PAGES = 4;
+  int page_ = 0;
+  double turned_ = 9;
+  double tripT_ = 0, top_ = 0, logT_ = 0;
+  std::vector<float> log_;   // (the speed every 1.5 s, the last three minutes)
   double rpm_ = 0, kmh_ = 0, power_ = 0, boost_ = 0, fade_ = 0, sweep_ = 0, tick_ = 0, trip_ = 0, blink_ = 0, use_ = 8;
   int shown_ = 0, limit_ = 0, temp_ = 0;
   float gx_ = 0, gz_ = 0;

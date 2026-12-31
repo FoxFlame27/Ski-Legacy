@@ -134,6 +134,9 @@ public:
   void setIcy(double k) { icy_ = k; }
   /// (the clocks on the dashboards) the time of day
   void setHour(double h) { hour_ = h; }
+  /// what the car's screen tells beside its own (the weather up here), and the key that turns its pages
+  struct ScreenInfo { std::string weather, later, key; double wind = 0, snow = 0, wet = 0, icy = 0; } screen;
+  bool nextScreen() { if (!active() || !cockpit() || !cockpit_) return false; cockpit_->nextPage(); return true; }
   /// how much the tyres slide or spin, 0..1, on any surface; what they roll on (the sound of it)
   double slip() const { return d_.air ? 0 : d_.slip; }
   float brakePedal() const { return d_.gear == 'D' ? float(d_.brkP) : 0.f; }

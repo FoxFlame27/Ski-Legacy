@@ -789,7 +789,7 @@ void Menus::scrControls() {
       : std::vector<Group>{
       {"", {{{K(Action::Forward)}, {P(Action::Forward)}, "Accelerate"}, {{K(Action::Back)}, {P(Action::Back), P(Action::Brake)}, "Brake, then reverse"}, {steerK, steerP, "Steer"}, {{K(Action::Jump)}, {P(Action::Jump)}, "Handbrake"},
             {{K(Action::Horn)}, {P(Action::Horn)}, "Horn"}, {{K(Action::LookBack)}, {P(Action::LookBack)}, "Look back"}, {{K(Action::Lights)}, {P(Action::Lights)}, "Lights"},
-            {{K(Action::View)}, {P(Action::View)}, "Behind the car or at the wheel"}, {{K(Action::Interact)}, {P(Action::Interact)}, "Get out"}, {{K(Action::Unstuck)}, {P(Action::Unstuck)}, "Unstuck"},
+            {{K(Action::View)}, {P(Action::View)}, "Behind the car or at the wheel"}, {{K(Action::Skis)}, {P(Action::Skis)}, "At the wheel: next screen page"}, {{K(Action::Interact)}, {P(Action::Interact)}, "Get out"}, {{K(Action::Unstuck)}, {P(Action::Unstuck)}, "Unstuck"},
             {{K(Action::Furnish)}, {P(Action::Furnish)}, "Back on its wheels"}}}};
     size_t nr = 0;
     for (const Group& g : groups) nr += g.rows.size();

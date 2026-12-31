@@ -48,6 +48,7 @@ private:
     bool on = false;
     dvec2 dir{0, 1};   // (a ski: the way it pointed)
     double sweep = 0;  // (a ski: how far it has slid sideways: the scratches run on)
+    double ang = 0;    // (a ski: its angle to the way it goes, evened out over a foot or two: the legs' little twitches are no skid)
     float seed = 0;
   };
   struct Mover {

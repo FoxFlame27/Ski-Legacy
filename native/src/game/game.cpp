@@ -64,6 +64,7 @@
 #include "game/shopui.h"
 #include "game/trailmap.h"
 #include "game/looktest.h"
+#include "game/shop_test.h"
 #include "game/uikit.h"
 #include "game/uionly.h"
 #include "game/uitest.h"
@@ -103,6 +104,8 @@
 #include "game/mp_view.h"
 #include "game/scenefx.h"
 #include "game/showroom.h"
+#include "game/shop_walk.h"
+#include "game/live_screens.h"
 #include "net/websocket.h"
 #include "core/prompts.h"
 #include "core/perf.h"
@@ -462,6 +465,8 @@ struct PanoCurve {
 };
 } // namespace
 
+// how far your eyes come forward as you look down in a seat (m)
+static double lapOut() { static const double k = std::getenv("SKI_LEGACY_LAPEYE") ? std::atof(std::getenv("SKI_LEGACY_LAPEYE")) : 0.09; return k; }
 int carShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, AssetManager& assets, const AssetPaths& paths, const std::string& png);   // (game/car_shots.cpp)
 int runGame(const GameOptions& opt) {
   auto plat = platform::createPlatform();
@@ -1132,10 +1137,15 @@ int runGame(const GameOptions& opt) {
   Beside beside(*dev);   // (what is loaded while the game runs; after all it works for, so it goes first)
   WindowView windows(pc);                      // (the rooms' windows: the world outside, live on High and up)
   windows.misty = !q.liveWindows;              // (below High: a misty pane, no world drawn for it)
+  ShopWalk shops(pc, resort);   // (the other shops: their rooms where they stand)
+  shops.open();
   Showroom showroom(pc, rooms, vmodels, windows);   // (the Autohaus: its cars, the configurator's live car, the salesman, the doors)
   world.addDeck([&](double x, double z) { return rooms.deck(x, z); });
   world.addDeck([&](double x, double z) { return rooms.lowerDeck(x, z); });
   world.addDeck([&](double x, double z) { return rooms.upperDeck(x, z); });
+  LiveScreens screens(pc, buses, railway, express);   // (the halls' and shops' screens)
+  screens.inside = &rooms;
+  screens.place();
   Races races(pc);
   Jobs oddJobs(pc);
   RoadHits roadHits(pc, rooms);
@@ -1237,7 +1247,7 @@ int runGame(const GameOptions& opt) {
     beside.add("the street in the windows", [got, &assets](gfx::DeferDevice& d) { *got = streetMirror(d, assets); },
                [&renderer, got] { if (*got) renderer.setStreetMirror(*got, STREET_SPOTS); });
   }
-  rooms.prepare(beside); windows.prepare(beside); sfx.beside = &beside; showroom.prepare(beside, sfx);
+  rooms.prepare(beside); shops.prepare(beside); windows.prepare(beside); sfx.beside = &beside; showroom.prepare(beside, sfx);
   dev->gpuTiming(hitchTest || (std::getenv("SKI_LEGACY_DEBUG") && std::strstr(std::getenv("SKI_LEGACY_DEBUG"), "winlive")));   // (,winlive: the GPU's time by pass too)
   assets.onLoaded = nullptr;   // (models loaded later, in play, do not draw the loading screen)
   shells::finish(*dev);
@@ -4488,7 +4498,7 @@ int runGame(const GameOptions& opt) {
       ctl.back = input.down(Action::Back) || input.down(Action::Brake) || input.moveY() < -0.5f;
       ctl.grab = input.down(Action::Sprint);
       // (no sprinting indoors: the rooms, the Autohaus, the ward; the user's wish, the JS lets you)
-      ctl.sprint = input.down(Action::Sprint) && !rooms.inside() && !showroom.inside() && !ward.inside();
+      ctl.sprint = input.down(Action::Sprint) && !rooms.inside() && !showroom.inside() && !ward.inside() && !shops.inside();
       ctl.moveX = input.moveX(); ctl.moveY = input.moveY();
       ctl.jumpDown = input.down(Action::Jump);
       ctl.jumpPressed = first && input.takePressed(Action::Jump);
@@ -4510,10 +4520,11 @@ int runGame(const GameOptions& opt) {
       } else if (shopRoom.leading()) {   // (onto the podium in front of the mirror)
         shopRoom.step(STEP);
       } else {
-        solids.on = !rooms.inside() && !showroom.inside() && !ward.inside();
+        solids.on = !rooms.inside() && !showroom.inside() && !ward.inside() && !shops.inside();
         solids.floorsOn = player.mode == PlayerMode::Walk;
         if (solids.on) solids.update(player.pos);
         player.fixedUpdate(STEP, ctl);
+        shops.step();
       }
       if (rideKind == Ride::Car) {
         DriveInput di = din;
@@ -4540,6 +4551,7 @@ int runGame(const GameOptions& opt) {
     static bool inRoom = false;   // (out of a room again: seen the way you had it before)
     static Player::View viewOutside = Player::View::Third;
     if (rooms.inside() != inRoom) { inRoom = rooms.inside(); if (inRoom) viewOutside = player.view; else player.view = viewOutside; }
+    if (shops.inside()) { fc.toggleView = false; player.view = Player::View::First; }
     if (rooms.inside()) {   // (no third person in a room; the ski shop is walked as your own skier, seen from behind)
       fc.toggleView = false;
       const bool shop = rooms.room() == Interiors::Room::Shop;
@@ -4554,6 +4566,7 @@ int runGame(const GameOptions& opt) {
       else { seatView = !seatView; rideCamReady = false; }
     }
     fc.toggleSkis = input.takePressed(Action::Skis);
+    if (fc.toggleSkis && rideKind == Ride::Car && drive.nextScreen()) fc.toggleSkis = false;   // (at the wheel the key turns the pages of the car's screen)
     if (rideKind != Ride::None || trainStep.on || trainOff.on) fc.toggleSkis = false;   // (Dec 30 2026, the user: never in the train, nor on the way into it or out; the bus and the cars alike)
     fc.lookX = paused ? 0 : input.lookX(); fc.lookY = paused ? 0 : input.lookY(); fc.wheel = input.wheel();
     fc.now = opt.autotest ? simTime : now; fc.lastLook = opt.autotest ? -1e9 : input.lastLookTime();
@@ -4714,6 +4727,21 @@ int runGame(const GameOptions& opt) {
     if (opt.autotest && (off("bumptest") || off("hittest"))) npcs.playerSkis = player.mode == PlayerMode::Ski;
     if (opt.autotest && at == AT::Ski && off("roadride")) { roadRide(world, transport); std::fflush(stdout); std::exit(0); }   // (debug: how smooth the roads are to drive on)
     if (opt.autotest && at == AT::Ski && frame > 40 && off("rescuesim")) { rescueTest(npcs, botRescue); std::fflush(stdout); std::exit(0); }
+    if (opt.autotest && at == AT::Ski && off("softtest")) { softTest(player, world, edges); std::fflush(stdout); std::exit(0); }
+    if (opt.autotest && at == AT::Ski && off("towtest") && !drive.parked.empty()) {   // (debug: a badly damaged car of yours, left on the road: towed, repaired, paid)
+      static int step = 0; static double t0 = 0; static size_t k = 0;
+      Drive::Parked& e = drive.parked[k];
+      const auto say = [&](const char* what) { SL_INFO("[towtest] %s: %s at (%.1f, %.1f), damage %.0f, bay %.1f m away, money %lld, message '%s'", what, e.spec->label.c_str(), e.x, e.z, e.damage, std::hypot(e.x - 77.47, e.z - 104.36), (long long)save.money, toast.c_str()); };
+      if (step == 0) {
+        for (size_t i = 0; i < drive.parked.size(); i++) if (!drive.parked[i].owned && drive.parked[i].spec) { k = i; break; }
+        Drive::Parked& c = drive.parked[k];
+        const RoadPoint p = roadAt(transport.roads[0], 260);
+        c.owned = true; c.plate = "TOW 1"; c.damage = 55; c.x = p.x + p.dz * 1.6; c.z = p.z - p.dx * 1.6; c.y = world.groundHeight(c.x, c.z, 1e9); c.yaw = std::atan2(p.dx, p.dz);
+        player.setSkisOn(false); player.teleport(c.x + 4, c.z + 4, 0); t0 = simTime; step = 1;
+        SL_INFO("[towtest] left on the road at (%.1f, %.1f)", c.x, c.z);
+      } else if (step == 1 && simTime > t0 + 8) { say("beside it for 8 s"); player.teleport(e.x + 90, e.z + 500, 0); t0 = simTime; step = 2; }
+      else if (step == 2 && simTime > t0 + 9) { say("away for 9 s"); std::fflush(stdout); std::exit(0); }
+    }
     if (opt.autotest && at == AT::Ski && off("gotest")) { goTest(player, world); std::fflush(stdout); std::exit(0); }   // (debug: does forward always get you going on skis)
     if (opt.autotest && at == AT::Ski && off("speedtest")) {   // (debug: does the picture shake when you drive fast)
       speedTest(drive, world, transport, [&](const dvec3& p, double yaw) {
@@ -4825,7 +4853,7 @@ int runGame(const GameOptions& opt) {
     { HitchScope hs(hitch, "npcs"); npcs.update(paused ? 0 : frameDt, worldPos, viewCam.pos, 1 - light.night); }
     if (npcs.bump.on) player.bumped(npcs.bump.push, npcs.bump.speed);   // (you ran into another skier)
     if (mp.active()) {   // (online: another player and you)
-      const bool free = started && !rooms.inside() && !races.active() && rideKind == Ride::None && !boarding.active() && !drags.active() && !heli.active() && !heli.riding() && !heli.rescuing() && (player.mode == PlayerMode::Ski || player.mode == PlayerMode::Walk);
+      const bool free = started && !rooms.inside() && !shops.inside() && !races.active() && rideKind == Ride::None && !boarding.active() && !drags.active() && !heli.active() && !heli.riding() && !heli.rescuing() && (player.mode == PlayerMode::Ski || player.mode == PlayerMode::Walk);
       if (const auto h = mpContact.step(mp, player.pos, player.vel, free, frameDt); h.on) { SL_INFO("mp: player %d and you ran into each other at %.0f km/h", h.pid, h.speed * 3.6); player.met(h.push, h.speed); }
     } else mpContact.clear();
     if (npcs.off) botRescue.clear(); else botRescue.update(paused ? 0 : frameDt, worldPos);   // (the helicopter for whom you hit at over 100 km/h)
@@ -4889,6 +4917,12 @@ int runGame(const GameOptions& opt) {
     pt0 = perfMs();
     busBoxes.clear();
     buses.boxes(busBoxes);
+    if (drive.active() && drive.cockpit()) {   // (the car's own screen: its pages, Dec 31 2026)
+      Drive::ScreenInfo& si = drive.screen;
+      si.weather = weather.label(); si.later = weather.forecast(); si.wind = weather.wind; si.snow = weather.snow; si.wet = weather.wet; si.icy = weather.icy;
+      si.key = prompts::K(input, Action::Skis);
+      for (char& ch : si.key) if (static_cast<unsigned char>(ch) > 126) { si.key = ">"; break; }   // (a pad's sign: the screen's letters don't have it)
+    }
     drive.setIcy(weather.icy); drive.setHour(hour); traffic.setIcy(weather.icy);   // (icy roads: the same grip for you and the traffic)
     // (the villagers and the cars know of each other: a car brakes for somebody in its way, they step aside for it)
     traffic.onFoot.clear();
@@ -5090,7 +5124,8 @@ int runGame(const GameOptions& opt) {
       if (leg < 0 || f > 14000 || tr.arrived) {
         static const char* LEG[4] = {"mountain train up", "mountain train down", "Legacy Express one way", "Legacy Express the other way"};
         if (leg >= 0) { trainCam.report(LEG[leg]); if (leg < 2) railway.abort(); else express.abort(); rideKind = Ride::None; }
-        if (++leg > 3) { std::fflush(stdout); std::exit(0); }
+        { static const char* first = std::getenv("SKI_LEGACY_TRAINLEG"); if (++leg == 0 && first) leg = std::atoi(first); }
+        if (leg > 3) { std::fflush(stdout); std::exit(0); }
         f = 0;
         const int top = int(transport.rail.stations.size()) - 1, far = int(transport.express.stations.size()) - 1;
         const bool ok = leg == 0 ? railway.board(0, true) : leg == 1 ? railway.board(top, false) : express.board(leg == 2 ? 0 : 4, leg == 2 ? far : 1);
@@ -5115,7 +5150,7 @@ int runGame(const GameOptions& opt) {
       // aisle while it stands, and out of the window 23 s later, under way: o_rail_<view>.png, o_express_<view>.png)
       static int tf = 0;
       struct V { const char* name; double yaw, pitch; };
-      static const V VIEWS[] = {{"fwd", 0, -0.04}, {"left", 1.2, -0.1}, {"right", -1.2, -0.1}, {"sideL", 1.75, -0.05}, {"down", 0, -0.8}, {"up", 0.4, 0.7}, {"aisle", 0.5, -0.15}};
+      static const V VIEWS[] = {{"fwd", 0, -0.04}, {"left", 1.2, -0.1}, {"right", -1.2, -0.1}, {"sideL", 1.75, -0.05}, {"down", 0, -0.8}, {"floor", 0, -1.15}, {"aisle", 0.5, -1.0}};
       const int half = 2600, ph = tf / half, f = tf % half;
       tf++;
       if (ph < 2) {
@@ -5647,7 +5682,7 @@ int runGame(const GameOptions& opt) {
         }
       }
     }
-    const bool autoOk = started && !paused && !races.active() && !rooms.inside() && rideKind == Ride::None && (player.mode == PlayerMode::Ski || player.mode == PlayerMode::Walk) && !player.airborne();
+    const bool autoOk = started && !paused && !races.active() && !rooms.inside() && !shops.inside() && rideKind == Ride::None && (player.mode == PlayerMode::Ski || player.mode == PlayerMode::Walk) && !player.airborne();
     auto autoHere = [&](const std::string& key, const dvec2& way, double still = 0.8) { return autoOk && glm::length(way) > 1e-6 && autoIn.here(key, player.pos, way, player.heading, player.speed(), frameDt, still); };
     if (rideKind == Ride::None && player.mode != PlayerMode::Sit && player.mode != PlayerMode::Fall && transport.loaded()) {
       // a car (yours: drive; at the Autohaus: buy), a ski bus stop, a railway station, a Legacy Express station
@@ -5883,6 +5918,8 @@ int runGame(const GameOptions& opt) {
     }
     // the Autohaus showroom (carrental.js frame / carrentalroom.js update): what the crosshair is on within 7 m: a car on
     // show (the configurator on that very car), the salesman (his talk), the door
+    if (started) shops.update();
+    if (started) screens.update(paused ? 0 : frameDt, cam.pos);
     if (started) showroom.update(frameDt, menus.isOpen(), menus.customOpen("carconfig"));
     if (started && rooms.room() == Interiors::Room::Autohaus && !menus.isOpen()) {
       if (const RoomDef::Hit* h = rooms.aim(cam.pos, cam.forward(), 7)) {
@@ -5938,7 +5975,9 @@ int runGame(const GameOptions& opt) {
       // (main.js enterShop: E in front of the door (village.js: 3.2 m round the point in front of it), in behind a fade;
       // without the exported room: the card)
       bool atShop = false;
-      if (shopRoom.available()) { if (shopRoom.interact(prompt, interact)) interact = false; atShop = !prompt.empty(); }
+      if (shops.interact(prompt, interact)) interact = false;
+      if (!prompt.empty() || shops.inside()) atShop = true;
+      else if (shopRoom.available()) { if (shopRoom.interact(prompt, interact)) interact = false; atShop = !prompt.empty(); }
       else if (near(-40, -18, 12)) { atShop = true; prompt = "Ski shop \xC2\xB7 skis and outfits"; if (interact) { interact = false; openSkiShop(); } }
       if (atShop) {}
       else if (dvec3 dp; transport.loaded() && (showroom.doorSpot(dp, autoOut) ? near(dp.x, dp.z, 2.6) : near(transport.autohaus.x, transport.autohaus.z, 12))) {
@@ -6088,7 +6127,7 @@ int runGame(const GameOptions& opt) {
       const double down = smoothstep(0.25, 0.8, -seatPitch), up = clamp(rig.rig.eyeStable.y - rig.rig.rootPos.y, 0.86, 1.10);
       // (and where your head really is, in front of the seat's point: your collar stays behind the eye when you look round)
       const dvec3 hd = dvec3(rig.rig.eyeStable - rig.rig.rootPos);
-      const double ahead0 = clamp(hd.x * tr.fwd.x + hd.z * tr.fwd.z, 0.05, 0.36), ahead = glm::mix(ahead0, std::min(ahead0, 0.17), down);   // (looking down: back over your own lap)
+      const double ahead0 = clamp(hd.x * tr.fwd.x + hd.z * tr.fwd.z, 0.05, 0.36), ahead = ahead0 + down * lapOut();   // (looking down: before your chest, over your own lap)
       // (what you feel of the ride: pressed back as it pulls away, forward as it brakes, the rolling of the wheels)
       if (!paused && frameDt > 1e-4) {
         const double a = clamp((tr.speed - trainV) / frameDt, -2.5, 2.5);
@@ -6130,9 +6169,9 @@ int runGame(const GameOptions& opt) {
       // you looked at your own neck and goggles from the inside as soon as you looked down)
       const dvec3 bh = dvec3(rig.rig.eyeStable - rig.rig.rootPos);
       const double busAhead = clamp(bh.x * std::sin(player.heading) + bh.z * std::cos(player.heading), 0.05, 0.36);
-      // (Dec 31 2026, the user: "when you look down make sure you see your body": it went on forward over your knees as you looked
-      // down, your own lap and legs behind it)
-      const double busUp = clamp(bh.y, 0.86, 1.10) - 0.02, busOut = glm::mix(busAhead, std::min(busAhead, 0.17), smoothstep(0.25, 0.8, -seatPitch)) + 0.05;
+      // (Dec 31 2026, the user: "when you look down make sure you see your body": just before your chest as you look down, the
+      // jacket's front, your lap and your boots below you)
+      const double busUp = clamp(bh.y, 0.86, 1.10) - 0.02, busOut = busAhead + smoothstep(0.25, 0.8, -seatPitch) * lapOut() + 0.05;
       dvec3 eye = player.renderPos + (off("seatback") ? dvec3(0, 1.25, 0) : dvec3(std::sin(player.heading) * busOut, busUp, std::cos(player.heading) * busOut));   // (debug seatback: standing up at the seat)
       dvec3 dir(std::sin(fy) * std::cos(seatPitch), std::sin(seatPitch), std::cos(fy) * std::cos(seatPitch));
       if (trainStep.on) {   // (on the way to your seat, or out)
@@ -6667,6 +6706,12 @@ int runGame(const GameOptions& opt) {
       input.injectMove(st, 0);
       if (!name.empty() && name != "-" && !opt.png.empty()) pendingPng = pngVariant(opt.png, name.c_str());
     }
+    if (off("shoptest") && opt.autotest && at == AT::Ski) {   // (debug: through every shop's door: game/shop_test.h)
+      static ShopTest st;
+      if (pendingPng.empty()) st.frame(shops, player, frameDt);
+      if (!st.photo.empty() && !opt.png.empty()) pendingPng = pngVariant(opt.png, st.photo.c_str());
+      if (st.done) at = AT::Done;
+    }
     if (off("bodylook") && opt.autotest && at == AT::Ski) {   // (debug: on foot through your own eyes: game/looktest.h)
       static const double PT[] = {0, -0.25, -0.45, -0.7, -1.0, -1.3};
       static const char* const GN[] = {"stand", "walk", "run"};
@@ -6891,7 +6936,7 @@ int runGame(const GameOptions& opt) {
     // back to the piste (U, the car's own key): off the runs on your skis, or on foot out in the backcountry
     {
       const dvec2 me(player.pos.x, player.pos.z);
-      bool off = started && !paused && !summit && rideKind == Ride::None && player.mode != PlayerMode::Sit && !rooms.inside() && !races.active() && !ward.inBed() && !heli.rescuing() && !heli.active()
+      bool off = started && !paused && !summit && rideKind == Ride::None && player.mode != PlayerMode::Sit && !rooms.inside() && !shops.inside() && !races.active() && !ward.inBed() && !heli.rescuing() && !heli.active()
         && !boarding.active() && !drags.pulled() && drags.drawn() <= 0 && !player.groomedAt(me.x, me.y);
       if (off && !player.skisOn) off = std::hypot(me.x, me.y + 20) > 260 && transport.laneDistance(me.x, me.y) > 8 && guide.roadAt(me).empty();   // (on foot in a village or on a road: you are where you want to be)
       offPisteFor = off && player.skisOn && player.mode == PlayerMode::Ski && player.speed() < 2 ? offPisteFor + frameDt : 0;
@@ -6930,7 +6975,7 @@ int runGame(const GameOptions& opt) {
       if (rideKind == Ride::Bus) rig.trainWall = buses.rideWall();
       rig.glance = boarding.glance(); rig.squat = boarding.squat();
       rig.reach = drags.holding(); rig.reachP = drags.stickHand(rig.reachDn); rig.drawn = drags.drawn(); rig.polesOne = drags.waiting();
-      SnowCoat::falling = light.snow; rig.sheltered = rooms.inside();
+      SnowCoat::falling = light.snow; rig.sheltered = rooms.inside() || shops.inside();
       if (summit) {   // (on your skis, the poles in your hands, looking about)
         PlayerSkier::Cine& c = rig.cine;
         if (!summitWas) {
@@ -7063,7 +7108,7 @@ int runGame(const GameOptions& opt) {
       as.riding = player.mode == PlayerMode::Sit && rideKind == Ride::None && lifts.rideLine() != nullptr;
       as.altitude = float(std::max(0.0, player.pos.y)); as.snow = float(weather.snow); as.weatherWind = float(weather.wind);
       as.ice = float(std::min(1.0, weather.icy)); as.powder = player.mode == PlayerMode::Ski && !player.groomedAt(player.pos.x, player.pos.z) ? 0.8f : 0.1f;
-      as.indoor = rooms.inside() || rideKind == Ride::Bus || rideKind == Ride::Rail || rideKind == Ride::Express || rideKind == Ride::Car;
+      as.indoor = rooms.inside() || shops.inside() || rideKind == Ride::Bus || rideKind == Ride::Rail || rideKind == Ride::Express || rideKind == Ride::Car;
       audio.setState(as);
       Audio::Car ac;
       ac.on = rideKind == Ride::Car;
@@ -7552,7 +7597,7 @@ int runGame(const GameOptions& opt) {
       const bool car = rideKind == Ride::Car;
       const dvec3 gp = car ? drive.pos() : player.pos;
       const double gy = car ? drive.yaw() : player.heading;
-      const NavGuide::Mode gm = !started || rooms.inside() ? NavGuide::Mode::Off : car ? NavGuide::Mode::Drive : rideKind == Ride::None && player.hasSkis ? NavGuide::Mode::Ski : NavGuide::Mode::Off;
+      const NavGuide::Mode gm = !started || rooms.inside() || shops.inside() ? NavGuide::Mode::Off : car ? NavGuide::Mode::Drive : rideKind == Ride::None && player.hasSkis ? NavGuide::Mode::Ski : NavGuide::Mode::Off;
       guide.update(plat->timeSeconds(), gm, dvec2(gp.x, gp.z), dvec2(std::sin(gy), std::cos(gy)), tmap.mark.on, dvec2(tmap.mark.x, tmap.mark.z));
     }
     if (started && !off("nohud") && !tmap.isOpen() && !tmap.travelOpen() && !(uiTest && uiT.step >= 10) && (!menus.isOpen() || menus.dialogOpen()) && !admin.hidesHud()) {   // (a card dialog: over the HUD, as the web's modal; the route picker: the HUD steps aside)
@@ -7583,6 +7628,7 @@ int runGame(const GameOptions& opt) {
       else if (const SkiDef* sk = player.hasSkis ? skiById(save.skis) : nullptr) hf.skiName = player.skisOn ? sk->name : sk->name + std::string(" (off)");
       // where you are (trailmap.js locationName, condensed): riding, the village, the nearest run, the backcountry
       if (rideKind == Ride::None && player.mode == PlayerMode::Sit && lifts.rideLine()) hf.location = lifts.rideLine()->name;
+      else if (shops.inside()) hf.location = shops.name();
       else if (std::hypot(player.pos.x, player.pos.z + 20) < 260) hf.location = "Legacy Village";
       else {
         double bd = 45;
@@ -7682,7 +7728,7 @@ int runGame(const GameOptions& opt) {
       static Ride prevRide = Ride::None;
       static bool prevInside = false, prevStarted = false;
       auto fades = [](Ride r) { return r == Ride::Car || r == Ride::Bus || r == Ride::Rail || r == Ride::Express || r == Ride::Passenger; };
-      bool inside = rooms.inside();
+      bool inside = rooms.inside() || shops.inside();
       const bool soft = softRide && inside == prevInside && started == prevStarted;
       softRide = false;
       if (ownEyes && !opt.autotest && !mptest) trans.fade();
@@ -7772,12 +7818,12 @@ int runGame(const GameOptions& opt) {
       busLit.clear();
       if (transport.loaded()) buses.lamps(paused ? 0 : frameDt, cam.pos, light.night > 0.15f || light.snow > 0.55f, busLit);
       const bool cabin = player.mode == PlayerMode::Sit && lifts.rideLine() && lifts.rideLine()->gondola;
-      const bool out = started && !summit && !rooms.inside() && !camUnderground && !ward.lying() && rideKind == Ride::None && !heli.active() && !heli.riding() && !cabin;
+      const bool out = started && !summit && !rooms.inside() && !shops.inside() && !camUnderground && !ward.lying() && rideKind == Ride::None && !heli.active() && !heli.riding() && !cabin;
       const double dark = out ? smoothstep(0.46, 0.70, std::max(double(light.night), roadTunnelDark)) : 0;
       lampK += ((lampOff ? 0 : dark) - lampK) * (opt.autotest ? 1 : 1 - std::exp(-realDt * 7));
       lampOwn = HeadLamp::Shine();
       lampOwn.own = true; lampOwn.k = float(lampK); lampOwn.worn = dark > 0.01; lampOwn.v = player.speed();
-      lampOwn.eyes = glm::length(cam.pos - dvec3(rig.rig.eyeStable)) < 0.55;
+      { const double far = glm::length(cam.pos - dvec3(rig.rig.eyeStable)); lampOwn.eyes = far < 0.55 || (player.firstPerson() && far < 1.8); }   // (on skis your view sits a step behind the head)
       three::V3 at, f, up;
       if (lampOwn.eyes) { lampOwn.dir = cam.forward(); lampOwn.at = cam.pos + dvec3(lampOwn.dir) * 0.06 + dvec3(0, 0.10, 0); }
       else if (rig.rig.headLamp(at, f, up)) { lampOwn.at = dvec3(at); lampOwn.dir = vec3(f); lampOwn.up = vec3(up); }
@@ -7809,8 +7855,10 @@ int runGame(const GameOptions& opt) {
         renderer.addLight(l);
       }
     }
+    if (!rooms.inside()) shops.lights(renderer, cam.pos);
     renderer.setDry();   // (no snow falls inside what you sit in)
     if (pass == 1 && !rooms.inside()) {
+      if (glm::dmat4 dm; true) { vec3 lo, hi; if (shops.dry(dm, lo, hi)) renderer.setDry(dm, lo, hi); }
       if (rideKind == Ride::Bus && seatView && !trainStep.outside()) renderer.setDry(buses.walkRide().car, vec3(-1.21f, 0.2f, -4.62f), vec3(1.21f, 3.1f, 4.50f));
       else if ((rideKind == Ride::Rail || rideKind == Ride::Express) && seatView && !trainStep.outside()) renderer.setDry((rideKind == Ride::Rail ? railway.ride() : express.ride()).car, vec3(-1.36f, 0.6f, -8.6f), vec3(1.36f, 3.8f, 8.6f));
       else if (rideKind == Ride::Car && drive.cockpit()) { const CarTemplate T = drive.carTemplate(); renderer.setDry(drive.carMatrix(), vec3(-0.80f, 0.3f, -1.7f), vec3(0.80f, float(T.sizeY), float(T.steering ? T.steerC.z + 0.75 : 1.1))); }
@@ -7882,7 +7930,7 @@ int runGame(const GameOptions& opt) {
         for (const dvec3& q : doors) if (std::hypot(x - q.x, z - q.y) < q.z) return true;
         if (paving.depth(x, z) > -0.35) return true;   // (the streets are kept clear)
         return transport.loaded() && (transport.laneDistance(x, z) < Transport::ROAD_HALF + 1.2 || transport.onTarmac(x, z));
-      });
+      }, [&](double x, double z) { return shops.within(x, z, 0.03); });
       SL_INFO("snow drifts along %zu walls", drifts.walls());
       std::vector<PloughBanks::Line> lines;
       // (the village's follow the edge of its paving, round every corner of it)
@@ -8100,7 +8148,7 @@ int runGame(const GameOptions& opt) {
         const bool feet = rideKind == Ride::None && (player.mode == PlayerMode::Ski || player.mode == PlayerMode::Walk) && !player.air;
         const PisteEdges::Touch t = edges.brush(player.pos, dvec2(player.vel.x, player.vel.z), frameDt);
         if (t.on && feet) {
-          const bool round = player.mode == PlayerMode::Walk || std::hypot(player.vel.x, player.vel.z) < 4;
+          const bool round = player.mode == PlayerMode::Walk || std::hypot(player.vel.x, player.vel.z) < 1.4;   // (on skis it bends out of your way)
           if (!round || t.depth > 0) player.softBump(t.away, round ? t.depth : 0, t.fresh, true);
         }
         edges.update(frameDt);
@@ -8117,7 +8165,7 @@ int runGame(const GameOptions& opt) {
       const bool free = started && !paused && rideKind == Ride::None && !boarding.active() && !drags.active() && !heli.active() && !heli.riding() && !heli.rescuing() && !races.active() && !ward.inBed()
                         && (player.mode == PlayerMode::Walk || (player.mode == PlayerMode::Ski && !player.air && std::hypot(player.vel.x, player.vel.z) < 5));
       if (free) {
-        const bool indoors = rooms.inside() || ward.inside() || showroom.inside();
+        const bool indoors = rooms.inside() || ward.inside() || showroom.inside() || shops.inside();
         peopleBump.begin(player.pos);
         for (const dvec3& p : people.solid()) peopleBump.add(p);
         if (!indoors) {
@@ -8136,7 +8184,8 @@ int runGame(const GameOptions& opt) {
     }
     people.begin(paused ? 0 : frameDt);
     if (!rooms.inside()) liftCrowd.add(people, lifts, world, viewCam.pos);
-    if (!indoor) { drags.submit(renderer, cam.pos); nightRuns.submit(renderer, cam.pos, light.night); }
+    if (!indoor) { drags.submit(renderer, cam.pos); nightRuns.submit(renderer, cam.pos, light.night); shops.addPeople(people, cam.pos); shops.submit(renderer); }
+    screens.submit(renderer, cam.pos);
     if (!indoor) {
       HitchScope hs(hitch, "people gathered");
       if (aiOn) { folk.submit(renderer, cam.pos); traffic.addPeople(people, cam.pos, people.skierKinds.empty() ? people.fanKinds : people.skierKinds); }
@@ -8220,7 +8269,7 @@ int runGame(const GameOptions& opt) {
         double dx = fp.x - cam.pos.x, dz = fp.z - cam.pos.z;
         if (dx * dx + dz * dz < 90.0 * 90.0 && !folk.down(int(i))) trails.npc(int(i), fp, false);
       }
-      if (player.mode == PlayerMode::Walk && rig.rig.ready() && !paused) {   // (each boot prints where the rig sets it down)
+      if (player.mode == PlayerMode::Walk && rig.rig.ready() && !paused && !shops.inside()) {   // (each boot prints where the rig sets it down)
         const RigModel& rm = rig.rig.model();
         const int fl = rm.b[RigModel::lFoot], fr = rm.b[RigModel::rFoot];
         if (fl >= 0 && fr >= 0) trails.feet(dvec3(rig.rig.worldMatrix(fl)[3]), dvec3(rig.rig.worldMatrix(fr)[3]), rig.state.heading, rm.ankleH, rig.state.carry);

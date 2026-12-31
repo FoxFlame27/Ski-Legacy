@@ -435,6 +435,7 @@ layout(location = 2) in vec2 aUV;
 layout(location = 3) in vec4 aJoints;
 layout(location = 4) in vec4 aWeights;
 uniform mat4 uJoints[64];
+out vec3 vCutEye;                      // (the eye itself, there)
 out vec4 vCut;                         // (your own eyes: engine/model.h Pose::cut) from the neck's foot; how much it hangs on neck and head
 uniform vec4 uCutA, uCutB, uCutJ;
 out vec4 vSnowOn;                      // the snow on the clothes (player/snow_coat.h): dust, clods, from the sky, the side lain on
@@ -606,6 +607,9 @@ void main() {
 #endif
   vOX = OW[0]; vOY = OW[1]; vOZ = OW[2];
   vRel = p.xyz;
+#ifdef SKINNED
+  vCutEye = vCut.xyz - transpose(mat3(uModel)) * vRel / max(dot(uModel[0].xyz, uModel[0].xyz), 1e-6);
+#endif
   vNormal = n;
   vUV = aUV;
 #ifndef SL_PINE
@@ -676,6 +680,7 @@ in float vRkHG;
 #endif
 #ifdef SKINNED
 in vec4 vCut;
+in vec3 vCutEye;
 uniform vec4 uCutA, uCutB, uCutJ;
 in vec4 vSnowOn;
 in vec3 vSnowP;
@@ -895,7 +900,7 @@ float roadLook(vec2 Wp, float e, float el, float c, float s, float lane, float l
 }
 void main() {
 #ifdef SKINNED
-  float inJacket = 0.0;
+  float inJacket = 0.0; bool inNeck = false;
   if (uCutA.w > 0.0) {
     // (Dec 31 2026, the user, a picture from a seat of the train: "fix this everywhere but still keep it so you see your
     // body": neck and head were folded into one point under the eye, and the collar and shoulders were drawn out to it in
@@ -903,6 +908,13 @@ void main() {
     float ch = dot(vCut.xyz, uCutB.xyz), cr = length(vCut.xyz - uCutB.xyz * ch);
     if ((ch > uCutB.w && cr < uCutA.w) || (vCut.w > 0.5 && ch > uCutB.w - 0.05) || (length(vRel) < 0.16 && cr < 0.34)) discard;
     if (!gl_FrontFacing) inJacket = 1.0 - 0.75 * exp(-max(uCutB.w - ch, 0.0) * 22.0);
+    // (what you see through the opening the cut leaves lies inside you: arms, neck, seams. Dark, all of it)
+    float eh = dot(vCutEye, uCutB.xyz);
+    if (eh > uCutB.w && ch < uCutB.w) {
+      vec3 q = mix(vCutEye, vCut.xyz, (eh - uCutB.w) / (eh - ch)) - uCutB.xyz * uCutB.w, sd = normalize(cross(uCutB.xyz, vec3(0.0, 0.0, 1.0)));
+      inNeck = length(vec2(dot(q, sd) / 0.165, (dot(q, cross(sd, uCutB.xyz)) - 0.015) / 0.105)) < 1.0;
+      if (inNeck) inJacket = 1.0;
+    }
   }
 #endif
   if (uFanBase.w < -0.5) {   // fans.js blobMaterial: the soft contact shade under a crowd person (multiplied onto the snow)
@@ -1045,7 +1057,7 @@ void main() {
   vec3 v = normalize(-vRel);
   float dist = length(vRel);
 #ifdef SKINNED
-  if (uCutA.w > 0.0 && !gl_FrontFacing) { base.rgb = vec3(dot(base.rgb, vec3(0.3333))) * 0.35 * (1.0 - 0.97 * inJacket); gn = -gn; rough = 1.0; metallic = 0.0; }
+  if (uCutA.w > 0.0 && (inNeck || !gl_FrontFacing)) { base.rgb = vec3(dot(base.rgb, vec3(0.3333))) * 0.35 * (1.0 - 0.97 * inJacket); gn = -gn; rough = 1.0; metallic = 0.0; }
 #endif
   if (uFlags.w > 0.5 && (SHK < 0.5 || SHK > 1.5)) {   // (the spruces' boughs keep their own normals: the crown is lit as one body)
     // double sided: the side of the triangle you see (its own plane from the derivatives, as gl_FrontFacing in the
@@ -1760,6 +1772,7 @@ float winBox(vec2 p, vec2 lo, vec2 hi, float aa) { vec2 q = smoothstep(lo - aa, 
 // uv (world/house_windows.cpp): x = 8 number + kind + how far from the left, y = 64 width + height (in 0.1 m) + how far up.
 // base: the picture of a shop's display (kind 3)
 float gClear = 1.0;            // (how solid the pane is: a shop's is clear, its real room stands behind it)
+bool gInside = false;   // (seen from the room's side)
 vec3 houseWindow(vec2 uv, vec3 n, vec3 v, vec3 wp, float sh) {
   float A = floor(uv.x), B = floor(uv.y), kind = mod(A, 8.0), num = floor(A / 8.0);
   vec2 S = vec2(floor(B / 64.0), mod(B, 64.0)) * 0.1, st = uv - vec2(A, B), P = st * S;      // m, from the window's lower left corner
@@ -1901,6 +1914,10 @@ vec3 houseWindow(vec2 uv, vec3 n, vec3 v, vec3 wp, float sh) {
   // ---- the glass: two sheets, each window hung a hair's breadth out of true, so every one shows another piece of the street
   vec3 ng = normalize(n + T * (0.013 * (r3 - 0.5) + 0.006 * (winN(P.x * 0.23 + r1, P.y * 0.19) - 0.5)) + vec3(0.0, 0.012 * (r4 - 0.5) + 0.008 * (winN(P.y * 0.21 + r2, P.x * 0.17) - 0.5), 0.0));
   float nv = saturate(dot(ng, v)), F = 0.125 + 0.875 * pow(1.0 - nv, 5.0);
+  if (kind > 4.5 && gInside) {   // (you stand in the shop and look out: the street through clear glass, a breath of the lamps on it)
+    gClear = 0.045 + 0.35 * pow(1.0 - nv, 5.0);
+    return vec3(1.0, 0.86, 0.68) * (0.10 + 0.10 * smoothstep(0.05, 0.5, night)) + skyE * 0.05;
+  }
   if (kind > 4.5) {   // (one clear sheet: what it mirrors lies over the room, all of it solid beyond where the room is drawn)
     F = 0.055 + 0.945 * pow(1.0 - nv, 5.0);
     float far = smoothstep(46.0, 57.0, length(vRel));
@@ -1919,7 +1936,7 @@ void main() {
     if (ld >= vLodFade.x || ld < vLodFade.y) discard;
   }
   vec3 v = normalize(-vRel), n = normalize(vNormal);
-  if (dot(n, v) < 0.0) n = -n;
+  if (dot(n, v) < 0.0) { n = -n; gInside = true; }
   vec3 c = houseWindow(vUV, n, v, vRel + uCamPos.xyz, shadowAt(vRel, n));
   oColor = vec4(max(applyFog(c, vRel), vec3(0.0)), gClear);
 }

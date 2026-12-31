@@ -1914,7 +1914,8 @@ void Renderer::trailPass() {
     // (a ski's groove never narrower than the map can show, or its line falls apart into beads on the coarse maps of the
     // lean presets; a little shallower for it)
     const float wide = s.kind == 0 ? std::max(1.f, 0.75f * float(S / T) / std::max(0.01f, s.extra)) : 1.f;
-    float hx = s.halfAcross * wide / float(S), ha = s.halfAlong / float(S);
+    const float more = s.kind == 9 ? std::max(0.f, 2.6f * std::max(0.048f, 1.2f * float(S / T)) - 0.168f) : 0.f;   // (kStampFS: its groove as wide as this map needs)
+    float hx = (s.halfAcross * wide + more) / float(S), ha = s.halfAlong / float(S);
     vec2 d = glm::length(s.dir) > 1e-4f ? glm::normalize(s.dir) : vec2(0, 1);
     emit(s.pos.x / S, s.pos.y / S, d, ha, hx, float(s.kind), s.strength / std::sqrt(wide), s.along, s.extra * wide, s.seed);
   }

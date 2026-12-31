@@ -58,6 +58,7 @@ struct FallState {
 class Player {
 public:
   Player(World& world, Scenery* scenery);
+  bool noWalls = false;          // (in a shop: its walls are game/shop_walk's, the house's own box is round you)
   bool steadyStraight = false;   // (the autotest's scripted skier runs straight: no flutter, no fall for it)
 
   /// yHint: only floors up to about here count (a bridge overhead is not the ground); none given: the highest there is

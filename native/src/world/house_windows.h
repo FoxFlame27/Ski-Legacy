@@ -4,6 +4,7 @@
 // lamp, curtains or a display, and the street and the mountains mirrored in the glass. The numbers travel in the panes'
 // texture coordinates: u = 8 x the window's number + its kind + how far from the left (0..1), v = 64 x its width + its
 // height (tenths of a metre; a hall: how high over its floor the pane begins, instead of the width) + how far up (0..1).
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -20,6 +21,9 @@ struct WindowPlan {
   // top: the panes up to there are the room's, low: the smallest of them
   const char* room = nullptr;
   double foot = 0, floor = 0.5, top = 3.5, low = 0;
+  // the house's own insides that go, now that a room stands there (its walls and ceiling, a display box's back and its
+  // shelves): boxes cut out of the model (m, the model's own axes: x, y, z from, x, y, z to)
+  std::vector<std::array<double, 6>> cut;
 };
 /// what is behind the panes of public/models/<model>.glb; nullptr: its glass stays as it came
 const WindowPlan* windowPlan(const std::string& model);

@@ -61,13 +61,13 @@ void HeadLamp::light(Renderer& r, World& world, const Shine& s) const {
   r.addLight(wide);
   PointLight spot;   // (the run in front of you)
   spot.pos = wide.pos; spot.dir = to;
-  spot.color = cool * ((s.own ? 150.f : 260.f) * s.k); spot.range = 68; spot.cosOuter = std::cos(s.own ? 0.46f : 0.33f); spot.cosInner = std::cos(0.05f);
+  spot.color = cool * ((s.own ? 104.f : 260.f) * s.k); spot.range = 68; spot.cosOuter = std::cos(s.own ? 0.46f : 0.33f); spot.cosInner = std::cos(0.05f);
   if (s.own) spot.first = 1000;
   r.addLight(spot);
   if (!s.own) return;
   PointLight beam;   // (and the narrow beam far ahead)
   beam.pos = wide.pos; beam.dir = glm::normalize(to + vec3(0, 0.032f, 0));
-  beam.color = cool * (900.f * s.k); beam.range = 105; beam.cosOuter = std::cos(0.18f); beam.cosInner = std::cos(0.015f);
+  beam.color = cool * ((s.own ? 640.f : 900.f) * s.k); beam.range = 105; beam.cosOuter = std::cos(0.18f); beam.cosInner = std::cos(0.015f);
   beam.first = 950;
   r.addLight(beam);
 }

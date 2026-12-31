@@ -7,6 +7,7 @@ import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 import { dequantize, meshopt } from '@gltf-transform/functions';
+import sharp from 'sharp';
 await MeshoptDecoder.ready; await MeshoptEncoder.ready;
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ 'meshopt.decoder': MeshoptDecoder, 'meshopt.encoder': MeshoptEncoder });
 const DIR = new URL('../../public/models/', import.meta.url).pathname;
@@ -26,8 +27,28 @@ const tip = foot + k;
 
 // the outline: how far the boughs reach at a height and an angle
 const NA = 48, NY = 64, reach = new Float32Array(NA * NY), at = new Int32Array(NA * NY).fill(-1);
-for (let i = 0; i < N; i++) {
-  const x = T[i * 3], y = T[i * 3 + 1], z = T[i * 3 + 2], r = Math.hypot(x, z);
+// (where the boughs can be seen: points spread over the cards, those on a card's clear corners left out, or a bauble
+// hangs from nothing)
+const S = [];
+{
+  const mat = tree.getMaterial(), img = sharp(Buffer.from(mat.getBaseColorTexture().getImage())), { data, info } = await img.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const I = tree.getIndices().getArray(), uv = tree.getAttribute('TEXCOORD_0'), a = [0, 0], q = [[0, 0], [0, 0], [0, 0]];
+  const seen = (u, w) => { const x = Math.floor((u - Math.floor(u)) * info.width), y = Math.floor((w - Math.floor(w)) * info.height); return data[(y * info.width + x) * 4 + 3] > 140; };
+  for (let t = 0; t < I.length; t += 3) {
+    for (let c = 0; c < 3; c++) { uv.getElement(I[t + c], a); q[c][0] = a[0]; q[c][1] = a[1]; }
+    for (let i = 0; i < 5; i++) for (let j = 0; j < 5 - i; j++) {
+      const w = [(i + 1 / 3) / 5, (j + 1 / 3) / 5]; w.push(1 - w[0] - w[1]);
+      if (!seen(q[0][0] * w[0] + q[1][0] * w[1] + q[2][0] * w[2], q[0][1] * w[0] + q[1][1] * w[1] + q[2][1] * w[2])) continue;
+      for (let c = 0; c < 3; c++) S.push(T[I[t] * 3 + c] * w[0] + T[I[t + 1] * 3 + c] * w[1] + T[I[t + 2] * 3 + c] * w[2]);
+    }
+  }
+}
+const THICK = 30, NS = S.length / 3, grid = new Map(), CELL = 0.12 * M, key = (x, y, z) => `${Math.floor(x / CELL)},${Math.floor(y / CELL)},${Math.floor(z / CELL)}`;
+for (let i = 0; i < NS; i++) { const h = key(S[i * 3], S[i * 3 + 1], S[i * 3 + 2]); grid.set(h, (grid.get(h) ?? 0) + 1); }
+const thick = (x, y, z) => { let n = 0; for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) for (const c of [-1, 0, 1]) n += grid.get(key(x + a * CELL, y + b * CELL, z + c * CELL)) ?? 0; return n; };   // (needles about a point)
+for (let i = 0; i < NS; i++) {
+  const x = S[i * 3], y = S[i * 3 + 1], z = S[i * 3 + 2], r = Math.hypot(x, z);
+  if (y < foot + 0.8 * k && thick(x, y, z) < THICK) continue;   // (a lone twig carries nothing)
   const a = Math.floor(((Math.atan2(z, x) / (2 * Math.PI)) + 1) * NA) % NA, b = Math.min(NY - 1, Math.max(0, Math.floor((y - foot) / k * NY)));
   if (r > reach[b * NA + a]) { reach[b * NA + a] = r; at[b * NA + a] = i; }
 }
@@ -68,9 +89,9 @@ const block = (g, x0, y0, z0, x1, y1, z1) => {
 const hung = [];
 for (let t = 0; t < 4000 && hung.length < 84; t++) {
   const b = Math.floor((0.05 + 0.86 * Math.pow(rnd(), 1.35)) * NY), a = Math.floor(rnd() * NA), i = at[b * NA + a]; if (i < 0) continue;
-  const y = T[i * 3 + 1], th = Math.atan2(T[i * 3 + 2], T[i * 3]), r0 = Math.hypot(T[i * 3], T[i * 3 + 2]);
-  if (r0 < outAt(y, th) * 0.9 || r0 > outAt(y, th) * 1.18) continue;   // (not on a lone twig far out: it hung in the air)
-  const size = (0.075 + 0.055 * (1 - (y - foot) / k) + 0.02 * rnd()) * M, r = r0 * 0.90, c = [Math.cos(th) * r, y - size * 1.05, Math.sin(th) * r];
+  const y = S[i * 3 + 1], th = Math.atan2(S[i * 3 + 2], S[i * 3]), r0 = Math.hypot(S[i * 3], S[i * 3 + 2]);
+  if (r0 < outAt(y, th) * 0.88) continue;
+  const size = (0.075 + 0.055 * (1 - (y - foot) / k) + 0.02 * rnd()) * M, r = r0 - 0.05 * M, c = [Math.cos(th) * r, y - size * 1.0, Math.sin(th) * r];
   if (hung.some((h) => Math.hypot(h[0] - c[0], h[1] - c[1], h[2] - c[2]) < 0.44 * M)) continue;
   hung.push(c);
   const gold = hung.length % 3 === 0;
@@ -82,7 +103,7 @@ for (let t = 0; t < 4000 && hung.length < 84; t++) {
 let y = foot + 0.06 * k, th = 0, lights = 0;
 while (y < foot + 0.955 * k) {
   const r = outAt(y, th) * (0.90 + 0.10 * rnd());
-  if (r > 0.01) { ball(part('lamp_fairy'), [Math.cos(th) * r, y + (rnd() - 0.5) * 0.05 * M, Math.sin(th) * r], (0.021 + 0.005 * rnd()) * M, 6, 4); lights++; }
+  if (r > 0.01 && thick(Math.cos(th) * r, y, Math.sin(th) * r) > 4) { ball(part('lamp_fairy'), [Math.cos(th) * r, y + (rnd() - 0.5) * 0.05 * M, Math.sin(th) * r], (0.021 + 0.005 * rnd()) * M, 6, 4); lights++; }
   const step = 0.22 * M / Math.max(r, 0.10 * M); th += Math.min(step, 0.9); y += Math.min(step, 0.9) / (2 * Math.PI) * 0.50 * M;
 }
 

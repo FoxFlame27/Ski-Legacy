@@ -70,7 +70,7 @@ private:
   size_t bytesFrom(const Pic& p, int level) const;
   int levelFor(const Pic& p, double pixels) const;
   void ask(int32_t i, int level);
-  void bringIn(size_t budget);
+  void bringIn(size_t budget, double ms);
   void work();
   gfx::Device* dev_ = nullptr;
   std::vector<int32_t> slot_;   // (by the texture's handle)

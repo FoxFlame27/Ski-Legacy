@@ -7812,9 +7812,10 @@ int runGame(const GameOptions& opt) {
     sweep.railsOff(transport, simTime);   // (breakables.js: the sections broken through hidden, back after 90 s)
     if (drawVillage && !indoor) breakFx.submit(renderer);
     if (!indoor) treeFx.submit(renderer);
-    if (drawVillage && !indoor) sweep.submit(renderer, cam.pos);
-    if (drawVillage && !indoor) { railSigns.update(hour, cam.pos); railSigns.submit(renderer, cam.pos); waySigns.submit(renderer, cam.pos); }
+    if (drawVillage && !indoor) { HitchScope hs(hitch, "tracks drawn"); sweep.submit(renderer, cam.pos); }
+    if (drawVillage && !indoor) { HitchScope hs(hitch, "signs drawn"); railSigns.update(hour, cam.pos); railSigns.submit(renderer, cam.pos); waySigns.submit(renderer, cam.pos); }
     if (drawVillage && !indoor) {
+      HitchScope hs(hitch, "vehicles drawn");
       vdraw.begin();
       drive.addDraw(vdraw, cam.pos);
       static const bool empty = off("emptyroads");   // (the village's own portrait for the rooms' windows: tools/village_panorama.py)
@@ -7862,6 +7863,7 @@ int runGame(const GameOptions& opt) {
     if (!rooms.inside()) liftCrowd.add(people, lifts, world, viewCam.pos);
     if (!indoor) { drags.submit(renderer, cam.pos); nightRuns.submit(renderer, cam.pos, light.night); }
     if (!indoor) {
+      HitchScope hs(hitch, "people gathered");
       if (aiOn) { folk.submit(renderer, cam.pos); traffic.addPeople(people, cam.pos, people.skierKinds.empty() ? people.fanKinds : people.skierKinds); }
       buses.addPeople(people, cam.pos);
       heli.addPeople(people, cam.pos);   // (its pilot, when it is not you)
@@ -7883,7 +7885,7 @@ int runGame(const GameOptions& opt) {
     ward.addPeople(people);
     police.addPeople(people, cam.pos);
     if (mp.active() && pass == 1) { mpv.addPeople(mp, people, cam.pos, mp.interior(), mirrorNow ? 0 : frameDt); mpv.drawWorld(renderer, people); }
-    people.submit(renderer, cam.pos, opt.autotest ? std::min(28, q.maxPeople) : q.maxPeople);
+    { HitchScope hs(hitch, "people drawn"); people.submit(renderer, cam.pos, opt.autotest ? std::min(28, q.maxPeople) : q.maxPeople); }
     if (mirrorNow) {   // (the mirror's picture is drawn, you in it: now the room)
       if (drawSkier) rig.submit(renderer, false);
       renderer.endPortal();
@@ -7893,7 +7895,7 @@ int runGame(const GameOptions& opt) {
       continue;
     }
     if (mirrorDone && pass == 1) shopRoom.drawGlass(renderer);
-    if (pass == 0 || !viewOut) npcs.submit(renderer, cam.pos);
+    if (pass == 0 || !viewOut) { HitchScope hs(hitch, "skiers drawn"); npcs.submit(renderer, cam.pos); }
     (summit ? summitSky : weather).drawSnow(renderer, snowDraw, *dev, shapes, cam, pass == 0 || !viewOut ? frameDt : 0, indoor || camUnderground || roadTunnelDark > 0.3);
     if (pass == 0) {   // (the view out is drawn: now the room)
       const double t1 = perfMs();
@@ -8074,8 +8076,9 @@ int runGame(const GameOptions& opt) {
           }
         }
         static int onAt = 0;
-        if (!boarded) onAt = phaseFrame;
-        if (gotOff || !testLine || phaseFrame - onAt > 900 * atSlow * (testLine->gondola ? 4 : 1) || (!boarded && (phaseFrame > 9000 || (phaseFrame > 140 && !boarding.active())))) {
+        static double atWaited = 0;   // (seconds in the queue: at 300 frames a second 9000 frames are half a minute)
+        if (!boarded) { onAt = phaseFrame; atWaited += frameDt; }
+        if (gotOff || !testLine || phaseFrame - onAt > 900 * atSlow * (testLine->gondola ? 4 : 1) || (!boarded && (phaseFrame > (atWaited > 90 ? 9000 : 60000) || (phaseFrame > 140 && !boarding.active())))) {
           queueTest = false;
           if (!boarded) { liftOk = false; SL_WARN("[autotest] lift: could not board (prompt '%s')", prompt.c_str()); }
           else if (!gotOff) { liftOk = false; SL_WARN("[autotest] lift: still riding after %.0f s", rideT); }
@@ -8099,7 +8102,8 @@ int runGame(const GameOptions& opt) {
                     drive.speed() * 3.6, drive.label().c_str(), transport.speedLimitAt(p.x, p.z), transport.laneDistance(p.x, p.z));
           if (rendered && driveT >= 12 && driveT < 12.4 && !opt.png.empty()) writePng(renderer, pngVariant(opt.png, "drive"));
         }
-        if (driveT >= 20 || phaseFrame > 400 * atSlow || (!drive.active() && phaseFrame > 10)) {
+        static double driveWait = 0;   // (the car is loaded beside the game: it stands there a moment later)
+        if (driveT >= 20 || phaseFrame > 400 * atSlow || (!drive.active() && phaseFrame > 10 && (driveWait += frameDt) > 6)) {
           bool finite = std::isfinite(drive.pos().x) && std::isfinite(drive.pos().y);
           driveOk = drive.active() && finite && driveDist > 100 && driveTop > 30 / 3.6 && driveMaxSink < 0.5;
           SL_INFO("[autotest] drive: %.0f m in %.1f s, top %.1f km/h, deepest below the ground %.2f m, damage %.0f%% -> %s", driveDist, driveT, driveTop * 3.6,

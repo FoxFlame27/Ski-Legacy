@@ -1,6 +1,7 @@
 #include "engine/tex_stream.h"
 #include "core/log.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -143,9 +144,10 @@ void TexStream::ask(int32_t i, int level) {
   wake_.notify_one();
 }
 
-void TexStream::bringIn(size_t budget) {
+void TexStream::bringIn(size_t budget, double ms) {
   size_t used = 0;
-  while (used < budget) {
+  const auto t0 = std::chrono::steady_clock::now();
+  while (used < budget && (!used || std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() < ms)) {
     Job j;
     { std::lock_guard<std::mutex> l(mu_); if (ready_.empty()) return; j = std::move(ready_.front()); ready_.pop_front(); }
     Pic& p = pics_[size_t(j.pic)];
@@ -167,7 +169,8 @@ void TexStream::bringIn(size_t budget) {
 
 void TexStream::frame(double now) {
   if (!dev_) return;
-  bringIn(wait_ || hurry_ > 0 ? size_t(1) << 40 : size_t(8) << 20);   // (8 MB a frame: about a millisecond)
+  // (at most 6 MB a frame, and nothing more once 2 ms have gone: a slow driver took 18 ms for what a quick one does in one)
+  if (wait_ || hurry_ > 0) bringIn(size_t(1) << 40, 1e9); else bringIn(size_t(6) << 20, 2.0);
   // what the frame before showed, and from how near
   size_t wanted = 0;
   blurred_ = false;
@@ -212,7 +215,7 @@ void TexStream::frame(double now) {
     std::unique_lock<std::mutex> l(mu_);
     done_.wait_for(l, std::chrono::seconds(8), [this] { return todo_.empty() && working_ == 0; });
     l.unlock();
-    bringIn(size_t(1) << 40);
+    bringIn(size_t(1) << 40, 1e9);
   }
   for (int32_t i : asked_) pics_[size_t(i)].pixels = 0;
   asked_.clear();

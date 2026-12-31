@@ -82,6 +82,7 @@ export function buildExpressGround(courses = []) {
   const pts = [];
   for (let s = 0; s <= L.length; s += 20) { expressAt(s, _f); pts.push([_f.x, _f.z, inExpressTunnel(s) ? 1 : 0]); }
   layout.express = { name: EXPRESS_NAME, pts, stations };
+  layout.lastHills?.(); // (the newest button lifts and their runs, round everything that is there: draglifts.js)
   return layout.express;
 }
 

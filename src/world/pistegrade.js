@@ -108,7 +108,7 @@ const segDist = (x, z, ax, az, bx, bz) => {
 };
 
 /**
- * runs: [{ pts, w (groomed half-width + margin), diff }] in priority order (gentlest first);
+ * runs: [{ pts, w (groomed half-width + margin), diff, bank? (its snow banks' width) }] in priority order (gentlest first);
  * locks: [{ pts, w }] runs graded elsewhere: where a run crosses one, it keeps the ground's level there;
  * pinAt(x, z) -> 0..1: other places a run keeps the ground's level (railway crossings: their lines were fitted to it).
  * Returns the cut (register it with world.addCut).
@@ -143,7 +143,7 @@ export function gradePistes(runs, locks = [], pinAt = null) {
     let sw = 0, sy = 0;
     for (let i = 0; i < n; i++) { const d = _d[i] - bestD; if (d < 60) { const k = Math.exp(-d / SOFT); sw += k; sy += k * _y[i]; } }
     by = sy / sw;
-    bw = 1 - smoothstep(run.w, run.w + Math.min(BANK_MAX, Math.max(BANK, Math.abs(by - h0) * 1.7)), bestD);
+    bw = 1 - smoothstep(run.w, run.w + Math.min(BANK_MAX, Math.max(run.bank, Math.abs(by - h0) * 1.7)), bestD);
   };
   // the graded ground: the runs graded so far, each weighted by its bench weight cubed (a run's groomed core outweighs
   // another run's snow bank), faded out under the pads' flat cores
@@ -259,7 +259,7 @@ export function gradePistes(runs, locks = [], pinAt = null) {
     }
     const tilt = CHARACTER ? character(P, S, Y, lock, r) : new Float64Array(n);
     for (let i = 0; i < n; i++) Y[i] += (raw[i] - Y[i]) * lock[i];
-    const run = { order, w: r.w, Y, pts: P, lock, raw };
+    const run = { order, w: r.w, bank: r.bank ?? BANK, Y, pts: P, lock, raw };
     const R = r.w + BANK_MAX + 8;
     for (let i = 1; i < n; i++) {
       const [ax, az] = P[i - 1], [bx, bz] = P[i];

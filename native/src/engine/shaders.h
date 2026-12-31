@@ -907,14 +907,24 @@ void main() {
     // long streaks. Cut off cleanly now, and where you look down into the jacket there is its dark inside)
     float ch = dot(vCut.xyz, uCutB.xyz), cr = length(vCut.xyz - uCutB.xyz * ch);
     if ((ch > uCutB.w && cr < uCutA.w) || (vCut.w > 0.5 && ch > uCutB.w - 0.05) || (length(vRel) < 0.16 && cr < 0.34)) discard;
+    // (Dec 31 2026, the user, from a seat: "MAKE IT SO EVEYWHERE YOU DONT SEE YOUR JACKET WHEN YOU LOOK DOWN JUST YOUR BODY
+    // AND LEGS and hands": with your head turned to the side you looked past your own shoulder into the neck of the jacket.
+    // Back and shoulders give way as you turn; the front, legs and hands stay)
+    vec3 cutSide = normalize(cross(uCutB.xyz, vec3(0.0, 0.0, 1.0)));
+    if (uCutJ.z > 0.0) {   // (the chest goes whole, or it stands there as a torn rag; of the arms only the shoulders)
+      bool chest = abs(dot(vCut.xyz, cutSide)) < 0.22;
+      if (ch > (chest ? mix(-0.52, -0.62, uCutJ.z) : -0.42) && dot(vCut.xyz, cross(cutSide, uCutB.xyz)) < mix(-0.45, chest ? 0.60 : 0.24, uCutJ.z)) discard;
+    }
     if (!gl_FrontFacing) inJacket = 1.0 - 0.75 * exp(-max(uCutB.w - ch, 0.0) * 22.0);
     // (what you see through the opening the cut leaves lies inside you: arms, neck, seams. Dark, all of it)
     float eh = dot(vCutEye, uCutB.xyz);
     if (eh > uCutB.w && ch < uCutB.w) {
-      vec3 q = mix(vCutEye, vCut.xyz, (eh - uCutB.w) / (eh - ch)) - uCutB.xyz * uCutB.w, sd = normalize(cross(uCutB.xyz, vec3(0.0, 0.0, 1.0)));
-      inNeck = length(vec2(dot(q, sd) / 0.165, (dot(q, cross(sd, uCutB.xyz)) - 0.015) / 0.105)) < 1.0;
+      vec3 q = mix(vCutEye, vCut.xyz, (eh - uCutB.w) / (eh - ch)) - uCutB.xyz * uCutB.w;
+      inNeck = length(vec2(dot(q, cutSide) / 0.165, (dot(q, cross(cutSide, uCutB.xyz)) - 0.015) / 0.105)) < 1.0;
       if (inNeck) inJacket = 1.0;
     }
+    // (turned: there is no chest left to look into, so nothing is dark, and no cloth is seen from its inside)
+    if (uCutJ.z > 0.2) { if (!gl_FrontFacing) discard; inNeck = false; inJacket = 0.0; }
   }
 #endif
   if (uFanBase.w < -0.5) {   // fans.js blobMaterial: the soft contact shade under a crowd person (multiplied onto the snow)

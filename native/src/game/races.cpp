@@ -1364,7 +1364,8 @@ void Races::updateBots(double dt) {
     if (s.st == Session::St::Race && s.clock > 8 && !b->finished) {
       const double gapT = (b->s - s.prevS) / std::max(12.0, (b->v + s.pSpeed) * 0.5);
       if (gapT > 1.5) rb = 1 - 0.05 * smoothstep(1.5, 10, gapT);
-      else if (gapT < -0.6) rb = 1 + (b->s >= hunt[2] ? 0.075 - (b->s < hunt[0] ? 0.015 : 0) - (b->s < hunt[1] ? 0.015 : 0) : 0.025) * smoothstep(0.6, 4, -gapT);
+      else if (gapT < -0.6) rb = 1 + (b->s >= hunt[2] ? 0.075 - (b->s < hunt[0] ? 0.015 : 0) - (b->s < hunt[1] ? 0.015 : 0) : 0.025) * smoothstep(0.6, 4, -gapT)
+                                    + (b->s >= hunt[2] ? 0.035 * smoothstep(5, 14, -gapT) : 0);   // (a really long lead: the three risk everything)
     }
     b->rbTarget = rb;
   }

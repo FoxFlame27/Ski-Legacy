@@ -589,8 +589,8 @@ void Player::crash(int side, FallState::Kind kind, bool ski, double flipAngle, d
   absorb = absorbV = 0;
   shake_ = 1;
   lastBlow_ = -1;
-  if (startDoll(hasBefore_ ? before_ : vel, kind, fallSide, kind == FallState::Kind::Tumble ? pitchVel : 0)) { vel = dvec3(doll.velocity()); fallAir_ = false; }
-  hasBefore_ = false;
+  if (startDoll(hasFallV_ ? fallV_ : hasBefore_ ? before_ : vel, kind, fallSide, kind == FallState::Kind::Tumble ? pitchVel : 0)) { vel = dvec3(doll.velocity()); fallAir_ = false; }
+  hasBefore_ = hasFallV_ = false;
   events.push_back({bad ? PlayerEvent::Type::Reckless : bump ? PlayerEvent::Type::Bump : PlayerEvent::Type::Crash, float(clamp(came / 25, 0.2, 1))});
 }
 
@@ -1024,6 +1024,15 @@ void Player::bounce(double nx, double nz, double speed, bool soft, bool stem) {
       vel.x -= nx * vn * 1.3; vel.z -= nz * vn * 1.3;
       vel *= 0.3;
       before_ = v0; hasBefore_ = true;
+      // (Dec 31 2026, the user: "if you crash into the stem you actually crash": the body went on past the stem at the speed it
+      // came with. The stem takes it: square on you stop dead against it, beside its middle you are thrown round it, slower)
+      if (stem) {
+        const double square = clamp(hard / std::max(1.0, std::hypot(v0.x, v0.z)), 0.0, 1.0);
+        const double side = 1 - 0.62 * three::smoothT(square, 0.1, 0.8), into = -vn * 0.35;
+        const dvec3 flat(v0.x - nx * vn, 0, v0.z - nz * vn);
+        fallV_ = flat * side - dvec3(nx, 0, nz) * into + dvec3(0, std::min(1.5, hard * 0.08), 0);
+        hasFallV_ = true;
+      }
       crash(rnd01() < 0.5 ? -1 : 1, hard > 12 ? FallState::Kind::Roll : FallState::Kind::Slam, true);
     } else if (ski && hard > 1.2) {
       const double back = 1 + (fresh ? 0.42 : 0.1), along = fresh ? std::max(0.4, 1 - hard * 0.07) : 1;

@@ -1705,7 +1705,13 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
   if (it.skinned && !shadowPass) {
     static const vec4 none[3] = {vec4(0), vec4(0, 1, 0, 0), vec4(-1)};
     const vec4* c = it.cut ? it.cut : none;
-    dev_->setVec4("uCutA", glm::value_ptr(c[0])); dev_->setVec4("uCutB", glm::value_ptr(c[1])); dev_->setVec4("uCutJ", glm::value_ptr(c[2]));
+    vec4 j = c[2];
+    if (it.cut) {   // (how far your head is turned to the side, 0..1: engine/shaders.h, your own shoulders)
+      const vec3 f = cam_.forward(), b(it.model[2]);
+      const float t = std::fabs(std::atan2(f.x * b.z - f.z * b.x, f.x * b.x + f.z * b.z));
+      j.z = glm::smoothstep(0.5f, 0.95f, t);
+    }
+    dev_->setVec4("uCutA", glm::value_ptr(c[0])); dev_->setVec4("uCutB", glm::value_ptr(c[1])); dev_->setVec4("uCutJ", glm::value_ptr(j));
   }
   if (it.skinned && it.joints) dev_->setMat4("uJoints[0]", glm::value_ptr((*it.joints)[0]), int(std::min<size_t>(64, it.joints->size())));
   if (TRILOG) triCount(it.src, "mesh", shadowPass ? 1 : 0, uint64_t(shadowPass && it.sCount ? it.sCount : it.count) * inst, it.mat);

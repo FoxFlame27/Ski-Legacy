@@ -220,6 +220,7 @@ private:
   static three::V3 V3d(const dvec3& a) { return three::V3(a); }
   BodySolids bodies_;
   double lastBlow_ = -1;
+  dvec3 fallV_{0}; bool hasFallV_ = false;     // (what a stem left you of your speed)
   dvec3 before_{0}; bool hasBefore_ = false;   // (the speed before a bounce took it)
   double metAt_ = 0;                          // (met(): the speed between you and the other player)
   // walking

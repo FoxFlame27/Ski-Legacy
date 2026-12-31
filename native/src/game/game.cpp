@@ -7392,7 +7392,7 @@ int runGame(const GameOptions& opt) {
           for (const TreeHurt& h : scenery.hurts()) if (std::fabs(h.tree.x - T.x) < 0.02f && std::fabs(h.tree.z - T.z) < 0.02f) SL_INFO("[treetest]   photo %d: along %.1f m, %.0f km/h, press %.2f, cut %.2f %.2f %.0f %.1f | %.2f %.2f %.0f %.1f, %d pieces, %d flying", shot - 1, along, v * 3.6, double(h.press), h.cut[0].x, h.cut[0].y, h.cut[0].z, h.cut[0].w, h.cut[1].x, h.cut[1].y, h.cut[1].z, h.cut[1].w, treeFx.pieces(), treeFx.flying());
         }
         if (std::getenv("SKI_LEGACY_TREESIDE")) { const dvec2 o = glm::normalize(dvec2(-dir.y, dir.x)); const dvec3 c(T.x, world.height(T.x, T.z), T.z); cam.lookAt(c + dvec3(o.x, 0, o.y) * (reach + 4.2) - dvec3(dir.x, 0, dir.y) * 2.2 + dvec3(0, 1.9, 0), glm::mix(c + dvec3(0, 1.1, 0), dvec3(player.pos) + dvec3(0, 1.0, 0), 0.6)); cam.fovY = 50; }
-        if (tf % 5 == 0) SL_INFO("[treetest] %3d along %.1f m, %.1f km/h, %s", tf, along, v * 3.6, player.mode == PlayerMode::Ski ? "ski" : "down");
+        if (tf % 5 == 0) SL_INFO("[treetest] %3d along %.1f m, aside %.2f m, %.1f km/h, %s", tf, along, (player.pos.x - T.x) * -dir.y + (player.pos.z - T.z) * dir.x, v * 3.6, player.mode == PlayerMode::Ski ? "ski" : "down");
         if (++tf > 130 || (shot == 8 && after > 40)) { tf = 0; if (++leg >= int(legs.size())) running = false; }
       }
     }

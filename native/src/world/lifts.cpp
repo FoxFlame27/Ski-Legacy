@@ -445,9 +445,13 @@ void Lifts::submit(Renderer& r, const dvec3& viewer) {
           PointLight w;
           w.pos = l.pos[i] + dvec3(M * vec4(0, -1.36f, z, 0)); w.color = vec3(1.0f, 0.87f, 0.68f) * (2.5f * night); w.range = 4.2f; w.first = 1e5f;
           r.addLight(w);
+          // (the strip's own light goes down: floor, benches and you, black leather and rubber drink a lot of it)
+          w.pos = l.pos[i] + dvec3(M * vec4(0, -1.24f, z, 0)); w.color = vec3(1.0f, 0.89f, 0.72f) * (13.f * night); w.range = 5.0f;
+          w.dir = -up; w.cosOuter = 0.10f; w.cosInner = 0.80f;
+          r.addLight(w);
         }
         PointLight f;
-        f.pos = l.pos[i] + dvec3(M * vec4(0, -2.30f, 0, 0)); f.color = vec3(1.0f, 0.86f, 0.70f) * (0.42f * night); f.range = 3.0f; f.first = 1e5f;
+        f.pos = l.pos[i] + dvec3(M * vec4(0, -2.30f, 0, 0)); f.color = vec3(1.0f, 0.86f, 0.70f) * (1.1f * night); f.range = 3.0f; f.first = 1e5f;
         r.addLight(f);
         continue;
       }

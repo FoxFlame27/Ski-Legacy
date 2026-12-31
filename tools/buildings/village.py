@@ -1135,40 +1135,56 @@ def fountain(k):
     with k.at(T(0, 4.722, 0)): k.prism('gold', star, -.03, .03)
 
 
+def fieldstones(k, h, top, pick, size=(.56, .36)):
+    """the face -h..h x 0..top at z = 0, laid of rough stones: cells round scattered points, joints of 2-3 cm, rounded edges
+    and corners, each stone a little further in or out than the next"""
+    from scipy.spatial import Voronoi
+    sx, sy = size; nx, ny = max(2, round(2 * h / sx)), max(2, round(top / sy)); P = []
+    for j in range(ny):
+        off = k.r.uniform(-.5, .5)
+        for i in range(-1, nx + 1): P.append(((i + .5 + off + k.r.uniform(-.34, .34)) / nx * 2 * h - h, (j + .5 + k.r.uniform(-.30, .30)) / ny * top))
+    P = np.array([p for p in P if -h < p[0] < h]); q = np.array([1, sx / sy * .92])   # (wider than tall)
+    A = P * q; H = top * q[1]
+    M = np.concatenate([A, A * (-1, 1) + (2 * h, 0), A * (-1, 1) - (2 * h, 0), A * (1, -1), A * (1, -1) + (0, 2 * H)])   # (mirrored at the four sides: the cells end there)
+    V = Voronoi(M)
+    for i in range(len(A)):
+        c = V.vertices[V.regions[V.point_region[i]]] / q; m = c.mean(0)
+        c = c[np.argsort(np.arctan2(c[:, 1] - m[1], c[:, 0] - m[0]))]
+        c = c[np.linalg.norm(c - np.roll(c, 1, 0), axis=1) > .05]
+        if len(c) < 3: continue
+        def inset(c, g):
+            e = np.roll(c, -1, 0) - c; n = np.column_stack([-e[:, 1], e[:, 0]]) / np.linalg.norm(e, axis=1, keepdims=True); out = []
+            for j in range(len(c)):   # (the corner where the two moved edges meet)
+                try: out.append(np.linalg.solve(np.array([n[j - 1], n[j]]), np.array([n[j - 1] @ c[j - 1] + g, n[j] @ c[j] + g])))
+                except np.linalg.LinAlgError: out.append(c[j] + n[j] * g)
+            return np.array(out)
+        c = inset(c, k.r.uniform(.004, .010))
+        c = np.concatenate([[p + (r_ - p) * .13, p + (r_ - p) * .87] for p, r_ in zip(c, np.roll(c, -1, 0))])   # (corners knocked off)
+        m = c.mean(0); R = np.linalg.norm(c - m, axis=1); w = min(.034, R.min() * .35)
+        d = k.r.uniform(.0, .038); t = k.r.uniform(-.035, .035, 2); u = (c - m) / R[:, None]; f = c - u * w * k.r.uniform(.8, 1.25, len(c))[:, None]
+        z = lambda p: -d - .012 + (p - m) @ t
+        Q = np.concatenate([np.column_stack([c, np.full(len(c), -.078)]), np.column_stack([f, z(f) - .006]), [[*m, z(m[None])[0] + .012]]])
+        N = np.concatenate([np.column_stack([u * .85, np.full(len(c), .5)]), np.column_stack([u * .34, np.full(len(c), .94)]), [[-t[0], -t[1], 1]]])
+        n = len(c); I = []
+        for j in range(n): l = (j + 1) % n; I += [(j, l, n + l), (j, n + l, n + j), (n + j, n + l, 2 * n)]
+        mt = pick(); k.add(mt, Q, N, k.uvof(mt, Q, np.array([0, 0, 1.])) + k.r.uniform(0, 1, 2), I)
+
+
 @building(7.5)
 def retaining_wall(k):
-    """a dry granite wall, single dressed stones in courses, capped with slabs (scaled along and up to each section)"""
-    tones = [('#8f8b84', .30), ('#7b7872', .28), ('#a09a90', .22), ('#6a6866', .20)]
+    """a dry wall of rough granite as in the Alps: irregular stones, capped with slabs (scaled along and up to each section)"""
+    tones = [('#8f8b84', .28), ('#77726b', .28), ('#a39b8e', .20), ('#867a6b', .24)]
     for i, (h, _) in enumerate(tones): mat(f'rk{i}', 'rock', 1.5, wtint(h, (.51, .50, .49)), rough=.92, lock=False)
-    mat('core', 'rock', 1.2, (.20, .20, .20), rough=.95, lock=True); mat('rockb', 'stone', 2.3, rough=.92)
+    mat('core', 'rock', 1.2, (.17, .165, .16), rough=.95, lock=True); mat('rockb', 'stone', 2.3, rough=.92)
     pick = lambda: f'rk{k.r.choice(4, p=[t[1] for t in tones])}'
-    X, Zf, H = 3.75, 1.30, 2.7; top = H - .17; c = .09
+    X, Zf, H = 3.75, 1.30, 2.7; top = H - .15; c = .062
     k.box('core', -X + c, X - c, 0, top + .04, -Zf + c, Zf - c, skip='y'); k.quad('rockb', (X - .05, 0, -Zf + .01), (-X + .05, 0, -Zf + .01), (-X + .05, top, -Zf + .01), (X - .05, top, -Zf + .01))
-    rows = np.array([.55, .40, .46, .33, .40, .39]); rows = rows / rows.sum() * top
     for h, M in ((X, T(0, 0, Zf)), (Zf, T(X, 0, 0) @ RY(PI / 2)), (Zf, T(-X, 0, 0) @ RY(-PI / 2))):
-        with k.at(M):
-            def stone_(a, b, c_, d_):
-                g = .013; d = k.r.uniform(.0, .06); e = k.r.uniform(-.008, .008, 4)
-                k.box(pick(), a + g + e[0], b - g + e[1], c_ + g + e[2], d_ - g + e[3], -.22, -d, skip='z', bev=k.r.uniform(.03, .06))
-            def course(a, b, y0, y1, lo, hi):
-                while a < b - .02:
-                    w = k.r.uniform(lo, hi); w = b - a if b - a - w < lo * .75 else w
-                    stone_(a, a + w, y0, y1); a += w
-            y = 0.0   # (three bands of two courses each; now and then one stone stands through both, or a small one is slipped in)
-            for j in (0, 2, 4):
-                r0, r1 = rows[j], rows[j + 1]; x, end = -h + .015, h - .015
-                while x < end - .02:
-                    w = k.r.uniform(.55, 1.05) if k.r.uniform() < .42 else -k.r.uniform(.9, 2.1)
-                    if end - x - abs(w) < .55: w = np.sign(w) * (end - x)
-                    if 0 < w < 1.4: stone_(x, x + w, y, y + r0 + r1)
-                    else:
-                        t = r0 + k.r.uniform(-.07, .07); course(x, x + abs(w), y, y + t, .35, .95); course(x, x + abs(w), y + t, y + r0 + r1, .30, .85)
-                    x += abs(w)
-                y += r0 + r1
+        with k.at(M): fieldstones(k, h, top, pick)
     x = -X
-    while x < X - .02:
-        w = k.r.uniform(.8, 1.4); w = X - x if X - x - w < .6 else w
-        k.box(pick(), x + .008, x + w - .008, top, H, -Zf, Zf, bev=.03); x += w
+    while x < X - .02:   # (the slabs: rough edges, none quite like the next)
+        w = k.r.uniform(.55, 1.25); w = X - x if X - x - w < .5 else w
+        k.box(pick(), x + .010, x + w - .010, top, H - k.r.uniform(0, .035), -Zf, Zf - k.r.uniform(0, .05) * (.05 < x + X and x + w < X - .05), bev=.035); x += w
 
 
 @building(5)

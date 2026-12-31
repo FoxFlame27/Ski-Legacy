@@ -1,5 +1,6 @@
 #include "game/scenefx.h"
 #include "engine/beside.h"
+#include <tuple>
 #include <cstdlib>
 #include <cstring>
 #include "core/log.h"
@@ -51,6 +52,7 @@ void SceneFx::init(gfx::Device& dev, AssetManager& assets, const Resort& resort,
                    const std::vector<std::vector<dvec2>>& pistes, const PlayData* play, float npcScale, float lodScale) {
   dev_ = &dev; world_ = &world; fonts_ = &fonts; lodScale_ = lodScale;
   lamps_ = resort.lamps();
+  glows_ = resort.glows();
   for (const glm::dmat4& M : resort.cannons()) {
     dvec3 fwd = dvec3(M[2]);
     fwd.y = 0;
@@ -405,14 +407,16 @@ void SceneFx::submit(Renderer& r, VehicleDraw& vd, Shapes& shapes, const Camera&
   nSprays_ = 0; nLamps_ = 0; nCarLights_ = 0; nPlates_ = 0;
   const dvec3 cp = cam.pos;
   // ---- the lamp posts' light pools
-  if (night_ > 0.2f)
-    for (const dvec3& p : lamps_)
-      if (const double d = glm::length(p - cp), far = 260 * std::max(0.6f, lodScale_); d < far) {
-        PointLight l;
-        l.pos = p; l.color = vec3(1.0f, 0.78f, 0.52f) * 55.f * night_ * float(1 - smoothstep(far * 0.7, far, d)); l.range = 17;
-        r.addLight(l);
-        nLamps_++;
-      }
+  // (they come up slowly with the dusk: from 0.2 on they were there all at once)
+  if (const float on = float(smoothstep(0.06, 0.62, night_)); on > 0.01f)
+    for (const auto& [set, power, range] : {std::tuple<const std::vector<dvec3>&, float, float>{lamps_, 55.f, 17.f}, {glows_, 15.f, 13.f}})
+      for (const dvec3& p : set)
+        if (const double d = glm::length(p - cp), far = 260 * std::max(0.6f, lodScale_); d < far) {
+          PointLight l;
+          l.pos = p; l.color = vec3(1.0f, 0.78f, 0.52f) * power * on * float(1 - smoothstep(far * 0.7, far, d)); l.range = range;
+          r.addLight(l);
+          nLamps_++;
+        }
   // ---- cars: headlights (spots onto the road), the lamps' glow, tail lights, number plates
   // (carlights.js: a soft halo per lamp, additive, never a lit slab: the renderer's glow particles are round, fade
   // into the bodywork they touch (soft depth) and only show from the side the lamp shines to)

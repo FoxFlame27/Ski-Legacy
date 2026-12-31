@@ -146,9 +146,9 @@ void ImpostorBatch::upload(gfx::Device& d, const std::vector<Inst>& inst) {
 
 // ---------------------------------------------------------------- set-up
 gfx::Program Renderer::build(const char* name, const char* defines, const char* vs, const char* fs, bool lit, const char* extra) {
-  char head[512];
-  std::snprintf(head, sizeof head, "#version 410 core\n%s\n%s%s%s%s#define SL_MAX_LIGHTS %d\n#define SL_FX %d\n#define SL_CASCADES %d\n#define TERRAIN_DETAIL %d\n",
-                defines, set_.lowShaders ? "#define SL_LOW 1\n" : "", set_.msaa > 1 ? "#define SL_A2C 1\n" : "", set_.pcss ? "" : "#define SL_NO_PCSS 1\n", snowScan_ ? "#define SL_SCANS 1\n" : "", set_.lowShaders ? 8 : 16, set_.fx, std::max(1, nCasc_), set_.terrainDetail);
+  char head[640];
+  std::snprintf(head, sizeof head, "#version 410 core\n%s\n%s%s%s%s%s#define SL_MAX_LIGHTS %d\n#define SL_FX %d\n#define SL_CASCADES %d\n#define TERRAIN_DETAIL %d\n",
+                defines, set_.lowShaders ? "#define SL_LOW 1\n" : "", set_.msaa > 1 ? "#define SL_A2C 1\n" : "", set_.pcss ? "" : "#define SL_NO_PCSS 1\n", snowScan_ ? "#define SL_SCANS 1\n" : "", rockLite_ ? "#define SL_ROCKLITE 1\n" : "", set_.lowShaders ? 8 : 16, set_.fx, std::max(1, nCasc_), set_.terrainDetail);
   std::string h = std::string(head) + shaders::kCommon;
   std::string fsrc = h + (lit ? shaders::kLighting : "") + (extra ? extra : "") + fs;
   gfx::Program p = dev_->createProgram(name, h + vs, fsrc);
@@ -396,7 +396,15 @@ void Renderer::bakeTextures() {
     treesScan = Surface{};
   }
   int S = set_.detailTex;
-  if (S <= 0) { snowTex_ = rockTex_ = flatN_; return; }
+  if (S <= 0) {
+    snowTex_ = rockTex_ = flatN_;
+    if (rockLite_) {
+      gfx::TextureDesc rt; rt.width = cliffScan.w; rt.height = cliffScan.h; rt.anisotropy = std::min(4.f, float(dev_->info().maxAnisotropy));
+      rockTex_ = dev_->createTexture(rt, cliffScan.px.data());
+      cliffScan = Surface{};
+    }
+    return;
+  }
   auto bake = [&](const char* name, const char* fs, gfx::RenderTarget& rt, gfx::Texture& tex) {
     gfx::Program p = build(name, "", shaders::kFullscreenVS, fs, false, shaders::kBakeCommon);
     if (!p) { tex = flatN_; return; }
@@ -441,6 +449,7 @@ bool Renderer::init(gfx::Device& dev, const RenderSettings& s) {
   dev_ = &dev;
   set_ = s;
   snowScan_ = set_.detailTex > 0 && snowScan.w > 1 && cliffScan.w > 1;   // (both or none: the ground shader samples them differently)
+  rockLite_ = set_.detailTex <= 0 && cliffScan.w > 1 && cliffScan.px.size() >= size_t(cliffScan.w) * size_t(cliffScan.h) * 4;
   // (dev: SKI_LEGACY_GFX=noao,noshafts,noclouds,nomsaa,nofxaa,nobloom,notrails,nodetail,cascades=N,fx=N switches the
   // look's parts off for profiling / comparisons)
   if (const char* g = std::getenv("SKI_LEGACY_GFX")) {

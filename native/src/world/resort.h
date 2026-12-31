@@ -95,6 +95,7 @@ public:
   void finishStreaming(const dvec3& cam) { streamChunks(cam, true); }
   /// (Phase 7) where the lamp posts' heads are (their light pools at night) and the snow cannons stand (spray)
   const std::vector<dvec3>& lamps() const { return lamps_; }
+  const std::vector<dvec3>& glows() const { return glows_; }   // (soft lights: the Christmas tree)
   const std::vector<glm::dmat4>& cannons() const { return cannons_; }
   const FontSet& fonts() const { return fonts_; }
   /// (world/breakables.js) a knocked pole / sign / lamp: the small placed prop standing at (x, z) (within `reach`, at most
@@ -127,7 +128,7 @@ private:
   };
   void streamChunks(const dvec3& cam, bool all);
   StreamStats stream_;
-  std::vector<dvec3> lamps_;
+  std::vector<dvec3> lamps_, glows_;
   std::vector<glm::dmat4> cannons_;
   void rebuild(const dvec3& cam);
   std::shared_ptr<Model> partsModel(const nlohmann::json& parts, const std::vector<uint8_t>& bin, const std::vector<Material>& mats);

@@ -400,7 +400,7 @@ void main() {
       float cracks = 0.0;
       vec2 rockHa = vec2(0.5);
       float relH = 0.5, teeth = 0.5;
-#ifdef SL_SCANS
+#if defined(SL_SCANS) || defined(SL_ROCKLITE)
       float scanK = 1.0 - smoothstep(500.0, 1600.0, tDist);   // (the scan carries the look close by; the painted beds and streaks only from afar)
 #else
       const float scanK = 0.0;
@@ -485,7 +485,37 @@ void main() {
 #endif
       }
 #endif
-#if TERRAIN_DETAIL >= 1
+#ifdef SL_ROCKLITE
+      {
+        // the light presets: the same stone from a small picture, on the wall's own side only and never from above (rock is
+        // steep), at the two scales the pixel asks for: 2 reads, 4 on the few faces that look between two sides
+        float rl = clamp(log2(max(tFw, 1e-4) * 26.0), -2.0, 8.0);
+        float r0 = floor(rl), rf = smoothstep(0.25, 0.75, rl - r0);
+        float kA = 0.08 * exp2(-r0), kB = kA * 0.5;
+        float mA = mod(r0, 2.0) < 0.5 ? 1.0 : -1.0;   // (every other scale mirrored, or its grain runs all one way)
+        vec4 h = vec4(0.0); vec3 nr = vec3(0.0);
+        vec2 oA = fract(vec2(0.618, 0.382) * r0), oB = fract(vec2(0.618, 0.382) * (r0 + 1.0));
+        vec2 fA = vec2(mA, 1.0) * kA, fB = vec2(-mA, 1.0) * kB;
+        // (four upright planes, 45 degrees apart, the wall's nearest one: with two, a wall that stands across them was drawn out into streaks)
+        float q = atan(wn.z, wn.x) * (4.0 / 3.14159265), q0 = floor(q), side = smoothstep(0.36, 0.64, q - q0);
+        for (int i = 0; i < 2; i++) {
+          float w = i == 0 ? 1.0 - side : side;
+          if (w < 0.001) continue;
+          float an = mod(q0 + float(i), 4.0) * 0.78539816;
+          vec2 u = vec2(-sin(an), cos(an));
+          vec2 p = vec2(dot(vWPos.xz, u), vWPos.y), px = vec2(dot(tDx.xz, u), tDx.y), py = vec2(dot(tDy.xz, u), tDy.y);
+          vec4 a = textureGrad(uRockTex, p * fA + oA, px * fA, py * fA), b = textureGrad(uRockTex, p * fB + oB, px * fB, py * fB);
+          vec2 g = mix((a.rg - 0.5) * vec2(mA, 1.0), (b.rg - 0.5) * vec2(-mA, 1.0), rf);
+          h += mix(a, b, rf) * w; nr += vec3(u.x * g.x, g.y, u.y * g.x) * w;
+        }
+        vec2 ha = h.ba;
+        relH = ha.x; rockHa = ha;
+        rock *= mix((0.30 + 1.4 * ha.y) * (0.55 + 0.9 * ha.x), 0.92 * (0.78 + 0.44 * ha.y) * (0.62 + 0.76 * ha.x), smoothstep(60.0, 260.0, tDist));
+        tCav *= 0.45 + 0.95 * ha.x;
+        tRockN = tRockN * (1.0 - 0.4 * scanK) + nr * 3.2;
+      }
+#endif
+#if TERRAIN_DETAIL >= 1 || defined(SL_ROCKLITE)
       teeth = saturate((relH - 0.5) * 1.9 + 0.5);
 #endif
       float upR = normalize(wn + tRockN).y;
@@ -551,7 +581,7 @@ void main() {
       const vec2 kB = vec2(0.0052, 0.017);
       float belt = nTexG(vec2(vWPos.x + vWPos.z * 0.6, vWPos.y) * kB + 2.6, vec2(tDx.x + tDx.z * 0.6, tDx.y) * kB, vec2(tDy.x + tDy.z * 0.6, tDy.y) * kB).r;
       float cov = tRock * (1.0 - max(patches, onRelief) * 0.88) * mix(smoothstep(0.46, 0.60, belt), 1.0, smoothstep(0.72, 1.0, tRock));
-#if TERRAIN_DETAIL >= 1
+#if TERRAIN_DETAIL >= 1 || defined(SL_ROCKLITE)
       // (far off the small blocks no longer decide, or a whole mountainside is covered in even grey spots: there only the steep belts show)
       float farB = smoothstep(500.0, 1500.0, tDist);
       cov = smoothstep(-0.10, 0.10, cov - mix(0.10, 0.66, farB) - mix(0.72, 0.10, farB) * (1.0 - teeth));

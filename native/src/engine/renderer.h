@@ -471,6 +471,7 @@ private:
   gfx::VertexInput hudVi_, emptyVi_;
   gfx::Program mesh_, meshOpq_, meshSkin_, meshInst_, meshPine_, meshInstEq_, preInst_, meshInstMOpq_, meshInstM_, meshHouse_, terrain_, depthMesh_, depthSkin_, depthInst_, depthInstM_, depthSolid_, depthSolidM_, depthPineOpq_, depthTerrain_, sky_, hud_;
   bool snowScan_ = false;
+  bool rockLite_ = false;   // (no detail maps, but the small cliff picture: rock faces with real stone on the light presets)
   gfx::Texture noise_, white_, flatN_, skyNoise_, detail_, snowTex_, rockTex_, blackTex_, tracksTex_, woodsTex_, treesTex_;
   void bakeTracks();
   gfx::RenderTarget snowRT_, rockRT_;

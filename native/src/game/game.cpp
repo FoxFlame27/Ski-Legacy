@@ -379,8 +379,12 @@ Lighting timeOfDay(double hour, const Lighting& day) {
   vec3 amb = mix3(AMB) / AMB[6];
   L.sky = day.sky * amb * level;
   L.ground = day.ground * level * (0.4f + 0.6f * float(smoothstep(-0.1, 0.2, h)));
-  double dayF = smoothstep(-0.08, 0.12, h), nightF = 1 - smoothstep(-0.18, 0.02, h);
-  L.night = float(std::max(nightF, (1 - dayF) * 0.6));   // village.js nightUniform
+  // (a valley lies in the mountains' shade long before the sun is down: with the web game's -0.08 .. 0.12 the village stood
+  // dark at half past five with every lamp out; they come up from five o'clock on)
+  double dayF = smoothstep(-0.05, 0.19, h), nightF = 1 - smoothstep(-0.16, 0.03, h);
+  L.night = float(std::max(nightF, (1 - dayF) * 0.75));   // village.js nightUniform
+  // (the eye gets used to the dusk: with the noon's exposure the shaded village at half past five was as dark as at nine)
+  L.exposure = day.exposure * float(1 + 0.45 * smoothstep(-0.11, 0.02, h) * (1 - smoothstep(0.09, 0.24, h)));
   return L;
 }
 
@@ -514,7 +518,12 @@ int runGame(const GameOptions& opt) {
   SL_INFO("quality: %s (textures <= %d%s, shadow map %d over %.0f m, LOD x%.2f, far %.0f m, NPCs x%.2f, %d lights%s%s)", q.name.c_str(), q.maxTexture, q.compressTextures ? (dev->supportsBC(true) ? " BC1/BC3" : " (no BC support: RGBA8)") : "", q.shadowSize, q.shadowRange, q.lodScale, q.farZ, q.npcScale, q.maxLights, q.lowShaders ? ", simplified shaders" : "", q.dynamicRes ? ", dynamic resolution" : "");
   for (auto [name, to] : {std::pair<const char*, Renderer::Surface*>{"snow", &renderer.snowScan}, {"cliff", &renderer.cliffScan}, {"woods", &renderer.woodsScan}, {"far_trees", &renderer.treesScan}}) {
     std::vector<uint8_t> file;
-    if ((rs.detailTex > 0 || to == &renderer.woodsScan || to == &renderer.treesScan) && plat->readFile(paths.publicRoot + "/textures/ground/" + name + ".webp", file)) decodeImageRGBA(file, to->w, to->h, to->px);
+    // (Super Performance / Performance have no snow and rock maps of their own, but the rock faces read a small copy of the
+    // cliff: without it they were blurred noise, like a picture taken from a moving car)
+    const bool small = rs.detailTex <= 0;
+    if (small && to == &renderer.snowScan) continue;
+    const std::string pic = small && to == &renderer.cliffScan ? "cliff_small" : name;
+    if (plat->readFile(paths.publicRoot + "/textures/ground/" + pic + ".webp", file)) decodeImageRGBA(file, to->w, to->h, to->px);
   }
   if (!renderer.init(*dev, rs)) { SL_ERROR("renderer init failed"); return 4; }
   int dw, dh;

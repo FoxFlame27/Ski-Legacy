@@ -74,7 +74,7 @@ private:
   float night_ = 0, lodScale_ = 1;
   double hour_ = 10, t_ = 0, wind_ = 0;
   dvec3 cam_{0};
-  std::vector<dvec3> lamps_;
+  std::vector<dvec3> lamps_, glows_;
   struct Gun { dvec3 pos{0}, dir{0, 0, 1}; std::vector<float> ground; };   // (ground: the snow's height from the gun, every 2 m along its throw, in its line and 5 m to the left)
   void plume(Gun& g, int id, SnowPlume& p);
   double blow_ = 0, hourWas_ = -1;   // (how far the guns are up to pressure)

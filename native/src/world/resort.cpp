@@ -780,6 +780,15 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
         else if (q.name == "lit_flame") { q.emissive = hexColor("#ffe6bd") * 3.2f; q.emissiveNight = vec2(0.10f, 1.0f); }
       }
     }
+    if (model->name == "christmas_tree") {   // (tools/village/christmas_tree.mjs: our own spruce, its string of lights and its star on from dusk)
+      for (auto* mats : {&model->materials, &model->lodMaterials}) for (Material& q : *mats) {
+        const std::string n = q.name.rfind("own_", 0) == 0 ? q.name.substr(4) : q.name;
+        if (n == "needles") { q.shading = 1; q.lumNorm = 1.f / 0.08f; q.emissive = vec3(0); q.emissiveTex = {}; q.metallic = 0; }
+        else if (n == "lamp_fairy") { q.emissive = hexColor("#ffb765") * 2.6f; q.emissiveNight = vec2(0.22f, 1.0f); }
+        else if (n == "lamp_star") { q.emissive = hexColor("#ffcf8a") * 1.6f; q.emissiveNight = vec2(0.10f, 1.0f); }
+      }
+      for (const glm::dmat4& M : inst) glows_.push_back(dvec3(M * glm::dvec4(0, -0.30, 0, 1)));   // (the light it throws on the snow round it)
+    }
     if (model->name == "lamp_post") {   // (Phase 7) the head: the top of the bounds, over the box's centre
       vec3 c = (model->bmin + model->bmax) * 0.5f;
       for (const glm::dmat4& M : inst) lamps_.push_back(dvec3(M * glm::dvec4(c.x, model->bmax.y * 0.96, c.z, 1)));

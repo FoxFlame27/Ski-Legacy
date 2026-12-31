@@ -39,7 +39,8 @@ inline constexpr double TRAIN_SEAT = 0.47;
 
 /// a seat's own side wall (x: its place across the carriage, yaw: the way it faces): -1 on the left of whoever sits there, 1 on the right, 0 none
 inline int seatWall(double x, double yaw) { return std::fabs(x) < 0.8 ? 0 : (std::cos(yaw) > 0) == (x > 0) ? -1 : 1; }
-struct TrainChase { double yaw = 0, pitch = 0.18, dist = 34, hold = 0, fov = -1; bool has = false, underground = false; dvec3 off{0}; };
+struct TrainChase { double yaw = 0, pitch = 0.18, dist = 34, hold = 0, fov = -1; bool has = false, underground = false; dvec3 off{0};
+                     dvec3 was{0}; double v = 0, near = 1; };   // (how fast the train goes past, fast forward and all; how much of the orbit is free of trees and houses)
 
 class Railway {
 public:
@@ -53,6 +54,8 @@ public:
   void lamps(Renderer& r, const dvec3& cam, float dark, bool seat) const;
   void resetChase() { chase_ = TrainChase{}; }
   std::vector<dvec3> departures;   // (Phase 7, audio) trains that left a station since the game last took them
+  void debugOrbit(double yaw, double pitch) { chase_.yaw = yaw; chase_.pitch = pitch; }
+  const Scenery* scenery = nullptr;   // (what the outside camera keeps clear of)
   Railway(World& w, Transport& t, VehicleModels& m) : world_(w), t_(t), models_(m) {}
   void init();
   void update(double dt, bool fast, const dvec3& viewer);
@@ -168,6 +171,8 @@ public:
   bool riding() const { return ride_.on; }
   double rideTime(int a, int b, int dir) const;
   // ---- the cameras and the walk through the car (express.js; train_views.cpp)
+  void debugOrbit(double yaw, double pitch) { chase_.yaw = yaw; chase_.pitch = pitch; }
+  const Scenery* scenery = nullptr;   // (what the outside cameras keep clear of)
   bool chaseCamera(Camera& cam, double dt, float lookX, float lookY, float wheel);
   /// the camera beside the line (R a second time); false where there is no spot (a tunnel): the chase camera then
   bool tracksideCamera(Camera& cam, double dt);

@@ -664,8 +664,8 @@ bool Renderer::init(gfx::Device& dev, const RenderSettings& s) {
     partVbo_ = dev.createBuffer(gfx::BufferUsage::Vertex, nullptr, 48 * 4096, true);
     if (snow_) {   // the flakes' seeds (quality.js flakes: 2500 .. 26000 by preset)
       // (quality.js flakes / crystals: super 2500 / 0, performance 18000 / 160, balanced 16000 / 320, high and up 26000 / 520)
-      snowN_ = set_.lowShaders ? 14000 : set_.fx >= 2 ? 46000 : set_.fx >= 1 ? 36000 : 28000;
-      crystalN_ = set_.lowShaders ? 0 : set_.fx >= 2 ? 520 : set_.fx >= 1 ? 320 : 160;
+      snowN_ = set_.lowShaders ? 6000 : set_.fx >= 2 ? 17000 : set_.fx >= 1 ? 14000 : 11000;   // (Dec 31 2026, the user: "a lot less": 14000 .. 46000 before)
+      crystalN_ = set_.lowShaders ? 0 : set_.fx >= 2 ? 110 : set_.fx >= 1 ? 80 : 50;
       std::vector<float> seeds(size_t(snowN_) * 4);
       uint32_t st = 0x2545F491u;
       auto rnd = [&]() { st ^= st << 13; st ^= st >> 17; st ^= st << 5; return float(st & 0xffffff) / float(0x1000000); };
@@ -1333,6 +1333,7 @@ void Renderer::submitModel(const Model& m, const dvec3& origin, const mat4& loca
       it.mat = &m.materialFor(p.material, std::min<int>(lod, int(LV.size()) - 1));
       it.skinned = p.skinned && pose && !pose->joints.empty();
       it.joints = it.skinned ? &pose->joints : nullptr;
+      it.cut = it.skinned && pose->cut[0].w > 0 ? pose->cut : nullptr;
       it.model = it.skinned ? rel : rel * (pose && pose->global.size() == m.nodes.size() ? pose->global[i] : mat4(1));
       if (!it.skinned && !pose) {
         mat4 g(1);
@@ -1515,7 +1516,12 @@ void Renderer::submitImpostors(const ImpostorBatch& b, bool castShadow) {
 
 void Renderer::setMaterial(const Material& m, bool pine, float height) {
   dev_->bindTexture(U_BASE, m.baseTex ? m.baseTex : white_);
-  dev_->bindTexture(U_MR, m.mrTex ? m.mrTex : white_);
+  dev_->bindTexture(U_MR, m.shading == 18 && street_ ? street_ : m.mrTex ? m.mrTex : white_);
+  if (m.shading == 18) {
+    static const char* AT[3] = {"uStreet0", "uStreet1", "uStreet2"};
+    const vec4 none(0);
+    for (int i = 0; i < 3; i++) dev_->setVec4(AT[i], glm::value_ptr(street_ ? streetAt_[size_t(i)] : none));
+  }
   dev_->bindTexture(U_NORMAL, m.normalTex ? m.normalTex : flatN_);
   dev_->setVec4("uBaseColor", glm::value_ptr(m.baseColor));
   vec4 mat(m.metallic, m.roughness, m.normalScale, m.alpha == Material::Alpha::Mask ? m.alphaCutoff : -1.f);
@@ -1663,7 +1669,7 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
   if (!sameMat) matLog++;
   if (!shadowPass) {
     if (!sameMat) setMaterial(*it.mat, pine, it.height);
-    ps.cull = it.mat->doubleSided ? gfx::Cull::None : gfx::Cull::Back;
+    ps.cull = it.mat->doubleSided || it.cut ? gfx::Cull::None : gfx::Cull::Back;
     ps.alphaToCoverage = set_.msaa > 1 && it.mat->alpha == Material::Alpha::Mask;
   } else if (sameMat || solid) {
     ps.cull = gfx::Cull::None;
@@ -1696,6 +1702,11 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
   }
   const uint32_t inst = it.instances * uint32_t(std::max(1, n));
   if (it.kind == Item::Kind::InstMat) dev_->setVec3("uInstOrigin", glm::value_ptr(it.origin));
+  if (it.skinned && !shadowPass) {
+    static const vec4 none[3] = {vec4(0), vec4(0, 1, 0, 0), vec4(-1)};
+    const vec4* c = it.cut ? it.cut : none;
+    dev_->setVec4("uCutA", glm::value_ptr(c[0])); dev_->setVec4("uCutB", glm::value_ptr(c[1])); dev_->setVec4("uCutJ", glm::value_ptr(c[2]));
+  }
   if (it.skinned && it.joints) dev_->setMat4("uJoints[0]", glm::value_ptr((*it.joints)[0]), int(std::min<size_t>(64, it.joints->size())));
   if (TRILOG) triCount(it.src, "mesh", shadowPass ? 1 : 0, uint64_t(shadowPass && it.sCount ? it.sCount : it.count) * inst, it.mat);
   if (shadowPass && it.sCount) dev_->drawIndexed(it.vi, gfx::IndexType::U32, it.sCount, it.sFirst, inst);
@@ -2030,7 +2041,7 @@ void Renderer::snowPass() {
   const float B = 46.f;
   vec4 off(std::fmod(snowfall_.drift.x, B * 64.f), std::fmod(snowfall_.drift.y, B * 64.f), std::fmod(snowfall_.drift.z, B * 64.f), std::fmod(snowfall_.time, 3600.f));
   vec4 p(snowfall_.amount, snowfall_.rain, B, 0.f);
-  vec4 v(snowfall_.vel, 1.f / 80.f);
+  vec4 v(snowfall_.vel, 1.f / 200.f);
   dev_->setVec4("uSnowOff", glm::value_ptr(off));
   dev_->setVec4("uSnowP", glm::value_ptr(p));
   dev_->setVec4("uSnowVel", glm::value_ptr(v));

@@ -435,6 +435,8 @@ layout(location = 2) in vec2 aUV;
 layout(location = 3) in vec4 aJoints;
 layout(location = 4) in vec4 aWeights;
 uniform mat4 uJoints[64];
+out vec4 vCut;                         // (your own eyes: engine/model.h Pose::cut) from the neck's foot; how much it hangs on neck and head
+uniform vec4 uCutA, uCutB, uCutJ;
 out vec4 vSnowOn;                      // the snow on the clothes (player/snow_coat.h): dust, clods, from the sky, the side lain on
 out vec3 vSnowP;                       // where on them, the bind pose in metres
 layout(location = 8) in float aFanMask;   // (fans.js crowd people) the jacket recolour mask
@@ -523,6 +525,7 @@ void main() {
   vSnowOn = vec4(sk[0].w, sk[1].w, sk[2].w, sk[3].w);   // (the row that is 0 0 0 1 in a matrix nobody wrote snow into)
   vSnowP = aPos * length(uJoints[0][0].xyz);   // (one scale for the whole body: the hands' own would stretch the pattern)
   p = vec4((sk * p).xyz, 1.0);
+  vCut = vec4(p.xyz - uCutA.xyz, dot(aWeights, vec4(greaterThan(max(1.0 - abs(aJoints - uCutJ.x), 1.0 - abs(aJoints - uCutJ.y)), vec4(0.5)))));
   n = mat3(sk) * n;
   vFanMask = aFanMask;
 #endif
@@ -672,6 +675,8 @@ in vec3 vOX, vOY, vOZ;
 in float vRkHG;
 #endif
 #ifdef SKINNED
+in vec4 vCut;
+uniform vec4 uCutA, uCutB, uCutJ;
 in vec4 vSnowOn;
 in vec3 vSnowP;
 #endif
@@ -889,6 +894,17 @@ float roadLook(vec2 Wp, float e, float el, float c, float s, float lane, float l
   return cover;
 }
 void main() {
+#ifdef SKINNED
+  float inJacket = 0.0;
+  if (uCutA.w > 0.0) {
+    // (Dec 31 2026, the user, a picture from a seat of the train: "fix this everywhere but still keep it so you see your
+    // body": neck and head were folded into one point under the eye, and the collar and shoulders were drawn out to it in
+    // long streaks. Cut off cleanly now, and where you look down into the jacket there is its dark inside)
+    float ch = dot(vCut.xyz, uCutB.xyz), cr = length(vCut.xyz - uCutB.xyz * ch);
+    if ((ch > uCutB.w && cr < uCutA.w) || (vCut.w > 0.5 && ch > uCutB.w - 0.05) || (length(vRel) < 0.16 && cr < 0.34)) discard;
+    if (!gl_FrontFacing) inJacket = 1.0 - 0.75 * exp(-max(uCutB.w - ch, 0.0) * 22.0);
+  }
+#endif
   if (uFanBase.w < -0.5) {   // fans.js blobMaterial: the soft contact shade under a crowd person (multiplied onto the snow)
     float r = min(1.0, length(vUV * 2.0 - 1.0));
     float a = pow(1.0 - r * r, 2.2) * (0.45 + 0.55 * (1.0 - smoothstep(0.0, 0.4, r)));   // dark core under the boots
@@ -1028,6 +1044,9 @@ void main() {
   vec3 gn = normalize(vNormal);
   vec3 v = normalize(-vRel);
   float dist = length(vRel);
+#ifdef SKINNED
+  if (uCutA.w > 0.0 && !gl_FrontFacing) { base.rgb = vec3(dot(base.rgb, vec3(0.3333))) * 0.35 * (1.0 - 0.97 * inJacket); gn = -gn; rough = 1.0; metallic = 0.0; }
+#endif
   if (uFlags.w > 0.5 && (SHK < 0.5 || SHK > 1.5)) {   // (the spruces' boughs keep their own normals: the crown is lit as one body)
     // double sided: the side of the triangle you see (its own plane from the derivatives, as gl_FrontFacing in the
     // JS), not the interpolated normal against the view: that flipped on smooth-shaded silhouettes (dark rims)
@@ -1474,9 +1493,9 @@ void main() {
   if (kind == 14) {
     // (uCabE.w: 1 the steering wheel, 2 the driver's body, 3 the driver's gloves)
     bool wheel = uCabE.w > 0.5, own = uCabE.w > 1.5;
-    // the car's axes in the world (the steering wheel turns: its forward one comes with the instance; the gloves': fanBase)
+    // the car's axes in the world (the steering wheel turns: its forward one comes with the instance; the gloves' and a wheel drawn on its own: fanBase)
     bool ax = wheel && !(uCabE.w > 1.5 && uCabE.w < 2.5);
-    vec3 aZ = ax ? normalize(own ? uFanBase.xyz : vTint.xyz) : normalize(vOZ), aX = ax ? normalize(cross(vec3(0.0, 1.0, 0.0), aZ)) : normalize(vOX), aY = cross(aZ, aX);
+    vec3 aZ = ax ? normalize(own || dot(vTint.xyz, vTint.xyz) < 0.25 ? uFanBase.xyz : vTint.xyz) : normalize(vOZ), aX = ax ? normalize(cross(vec3(0.0, 1.0, 0.0), aZ)) : normalize(vOX), aY = cross(aZ, aX);
     vec3 P = ax ? uCabD.xyz + (own ? vec3(0.0, 0.25, 0.3) : vec3(0.0)) : wheel ? vObj + uCabD.xyz : vObj;
     float selfAo = uCabE.w > 1.5 && uCabE.w < 2.5 ? mix(0.62, 1.0, clamp(length(vNormal), 0.0, 1.0)) : mix(0.42, 1.0, smoothstep(0.0, 0.30, ownA));   // (the body's folds: tools/gear/driver_body.py)
     // what lies outside the cabin (the bonnet through the windscreen, the mirrors' housings) is lit by the open sky
@@ -1704,39 +1723,34 @@ uniform vec4 uFlags4;          // w: a display's picture may be mirrored
 // what a window pane mirrors: the sky, the snowy mountains round the village, their woods, the houses across the street.
 // r: the mirrored ray, wp: where on the front (the near things move along with it)
 float winN(float a, float b) { return textureLod(uNoise, vec2(a, b), 0.0).r; }
+uniform sampler2D uMR;         // the village all round, photographed from three spots, by day and by night
+uniform vec4 uStreet0, uStreet1, uStreet2;   // where from, w: how far off the houses stand
+// (Dec 31 2026, the user: "why is the reflection in these mirrors so bad the houses look so much worse ... but only show
+// reflection from closeby so it doesnt impact lag or fps": it was a painted street of cardboard gables. Now the real one)
 vec3 acrossStreet(vec3 r, vec3 wp, float warmth) {
   float hl = max(length(r.xz), 1e-3), e = r.y / hl;          // (the tangent of its height over the horizon)
   vec2 q = r.xz / hl;
-  float a = atan(q.x, -q.y) * (0.5 * RECIPROCAL_PI) + 0.5;
   vec3 up = vec3(r.x, abs(r.y) + 0.02 * hl, r.z), snow = uEnvGround.rgb * uHemiSky.w;
   vec3 sky = envRadiance(up, 0.03) * 1.15 + uFogColor.rgb * (exp(-abs(e) * 5.0) * 0.45 * uHemiSky.w);
-  // the mountains: two ranges, rock showing through the snow on their steep sides
-  float m1 = 0.13 + 0.42 * winN(a * 2.0, 0.13) + 0.10 * winN(a * 9.0, 0.41), m2 = 0.02 + 0.30 * winN(a * 3.0, 0.63) + 0.08 * winN(a * 13.0, 0.87);
-  float px = max(fwidth(e), 0.0015);
-#ifndef SL_LOW
-  float rock = smoothstep(0.50, 0.62, winN(a * 17.0 + e * 2.3, e * 1.9 + 0.2)) * 0.6;
-  float woods = 0.75 + 0.5 * winN(a * 61.0, e * 7.0);
-#else
-  float rock = 0.25, woods = 1.0;
-#endif
-  vec3 ice = mix(snow * vec3(0.80, 0.86, 0.96), snow * vec3(0.30, 0.34, 0.42), rock);
-  vec3 hill = mix(snow * vec3(0.10, 0.13, 0.14) * woods, snow * 0.62, smoothstep(0.55, 0.68, winN(a * 7.0 + 0.3, 0.31)));
-  vec3 c = mix(sky, mix(ice, uFogColor.rgb * uHemiSky.w, 0.25), smoothstep(m1 + px, m1 - px, e));
-  c = mix(c, hill, smoothstep(m2 + px, m2 - px, e));
-#ifndef SL_LOW
-  // the houses across the street: gables under snow, their own windows
-  float b = a * 21.0 + dot(wp.xz, vec2(-q.y, q.x)) * 0.075, bi = floor(b), bf = b - bi;
-  float h1 = tHash(ivec2(int(bi), 71)), h2 = tHash(ivec2(int(bi), 72));
-  float eave = 0.07 + 0.11 * h1, ridge = eave + (0.5 - abs(bf - 0.5)) * (0.14 + 0.08 * h2), gap = step(0.18, tHash(ivec2(int(bi), 73)));
-  vec3 wall = mix(snow * vec3(0.62, 0.56, 0.47), snow * vec3(0.26, 0.17, 0.10), smoothstep(eave * 0.45 - 0.004, eave * 0.45 + 0.004, e + (h2 - 0.5) * 0.06));
-  vec2 wc = vec2(bf * 5.0, e * 34.0), wf = abs(fract(wc) - 0.5);
-  float pane = smoothstep(0.22, 0.15, wf.x) * smoothstep(0.32, 0.24, wf.y) * step(0.02, e) * step(e, eave) * 0.75;
-  wall = mix(wall, mix(snow * 0.10, vec3(1.0, 0.62, 0.30) * 0.30, uMisc.x * step(0.45, tHash(ivec2(int(bi) * 7 + int(floor(wc.x)), int(floor(wc.y)))))), pane);
-  vec3 house = mix(wall, snow * 0.92, smoothstep(eave - px, eave + px, e));
-  c = mix(c, house, smoothstep(ridge + px, ridge - px, e) * gap);
-#endif
-  // the street's snow
-  return mix(c, snow * mix(0.95, 0.72, smoothstep(0.0, -0.5, e)), smoothstep(px, -px, e));
+  vec3 ground = snow * mix(0.95, 0.72, smoothstep(0.0, -0.5, e));
+  if (uStreet0.w <= 0.0) return mix(sky, ground, smoothstep(0.02, -0.02, e));
+  vec2 d0 = wp.xz - uStreet0.xz, d1 = wp.xz - uStreet1.xz, d2 = wp.xz - uStreet2.xz;
+  vec3 l = vec3(dot(d0, d0), dot(d1, d1), dot(d2, d2));
+  vec4 at = uStreet0; vec2 o = d0; float row = 0.0;
+  if (l.y < min(l.x, l.z)) { at = uStreet1; o = d1; row = 2.0; } else if (l.z < l.x) { at = uStreet2; o = d2; row = 4.0; }
+  // where the ray meets the ring of houses round that spot (far from the village: as if one stood on the spot)
+  float ol = length(o), h0 = wp.y - at.y;
+  if (ol > 70.0) { o = vec2(0.0); h0 = 0.0; ol = 0.0; }
+  float R = max(at.w, ol + 7.0), b = dot(o, q), t = sqrt(max(b * b - ol * ol + R * R, 0.0)) - b;
+  vec2 hp = o + q * t;
+  float el = atan((h0 + e * t) / R), v = (el + 0.4538) * (1.0 / 0.9774);   // (26 degrees down, 30 up)
+  float px = max(length(fwidth(r)), 1e-4) * (0.35 + 0.65 * t / R), lod = clamp(log2(px * 652.0), 0.0, 4.0);
+  vec2 uv = vec2(atan(hp.x, hp.y) * (0.5 * RECIPROCAL_PI) + 0.5, (row + 1.0 - clamp(v, 0.012, 0.988)) / 6.0);
+  float snowL = dot(snow, vec3(0.2126, 0.7152, 0.0722));
+  vec3 c = textureLod(uMR, uv, lod).rgb * (mix(vec3(snowL), snow, 0.7) * 1.25);
+  if (uMisc.x > 0.02) c = mix(c, textureLod(uMR, uv + vec2(0.0, 1.0 / 6.0), lod).rgb * 0.42, smoothstep(0.02, 0.85, uMisc.x));
+  c = mix(c, sky, smoothstep(0.80, 0.98, v));
+  return mix(c, ground, smoothstep(0.10, 0.0, v));
 }
 // folds of hanging cloth, 0..1, seen as smooth where they are finer than a pixel
 float winFold(float x, float f, float ph, float aa) { float k = 1.0 - smoothstep(0.10, 0.35, aa * f); return 0.5 + (0.32 * sin(6.2832 * x * f + ph) + 0.18 * sin(6.2832 * x * f * 1.71 + ph * 2.3 + 1.3)) * k; }
@@ -1745,6 +1759,7 @@ float winBox(vec2 p, vec2 lo, vec2 hi, float aa) { vec2 q = smoothstep(lo - aa, 
 // a house's window (kind 12): glass with the street in it and a room of its own behind, its furniture, curtains and lamp.
 // uv (world/house_windows.cpp): x = 8 number + kind + how far from the left, y = 64 width + height (in 0.1 m) + how far up.
 // base: the picture of a shop's display (kind 3)
+float gClear = 1.0;            // (how solid the pane is: a shop's is clear, its real room stands behind it)
 vec3 houseWindow(vec2 uv, vec3 n, vec3 v, vec3 wp, float sh) {
   float A = floor(uv.x), B = floor(uv.y), kind = mod(A, 8.0), num = floor(A / 8.0);
   vec2 S = vec2(floor(B / 64.0), mod(B, 64.0)) * 0.1, st = uv - vec2(A, B), P = st * S;      // m, from the window's lower left corner
@@ -1761,7 +1776,12 @@ vec3 houseWindow(vec2 uv, vec3 n, vec3 v, vec3 wp, float sh) {
   vec3 d = -v; float dz = max(-dot(d, n), 0.03); vec2 k = vec2(dot(d, T), d.y) / dz;         // (the ray in the window's frame, per metre into the room)
   vec3 col;
   float cover = 0.0; vec3 cloth = vec3(0.0);
-  if (kind > 1.5 && kind < 2.5) {
+  if (kind > 4.5) {
+    // a real room stands there (world/house_windows Room). From far off, where it isn't drawn any more: how such a lit shop
+    // looks from across the square: a bright ceiling and back wall, the darker things standing in the window
+    float up = P.y / 2.3, g = winN(M.x * 0.31 + r1, 0.37) * 0.6 + winN(M.x * 1.3, P.y * 0.9 + r2) * 0.4;
+    col = mix(vec3(0.16, 0.10, 0.06), vec3(0.52, 0.38, 0.23), smoothstep(0.15, 0.75, up + (g - 0.5) * 0.9)) * (skyE * 0.05 + vec3(1.0, 0.90, 0.76) * (0.42 + 0.55 * smoothstep(0.05, 0.5, night)));
+  } else if (kind > 1.5 && kind < 2.5) {
     // a hall behind big panes (the lift's ticket hall, the bus station): one room along the whole front, S.x its floor below this pane
     const float D = 7.5, CEIL = 3.4; float x0 = M.x, up = floor((S.x + 0.3) / CEIL), y0 = P.y + S.x - up * CEIL;
     float tb = D, tf = k.y < 0.0 ? y0 / -k.y : 1e3, tc = k.y > 0.0 ? max(CEIL - y0, 0.05) / k.y : 1e3, t = min(tb, min(tf, tc));
@@ -1871,7 +1891,7 @@ vec3 houseWindow(vec2 uv, vec3 n, vec3 v, vec3 wp, float sh) {
   }
   // the reveal's shadow along the frame, a breath of frost in the lower corners
   float ed = min(min(P.x, (kind > 1.5 && kind < 2.5 ? 1e3 : S.x) - P.x), S.y - P.y);
-  if (!(kind > 1.5 && kind < 2.5)) col *= 0.50 + 0.50 * smoothstep(0.0, 0.11, ed);
+  if (!(kind > 1.5 && kind < 2.5) && kind < 4.5) col *= 0.50 + 0.50 * smoothstep(0.0, 0.11, ed);
 #ifndef SL_LOW
   if (kind < 0.5) {
     float fr = length(vec2(min(P.x, S.x - P.x), P.y)) * (1.0 + 0.8 * winN(P.x * 1.7 + r1, P.y * 1.9)), fg = smoothstep(0.30 * r5 + 0.02, 0.02, fr) * (0.55 + 0.45 * winN(P.x * 7.0 + r2, P.y * 7.0));
@@ -1881,6 +1901,13 @@ vec3 houseWindow(vec2 uv, vec3 n, vec3 v, vec3 wp, float sh) {
   // ---- the glass: two sheets, each window hung a hair's breadth out of true, so every one shows another piece of the street
   vec3 ng = normalize(n + T * (0.013 * (r3 - 0.5) + 0.006 * (winN(P.x * 0.23 + r1, P.y * 0.19) - 0.5)) + vec3(0.0, 0.012 * (r4 - 0.5) + 0.008 * (winN(P.y * 0.21 + r2, P.x * 0.17) - 0.5), 0.0));
   float nv = saturate(dot(ng, v)), F = 0.125 + 0.875 * pow(1.0 - nv, 5.0);
+  if (kind > 4.5) {   // (one clear sheet: what it mirrors lies over the room, all of it solid beyond where the room is drawn)
+    F = 0.055 + 0.945 * pow(1.0 - nv, 5.0);
+    float far = smoothstep(46.0, 57.0, length(vRel));
+    gClear = mix(F + 0.05 * (1.0 - F), 1.0, far);
+    vec3 mir = acrossStreet(reflect(-v, ng), wp, 0.0) * F + uSunColor.rgb * sh * saturate(dot(ng, uSunDir.xyz)) * BRDF_GGX(uSunDir.xyz, v, ng, vec3(0.05), 0.05);
+    return (mir + col * (1.0 - F) * far) / gClear;
+  }
   col = col * vec3(0.90, 0.94, 0.92) * (1.0 - F) + acrossStreet(reflect(-v, ng), wp, 0.0) * F;
   col += uSunColor.rgb * sh * saturate(dot(ng, uSunDir.xyz)) * BRDF_GGX(uSunDir.xyz, v, ng, vec3(0.06), 0.05);
   return col;
@@ -1893,7 +1920,8 @@ void main() {
   }
   vec3 v = normalize(-vRel), n = normalize(vNormal);
   if (dot(n, v) < 0.0) n = -n;
-  oColor = vec4(max(applyFog(houseWindow(vUV, n, v, vRel + uCamPos.xyz, shadowAt(vRel, n)), vRel), vec3(0.0)), 1.0);
+  vec3 c = houseWindow(vUV, n, v, vRel + uCamPos.xyz, shadowAt(vRel, n));
+  oColor = vec4(max(applyFog(c, vRel), vec3(0.0)), gClear);
 }
 )GLSL";
 

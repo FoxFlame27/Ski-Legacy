@@ -2,7 +2,8 @@
 // they show is drawn here, in the places their screens and dials really are: needles, digits, gear, warning lamps, the
 // speed limit, a moving map of the roads and the mountain round you, each car in its maker's own manner (the GTI's and
 // the RS 6's digital cockpits, the BMW's hexagon scales, the Model 3's one big screen, the Yaris's and the SLS's real
-// dials, the Huracan's arch, the e-tron GT's power meter, the GLS's wide glass). The Taycan keeps its own as they are.
+// dials, the Huracan's arch, the e-tron GT's power meter, the GLS's wide glass, the Taycan's curved one: its whole
+// inside is a model of its own, Dec 31 2026).
 // The still part of a screen is a texture painted once (canvas2d); what moves is one small batch of quads a frame.
 #pragma once
 #include "engine/mesh_kit.h"
@@ -39,19 +40,21 @@ public:
   /// model, null when it has only the one
   void use(const std::string& car, const VehicleModel* vm);
   /// (a worker thread, VehicleModels::fetchFull) the same instruments made beside the game; ready(): what all cars share, before it
-  void prepare(const std::string& car, const VehicleModel* vm, gfx::Device& dev);
+  void prepare(const std::string& car, const VehicleModel* vm, gfx::Device& dev, AssetManager* assets);
   void ready();
   void update(double dt, const State& s);
   /// M: the car's frame; wheelTurn: the steering wheel's angle as drawn
-  void draw(Renderer& r, const glm::dmat4& M, double wheelTurn);
+  void draw(Renderer& r, const glm::dmat4& M, double wheelTurn, bool fromSeat = true);
 
 private:
   enum Col : uint8_t { White, Grey, Dim, Accent, Accent2, Red, Green, Amber, Dark, Road, Main, Line, NCOL };
   enum Icon : uint8_t { Lamp, Hand, Motor, Frost, Arrow, Pump, Cell, Skid, NICON };
   enum { LAYERS = 6 };
-  struct Screen { vec3 o, R, U, N; };
+  struct Screen { vec3 o, R, U, N; float bend = 0; };   // (bend: its sides come towards you by bend * a^2)
   struct Glyph { vec2 u0{0}, u1{0}; float w = 0, adv = 0; };
   struct Look {   // one car's instruments
+    std::vector<std::shared_ptr<Model>> inside;   // (a car whose whole inside is a model of its own: seen from its seats only)
+    std::shared_ptr<Model> insideWheel;           // its steering wheel, round its centre
     Screen s[20];
     std::shared_ptr<Model> panels;            // the glass and the painted faces
     std::shared_ptr<Model> trim, wheelTrim;   // (the Model 3: vents, seams, the steering wheel's scroll wheels; the RS 6: the rings on its hub)
@@ -67,12 +70,13 @@ private:
 
   void atlas();
   void buffers();
-  Look build(int kind, const VehicleModel* vm, gfx::Device& dev) const;
+  Look build(int kind, const VehicleModel* vm, gfx::Device& dev, AssetManager* assets) const;
+  void ownInside(Look& L, const char* car, AssetManager& assets) const;
   void tesla(Look& L, gfx::Device& dev) const;
   void rings(Look& L, const VehicleModel& vm, gfx::Device& dev) const;
   // drawing (metres on the screen's face from its middle: a to the right, b up)
   void on(const Screen& s, float proud = 0.0016f) { cur_ = s; proud_ = proud; }
-  vec3 at(float a, float b, int layer) const { return cur_.o + cur_.R * a + cur_.U * b + cur_.N * (proud_ + 0.0004f * float(layer + 1)); }
+  vec3 at(float a, float b, int layer) const { return cur_.o + cur_.R * a + cur_.U * b + cur_.N * (proud_ + cur_.bend * a * a + 0.0004f * float(layer + 1)); }
   void quad(int layer, Col c, const vec2 (&p)[4], const vec2 (&uv)[4]);
   void rect(int layer, Col c, float a0, float b0, float a1, float b1);
   void line(int layer, Col c, vec2 p, vec2 q, float w);

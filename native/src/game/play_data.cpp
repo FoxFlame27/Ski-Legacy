@@ -278,6 +278,7 @@ ChaletVillageDef parseVillage(const nlohmann::json& r) {
     o.inst.push_back(std::move(I));
   }
   if (r.contains("colliders")) for (auto& c : r["colliders"]) o.colliders.push_back({num(c, "x"), num(c, "z"), num(c, "hw"), num(c, "hd"), num(c, "rot"), num(c, "r", -1), num(c, "top", 1e30)});
+  for (const dvec3& l : o.lamps) o.colliders.push_back({l.x, l.z, 0, 0, 0, 0.15, 1e30});   // (the street lamps' posts)
   return o;
 }
 WerkstattDef parseWerkstatt(const nlohmann::json& r) {

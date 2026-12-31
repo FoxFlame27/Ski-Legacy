@@ -502,13 +502,13 @@ VehicleModel VehicleModels::loadFull(gfx::Device& dev, AssetManager& assets, con
   return vm;
 }
 
-void VehicleModels::fetchFull(const std::string& baseName, std::function<void(gfx::Device&, const VehicleModel*)> also) {
+void VehicleModels::fetchFull(const std::string& baseName, std::function<void(gfx::Device&, const VehicleModel*, AssetManager&)> also) {
   if (!dev_ || !assets_ || !beside || full_.count(baseName)) return;
   auto vm = std::make_shared<VehicleModel>();
   beside->add("car " + baseName, [this, vm, baseName, also = std::move(also)](gfx::DeferDevice& d) {
     const std::unique_ptr<AssetManager> assets = assetsBeside(*assets_, d);
     *vm = loadFull(d, *assets, baseName);
-    if (also) also(d, vm->ok() ? vm.get() : nullptr);
+    if (also) also(d, vm->ok() ? vm.get() : nullptr, *assets);
   }, [this, vm, baseName] { full_[baseName] = std::move(*vm); });
 }
 
@@ -532,7 +532,8 @@ const VehicleModel* VehicleModels::cabinView(const VehicleModel* vm, const std::
   c.vm = std::make_unique<VehicleModel>(*vm);
   c.vm->body = body;
   c.vm->bodyMid.reset();
-  if (vm->steer) c.vm->steer = cabinModel(*dev_, *vm->steer, nm, true, vm->steerC);
+  if (const CabinSpec* sp = cabinOf(nm); sp && sp->inside) c.vm->steer = nullptr;   // (its own is drawn with the rest of its inside: game/cockpit)
+  else if (vm->steer) c.vm->steer = cabinModel(*dev_, *vm->steer, nm, true, vm->steerC);
   cabins_.push_back(std::move(c));
   return cabins_.back().vm.get();
 }
@@ -1117,8 +1118,9 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
   };
   // split the triangles
   constexpr int PARTS = 10;   // (0-3 the wheels, 4 the body, 5 the steering wheel, 6-9 the calipers)
-  std::vector<std::vector<Geo>> parts(PARTS, std::vector<Geo>(nMat + nMir));
-  std::vector<std::vector<FlatMap<uint32_t>>> seen(PARTS, std::vector<FlatMap<uint32_t>>(nMat + nMir));
+  const size_t OLD = nMat + nMir;   // (one slot more: the inside a newer model of its own takes the place of, game/cabin)
+  std::vector<std::vector<Geo>> parts(PARTS, std::vector<Geo>(OLD + 1));
+  std::vector<std::vector<FlatMap<uint32_t>>> seen(PARTS, std::vector<FlatMap<uint32_t>>(OLD + 1));
   size_t nSteer = 0;
   for (size_t ti = 0; ti < tris.size(); ti++) {
     const Tri& t = tris[ti];
@@ -1136,6 +1138,7 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
     size_t slot = size_t(t.mat);
     if (part == 4 && nMir)
       if (const int mk = mirrorOf(t, cen); mk >= 0) { slot = nMat + size_t(mk); for (const vec3& p : t.p) { mirLo[size_t(mk)] = glm::min(mirLo[size_t(mk)], p); mirHi[size_t(mk)] = glm::max(mirHi[size_t(mk)], p); } }
+    if (part == 4 && slot < nMat && cab && (cab->old(t.mat, cen) || (cab->inside && t.mat == cab->gone && std::max({glm::length(t.p[0] - cen), glm::length(t.p[1] - cen), glm::length(t.p[2] - cen)}) > 0.13f))) slot = OLD;   // (the long flat pieces of the old roof end in that box too)
     Geo& g = parts[size_t(part)][slot];
     auto& sn = seen[size_t(part)][slot];
     vec3 off = part < 4 ? q[part].c : part > 5 ? q[part - 6].c : part == 5 ? sp->steerC : vec3(0);
@@ -1147,9 +1150,10 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
     }
   }
   // its lighter copies, from the pieces as they are here (CarCopies)
-  copies = std::async(std::launch::async, [parts, mats = m.materials, nMat, c0 = q[0].c, c1 = q[1].c, c2 = q[2].c, c3 = q[3].c, hub = sp ? sp->steerC : vec3(0)] {
+  copies = std::async(std::launch::async, [parts, mats = m.materials, nMat, OLD, gone = cab ? cab->gone : -1, c0 = q[0].c, c1 = q[1].c, c2 = q[2].c, c3 = q[3].c, hub = sp ? sp->steerC : vec3(0)] {
     CarCopies o;
     for (size_t mi = 0; mi < nMat; mi++) if (!parts[4][mi].empty()) o.mid.add(mats[mi], int(mi), parts[4][mi], vec3(0));
+    if (gone >= 0 && !parts[4][OLD].empty()) o.mid.add(mats[size_t(gone)], gone, parts[4][OLD], vec3(0));
     o.mid.thin(0.008f);
     o.far = o.mid;
     const vec3 at[PARTS] = {c0, c1, c2, c3, vec3(0), hub, c0, c1, c2, c3};
@@ -1162,8 +1166,9 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
     for (size_t mi = 0; mi < parts[size_t(part)].size(); mi++) {
       Geo& g = parts[size_t(part)][mi];
       if (g.empty()) continue;
-      Material mt = m.materials[mi < nMat ? mi : 0];
-      if (mi >= nMat) {
+      Material mt = m.materials[mi < nMat ? mi : mi == OLD ? size_t(cab->gone) : 0];
+      if (mi == OLD) mt.name = OLD_CABIN;
+      else if (mi >= nMat) {
         const size_t k = mi - nMat;
         mt = Material{};
         mt.name = "mirror glass"; mt.baseColor = vec4(0.82f, 0.85f, 0.86f, 1); mt.metallic = 1; mt.roughness = 0.03f; mt.doubleSided = true;
@@ -1175,7 +1180,7 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
         mt.cabin = sh; mt.cab = vec4(float(CabClass::Mirror), 0, 0, 0);
       } else mt.cab.y = float(mi + 1);
       mt.vertexColor = false;
-      mt.ownShade = mi < nMat && mt.alpha == Material::Alpha::Opaque;
+      mt.ownShade = (mi < nMat || mi == OLD) && mt.alpha == Material::Alpha::Opaque;
       if (part < 4 && mt.paint == 0) {
         // (carconfig.js dressCar: a wheel's metal takes the rim colour; tyres, discs and calipers keep their own)
         const std::string n = lower(mt.name);
@@ -1196,7 +1201,7 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
   }
   if (cab && !cab->own) {
     const CabinShape& c = cab->shape;
-    std::vector<char> all(nMat + nMir, 1), in(nMat + nMir, 0);
+    std::vector<char> all(OLD + 1, 1), in(OLD + 1, 0);
     for (size_t mi = 0; mi < nMat; mi++) { const CabClass k = cabinClass(cab, m.materials[mi], int(mi)); in[mi] = k != CabClass::Glass && k != CabClass::Paint && k != CabClass::Mirror; }
     auto count = [&]() { size_t n = 0; for (int k = 4; k < 6; k++) for (const Geo& g : parts[size_t(k)]) n += g.idx.size() / 3; return n; };
     const size_t before = count();
@@ -1227,6 +1232,28 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
           h = std::max(h, glm::dot(A, n) * (1 - v - w) + glm::dot(B, n) * v + glm::dot(C, n) * w);
         }
       }
+    // the rim at a quarter to three, both sides: the outermost piece of the wheel there
+    {
+      const vec3 A(0, -std::sin(sp->steerTilt), std::cos(sp->steerTilt)), U = glm::normalize(glm::cross(A, vec3(1, 0, 0)));
+      std::vector<vec2> cut;   // (out from the hub, along the column)
+      for (const Geo& g : parts[5]) for (size_t t = 0; t + 2 < g.idx.size(); t += 3) {
+        const vec3 T[3] = {g.pos[g.idx[t]], g.pos[g.idx[t + 1]], g.pos[g.idx[t + 2]]};
+        for (int k = 0; k < 3; k++) for (int q = 0; q <= 4; q++) {
+          const vec3 p = glm::mix(T[k], T[(k + 1) % 3], float(q) / 4);
+          const float x = std::fabs(p.x), y = glm::dot(p, U), h = std::atan2(y, x);
+          if (std::fabs(h - 0.12f) < 0.10f) cut.push_back(vec2(std::hypot(x, y), glm::dot(p, A)));
+        }
+      }
+      float out = 0;
+      for (const vec2& c : cut) out = std::max(out, c.x);
+      float lo = 1e9f, hi = -1e9f;
+      for (const vec2& c : cut) if (c.x > out - 0.022f) { lo = std::min(lo, c.y); hi = std::max(hi, c.y); }
+      if (out > 0.13f && out < 0.24f && hi - lo > 0.015f && hi - lo < 0.075f) {
+        const float half = std::clamp((hi - lo) / 2, 0.013f, 0.024f);
+        vm.steerGrip = vec3(out - half, (lo + hi) / 2, half);
+      }
+      SL_INFO("vehicles: %s: the rim's middle %.1f cm out (said to be %.1f), %.1f cm along the column, %.0f mm thick", m.name.c_str(), double(vm.steerGrip.x) * 100, double(sp->steerRimR) * 100, double(vm.steerGrip.y) * 100, double(hi - lo) * 1000);
+    }
     vm.steer = build(5); vm.steerAxis = sp->steerAxis;
   }
   if (sp && sp->hasSteer) SL_INFO("vehicles: %s steering wheel: %zu of %zu triangles found", m.name.c_str(), nSteer, sp->steerTris.size() / 3);

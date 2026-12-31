@@ -47,6 +47,7 @@ struct CarTemplate {
   bool steering = false;
   three::V3 steerC{0};
   double tilt = 0.38, rimR = 0.185;
+  double gripR = 0, gripA = 0, gripT = 0;   // (the rim where your own hands hold it: out from the hub, along the column, half its thickness; 0: go by rimR)
   /// from the seat hints (the steering wheel at the driver's x)
   static CarTemplate of(const CarSeats* S, double sizeY);
   /// the steering wheel as measured on the model (cars.js t.steering: carpeople.js and drive.js go by it, the seat hints'

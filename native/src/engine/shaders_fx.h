@@ -55,6 +55,27 @@ void main() {
     o.b = trough * s;
     o.a = max(trough, berm) * s;
     o *= endFade;
+  } else if (kind == 9) {
+    // a ski's whole length gone over the snow (world/snowtrails skiSweep), extra: its angle to the way it went. Along itself
+    // it cuts a groove; the more it lies across, the wider and shallower it scrapes, in fine ridges along the ski
+    float sa = sin(vC.z), ca = cos(vC.z), as = abs(sa), HL = 0.16 + 0.64 * smoothstep(0.06, 0.32, as), W = max(0.048, uTexel * 1.2);
+    float hh = max(vHalfM.x - HL * ca - 0.12, 0.0);
+    vec2 q = vec2(y * vHalfM.x, xm);
+    float n = -q.x * sa + q.y * ca, u = q.x * ca + q.y * sa;
+    float eb = abs(q.y) - (HL * as + 0.048 * ca), en = abs(n) - (hh * as + 0.048), eu = abs(u) - (hh * ca + HL);
+    float U = 1.0 + max(max(eb, en), eu) / W, B = 1.0 + eb / W;
+    float in2 = 1.0 - smoothstep(-0.03, 0.03, max(en, eu)), slide = smoothstep(0.05, 0.40, as);
+    float trough = 1.0 - smoothstep(0.55, 1.0, U);
+    float edgeCut = smoothstep(0.75, 1.0, B) * (1.0 - smoothstep(1.0, 1.15, B)) * 0.4 * in2;
+    float bw = 1.0 + 0.6 * slide;
+    float lumps = vn2(vec2(q.x * ca + vC.x * 3.0, n - vC.x) * 9.0 + vC.w);
+    float berm = smoothstep(1.0, 1.0 + 0.25 * bw, B) * (1.0 - smoothstep(1.0 + 0.35 * bw, 1.0 + 1.0 * bw, B)) * in2 * mix(1.0, 0.45 + lumps, slide);
+    float ph = n - vC.x, sharp = 1.0 - smoothstep(0.012, 0.045, uTexel);
+    float ridge = mix(0.5, vn2(vec2(ph * 46.0, u * 1.7) + vC.w), sharp) * 0.6 + vn2(vec2(ph * 13.0, u * 1.1) + vC.w * 3.0) * 0.4;
+    o.r = (trough * mix(0.8, 0.05 + 0.20 * ridge, slide) + edgeCut * (1.0 - 0.7 * slide)) * s;
+    o.g = (berm * mix(0.52, 0.62, slide) + trough * slide * smoothstep(0.55, 0.85, ridge) * 0.12) * s;
+    o.b = trough * mix(1.0, 0.42, slide) * s;
+    o.a = max(trough, berm) * s;
   } else if (kind == 1) {
     // boot print: sole + heel, tread lugs across, a lip of snow round it
     vec2 q = vec2(xm, y * vHalfM.x);   // metres: across, along (toe at +y)
@@ -375,8 +396,11 @@ void main() {
     if (dist > la.w) continue;
     vec3 l = dl / max(dist, 1e-3);
     float win = clamp(1.0 - pow(dist / la.w, 4.0), 0.0, 1.0);
-    float cone = lb.w < -1.5 ? 1.0 : mix(0.22, 1.0, smoothstep(lb.w, lc.w, dot(-l, lc.xyz)));
-    col += vCol.rgb * lb.rgb * (win * win / (dist * dist + 1.0) * cone * (0.62 + 0.38 * dot(N, l)) * RECIPROCAL_PI * 1.6);
+    // (a floodlight's snow shines up into the spray from all round; the lamp on your helmet, a metre away, lights what is in its
+    // beam: the dust behind you glowed like a lamp of its own at night)
+    float cone = lb.w < -1.5 ? 1.0 : mix(0.22 * smoothstep(4.0, 12.0, dist), 1.0, smoothstep(lb.w, lc.w, dot(-l, lc.xyz)));
+    vec3 add = vCol.rgb * lb.rgb * (win * win / (dist * dist + 1.0) * cone * (0.62 + 0.38 * dot(N, l)) * RECIPROCAL_PI * 1.6);
+    col += add * min(1.0, 1.3 / max(max(add.r, max(add.g, add.b)), 1e-3));
   }
   if (vMisc.y > 1.5) col += vCol.rgb * (0.02 + 0.13 * uMisc.x);   // (a snow gun's plume: pale in its own floodlight / the moonlight, snowmaking.js)
   col = applyFog(col, vRel);
@@ -400,6 +424,7 @@ out vec2 vC;
 out vec4 vP;              // x alpha, y rotation, z lens blur, w small (soft dot)
 out vec3 vCol;
 out float vRain;
+out float vSeed;
 void main() {
   float B = uSnowP.z, t = uSnowOff.w;
   float seed = fract(aSeed.w * 97.13);
@@ -425,20 +450,23 @@ void main() {
   float pxPerM = uRes.y * 0.5 / (uCamFwd.w * max(d, 0.02));
   float size, alpha, px;
   if (crystal > 0.5) {
-    size = 0.035 + fract(aSeed.w * 431.9) * 0.045;        // metres, as modelled
+    size = 0.010 + 0.012 * pow(fract(aSeed.w * 431.9), 2.0);   // metres (3.5 .. 8 cm lumps until Dec 31 2026)
     px = size * pxPerM;
     alpha = step(rank + 1e-4, uSnowP.x) * step(uSnowP.y, 0.5) * 0.9 * smoothstep(0.1, 0.3, d);
   } else {
     // flake diameter (big wet flakes; heavy snow falls in bigger, wetter ones; a rain streak is longer), drawn as the
     // web game's points: gl_PointSize = clamp(size * projectionMatrix[1][1] * 1500 / d, 2, 96) px
-    size = (0.026 + seed * 0.034) * (0.8 + 0.45 * uSnowP.x) * (1.0 + 0.7 * uSnowP.y);
+    // (Dec 31 2026, the user: "way too much, more realistic and a lot less": they were 3 to 6 cm across. Mostly fine ones now, few big)
+    size = (0.0065 + 0.0135 * pow(fract(aSeed.w * 431.9), 2.2)) * (0.85 + 0.35 * uSnowP.x) * (1.0 + 3.5 * uSnowP.y);
     // (the web game's 1500 / d made the near flakes up to 96 px: the user found them huge. Here a flake keeps its real
     // projected size, a little enlarged so it reads, capped by the screen's height)
     float kRes = uRes.y / 1080.0;
-    px = clamp(size * pxPerM * 1.5, 1.5 * kRes, 26.0 * kRes);
+    float px0 = size * pxPerM * 1.4;
+    px = clamp(px0, 1.4 * kRes, 15.0 * kRes);
     size = px / pxPerM;
+    float thin = clamp(px0 / (1.4 * kRes), 0.30, 1.0);   // (too small to draw: it keeps its size and thins out)
     // strictly rank < snow: nothing at all falls when it does not snow
-    alpha = step(rank + 1e-4, uSnowP.x) * smoothstep(0.12, 0.5, d) * (1.0 - smoothstep(18.0, 23.0, d / mix(1.0, 0.5, nearK)));
+    alpha = step(rank + 1e-4, uSnowP.x) * smoothstep(0.12, 0.5, d) * (1.0 - smoothstep(18.0, 23.0, d / mix(1.0, 0.5, nearK))) * thin;
   }
   if (slClipped(wp)) alpha = 0.0;   // (a window's view: no snow falls inside the house you look out of)
   vec4 dry = uSnowDry * vec4(wp, 1.0);
@@ -448,8 +476,14 @@ void main() {
   // (a crystal is a flattened clump, y x 0.55, tumbling in 3D: seen flat or edge-on in turn)
   if (crystal > 0.5) k.y *= 0.55 + 0.45 * abs(cos(t * (1.3 + seed * 2.2) + seed * 17.0));
   vec3 right = vec3(uView[0][0], uView[1][0], uView[2][0]), up = vec3(uView[0][1], uView[1][1], uView[2][1]);
+  // (what it moves past you while the shutter is open: skiing fast the flakes are short strokes)
+  vec3 rel = uSnowVel.xyz + vec3(0.0, uSnowVel.y * (fall - 1.0), 0.0);
+  vec2 st = vec2(dot(rel, right), dot(rel, up)) * uSnowVel.w;
+  float sl = length(st), str = clamp(sl / max(size, 1e-4), 0.0, 5.0) * (1.0 - step(0.5, uSnowP.y));
+  if (str > 0.25) { vec2 a = st / sl; k += a * (dot(k, a) * str); alpha /= 1.0 + 0.55 * str; }
   vec3 p = wp + (right * k.x + up * k.y) * (size * 0.5);
   vC = aCorner;
+  vSeed = fract(aSeed.w * 731.3);
   vRain = uSnowP.y;
   vP = vec4(alpha, rot, crystal > 0.5 ? 0.0 : 1.0 - smoothstep(0.25, 1.6, d), crystal > 0.5 ? 0.5 : 1.0 - smoothstep(5.0, 12.0, px));   // (a crystal: a soft-edged clump)
   // light: the sun through the flake (brighter against the sun), the sky, and the lamps near it
@@ -489,6 +523,7 @@ in vec2 vC;
 in vec4 vP;
 in vec3 vCol;
 in float vRain;
+in float vSeed;
 out vec4 oColor;
 void main() {
   vec2 c = vC * 0.5;
@@ -502,9 +537,13 @@ void main() {
   }
   // an irregular soft speck (a clump of crystals, never a star: up close that reads as an icon), its outline
   // wobbling with its own spin; a soft disc when it is only a few pixels; an out-of-focus disc before the lens
-  float ang = atan(c.y, c.x);
-  float rr = lc * (1.0 + 0.16 * sin(ang * 3.0 + vP.y) + 0.09 * sin(ang * 5.0 - vP.y * 1.7));
-  float shape = 1.0 - smoothstep(0.24, 0.5, rr);
+  // (a few crystals caught in each other: three soft lobes, other ones in every flake. One lobed circle for all of them read
+  // as rows of little hearts)
+  float a1 = vSeed * 6.2832, a2 = a1 + 1.7 + 1.6 * fract(vSeed * 7.3), a3 = a2 + 1.5 + 1.8 * fract(vSeed * 13.1);
+  float s1 = 0.17 + 0.09 * fract(vSeed * 3.7), s2 = 0.13 + 0.10 * fract(vSeed * 5.9), s3 = 0.10 + 0.09 * fract(vSeed * 11.7);
+  float f1 = length(c - vec2(cos(a1), sin(a1)) * 0.10) / s1, f2 = length(c - vec2(cos(a2), sin(a2)) * 0.17) / s2, f3 = length(c - vec2(cos(a3), sin(a3)) * 0.21) / s3;
+  float shape = 1.0 - (1.0 - exp(-f1 * f1 * 1.2)) * (1.0 - 0.9 * exp(-f2 * f2 * 1.3)) * (1.0 - 0.8 * exp(-f3 * f3 * 1.4));
+  shape = smoothstep(0.10, 0.75, shape) * (1.0 - smoothstep(0.40, 0.5, lc));
   float disc = 1.0 - smoothstep(0.0, 0.5, lc);                // soft bokeh disc for very close flakes
   float a = mix(mix(shape, disc, vP.w), disc * 0.55, vP.z) * vP.x;
   if (a < 0.02) discard;
@@ -514,8 +553,9 @@ void main() {
   // against sunlit snow and a bright sky: by day the snowfall reads everywhere without glowing)
   float rim = smoothstep(0.12, 0.48, lc) * (1.0 - vP.z);
   vec3 col = vCol * mix(1.10, 0.86, rim);   // (a darker rim made grey specks of them in front of bright snow)
-  a *= 0.95;
-  oColor = vec4(col * a, a);
+  a *= 0.9;
+  // (a flake lets the light behind it through: before the bright patch of your lamp the unlit ones were grey dirt)
+  oColor = vec4(col * a, a * mix(0.40, 0.75, uTrueSun.w));
 }
 )GLSL";
 

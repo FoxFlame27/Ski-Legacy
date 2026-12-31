@@ -47,7 +47,7 @@ void roadRide(World& world, const Transport& t) {
         for (double& q : w) if (std::fabs(q - p.y) > 0.9) q = g;
         y = g;
         const double old = std::max(g, (w[0] + w[1] + w[2] + w[3]) / 4);
-        if (k == 0) body.rest(at, w); else body.step(H, at, w, g, 0, 0, false, g, 0);
+        if (k == 0) body.rest(at, w); else body.step(H, at, w, w, g, 0, 0, false, g, 0);
         if (k >= 2) {
           const double jump = g - 2 * g1 + g2;
           if (edgeSkip > 0) edgeSkip--;

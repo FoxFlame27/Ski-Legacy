@@ -1,6 +1,8 @@
 #include "game/cockpit.h"
 #include "core/log.h"
 #include "engine/canvas2d.h"
+#include "engine/asset_manager.h"
+#include "game/cabin.h"
 #include "game/car_dyn.h"
 #include "world/world.h"
 #include <algorithm>
@@ -12,10 +14,10 @@
 namespace sl {
 
 namespace {
-enum Car { Golf, Rs6, Tesla, X3, Yaris, Sls, Huracan, Etron, Gls, H125, NCAR };
+enum Car { Golf, Rs6, Tesla, X3, Yaris, Sls, Huracan, Etron, Gls, Taycan, H125, NCAR };
 // the helicopter's gauges, in the order of its screens
 enum Gauge { Asi, Horizon, Alti, Vario, Hsi, Rotor, Aux0, Aux1, Aux2, Aux3, Aux4, Clock, Compass, Gps, VemdT, VemdB, Warn, ExitL, ExitR };
-const char* const NAMES[NCAR] = {"car_vw_golf_gti", "car_audi_rs6", "car_tesla_m3", "car_bmw_x3", "car_toyota_gr_yaris", "car_mercedes_sls", "car_lamborghini_huracan", "car_audi_etron_gt", "car_mercedes_gls", "heli_h125"};
+const char* const NAMES[NCAR] = {"car_vw_golf_gti", "car_audi_rs6", "car_tesla_m3", "car_bmw_x3", "car_toyota_gr_yaris", "car_mercedes_sls", "car_lamborghini_huracan", "car_audi_etron_gt", "car_mercedes_gls", "car_porsche_taycan", "heli_h125"};
 constexpr float DEGF = 0.01745329f;
 constexpr int MAXQ = 12000;
 
@@ -666,6 +668,31 @@ void Cockpit::update(double dt, const State& s) {
       text(2, White, clock, {0.1370f, 0.0345f}, 0.0070f, 0); std::snprintf(buf, sizeof buf, "%d m", int(s.pos.y)); text(2, White, buf, {-0.0700f, 0.0345f}, 0.0070f, -1);
       break;
     }
+    case Taycan: {
+      on(L.s[0]);   // speed | power, the speed in digits | battery
+      const vec2 A(-0.1310f, -0.0020f), C(0, -0.0040f), Q(0.1310f, -0.0020f);
+      const float ts = (-130 + 260 * sat(v / 280)) * DEGF;
+      arc(1, White, A, 0.0445f, 0.0462f, -130 * DEGF, ts); needle(3, Accent, A, ts, 0.0290f, 0.0462f, 0.0012f, 0.0007f);
+      std::snprintf(buf, sizeof buf, "%.1f km", trip_); text(2, White, buf, {A.x, 0.0065f}, 0.0095f); text(2, Grey, "TRIP", {A.x, 0.0165f}, 0.0050f, 1, 0);
+      const float zero = -80 * DEGF, p = float(sweep_ > 0 ? sweep_ : power_), t = p >= 0 ? zero + 210 * DEGF * p : zero + 50 * DEGF * p;
+      arc(1, p >= 0 ? White : Green, C, 0.0490f, 0.0530f, zero, t); needle(3, p >= 0 ? Accent : Green, C, t, 0.0455f, 0.0530f, 0.0013f, 0.0010f);
+      number(2, White, shown_, {0, 0.0170f}, 0.0330f); text(2, Grey, "km/h", {0, -0.0040f}, 0.0062f, 1, 0); text(2, White, gear, {0, -0.0160f}, 0.0110f);
+      const float left = sat(float(0.86 - trip_ / 430));
+      arc(1, left < 0.15f ? Red : Green, Q, 0.0425f, 0.0462f, -130 * DEGF, (-130 + 260 * left) * DEGF);
+      std::snprintf(buf, sizeof buf, "%d", int(std::lround(left * 430))); number(2, White, int(std::lround(left * 430)), {Q.x, 0.0110f}, 0.0190f); text(2, Grey, "km", {Q.x, -0.0010f}, 0.0058f, 1, 0);
+      std::snprintf(buf, sizeof buf, "%d %%", int(std::lround(left * 100))); text(2, Green, buf, {Q.x, 0.0265f}, 0.0066f);
+      std::snprintf(buf, sizeof buf, "%.1f kWh/100", use_ * 2.1); text(2, White, buf, {Q.x, -0.0120f}, 0.0062f, 1, 0);
+      limitSign({0.0690f, 0.0040f}, 0.0092f);
+      text(2, White, clock, {-0.0690f, 0.0575f}, 0.0074f, 1, 0); text(2, White, deg + "C", {0.0690f, 0.0575f}, 0.0074f, 1, 0);
+      lamps({0, 0.0580f}, 0.0072f, 0.0115f);
+      on(L.s[1]);   // the map
+      map(-0.0830f, -0.0455f, 0.1255f, 0.0330f, 1000, 0.0028f);
+      text(2, White, clock, {0.1225f, 0.0398f}, 0.0072f, 0); std::snprintf(buf, sizeof buf, "%d m", int(s.pos.y)); text(2, Grey, buf, {-0.0800f, 0.0398f}, 0.0066f, -1, 0);
+      on(L.s[4], 0.0014f);   // the clock on the dash: its hands
+      const float hh = float(std::fmod(s.hour, 12.0) / 12) * float(TAU), mm = float(std::fmod(s.hour, 1.0)) * float(TAU);
+      needle(1, White, {0, 0}, hh, -0.0030f, 0.0125f, 0.0011f, 0.0007f); needle(2, White, {0, 0}, mm, -0.0036f, 0.0185f, 0.0009f, 0.0005f); disc(3, Accent, {0, 0}, 0.0013f);
+      break;
+    }
     default: {   // the GLS
       on(L.s[0]);
       const vec2 A(-0.2650f, -0.0010f), B(-0.0950f, -0.0010f);
@@ -683,15 +710,22 @@ void Cockpit::update(double dt, const State& s) {
   }
 }
 
-void Cockpit::draw(Renderer& r, const glm::dmat4& M, double wheelTurn) {
+void Cockpit::draw(Renderer& r, const glm::dmat4& M, double wheelTurn, bool fromSeat) {
   if (!look_ || kind_ < 0 || !batch_) return;
   Look& L = *look_;
+  if (!fromSeat && !L.inside.empty()) return;   // (from outside the car has the simple inside of its own model)
   const float night = r.lighting().night, lit = float(fade_);
   const dvec3 at0 = dvec3(M[3]);
   const mat4 local = mat4(glm::translate(glm::dmat4(1), -at0) * M);
   // the faces: lit from behind, down to a glow at night
   for (Material& m : L.panels->materials) { const float lampy = m.metallic > 0.01f ? 0.16f + 0.5f * night : L.day; m.emissive = vec3(lampy * (m.metallic > 0.01f ? 1.f : lit)); m.emissiveNight = vec2(1, m.metallic > 0.01f ? 0.f : L.night / L.day - 1); }
   r.submitModel(*L.panels, at0, local, nullptr, false);
+  for (const auto& m : L.inside) r.submitModel(*m, at0, local, nullptr, false);
+  if (L.insideWheel) {   // (made with its rake: it turns about its own column)
+    const float tilt = cabinOf(car_) ? cabinOf(car_)->tilt : 0.4f;
+    for (Material& q : L.insideWheel->materials) q.fanBase = vec4(glm::normalize(vec3(M[2])), 1);   // (its light comes from the car's windows, however far it is turned)
+    r.submitModel(*L.insideWheel, at0, local * glm::translate(mat4(1), L.steerC) * glm::rotate(mat4(1), float(wheelTurn), vec3(0, -std::sin(tilt), std::cos(tilt))), nullptr, false);
+  }
   if (L.trim) r.submitModel(*L.trim, at0, local, nullptr, false);
   if (L.wheelTrim) r.submitModel(*L.wheelTrim, at0, local * glm::translate(mat4(1), L.steerC) * glm::rotate(mat4(1), float(wheelTurn), L.steerAxis), nullptr, false);
 
@@ -762,22 +796,47 @@ void Cockpit::use(const std::string& car, const VehicleModel* vm) {
   ready();
   { std::lock_guard<std::mutex> l(comingM_); looks_.reserve(NCAR); for (auto& q : coming_) looks_.push_back(std::move(q)); coming_.clear(); }
   for (auto& q : looks_) if (q.first == car) look_ = &q.second;
-  if (!look_) { looks_.reserve(NCAR); looks_.emplace_back(car, build(kind_, vm, *models_.device())); look_ = &looks_.back().second; }
+  if (!look_) { looks_.reserve(NCAR); looks_.emplace_back(car, build(kind_, vm, *models_.device(), models_.assets())); look_ = &looks_.back().second; }
 }
 
 void Cockpit::ready() { if (!made_) { made_ = true; atlas(); buffers(); } }
 
-void Cockpit::prepare(const std::string& car, const VehicleModel* vm, gfx::Device& dev) {
+void Cockpit::prepare(const std::string& car, const VehicleModel* vm, gfx::Device& dev, AssetManager* assets) {
   if (!vm) vm = models_.car(car);
   int kind = -1;
   for (int i = 0; i < NCAR; i++) if (car == NAMES[i]) kind = i;
   if (kind < 0 || !vm || !models_.fonts()) return;
-  Look L = build(kind, vm, dev);
+  Look L = build(kind, vm, dev, assets);
   std::lock_guard<std::mutex> l(comingM_);
   coming_.emplace_back(car, std::move(L));
 }
 
-Cockpit::Look Cockpit::build(int kind, const VehicleModel* vm, gfx::Device& dev) const {
+// a car's inside as a model of its own (game/cabin CabinSpec::inside), lit as a cabin through its windows
+void Cockpit::ownInside(Look& L, const char* car, AssetManager& assets) const {
+  const CabinSpec* spec = cabinOf(car);
+  if (!spec || !spec->inside) return;
+  ModelLoadOptions o;
+  o.maxTextureSize = 4096; o.colorTextureSize = 4096; o.capFloor = 2048; o.keepShape = true;
+  auto get = [&](const std::string& part, const vec4& wheelAt) -> std::shared_ptr<Model> {
+    const auto src = assets.model(part, o);
+    if (!src) { SL_WARN("cockpit: %s is missing", part.c_str()); return nullptr; }
+    auto shape = std::make_shared<CabinShape>(spec->shape);
+    shape->d = wheelAt;
+    auto m = std::make_shared<Model>(*src);
+    for (Material& q : m->materials) {
+      q.doubleSided = true;
+      if (q.name.find("lamp") != std::string::npos) { q.shading = 7; q.emissiveNight = q.name.find("ambient") != std::string::npos ? vec2(0.30f, 0.70f) : vec2(0.05f, 0.12f); continue; }
+      q.shading = 14; q.cabin = shape; q.clearcoat = 0; q.roughness *= 1.35f;   // (leather and soft plastic, no polish)
+      q.cab = vec4(float(CabClass::Auto), 1 / 0.06f, 0, wheelAt.x != 0 ? 1.f : 0.f);
+    }
+    return m;
+  };
+  const std::string dir = "cabin/" + std::string(spec->inside) + "_";
+  for (const char* part : {"dash", "console", "doors", "seats", "shell"}) if (auto m = get(dir + part, vec4(0))) L.inside.push_back(m);
+  if (const VehicleModel* vm = models_.car(car)) L.insideWheel = get(dir + "wheel", vec4(vm->steerC, 0));
+}
+
+Cockpit::Look Cockpit::build(int kind, const VehicleModel* vm, gfx::Device& dev, AssetManager* assets) const {
   Look L;
   const FontSet* fonts = models_.fonts();
   std::vector<std::pair<Geo, Material>> faces;
@@ -790,11 +849,25 @@ Cockpit::Look Cockpit::build(int kind, const VehicleModel* vm, gfx::Device& dev)
   // a face cut to `p`, painted f, `proud` in front of the model's own glass; physical: a printed dial, seen by daylight
   auto put = [&](const Screen& s, const std::vector<vec2>& p, const Face& f, float proud = 0.0014f, bool physical = false) {
     Geo g;
-    for (const vec2& q : p) {
+    if (s.bend != 0) {   // (a curved glass: strips across it, each as high as the outline is there)
+      constexpr int N = 56;
+      vec2 lo(1e9f), hi(-1e9f);
+      for (const vec2& q : p) { lo = glm::min(lo, q); hi = glm::max(hi, q); }
+      for (int i = 0; i <= N; i++) {
+        const float u = float(i) / N * 2 - 1, a = (lo.x + hi.x) / 2 + (hi.x - lo.x) / 2 * 0.9999f * (u < 0 ? -1.f : 1.f) * (1 - std::pow(1 - std::fabs(u), 1.6f));   // (closer together where its corners round off)
+        float b0 = 1e9f, b1 = -1e9f;
+        for (size_t k = 0; k < p.size(); k++) { const vec2 c = p[k], e = p[(k + 1) % p.size()]; if (c.x != e.x && (c.x - a) * (e.x - a) <= 0) { const float b = c.y + (e.y - c.y) * (a - c.x) / (e.x - c.x); b0 = std::min(b0, b); b1 = std::max(b1, b); } }
+        for (float b : {b0, b1}) {
+          g.pos.push_back(s.o + s.R * a + s.U * b + s.N * (proud + s.bend * a * a)); g.nor.push_back(glm::normalize(s.N - s.R * (2 * s.bend * a))); g.col.push_back(vec3(1));
+          g.uv.push_back(vec2(f.X(a) / float(f.c.width()), f.Y(b) / float(f.c.height())));
+        }
+        if (i) { const uint32_t k = uint32_t(i) * 2; for (uint32_t e : {k - 2, k, k + 1, k - 2, k + 1, k - 1}) g.idx.push_back(e); }
+      }
+    } else for (const vec2& q : p) {
       g.pos.push_back(s.o + s.R * q.x + s.U * q.y + s.N * proud); g.nor.push_back(s.N); g.col.push_back(vec3(1));
       g.uv.push_back(vec2(f.X(q.x) / float(f.c.width()), f.Y(q.y) / float(f.c.height())));
     }
-    g.idx = triangulate(p);
+    if (s.bend == 0) g.idx = triangulate(p);
     gfx::TextureDesc d;
     d.width = f.c.width(); d.height = f.c.height(); d.format = gfx::TexFormat::SRGBA8; d.anisotropy = 8; d.wrap = gfx::Wrap::Clamp;
     const gfx::Texture t = dev.createTexture(d, f.c.pixels().data());
@@ -1042,6 +1115,55 @@ Cockpit::Look Cockpit::build(int kind, const VehicleModel* vm, gfx::Device& dev)
       { const char* M[] = {"NAV", "CAR", "MEDIA", "TEL"}; for (int i = 0; i < 4; i++) g.text(M[i], -0.0850f, 0.0215f - 0.0215f * float(i), 0.0058f, i ? "#a5aeb7" : "#ff4050", "center", i == 0); }
       put(L.s[1], box(-0.0970f, -0.0628f, 0.1430f, 0.0398f, 0.0022f), g);
       L.ambient = {0.72f, 0.34f, 1.0f};
+      break;
+    }
+    case Taycan: {   // (after photographs: one curved glass with three round tubes, the band of displays across the dash, the touch panel on the console)
+      theme({"#ffffff", "#9aa3ad", "#4a525a", "#ff3b30", "#ffffff", "#ff2a22", "#43e08c", "#ffb224", "#07090c", "#79838f", "#e9edf2", "#3d4753"});
+      L.s[0] = screen({0.3700f, 0.8786f, 0.4660f}, {0, 0.309f, -0.951f});
+      L.s[1] = screen({0, 0.7750f, 0.4750f}, {0, 0, -1}); L.s[2] = screen({-0.3600f, 0.7750f, 0.4952f}, {-0.038f, 0, -1});
+      L.s[3] = screen({0, 0.6550f, 0.2900f}, {0, 0.951f, -0.309f}); L.s[4] = screen({0, 0.9400f, 0.7197f}, {0, 0, -1});
+      Face f(-0.2050f, -0.0675f, 0.2050f, 0.0675f, 4000, fonts);
+      f.bg("#0a0c10", "#040506");
+      const vec2 A(-0.1310f, -0.0020f), C(0, -0.0040f), Q(0.1310f, -0.0020f);
+      f.glow(A.x, A.y, 0.0620f, "#24303c", 0.55f); f.glow(C.x, C.y, 0.0740f, "#2a3643", 0.65f); f.glow(Q.x, Q.y, 0.0620f, "#1d3a30", 0.50f);
+      for (int k = 0; k < 3; k++) { const vec2 m = k == 0 ? A : k == 1 ? C : Q; const float r = k == 1 ? 0.0545f : 0.0480f; f.disc(m, r, "#07080b"); f.arc(m, r, 0, 6.2832f, 0.0007f, "#59626d"); f.arc(m, r - 0.0012f, 0, 6.2832f, 0.0004f, "#20262d"); }
+      f.arc(A, 0.0453f, -130 * D, 130 * D, 0.0017f, "#232a31");
+      f.scale(A, 0.0430f, -130 * D, 130 * D, 0, 280, 40, 10, 999, 0.0325f, 0.0062f, "#e9edf2", "#7d8792", "#ff3b30");
+      f.text("km/h", A.x, -0.0135f, 0.0052f, "#8b949d");
+      f.arc(C, 0.0510f, -130 * D, 130 * D, 0.0040f, "#191e24"); f.arc(C, 0.0510f, -130 * D, -80 * D, 0.0040f, "#12382a");
+      for (int i = 0; i <= 10; i++) { const float t = (-80 + 21.f * float(i)) * D; const vec2 p = pol(C, 0.0476f, t), q = pol(C, i % 5 ? 0.0455f : 0.0435f, t); f.line(p.x, p.y, q.x, q.y, i % 5 ? 0.0004f : 0.0008f, "#c6cdd4"); }
+      f.arc(Q, 0.0444f, -130 * D, 130 * D, 0.0037f, "#141d1a");
+      for (int i = 0; i <= 4; i++) { const float t = (-130 + 65.f * float(i)) * D; const vec2 p = pol(Q, 0.0415f, t), q = pol(Q, 0.0390f, t); f.line(p.x, p.y, q.x, q.y, 0.0006f, "#c6cdd4"); }
+      put(L.s[0], box(-0.2035f, -0.0662f, 0.2035f, 0.0662f, 0.0130f, 10), f);
+      Face g(-0.1275f, -0.0475f, 0.1275f, 0.0475f, 3800, fonts);
+      g.bg("#101419", "#090b0e"); g.rect(-0.0830f, -0.0455f, 0.1255f, 0.0330f, 0.0016f, "#0d1319"); g.line(-0.0830f, 0.0340f, 0.1255f, 0.0340f, 0.0003f, "#2a323a");
+      { const char* M[] = {"Map", "Media", "Charge", "Car"}; const char* U[] = {"#ff3b30", "#2f7fe0", "#36c27a", "#8d97a3"};
+        for (int i = 0; i < 4; i++) { const float y = 0.0335f - 0.0225f * float(i); g.rect(-0.1235f, y - 0.0085f, -0.0875f, y + 0.0085f, 0.0022f, i ? "#171c22" : "#262e37"); g.disc({-0.1165f, y}, 0.0036f, U[i]); g.text(M[i], -0.1105f, y, 0.0060f, i ? "#aab3bd" : "#ffffff", "left", i == 0); } }
+      put(L.s[1], box(-0.1262f, -0.0462f, 0.1262f, 0.0462f, 0.0040f), g);
+      Face h(-0.1200f, -0.0425f, 0.1200f, 0.0425f, 3800, fonts);
+      h.bg("#0f1317", "#080a0c");
+      h.rect(-0.1120f, -0.0330f, -0.0460f, 0.0330f, 0.0020f, "#16365c");   // (the cover: a white peak before a blue evening)
+      { h.c.fillStyle("#dfe9f3"); h.c.beginPath(); h.c.moveTo(h.X(-0.1120f), h.Y(-0.0180f)); for (const vec2& p : {vec2(-0.0960f, -0.0010f), vec2(-0.0890f, -0.0070f), vec2(-0.0760f, 0.0160f), vec2(-0.0660f, 0.0010f), vec2(-0.0600f, 0.0060f), vec2(-0.0460f, -0.0140f), vec2(-0.0460f, -0.0330f), vec2(-0.1120f, -0.0330f)}) h.c.lineTo(h.X(p.x), h.Y(p.y)); h.c.closePath(); h.c.fill(); h.disc({-0.0590f, 0.0220f}, 0.0040f, "#ffd9a0"); }
+      h.text("Ski Legacy Radio", -0.0380f, 0.0230f, 0.0068f, "#9aa3ad", "left"); h.text("First Tracks", -0.0380f, 0.0090f, 0.0120f, "#ffffff", "left", true); h.text("The Fresh Lines", -0.0380f, -0.0030f, 0.0070f, "#c6cdd4", "left");
+      h.rect(-0.0380f, -0.0150f, 0.1060f, -0.0138f, 0.0005f, "#2a323a"); h.rect(-0.0380f, -0.0150f, 0.0240f, -0.0138f, 0.0005f, "#ff3b30"); h.disc({0.0240f, -0.0144f}, 0.0017f, "#ffffff");
+      for (float q : {-1.f, 1.f}) h.poly({{0.0340f + 0.0180f * q - 0.0030f * q, -0.0220f}, {0.0340f + 0.0180f * q + 0.0030f * q, -0.0262f}, {0.0340f + 0.0180f * q - 0.0030f * q, -0.0304f}}, 0.0009f, "#e9edf2");
+      h.rect(0.0305f, -0.0304f, 0.0325f, -0.0220f, 0.0004f, "#ffffff"); h.rect(0.0355f, -0.0304f, 0.0375f, -0.0220f, 0.0004f, "#ffffff");
+      put(L.s[2], box(-0.1188f, -0.0413f, 0.1188f, 0.0413f, 0.0040f), h);
+      Face k(-0.0725f, -0.0925f, 0.0725f, 0.0925f, 3600, fonts);
+      k.bg("#0c0f13", "#07090b");
+      for (float q : {-1.f, 1.f}) { const float x = 0.0400f * q; k.rect(x - 0.0270f, 0.0360f, x + 0.0270f, 0.0840f, 0.0035f, "#14191f"); k.text("21.0\xC2\xB0", x, 0.0600f, 0.0135f, "#ffffff", "center", true); k.poly({{x - 0.0035f, 0.0740f}, {x, 0.0770f}, {x + 0.0035f, 0.0740f}}, 0.0009f, "#ff5a4a"); k.poly({{x - 0.0035f, 0.0465f}, {x, 0.0435f}, {x + 0.0035f, 0.0465f}}, 0.0009f, "#4a9cff"); }
+      { const char* M[] = {"AUTO", "A/C", "SYNC"}; for (int i = 0; i < 3; i++) { const float x = -0.0450f + 0.0450f * float(i); k.rect(x - 0.0195f, 0.0140f, x + 0.0195f, 0.0290f, 0.0025f, i == 0 ? "#2a323b" : "#14191f"); k.text(M[i], x, 0.0215f, 0.0064f, i == 0 ? "#ffffff" : "#aab3bd", "center", i == 0); } }
+      for (int i = 0; i < 7; i++) k.rect(-0.0520f + 0.0160f * float(i), -0.0060f, -0.0400f + 0.0160f * float(i), -0.0010f + 0.0012f * float(i), 0.0008f, i < 3 ? "#e9edf2" : "#232a31");   // (the fan)
+      k.frame(-0.0665f, -0.0840f, 0.0665f, -0.0180f, 0.0040f, 0.0004f, "#2c343c"); k.text("Haptic", 0, -0.0510f, 0.0052f, "#39424b");
+      put(L.s[3], box(-0.0715f, -0.0915f, 0.0715f, 0.0915f, 0.0060f), k);
+      Face o(-0.0260f, -0.0260f, 0.0260f, 0.0260f, 9000, fonts);
+      o.bg("#0b0c0e", "#07080a"); o.arc({0, 0}, 0.0238f, 0, 6.2832f, 0.0004f, "#6d757e");
+      for (int i = 0; i < 60; i++) { const float t = 6 * D * float(i); const vec2 p = pol({0, 0}, 0.0232f, t), q = pol({0, 0}, i % 5 ? 0.0220f : 0.0198f, t); o.line(p.x, p.y, q.x, q.y, i % 5 ? 0.0002f : 0.0006f, i % 5 ? "#8d959d" : "#ffffff"); }
+      o.text("12", 0, 0.0158f, 0.0052f, "#ffffff", "center", true); o.text("3", 0.0163f, 0, 0.0052f, "#ffffff", "center", true); o.text("6", 0, -0.0158f, 0.0052f, "#ffffff", "center", true); o.text("9", -0.0163f, 0, 0.0052f, "#ffffff", "center", true);
+      o.text("SPORT CHRONO", 0, 0.0085f, 0.0026f, "#c6cdd4");
+      put(L.s[4], ringOf({0, 0}, 0.0252f), o, 0.0008f, true);
+      L.ambient = {0.40f, 0.66f, 1.0f};
+      if (assets) ownInside(L, "car_porsche_taycan", *assets);
       break;
     }
     case H125: {   // (from photographs of an H125's panel: round gauges in two rows of three, the caution panel, two small engine screens, the GPS)

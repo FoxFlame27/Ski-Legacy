@@ -32,16 +32,18 @@ void WindowView::clear() {
 }
 
 // (4096 x 1824: read and unpacked it took 64 ms at every door, and 30 MB of the graphics memory)
-static gfx::Texture villagePicture(gfx::Device& dev, const AssetManager& assets) {
+static gfx::Texture pictureFile(gfx::Device& dev, const AssetManager& assets, const char* name) {
   const std::string p = assets.modelPath("x");
   std::vector<uint8_t> file, px;
   int w = 0, h = 0;
   const size_t q = p.rfind("models");
-  if (q == std::string::npos || !assets.readBytes(p.substr(0, q) + "textures/window_village.webp", file) || !decodeImageRGBA(file, w, h, px) || w < 2 || h < 2) return {};
+  if (q == std::string::npos || !assets.readBytes(p.substr(0, q) + name, file) || !decodeImageRGBA(file, w, h, px) || w < 2 || h < 2) return {};
   gfx::TextureDesc td;
   td.width = w; td.height = h; td.format = gfx::TexFormat::SRGBA8; td.wrap = gfx::Wrap::Repeat; td.pack = true;
   return dev.createTexture(td, px.data());
 }
+static gfx::Texture villagePicture(gfx::Device& dev, const AssetManager& assets) { return pictureFile(dev, assets, "textures/window_village.webp"); }
+gfx::Texture streetMirror(gfx::Device& dev, const AssetManager& assets) { return pictureFile(dev, assets, "textures/street_mirror.webp"); }
 
 void WindowView::prepare(Beside& b) {
   beside_ = &b;

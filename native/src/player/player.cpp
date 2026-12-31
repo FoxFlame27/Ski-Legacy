@@ -28,6 +28,7 @@ const double COS_GO = std::cos(55 * DEG);
 const double PUSH_A = 2.6, W_PUSH_V = 5;
 const double LAUNCH_A = 6.6, LAUNCH_V = 12.5;
 const double PUSH_UP0 = std::sin(7 * DEG), PUSH_UP1 = std::sin(9 * DEG);
+const double CLIMB_V = 1.3, CLIMB_UP0 = std::sin(12 * DEG), CLIMB_UP1 = std::sin(17 * DEG), STEP_ROUND = 1.7;   // (from standing: up a rise in small steps, m/s; from how steep on you step round instead, rad/s)
 const double BRAKE_LOW = 6, BRAKE_HIGH = 8, BRAKE_HOLD_V = 0.6;
 const double STICK = 10;
 const double POP_MIN = 2.8, POP_MAX = 5.2, CHARGE_TIME = 0.55, COYOTE = 0.16;
@@ -173,7 +174,8 @@ void Player::changeTick(double h) {
   for (double k : {changeOff_ ? 0.13 : 0.64, changeOff_ ? 0.395 : 0.90}) if (was < k && now >= k) events.push_back({PlayerEvent::Type::SkiClick, 0});
   prevPos = pos;
   vel = dvec3(0); parked = true; ctl_ = Ctl{}; tuck = false; charging = false; charge = 0; steer = edge = lean = 0; sideslip = 0;
-  if (now >= 1) { changeT_ = -1; if (changeOff_) setSkisOn(false); }
+  // (both bindings shut: you may go)
+  if (now >= 1 || (!changeOff_ && now >= 0.91 && goNow_)) { changeT_ = -1; if (changeOff_) setSkisOn(false); }
 }
 
 // ---------------------------------------------------------------- tick
@@ -181,6 +183,7 @@ void Player::fixedUpdate(double h, const PlayerControls& c) {
   time_ += h;
   prevPos = pos;
   looseSkis(h);
+  goNow_ = !c.frozen && c.front;
   if (changeT_ >= 0) { changeTick(h); if (changeT_ >= 0 || !skisOn) return; }
   if (mode == PlayerMode::Sit) return;   // (the seat is moved by the lift)
   if (mode == PlayerMode::Ski) skiTick(h, c);
@@ -338,6 +341,22 @@ void Player::skiStep(double h) {
   double push = 0;
   if (!brake && ctl_.go && sp < W_PUSH_V)
     push = PUSH_A * std::max(0.0, 1 - sp / W_PUSH_V) * (1 - smoothstep(PUSH_UP0, PUSH_UP1, f.y));
+  // (Dec 31 2026, the user: "sometimes your skis get stuck in the snow when you crash and then stand up or do a trick or put them
+  // on, it's annoying to jump to move": with the snow rising in front of the tips, a lump of it even, forward did nothing at
+  // all. As a real skier does: up a little rise in small steps, the skis in a V; before a steeper one you step round until
+  // they point a little downhill, and off they go)
+  if (ctl_.go && !brake && launch_ <= 0 && std::fabs(ctl_.steer) < 0.15) {
+    if (sp < 1.0 && f.y > CLIMB_UP0) stepRound_ = true;
+    if (f.y < -0.05 || sp > 3) stepRound_ = false;
+    if (stepRound_) {
+      const double to = wrapPi(std::atan2(n.x, n.z) - heading);
+      heading += (to < 0 ? -1.0 : 1.0) * std::min(std::fabs(to), STEP_ROUND * h);
+      sx = std::sin(heading); sz = std::cos(heading);
+      f = glm::normalize(dvec3(sx, -(n.x * sx + n.z * sz) / std::max(0.05, n.y), sz)); lat = glm::cross(n, f);
+    }
+    if (const double vf = glm::dot(v, f); vf < CLIMB_V)
+      push = std::max(push, (std::max(0.0, -glm::dot(a, f)) + MU * G + std::min(2.5, (CLIMB_V - vf) * 4)) * (1 - smoothstep(CLIMB_UP0, CLIMB_UP1, f.y)));
+  } else stepRound_ = false;
   if (launch_ > 0) {
     launch_ = brake ? 0 : launch_ - h;
     push = std::max(push, LAUNCH_A * std::max(0.0, 1 - sp / LAUNCH_V));
@@ -956,6 +975,21 @@ void Player::throughBoughs(double above, double h) {
     rattle_ = std::max(rattle_, thick_ <= 0 ? std::min(1.0, (breaking ? 0.45 : 0.15) + k) : 0.55 * k);
   }
   thick_ = thick;
+}
+
+void Player::softBump(const dvec2& away, double depth, bool fresh, bool heard) {
+  const double sp = std::hypot(vel.x, vel.z);
+  if (depth > 0) {
+    pos.x += away.x * depth; pos.z += away.y * depth;
+    const double vn = vel.x * away.x + vel.z * away.y;
+    if (vn < 0) { vel.x -= away.x * vn; vel.z -= away.y * vn; }
+  } else if (fresh) {
+    const double keep = 1 - 0.14 / (1 + sp / 12);
+    vel.x = vel.x * keep + away.x * std::min(1.0, sp * 0.05); vel.z = vel.z * keep + away.y * std::min(1.0, sp * 0.05);
+  }
+  if (!fresh || !heard || sp < 1.2) return;
+  shake_ = std::max(shake_, std::min(0.22, sp / 70));
+  events.push_back({PlayerEvent::Type::Bump, float(std::min(0.5, 0.12 + sp / 45))});
 }
 
 void Player::bounce(double nx, double nz, double speed, bool soft, bool stem) {

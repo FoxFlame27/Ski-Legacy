@@ -72,7 +72,7 @@ gfx::Texture signTexture(gfx::Device& dev, const FontSet& fonts, const std::stri
   fit(S, 500, 34, SIGN_W - NAME_H - 60);
   g.fillText(S, NAME_H + 36, 150);
   g.fillStyle("#1546c8"); g.fillRect(NAME_H, NAME_H - 6, SIGN_W - NAME_H, 6);
-  const char* labels[2] = {"TICKETS", "ENTRANCE"};
+  const char* labels[2] = {"INFO", "ENTRANCE"};
   const char* bgs[2] = {"#1546c8", "#1d2126"};
   for (int k = 0; k < 2; k++) {
     float x0 = k ? SIGN_W / 2.f : 0;

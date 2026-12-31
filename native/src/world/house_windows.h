@@ -11,10 +11,15 @@
 namespace sl {
 
 struct WindowPlan {
-  enum Kind { House = 0, Plain = 1, Hall = 2, Display = 3, Office = 4 };
+  enum Kind { House = 0, Plain = 1, Hall = 2, Display = 3, Office = 4, Room = 5 };
   Kind kind = House;
   double scale = 1;       // metres to one unit of the model
   bool displays = false;  // its big panes down at the street show what the shop sells
+  // a real room behind its windows down at the street (tools/buildings/bake_lit_room.py; its glass is clear there): the model,
+  // in metres, its floor the origin's height. foot: the house's lowest point (m), floor: how high over that the room's lies,
+  // top: the panes up to there are the room's, low: the smallest of them
+  const char* room = nullptr;
+  double foot = 0, floor = 0.5, top = 3.5, low = 0;
 };
 /// what is behind the panes of public/models/<model>.glb; nullptr: its glass stays as it came
 const WindowPlan* windowPlan(const std::string& model);

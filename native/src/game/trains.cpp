@@ -614,7 +614,12 @@ TrainRide Railway::ride() const {
   const bool way = r.atStop;
   // (Dec 29 2026) online it keeps to the timetable everyone shares, up to two minutes: until it leaves you can still get off again
   if (!ride_.departed && mpTime && st.at >= 0 && !ride_.exitSent) { double left = 0; nextTrain(ride_.from, ride_.up, left); r.atStop = left > OFF_AGAIN; }
-  if (way) std::snprintf(b, sizeof b, "%s - get off here", r.stop.c_str());
+  if (way) {
+    const int left = int(std::ceil(r.stays));
+    const std::string yours = R.stations[size_t(ride_.dest)].name;
+    if (left > 0) std::snprintf(b, sizeof b, "Waiting at %s, goes on in %d s - not the last stop, yours is %s", r.stop.c_str(), left, yours.c_str());
+    else std::snprintf(b, sizeof b, "Waiting at %s, goes on now - not the last stop, yours is %s", r.stop.c_str(), yours.c_str());
+  }
   else if (!ride_.departed) {
     double left = 0;
     nextTrain(ride_.from, ride_.up, left);
@@ -983,6 +988,11 @@ TrainRide Express::ride() const {
   if (!ride_.departed) std::snprintf(b, sizeof b, "%s to %s - departing in %.0f s", t_.express.name.c_str(), S[size_t(ride_.to)].name.c_str(), st.left);
   else if (st.next < 0 || st.next == ride_.to) std::snprintf(b, sizeof b, "%s to %s", t_.express.name.c_str(), S[size_t(ride_.to)].name.c_str());
   else std::snprintf(b, sizeof b, "%s to %s - next stop %s", t_.express.name.c_str(), S[size_t(ride_.to)].name.c_str(), S[size_t(st.next)].name.c_str());
+  if (ride_.departed && st.at >= 0 && st.at != ride_.to) {
+    const int left = int(std::ceil(st.left));
+    if (left > 0) std::snprintf(b, sizeof b, "Waiting at %s, goes on in %d s - not the last stop, yours is %s", S[size_t(st.at)].name.c_str(), left, S[size_t(ride_.to)].name.c_str());
+    else std::snprintf(b, sizeof b, "Waiting at %s, goes on now - not the last stop, yours is %s", S[size_t(st.at)].name.c_str(), S[size_t(ride_.to)].name.c_str());
+  }
   r.hint = b;
   if (atStop()) { r.atStop = true; if (ride_.departed) r.stop = S[size_t(st.at)].name; }   // (at a stop on the way, or online before it leaves: E gets you off)
   return r;

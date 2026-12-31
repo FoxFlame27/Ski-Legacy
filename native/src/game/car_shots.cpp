@@ -72,7 +72,10 @@ int carShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
     const CarSeats* S = full ? carSeatsFor(s.name + "_full") : nullptr;
     if (!S) S = carSeatsFor(s.name);
     CarTemplate T = CarTemplate::of(S, double(vm->size.y));
-    if (vm->steerKnown) T.wheel(three::V3(vm->steerC), vm->steerTilt, vm->steerRimR);
+    const CabinSpec* own = cabinOf(s.name);
+    if (own && !own->inside) own = nullptr;
+    if (vm->steerKnown) T.wheel(three::V3(vm->steerC), own ? own->tilt : vm->steerTilt, own ? own->rimR : vm->steerRimR);
+    if (!own && vm->steerGrip.x > 0) { T.gripR = vm->steerGrip.x; T.gripA = vm->steerGrip.y; T.gripT = vm->steerGrip.z; }
     const glm::dmat4 G = glm::translate(glm::dmat4(1), dvec3(0, 0.02, 0));
     for (const View& w : V) {
       if (!views.empty() && std::find(views.begin(), views.end(), std::string(w.name)) == views.end()) continue;
@@ -115,7 +118,7 @@ int carShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
         static const std::string colour = std::getenv("SKI_LEGACY_PAINT") ? std::getenv("SKI_LEGACY_PAINT") : "silver";
         draw.addCar(*dv, G, 0, w.out == 2 ? vec4(1, 1, 1, 0) : paintColor(colour), w.out > 2 ? 1.9 : 0, w.steer, turn);
         draw.submit(renderer, dev, cam.pos);
-        cockpit.draw(renderer, G, turn);
+        cockpit.draw(renderer, G, turn, !w.out);
         if (!raw && w.out < 3) { driver.pose(1 / 30.0, G, T, turn, 0); driver.submit(renderer, w.out == 0); }
         renderer.endFrame();
       }

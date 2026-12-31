@@ -517,6 +517,7 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
     if (const WindowPlan* w = windowPlan(name)) o.part = [w](const std::string& mat, std::vector<float>& vb, int stride, std::vector<uint32_t>& ix) { return windowPart(*w, mat, vb, stride, ix); };
     const int sheet = textureCap < 2048 ? 2048 : 4096;
     if (name == "village/clinic" || name == "village/autohaus_out" || name == "village/skishop_out") o.capFloor = sheet;
+    if (name.rfind("village/", 0) == 0 && name.size() > 4 && name.compare(name.size() - 4, 4, "_lit") == 0 && name != "village/skishop_lit") { o.lodSloppy = false; o.colorTextureSize = 4096; o.capFloor = 2048; }   // (the shops' rooms behind their windows)
     if (name == "huts/rescue_hut") { o.colorTextureSize = 4096; o.capFloor = sheet; }   // (it brings its own far copies)
     if (name == "village/sports_shop") o.ignoreEmissive = false;   // (its display windows are lit)
     if (name == "decor/tub_spruce") { o.lodSloppy = false; o.colorTextureSize = 2048; }
@@ -801,6 +802,7 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
         const std::string nm = q.name;
         q = Material{};
         q.name = nm; q.shading = 18; q.baseTex = show; q.baseColor = vec4(1); q.roughness = 0.05f; q.metallic = 0; q.roadSnow = w->displays ? 1 : 0; q.doubleSided = true;
+        if (w->room) q.alpha = Material::Alpha::Blend;   // (clear down at the street: its real room behind)
       }
     // (the ski shop: clear windows on its real room (game/shoproom drawOutside), its lanterns, the lit rooms upstairs)
     if (model->name.rfind("village/skishop_", 0) == 0) {
@@ -813,6 +815,15 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
         else if (lit) { q.shading = 7; q.emissiveTex = q.baseTex; q.emissive = hexColor("#ffe2b4") * 1.15f; q.emissiveNight = vec2(0.16f, 0.95f); }
       }
     }
+    // (the shops' rooms behind their windows: tools/buildings/bake_lit_room.py, their lamps' light baked in. Lit all day, as a
+    // shop is; the daylight outside is brighter than that)
+    const bool room = model->name.rfind("village/", 0) == 0 && model->name.size() > 4 && model->name.compare(model->name.size() - 4, 4, "_lit") == 0 && model->name != "village/skishop_lit";
+    if (room)
+      for (auto* mats : {&model->materials, &model->lodMaterials}) for (Material& q : *mats) {
+        q.roughness = 0.9f; q.metallic = 0; q.shading = 7;
+        if (q.name.rfind("own_lamp", 0) == 0) { q.emissive = hexColor("#ffe3ba") * 1.9f; q.emissiveNight = vec2(0.55f, 0.75f); }
+        else { q.emissiveTex = q.baseTex; q.emissive = vec3(1.0f, 0.98f, 0.95f) * 1.05f; q.emissiveNight = vec2(0.60f, 0.55f); q.baseColor = vec4(0.10f, 0.10f, 0.10f, 1); }
+      }
     if (model->name.rfind("rail/", 0) == 0) {   // (the stations: clear panes, lanterns, the lit rooms behind their windows)
       const bool lit = model->name.find("_lit") != std::string::npos;
       for (auto* mats : {&model->materials, &model->lodMaterials}) for (Material& q : *mats) {
@@ -850,7 +861,8 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
     PropSet ps;
     ps.model = model;
     ps.what = name + " prop " + model->name;
-    ps.shadow = shadow;
+    ps.shadow = shadow && !room;
+    if (room) ps.until = 66;   // (from 57 m on the glass itself shows how it looks: engine/shaders.h houseWindow; worked out again every 4 m)
     vec3 dim = model->bmax - model->bmin;
     std::map<int64_t, size_t> cellOf;
     for (const glm::dmat4& M : inst) {
@@ -1367,7 +1379,7 @@ void Resort::rebuild(const dvec3& cam) {
           if (c.band[i] == DOWN) continue;
           const double d = glm::length(dvec3(c.inst[i][3]) - cam), can = (d - double(ps.reach) - 4) * double(stray_);
           uint8_t b = 0;
-          if (d > farD) b = OFF;
+          if (d > farD || (ps.until > 0 && d - double(ps.reach) > ps.until)) b = OFF;
           else while (b + 1 < ps.levels && double(ps.err[b + 1] * c.size[i]) <= can) b++;
           c.band[i] = b;
         }
@@ -1396,7 +1408,7 @@ void Resort::rebuild(const dvec3& cam) {
       for (size_t i = 0; i < c.inst.size(); i++) {
         if (c.band[i] == DOWN) continue;   // (knocked over: knockProp)
         const double d = glm::length(dvec3(c.inst[i][3]) - cam);
-        const uint8_t b = d > farD ? OFF : d < D[0] ? 0 : d < D[1] ? 1 : d < D[2] ? 2 : 3;
+        const uint8_t b = d > farD || (ps.until > 0 && d - double(ps.reach) > ps.until) ? OFF : d < D[0] ? 0 : d < D[1] ? 1 : d < D[2] ? 2 : 3;
         c.band[i] = b;
       }
     }

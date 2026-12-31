@@ -470,7 +470,7 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
         V3 p(0);
         st.hasNormal = true;
         q.f(t, st, p);
-        if (ownEyes) { st.fp = 1; st.fpBody = st.mode != RigMode::Ski; st.ownSeat = st.hasBench; x.rig.setHeadHidden(true); }
+        if (ownEyes) { st.fp = 1; st.fpBody = st.mode != RigMode::Ski; st.faces = st.fpBody && !st.hasBench; st.ownSeat = st.hasBench; x.rig.setHeadHidden(true); }
         x.rig.rootPos = p;
         x.rig.update(dt, st);
         if (dump.f && tick++ % 8 == 0) {
@@ -488,7 +488,8 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
           cam.lookAt(c + (view == 0 ? dvec3(1.5, 1.35, 3.1) : dvec3(3.4, 1.1, 0.1)), c + dvec3(0, 0.88, 0));
           cam.fovY = 38; cam.nearZ = 0.05f; cam.aspect = float(dw) / float(std::max(1, dh));
           if (ownEyes) {   // (Player::updateFirstPerson's eye when you look down)
-            const double pitch = view == 0 ? -0.8 : -1.2;
+            static const std::pair<double, double> PV = [] { double a = -0.8, b = -1.2; if (const char* e = std::getenv("SKI_LEGACY_EYEPITCH")) std::sscanf(e, "%lf,%lf", &a, &b); return std::pair<double, double>(a, b); }();
+            const double pitch = view == 0 ? PV.first : PV.second;
             auto ss = [](double a, double b, double v) { const double k = std::clamp((v - a) / (b - a), 0.0, 1.0); return k * k * (3 - 2 * k); };
             const double nod = ss(0.45, 1.4, -pitch), k = ss(0.55, 1.25, -pitch), back = st.mode == RigMode::Ski ? 0.85 * (1 - ss(0.5, 1.15, -pitch)) : 0;
             static const double fk = std::getenv("SKI_LEGACY_EYEFWD") ? std::atof(std::getenv("SKI_LEGACY_EYEFWD")) : 1;   // (how much of the way forward)

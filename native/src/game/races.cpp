@@ -1355,12 +1355,16 @@ void Races::updateBots(double dt) {
   for (auto& b : s.bots) s.racers.push_back({b.get(), b->s, b->lat, b->v});
   s.racers.push_back({&s, s.prevS, s.platL, s.pSpeed});
   // mild rubber band so races stay close, after the start, until you are home: who is far ahead does not go on pulling away
+  // (Dec 31 2026, the user: "once you have a headstart it is too easy": in front you are hunted. The best three behind you push
+  // hard until they are on your heels, so that a lead has to be defended to the line; nobody is carried past you by it)
+  double hunt[3] = {-1e9, -1e9, -1e9};
+  for (auto& b : s.bots) if (!b->finished && b->s < s.prevS) for (int i = 0; i < 3; i++) if (b->s > hunt[i]) { for (int j = 2; j > i; j--) hunt[j] = hunt[j - 1]; hunt[i] = b->s; break; }
   for (auto& b : s.bots) {
     double rb = 1;
     if (s.st == Session::St::Race && s.clock > 8 && !b->finished) {
       const double gapT = (b->s - s.prevS) / std::max(12.0, (b->v + s.pSpeed) * 0.5);
       if (gapT > 1.5) rb = 1 - 0.05 * smoothstep(1.5, 10, gapT);
-      else if (gapT < -1.5) rb = 1 + 0.025 * smoothstep(1.5, 7, -gapT);
+      else if (gapT < -0.6) rb = 1 + (b->s >= hunt[2] ? 0.075 - (b->s < hunt[0] ? 0.015 : 0) - (b->s < hunt[1] ? 0.015 : 0) : 0.025) * smoothstep(0.6, 4, -gapT);
     }
     b->rbTarget = rb;
   }

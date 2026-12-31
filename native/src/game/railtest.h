@@ -15,7 +15,7 @@
 namespace sl {
 
 struct RailTest {
-  struct Hit { double deg, kmh; bool wall, curve = false; };
+  struct Hit { double deg, kmh; bool wall, curve = false, place = false; dvec3 at{0}, dir{0}; };
   std::vector<Hit> hits;
   size_t at = 0;
   int f = 0, hitAt = -1;
@@ -38,6 +38,11 @@ struct RailTest {
       Hit h{0, 0, false};
       if (!q.empty() && q[0] == 'w') { h.wall = true; q = q.substr(1); }
       else if (!q.empty() && q[0] == 'c') { h.curve = true; q = q.substr(1); }
+      if (!q.empty() && q[0] == 'p') {   // p<x>/<z>/<dir x>/<dir z>:<km/h>: straight at a place
+        h.place = h.wall = true; h.deg = 90;
+        if (std::sscanf(q.c_str(), "p%lf/%lf/%lf/%lf:%lf", &h.at.x, &h.at.z, &h.dir.x, &h.dir.z, &h.kmh) == 5) { h.dir = glm::normalize(h.dir); hits.push_back(h); }
+        continue;
+      }
       if (std::sscanf(q.c_str(), "%lf:%lf", &h.deg, &h.kmh) == 2) hits.push_back(h);
     }
   }
@@ -129,10 +134,11 @@ struct RailTest {
     const Hit& h = hits[at];
     const double V = h.kmh / 3.6;
     char nm[64];
-    std::snprintf(nm, sizeof nm, "%02d_%s%.0f_%.0f_", int(at), h.wall ? "wall" : h.curve ? "bend" : "rail", h.deg, h.kmh);
+    std::snprintf(nm, sizeof nm, "%02d_%s%.0f_%.0f_", int(at), h.place ? "place" : h.wall ? "wall" : h.curve ? "bend" : "rail", h.deg, h.kmh);
     if (f == 0) {
       hitAt = -1; worst = 0; v1 = -1; heard.clear(); turned = 0;
-      const bool found = h.wall ? wallSpot(w, sc, h) : spot(t, w, sc, h);
+      if (h.place) { rail = -1; T = dvec3(h.at.x, w.groundHeight(h.at.x - h.dir.x * 3, h.at.z - h.dir.z * 3, 1e30), h.at.z); d = out = h.dir; along = dvec3(-h.dir.z, 0, h.dir.x); }
+      const bool found = h.place ? true : h.wall ? wallSpot(w, sc, h) : spot(t, w, sc, h);
       const dvec3 p = T - d * RUN(h);
       if (!found || !seat(dvec3(p.x, w.groundHeight(p.x, p.z, T.y + 2) + 0.05, p.z), std::atan2(d.x, d.z))) { SL_INFO("[railtest] %s: no spot", nm); at++; return at < hits.size(); }
       yaw0 = drive.yaw(); clear(T);

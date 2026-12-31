@@ -759,7 +759,7 @@ void SkierRig::update(double dt, const RigState& st) {
     std::fill(dirty_.begin(), dirty_.end(), uint8_t(1));
   }
   if (ease_.t < 1) easeSeat(dt, st, fwd, right);
-  s_[size_t(R.b[RigModel::head])] = V3(headHidden_ ? 0.001 : 1);
+  s_[size_t(R.b[RigModel::head])] = V3(headHidden_ && !cutsHead() ? 0.001 : 1);
   if (R.b[RigModel::neck] >= 0) s_[size_t(R.b[RigModel::neck])] = V3(1);   // (placeDriver folds it away)
   // "first person with the pole view model: the body's own arms fold away (one pair of hands, and nothing to glitch);
   // on foot too (the walk / run clips pump the forearms right in front of the eye)"
@@ -770,13 +770,6 @@ void SkierRig::update(double dt, const RigState& st) {
   hipsBase_.valid = true;
   setRoot(rootPos, rootHeading);
   eyeStable = eyeWorld();
-  // on a seat or pulled up a button lift, seen through your own eyes: the neck folded down into the collar as at the wheel
-  // (placeDriver); the head alone left the high collar of a down jacket standing right in front of the eye
-  if ((st.ownSeat || (fp_ && st.fpBody && st.tow > 0.02)) && headHidden_ && R.b[RigModel::neck] >= 0) {
-    const int nk = R.b[RigModel::neck];
-    setWorldPos(nk, wpos(nk) + UP * -0.16 - V3(std::sin(st.heading), 0, std::cos(st.heading)) * 0.03);
-    s_[size_t(nk)] = V3(0.001); touch(nk);
-  }
   // "...and the point a flip turns the body about (flipBody): the first-person eye goes round it too"
   if (fp_) { fpFlipC = wpos(R.b[RigModel::hips]) + UP * 0.08; hasFpFlipC = true; }
   if (mode == Mode::Fall && !st.doll) placeFallen(dt, st);
@@ -2581,6 +2574,16 @@ void SkierRig::writePose(Pose& out) const {
     out.r[i] = quat(float(r_[i].w), float(r_[i].x), float(r_[i].y), float(r_[i].z));
   }
   md.finishPose(out);
+  for (int k = 0; k < 3; k++) out.cut[k] = k == 1 ? vec4(0, 1, 0, 0) : vec4(k ? -1.f : 0.f);
+  if (headHidden_ && cutsHead()) {   // (through your own eyes: head, neck and collar cut off at the neck's foot)
+    const int nk = M_->b[RigModel::neck], hd = M_->b[RigModel::head], sp = M_->b[RigModel::spine2];
+    const vec3 a(out.global[size_t(nk)][3]), low(out.global[size_t(sp)][3]);
+    const auto& J = md.skins[0].joints;
+    for (size_t j = 0; j < J.size(); j++) { if (J[j] == nk) out.cut[2].x = float(j); if (J[j] == hd) out.cut[2].y = float(j); }
+    static const float R0 = std::getenv("SKI_LEGACY_CUTR") ? float(std::atof(std::getenv("SKI_LEGACY_CUTR"))) : 0.27f, H0 = std::getenv("SKI_LEGACY_CUTH") ? float(std::atof(std::getenv("SKI_LEGACY_CUTH"))) : -0.03f;   // (debug)
+    out.cut[0] = vec4(a, R0);
+    out.cut[1] = vec4(glm::normalize(a - low + vec3(0, 1e-4f, 0)), H0);
+  }
   if (coat.any() && !md.skins.empty()) {
     coat.write(regions(), out.joints);
   }

@@ -49,6 +49,8 @@ private:
   std::vector<int> waiting_;
   int id_ = -1;
   Phase phase_ = Phase::None;
+  int tries_ = 0;
+  double near_ = 0;
   double pt_ = 0, t_ = 0, rope_ = 0, clock_ = 0, hoverY_ = 0, away_ = 0, awayYaw_ = 0, faces_ = 0;
   dvec3 at_{0}, foot_{0}, hover_{0}, from_{0}, side_{1, 0, 0};   // where they lie; where the rescuer stands; the hover; ...
   dvec3 crew_{0}, seat_{0};

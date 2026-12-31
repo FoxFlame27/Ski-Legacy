@@ -1,4 +1,5 @@
 #include "world/village.h"
+#include "world/house_windows.h"
 #include "core/assets_path.h"
 #include "core/log.h"
 #include "engine/model.h"
@@ -1255,7 +1256,7 @@ void Village::applyToPack(const std::string& pack, nlohmann::json& j, std::vecto
   struct Group { std::string model; float glow; nlohmann::json rows = nlohmann::json::array(); };
   std::vector<Group> groups;
   size_t nAdd = 0, nCol = 0;
-  std::map<std::string, nlohmann::json> steps;
+  std::map<std::string, nlohmann::json> steps, lit;
   placed_.clear();
   for (auto& p : V["props"]) {
     const std::string name = p["m"];
@@ -1289,6 +1290,9 @@ void Village::applyToPack(const std::string& pack, nlohmann::json& j, std::vecto
     if (!gr) { groups.push_back({name, glow}); gr = &groups.back(); }
     gr->rows.push_back(toRows34(T));
     nAdd++;
+    // (a shop's real room behind its windows: world/house_windows)
+    if (const WindowPlan* w = windowPlan(name); w && w->room && model(w->room))
+      lit[w->room].push_back(toRows34(T * glm::scale(glm::dmat4(1), dvec3(1.0 / w->scale)) * glm::translate(glm::dmat4(1), dvec3(0, w->foot + w->floor, -0.04))));   // (a little behind the glass: its sills end flush with the frames)
     // what stands on the building's own steps (the potted spruces at the doors): given in the model's coordinates, so it
     // stands exactly on the step whatever the ground does
     if (V.contains("onSteps") && V["onSteps"].contains(name)) for (auto& o : V["onSteps"][name]) {
@@ -1317,6 +1321,7 @@ void Village::applyToPack(const std::string& pack, nlohmann::json& j, std::vecto
     }
   }
   for (auto& gr : groups) j["props"].push_back({{"model", gr.model}, {"glow", gr.glow}, {"inst", gr.rows}});
+  for (auto& [what, rows] : lit) j["props"].push_back({{"model", what}, {"glow", 0}, {"inst", rows}});
   for (auto& [what, rows] : steps) j["props"].push_back({{"model", what}, {"glow", 1.6f}, {"inst", rows}});
   // (the streets' paving: world/village_paving)
   SL_INFO("village: %zu props in (%zu models), %zu colliders; %zu old path triangles out", nAdd, groups.size(), nCol, trisOut);

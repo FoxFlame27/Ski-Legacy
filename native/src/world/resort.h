@@ -117,7 +117,7 @@ public:
 private:
   static constexpr int LEVELS = 6;   // (levels of detail a prop may have)
   struct Cell { dvec3 origin; std::vector<glm::dmat4> inst; double radius = 10; dvec3 bmin{1e30}, bmax{-1e30}; std::vector<uint8_t> band; std::vector<float> size; };   // band: each instance's last LOD (0 near .. LEVELS - 1 far, OFF, DOWN: knocked over); size: its scale
-  struct PropSet { std::shared_ptr<Model> model; float radius = 5, reach = 0; int levels = 1; std::vector<Cell> cells; bool shadow = true; std::string what; std::vector<uint64_t> loc;
+  struct PropSet { std::shared_ptr<Model> model; float radius = 5, reach = 0; int levels = 1; std::vector<Cell> cells; bool shadow = true; std::string what; std::vector<uint64_t> loc; double until = 0;   // until: not drawn beyond (m), 0: as far as it is seen
     float err[LEVELS] = {}; size_t tris[LEVELS] = {}; int parts = 1; bool known = false; };   // err: each level's stray (m at scale 1; engine/lighten), tris: its triangles, parts: its draws; known: err is
     // loc: the pack's instance k -> (cell << 20 | index in it)
   std::map<int, BreakParts> brk_;   // collider index -> its parts (handles as knockProp's)

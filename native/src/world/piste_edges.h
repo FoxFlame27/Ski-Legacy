@@ -30,7 +30,9 @@ public:
   void build(gfx::Device& dev, const World& world, const FontSet& fonts);
   void addColliders(std::vector<Collider>& all) const { all.insert(all.end(), cols_.begin(), cols_.end()); }
   /// somebody at p with speed v (m/s, level): the poles they brush give way and swing back
-  void brush(const dvec3& p, const dvec2& v);
+  struct Touch { bool on = false, fresh = false; dvec2 away{0}; double depth = 0; };
+  /// -> the pole you ran against: which way it pushes you, how deep you are in it (slow: you go round it), fresh: just now
+  Touch brush(const dvec3& p, const dvec2& v, double dt);
   void update(double dt);
   void submit(Renderer& r, const dvec3& cam);
   /// (tests) every pole and net against the runs' edges: how many stand on a run or over 2 m off it

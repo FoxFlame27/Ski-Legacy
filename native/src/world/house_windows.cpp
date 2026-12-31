@@ -11,13 +11,13 @@ namespace sl {
 const WindowPlan* windowPlan(const std::string& model) {
   using W = WindowPlan;
   static const std::unordered_map<std::string, WindowPlan> P = {
-    {"village/apartment_lodge", {W::House, 9.4}}, {"village/apartment_modern", {W::House, 11}}, {"village/bakery", {W::House, 6.85}},
-    {"village/bus_terminal", {W::Hall, 11.6}}, {"village/cafe", {W::House, 7.4}}, {"village/chalet_classic", {W::House, 1}},
+    {"village/apartment_lodge", {W::House, 9.4}}, {"village/apartment_modern", {W::House, 11}}, {"village/bakery", {W::House, 6.85, false, "village/bakery_lit", -4.91}},
+    {"village/bus_terminal", {W::Hall, 11.6, false, "village/bus_terminal_lit", -5.97, 0.48, 3.6}}, {"village/cafe", {W::House, 7.4, false, "village/cafe_lit", -6.08}}, {"village/chalet_classic", {W::House, 1}},
     {"village/chalet_modern", {W::House, 6.85}}, {"village/chalet_small", {W::House, 1}}, {"village/chalet_stone", {W::House, 1}},
     {"village/clinic", {W::Office, 1}}, {"village/fire_station", {W::Office, 1}}, {"village/garages", {W::House, 7}},
     {"village/hotel_lodge", {W::House, 18}}, {"village/hotel_tyrol", {W::House, 1}}, {"village/hotel_valais", {W::House, 9}},
-    {"village/lift_hall", {W::Hall, 12.1}}, {"village/restaurant_stube", {W::House, 8.4}},
-    {"village/shop_pastel", {W::House, 9.5}}, {"village/shop_timber", {W::House, 1, true}}, {"village/shop_townhouse", {W::House, 7.8}},
+    {"village/lift_hall", {W::Hall, 12.1, false, "village/lift_hall_lit", -5.25, 0.5, 99}}, {"village/restaurant_stube", {W::House, 8.4, false, "village/restaurant_stube_lit", -6.77, 0.8}},
+    {"village/shop_pastel", {W::House, 9.5, false, "village/shop_pastel_lit", -5.26, 0.47}}, {"village/shop_timber", {W::House, 1, true, "village/shop_timber_lit", -0.15, 0.45, 3.0, 0.5}}, {"village/shop_townhouse", {W::House, 7.8, false, "village/shop_townhouse_lit", -7.41}},
     {"village/skischool", {W::House, 1}}, {"village/town_hall", {W::House, 9.5}}};
   const auto it = P.find(model);
   return it == P.end() ? nullptr : &it->second;
@@ -123,6 +123,7 @@ bool windowPart(const WindowPlan& plan, const std::string& material, std::vector
     double W = w.a1 - w.a0, H = w.y1 - w.y0;
     WindowPlan::Kind kind = plan.kind;
     if (std::fabs(p.axis.y) > 0.5) kind = WindowPlan::Plain;
+    else if (plan.room && p.y1 - plan.foot <= plan.top && p.y1 - p.y0 >= plan.low) kind = WindowPlan::Room;
     else if (show || (plan.displays && W * H > 2.6 && w.y0 < 1.6)) kind = WindowPlan::Display;
     else if (kind == WindowPlan::Hall && (p.y1 - p.y0) * (p.a1 - p.a0) < 0.9) kind = WindowPlan::Office;
     else if (kind == WindowPlan::House && W * H > 9 && H > 2.4) kind = WindowPlan::Hall;

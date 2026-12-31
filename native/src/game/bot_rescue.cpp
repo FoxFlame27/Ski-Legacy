@@ -11,8 +11,8 @@ using heli::smooth;
 
 namespace {
 constexpr double START_D = 520;                       // how far out it is when it is called (m): a good quarter of a minute
-constexpr double HOVER_AGL = 12, HOVER_TREES = 27;    // as the rescue that comes for you (game/rescue.cpp)
-constexpr double ROPE_DOWN = 3.0, ROPE_UP = 5.0;      // (s)
+constexpr double HOVER_AGL = 5.5, HOVER_TREES = 27;   // right down over them on the open piste; from over the trees where they stand close
+constexpr double ROPE_DOWN = 2.4, ROPE_UP = 4.0;      // (s)
 constexpr double SEEN = 700;                          // (nobody watches: the player this far off)
 constexpr double SIT = 0.62, HOOK = 1.25;             // the seat of somebody on the rope under its hook; the hook over the snow with somebody standing in the harness
 } // namespace
@@ -44,6 +44,7 @@ void BotRescue::start(const dvec3& at) {
   f_.pos.y = std::max(h_.ground(x, z) + f_.fr.cgH + 60, top + f_.fr.cgH + 40);
   f_.u = 38; f_.vel = dvec3(std::sin(yaw) * 38, 0, std::cos(yaw) * 38);
   f_.updateQuat();
+  tries_++;
   t_ = rope_ = away_ = 0; crewOut_ = false; crewSits_ = true; hung_ = inside_ = false;
   go(Phase::Inbound);
 }
@@ -63,7 +64,7 @@ void BotRescue::spot(const dvec3& at) {
   hover_ = dvec3(foot_.x - arm.x, 0, foot_.z - arm.z);
   double top = foot_.y;
   for (int k = 0; k < 8; k++) { const double a = k / 8.0 * TAU; top = std::max(top, h_.ground(hover_.x + std::cos(a) * R, hover_.z + std::sin(a) * R)); }
-  hoverY_ = std::max(foot_.y + (h_.treeNear(foot_.x, foot_.z, R + 4) ? HOVER_TREES : HOVER_AGL), top + 6) + f_.fr.cgH;
+  hoverY_ = std::max(foot_.y + (h_.treeNear(foot_.x, foot_.z, R + 4) ? HOVER_TREES : HOVER_AGL), top + 4.5) + f_.fr.cgH;
   awayYaw_ = yaw;
 }
 
@@ -78,6 +79,7 @@ void BotRescue::update(double dt, const dvec3& player) {
       dvec3 at; bool down = false;
       if (!who.lies || !who.lies(waiting_.front(), at, down)) { waiting_.erase(waiting_.begin()); continue; }
       if (!down || h_.rescuing() || glm::length(at - player) > SEEN) return;
+      if (waiting_.front() != id_) tries_ = 0;
       id_ = waiting_.front(); waiting_.erase(waiting_.begin());
       start(at);
       spot(at);
@@ -90,7 +92,7 @@ void BotRescue::update(double dt, const dvec3& player) {
   dvec3 at; bool down = false;
   const bool there = phase_ == Phase::Away || (who.lies && who.lies(id_, at, down));
   if (!there || (phase_ != Phase::Away && (t_ > 150 || (h_.rescuing() && phase_ < Phase::Down)))) {   // (they are gone, or yours has to come through)
-    if (phase_ != Phase::Away && there) waiting_.push_back(id_);
+    if (phase_ != Phase::Away && there) { if (tries_ < 2) waiting_.push_back(id_); else who.taken(id_); }   // (never coming back for ever)
     crewOut_ = crewOut_ && phase_ == Phase::Up;
     go(Phase::Away);
   }
@@ -102,12 +104,17 @@ void BotRescue::update(double dt, const dvec3& player) {
     if (glm::length(at - at_) > 0.6 && down) spot(at);
     const double d = std::hypot(hover_.x - f_.pos.x, hover_.z - f_.pos.z);
     g.x = hover_.x; g.z = hover_.z;
-    g.y = std::max({f_.groundY + f_.fr.cgH + 30, hoverY_ + std::max(0.0, d - 60) / 5.5, d < 60 ? hoverY_ : 0.0});
+    // (Dec 31 2026, the user: "make sure the helicopter actually takes the npcs that get hit, right now it just stays above": it
+    // kept 30 m over the snow to the very end and waited there to be down at its hover)
+    const bool close = d < 42;
+    g.y = close ? hoverY_ : std::max(f_.groundY + f_.fr.cgH + 30, hoverY_ + std::max(0.0, d - 60) / 5.5);
     const double high = f_.pos.y - g.y;
     g.speed = high > 25 ? clamp(12 * std::max(0.0, d - 120) / high, 15.0, 72.0) : 72;
     heliAutopilot(f_, g, c);
+    if (close) c.lift = clamp((hoverY_ + std::min(26.0, std::max(0.0, d - 4) * 1.1) - f_.pos.y) * 0.24, -1.0, 1.0);   // (down beside the trees, not over the ones behind)
     if (d > 25 && d < 60) spot(at_);   // (the heading it arrives on is the one it hovers on)
-    if (d < 1.2 && f_.speed() < 0.9 && std::fabs(f_.pos.y - hoverY_) < 3) go(Phase::Hover);
+    near_ = d < 3 && f_.speed() < 2.5 && std::fabs(f_.pos.y - hoverY_) < 3 ? near_ + dt : 0;
+    if (near_ > 0.35) go(Phase::Hover);
   } else if (phase_ == Phase::Away) {
     away_ += dt;
     const dvec2 to(h_.home.x - at_.x, h_.home.z - at_.z);   // (towards the medical centre, and on past it)
@@ -120,6 +127,7 @@ void BotRescue::update(double dt, const dvec3& player) {
     g.x = hover_.x; g.z = hover_.z; g.y = hoverY_; g.hasYaw = true; g.yaw = awayYaw_; g.stop = 6;
     heliAutopilot(f_, g, c);
   }
+  if (phase_ == Phase::Hover || (phase_ >= Phase::Down && phase_ <= Phase::Up)) c.lift = clamp((hoverY_ - f_.pos.y) * 0.3, -1.0, 1.0);
   f_.step(dt, c, h_.groundFn(), 1);
 
   // ---- the winch, the rescuer, the one who is hurt

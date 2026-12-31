@@ -452,20 +452,33 @@ void PisteEdges::buildPiece(Piece& p) {
   p.m = buildModel(*dev_, {{std::move(mesh), net}, {std::move(hard), plain("edge_net_cords", 0.6f)}}, "edge_net");
 }
 
-void PisteEdges::brush(const dvec3& p, const dvec2& v) {
+PisteEdges::Touch PisteEdges::brush(const dvec3& p, const dvec2& v, double dt) {
+  Touch t;
   const double sp = glm::length(v);
-  if (sp < 0.6 || poles_.empty()) return;
+  if (poles_.empty()) return t;
+  const dvec2 back = -v * std::clamp(dt, 0.0, 0.1);   // (the way of this frame: nobody jumps over a pole at speed)
+  const double b2 = glm::dot(back, back);
   for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
     const auto it = poleGrid_.find(cell(p.x + dx * 1.0, p.z + dz * 1.0, 16));
     if (it == poleGrid_.end() || (dx && cell(p.x, p.z, 16) == cell(p.x + dx, p.z, 16)) || (dz && cell(p.x, p.z, 16) == cell(p.x, p.z + dz, 16))) continue;
     for (int i : it->second) {
       Pole& q = poles_[size_t(i)];
-      const dvec2 d(q.at.x - p.x, q.at.z - p.z);
-      if (std::fabs(q.at.y - p.y) > 2.2 || glm::dot(d, d) > 0.42 * 0.42 || q.rate > 2) continue;
+      const dvec2 d0(q.at.x - p.x, q.at.z - p.z);
+      if (std::fabs(q.at.y - p.y) > 2.2 || std::fabs(d0.x) > 5 || std::fabs(d0.y) > 5) continue;
+      const dvec2 d = d0 - back * (b2 > 1e-9 ? std::clamp(glm::dot(d0, back) / b2, 0.0, 1.0) : 0.0);
+      if (glm::dot(d, d) > 0.42 * 0.42) continue;
+      // (Dec 31 2026, the user: "the poles that outline a ski piste go through you ... make it so you can kinda collide but
+      // can't get hurt")
+      const double l0 = glm::length(d0), l = glm::length(d);
+      t.on = true; t.fresh |= q.rate <= 2 && std::fabs(q.bend) < 0.25f;
+      t.depth = std::max(t.depth, 0.36 - l0);
+      t.away = l0 > 1e-4 && sp < 7 ? -d0 / l0 : l > 1e-4 ? -d / l : dvec2(q.along.y, -q.along.x);
+      if (sp < 0.6 || q.rate > 2) continue;
       if (q.bend == 0 && q.rate == 0) bent_.push_back(size_t(i));
       q.to = v / sp; q.rate = std::max(q.rate, float(std::min(15.0, 3 + sp * 0.6)));
     }
   }
+  return t;
 }
 
 void PisteEdges::update(double dt) {

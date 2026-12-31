@@ -98,9 +98,24 @@ public:
   static std::shared_ptr<PeopleKind> numbered(const PeopleKind& racer, const gfx::Texture& number);
   /// the townsfolk's characters as fans.js bakes them (player/fans_rig: PeopleSim draws them), FAN_MODELS order
   std::vector<std::shared_ptr<FanKit>> fanKits;
-  void begin(double dt = 1.0 / 60) { list_.clear(); dt_ = dt; }
-  void add(const Person& p) { list_.push_back(p); }
+  void begin(double dt = 1.0 / 60) { list_.clear(); solid_.clear(); dt_ = dt; }
+  void add(const Person& p) {
+    list_.push_back(p);
+    if (!me_.on || (p.anim != PAnim::Idle && p.anim != PAnim::Walk && p.anim != PAnim::Wave) || p.cabin > 0) return;
+    const double dx = p.pos.x - me_.at.x, dz = p.pos.z - me_.at.z, l2 = dx * dx + dz * dz;
+    if (l2 > 2.25 || std::fabs(p.pos.y - me_.at.y) > 1.5) return;
+    solid_.push_back(p.pos);
+    if (const double l = std::sqrt(l2); l < 0.72 && l > 1e-4) {   // (they lean out of your way as you squeeze past)
+      const double k = (0.72 - l) * 0.55 / l;
+      list_.back().pos.x += dx * k; list_.back().pos.z += dz * k;
+    }
+  }
+  /// where you are, on your feet: those beside you make room, and stand in your way (game/people_bump.h)
+  void me(bool on, const dvec3& at) { me_ = {on, at}; }
+  const std::vector<dvec3>& solid() const { return solid_; }
   size_t count() const { return list_.size(); }
+  std::vector<dvec3> solid_;
+  struct Me { bool on = false; dvec3 at{0}; } me_;
   const std::vector<Person>& listed() const { return list_; }   // (debug shots: this frame's people)
   /// poses and draws the nearest `maxDraw` within `view` m (shadows within 40 m)
   void submit(Renderer& r, const dvec3& cam, int maxDraw = 48, double view = 220);
@@ -137,7 +152,7 @@ public:
   size_t drawn() const { return drawn_; }
   int maxSkiers = 1 << 30;
   /// people near a point (the player's soft bumps): positions
-  void near(const dvec3& p, double r, std::vector<dvec3>& out) const;
+  void near(const dvec3& p, double r, std::vector<dvec3>& out) const;   // (the player's soft bumps: people_bump.h)
   /// (debug npcseq) the first skier from i on who is really skiing (none: i)
   size_t debugMoving(size_t i) const { for (size_t k = 0; k < skiers_.size(); k++) { const size_t q = (i + k) % skiers_.size(); if (!skiers_[q].rest && !skiers_[q].fall && skiers_[q].v > 4) return q; } return i; }
   /// (debug npcseq) skier i is knocked over

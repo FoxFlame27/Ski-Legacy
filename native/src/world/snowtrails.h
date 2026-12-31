@@ -21,6 +21,8 @@ public:
   void init(float sprayScale) { spray_ = sprayScale; }
   /// per frame, before Renderer::endFrame: you (skis, boots, falls)
   void player(const Player& p);
+  /// ... on skis: where the two skis are drawn this frame and the way each points: that is what they scrape over
+  void skis(const dvec3& left, const dvec3& leftDir, const dvec3& right, const dvec3& rightDir) { skis_ = {true, {left, right}, {leftDir, rightDir}}; }
   /// ... on foot: where your two boots are this frame (their ankles, player/skier_rig): each prints where it is set down
   void feet(const dvec3& left, const dvec3& right, double yaw, double ankle, bool skiBoots) { feet_ = {true, {left, right}, yaw, ankle, skiBoots}; }
   /// how soft the snow is at (x, z): 1 deep and loose, ~0.12 a groomed run, < 0 none there (a cleared road)
@@ -44,6 +46,9 @@ private:
     dvec2 last{1e18};
     double along = 0;
     bool on = false;
+    dvec2 dir{0, 1};   // (a ski: the way it pointed)
+    double sweep = 0;  // (a ski: how far it has slid sideways: the scratches run on)
+    float seed = 0;
   };
   struct Mover {
     dvec3 pos{0}, prev{0};
@@ -54,7 +59,9 @@ private:
     double turn = 0;                // (a skiing bot: how fast it turns, smoothed)
   };
   void stepNpc(Mover& m, double dt);
-  struct SkiIn { dvec3 pos, vel; double heading, edge, plow, sideslip, lean, speed; };
+  struct Skis { bool on = false; dvec3 at[2], dir[2]; } skis_;
+  struct SkiIn { dvec3 pos, vel; double heading, edge, plow, sideslip, lean, speed; const Skis* drawn = nullptr; };
+  void skiSweep(Track& t, const dvec2& p, const dvec2& f, float strength);
   void skiMarks(Mover& m, const SkiIn& P);
   struct Spark { dvec3 p, v; float life, age, size, rot, alpha; float kind = 0, seed = 0, grow = 2.2f; };   // kind 0: powder, 1: a thrown clump
   void groove(Track& t, const dvec2& p, float halfWidth, float strength, float widen, uint8_t kind, float segLen = 0.22f);
@@ -79,6 +86,7 @@ private:
   dvec3 focus_{0};
   uint32_t seed_ = 12345;
   float rnd() { seed_ = seed_ * 1664525u + 1013904223u; return float(seed_ >> 8) / float(1u << 24); }
+  float grain() { const float a = rnd(); return 0.0035f + 0.006f * a * a + (rnd() < 0.05f ? 0.007f : 0.f); }   // (a thrown grain of snow, m: a few millimetres, now and then a crumb)
   // this frame's inputs (decoupled from the engine headers)
   struct PlayerIn { dvec3 pos, vel; double heading; int mode; bool air, skis; double edge, plow, sideslip, lean, speed; } pin_{};
   bool havePlayer_ = false;

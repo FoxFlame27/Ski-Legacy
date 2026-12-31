@@ -120,6 +120,8 @@ public:
   double rpm() const { return d_.rpm; }
   char gear() const { return d_.gear; }
   bool lights() const { return d_.lights; }
+  /// (Dec 31 2026, the user) it gets light: headlights you had switched on go off by themselves
+  void lightsOff() { d_.lights = false; }
   // (Phase 7) for the audio and the wheels
   bool electric() const { return d_.spec && d_.spec->electric; }
   float crank() const { return d_.spec && !d_.spec->electric && d_.start < 0.85 ? 1.f : 0.f; }
@@ -167,6 +169,7 @@ public:
   vec3 paint() const;
 
   std::function<void(std::vector<OtherBody>&)> gatherOthers;
+  std::vector<Collider> around;   // what stands fast near the car beside the map's own colliders (the chalets, the workshop, the dealer's yard)
   std::function<void(const OtherBody&, double vx, double vz, double w)> onKnock;
 
   struct Parked {
@@ -209,7 +212,7 @@ private:
   void dentOf(Parked& e, double yaw, double rx, double rz, double hard);
   double turnMass() const;
   void springs(double dt);
-  void wheelsAt(dvec2 at[4], double ground[4]) const;
+  void wheelsAt(dvec2 at[4], double ground[4], double* line = nullptr) const;
   void settle();
   glm::dmat4 parkedMatrix(const Parked& e) const;
   void placeCamera(double dt, const DriveFrameInput& in);
@@ -248,6 +251,7 @@ private:
     const CarDyn* dyn = &carDyn("");
     Grip gf = gripOf(Ground::Road, 0), gr = gf;   // under the front and the rear axle, eased from surface to surface
     bool gripSet = false;
+    double gxS = 0, gzS = 0, fly = 0, flyV = 0; bool flySet = false;   // (the road's slope, eased; how high it would be thrown the way it goes)
     double dragC = 0.5, ltX = 0, ltY = 0, fyF = 0, fyR = 0, boost = 0, spin = 0, lock = 0, slip = 0, sport = 0, sinceShift = 9;
   } d_;
   CarSprings body_;            // the body over its wheels

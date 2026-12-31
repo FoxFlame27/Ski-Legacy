@@ -120,13 +120,17 @@ void Drive::collide(double now, double dt) {
       touch(cx, cz, rail[i].nx, rail[i].nz, rail[i].pen, R, On::Wall, 0.35, 1);
       rail[i].rail = -1;
     }
-    if (const auto* near = scenery_.collidersNear(cx, cz)) {
-      for (int ci : *near) {
-        const Collider& c = scenery_.colliders()[size_t(ci)];
+    // (`around`: what the places themselves put up beside the map's own: the chalets' houses and gardens, the workshop)
+    const std::vector<int>* near = scenery_.collidersNear(cx, cz);
+    const size_t fixed = near ? near->size() : 0;
+    {
+      for (size_t q = 0; q < fixed + around.size(); q++) {
+        const int ci = q < fixed ? (*near)[q] : -1;
+        const Collider& c = ci >= 0 ? scenery_.colliders()[size_t(ci)] : around[q - fixed];
         if (c.rail || c.downUntil > now) continue;
         const double size = c.r >= 0 ? c.r : std::max(c.hw, c.hd);
         // a little pole, a sign, a street lamp (over 100 km/h): knocked flying, the car drives on (world/breakables.js)
-        if (c.brk > 0 && sp > std::max(c.brk, BREAK_V)) {
+        if (ci >= 0 && c.brk > 0 && sp > std::max(c.brk, BREAK_V)) {
           const double reach = size + R, dx = c.x - cx, dz = c.z - cz;
           if (dx * dx + dz * dz < reach * reach) { c.downUntil = now + GONE; poles++; if (c.lamp) lamps++; knocked.push_back({ci, false, d.vx, d.vz}); }
           continue;

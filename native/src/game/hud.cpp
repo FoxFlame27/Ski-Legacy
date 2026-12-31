@@ -359,7 +359,7 @@ void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double no
   const bool hint = !f.rideHint.empty() && !aside;
   if (hint) {
     const float fs = 20 * s, h = 32 * s;
-    const std::string t = ellipsis(ui, f.rideHint, fs, UiFont::Cond, W * 0.5f);
+    const std::string t = ellipsis(ui, f.rideHint, fs, UiFont::Cond, W * 0.62f);
     const float w = keyedWidth(ui, t, fs, UiFont::Cond) + 34 * s + LEAN * h, x = W / 2 - (w + LEAN * h) / 2;
     slab(ui, x, foot - h, w, h, live::ink);
     keyedLH(ui, W / 2, foot - h, h, fs, UiFont::Cond, white, t, false, UiAlign::Center);

@@ -177,6 +177,8 @@ public:
   void setSkisVisible(bool v);
   void setHeadHidden(bool h) { headHidden_ = h; }
   bool headHidden() const { return headHidden_; }
+  /// it has a neck to be cut at (writePose: Pose::cut)
+  bool cutsHead() const { return M_ && M_->b[RigModel::neck] >= 0 && M_->b[RigModel::spine2] >= 0 && M_->body && !M_->body->skins.empty(); }
   bool dollOn() const { return hadDoll_; }
   bool armsFolded() const { return s_[size_t(M_->b[RigModel::lArm])].x < 0.5; }
   bool polesHidden = false;
@@ -197,6 +199,8 @@ public:
   const three::Q& localR(int i) const { return r_[size_t(i)]; }
   const three::V3& localScale(int i) const { return s_[size_t(i)]; }
   three::M4 worldMatrix(int i) const { return W(i); }
+  /// where a ski (0 left, 1 right) is drawn this frame and the way it points; false: not on the feet
+  bool skiAt(int i, three::V3& at, three::V3& fwd) const { if (!skiPosOk_) return false; at = skiPos_[i]; fwd = three::applyQ(V3(0, 0, 1), skiQ_[i]); return true; }
   /// the clips' playback (k: idle / walk / run): the mixer action's time and the blend weight (skier.js clips[k])
   double clipTime(int k) const { for (auto& a : actions_) if (a.clip == k) return a.time; return -1; }
   double clipWeight(int k) const { return clipW_[k]; }

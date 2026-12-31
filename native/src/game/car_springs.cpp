@@ -16,6 +16,19 @@ void CarSprings::plane(const dvec2 at[4], const double h[4], double& y, double& 
   y = (h[0] + h[1] + h[2] + h[3]) / 4 - up * (zf + zr) / 2 - side * (xl + xr) / 2;
 }
 
+double CarSprings::line(const double* h, int n, double z0, double gap, double z, double reach) {
+  // (a straight line through the places round z, the near ones counting more: exact on any even slope)
+  double w0 = 0, w1 = 0, w2 = 0, a = 0, b = 0;
+  for (int i = 0; i < n; i++) {
+    const double d = z0 + gap * i - z, q = d / reach;
+    if (std::fabs(q) >= 1) continue;
+    const double w = (1 - q * q) * (1 - q * q);
+    w0 += w; w1 += w * d; w2 += w * d * d; a += w * h[i]; b += w * d * h[i];
+  }
+  const double det = w0 * w2 - w1 * w1;
+  return det > 1e-9 ? (a * w2 - b * w1) / det : w0 > 0 ? a / w0 : h[0];
+}
+
 void CarSprings::rest(const dvec2 at[4], const double ground[4]) {
   plane(at, ground, y0_, p0_, r0_);
   y = y0_; pitch = p0_; roll = r0_;
@@ -33,7 +46,7 @@ void CarSprings::wheels(double dt, const dvec2 at[4], const double h[4], bool ai
   }
 }
 
-void CarSprings::step(double dt, const dvec2 at[4], const double ground[4], double middle, double along, double across, bool air, double airY, double airV) {
+void CarSprings::step(double dt, const dvec2 at[4], const double ground[4], const double line[4], double middle, double along, double across, bool air, double airY, double airV) {
   if (!set_) { rest(at, ground); return; }
   if (dt <= 0) return;
   if (air) {   // (off the ground: it falls as it is thrown, the wheels hang)
@@ -55,8 +68,10 @@ void CarSprings::step(double dt, const dvec2 at[4], const double ground[4], doub
     g_[i] = ground[i];
     h[i] = ground[i] - off_[i];
   }
-  double y1, p1, r1;
-  plane(at, h, y1, p1, r1);
+  // (the wheels feel every edge, the body the line of the road)
+  double y1, p1, r1, l[4];
+  for (int i = 0; i < 4; i++) l[i] = line[i] - off_[i] * 0.5;
+  plane(at, l, y1, p1, r1);
   y1 = std::max(y1, middle - 0.11);   // (a hump between the wheels: not through the floor)
   if (wasAir_) { y0_ = y1; p0_ = p1; r0_ = r1; wasAir_ = false; }
   const double vy1 = std::clamp((y1 - y0_) / dt, -12.0, 12.0), vp1 = std::clamp((p1 - p0_) / dt, -4.0, 4.0), vr1 = std::clamp((r1 - r0_) / dt, -4.0, 4.0);

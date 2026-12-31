@@ -13,6 +13,7 @@
 //              screens and the walls, from the rear wall to the cab door; R: third person (an orbit pulled in to stay
 //              inside the car) / first person
 #include "game/trains.h"
+#include "world/scenery.h"
 #include "world/world.h"
 #include <algorithm>
 #include <cmath>
@@ -27,14 +28,66 @@ bool inSpans(const std::vector<Span>& list, double s, double margin, double ring
   }
   return false;
 }
+// How much of the way from the train to the camera is free (1: all of it): no hill, no house in between, no tree right
+// before the lens. (Dec 31 2026, the user: "sometimes the camera also goes through other objects while in the train looking
+// from outside")
+double clearTo(const World& world, const Scenery* sc, const dvec3& from, const dvec3& to) {
+  const double len = glm::length(to - from);
+  if (len < 8) return 1;
+  const dvec3 dir = (to - from) / len;
+  for (double s = std::max(6.0, len * 0.2); s <= len + 1.6; s += 0.8) {
+    const dvec3 p = from + dir * s;
+    const double left = len - s, wide = left < 6 ? 1.3 : 0.3;
+    bool hit = world.height(p.x, p.z) > p.y - (left < 5 ? 1.6 : 0.3);
+    if (!hit && sc && left < 9) if (const Tree* t = sc->treeAt(p.x, p.z, 1.2, true)) hit = p.y < double(t->y) + double(t->s) * 1.02 + 0.8;
+    if (!hit && sc) if (const std::vector<int>* near = sc->collidersNear(p.x, p.z))
+      for (int ci : *near) {
+        const Collider& c = sc->colliders()[size_t(ci)];
+        const double size = c.r >= 0 ? c.r : std::min(c.hw, c.hd);
+        if (c.soft || c.rail || c.brk > 0 || (size < 0.5 && left > 5)) continue;
+        const double top = c.top < 1e6 ? c.top : world.height(c.x, c.z) + (size < 0.5 ? 5 : 9);
+        if (p.y > top + wide) continue;
+        if (c.r >= 0) hit = std::hypot(p.x - c.x, p.z - c.z) < c.r + wide;
+        else {
+          const double cs = std::cos(-c.rot), sn = std::sin(-c.rot), lx = (p.x - c.x) * cs - (p.z - c.z) * sn, lz = (p.x - c.x) * sn + (p.z - c.z) * cs;
+          hit = std::fabs(lx) < c.hw + wide && std::fabs(lz) < c.hd + wide;
+        }
+        if (hit) break;
+      }
+    if (hit) return clamp((s - 2.4) / len, 0.0, 1.0);
+  }
+  return 1;
+}
+// The orbit kept clear of what stands beside the line, looked for half a second ahead so that it comes in before the tree
+// is there, and goes out again slowly. false: there is no room at all (it follows the track then).
+bool keepClear(TrainChase& C, const World& world, const Scenery* sc, const dvec3& target, dvec3& want, const dvec3& along, double dt) {
+  const dvec3 moved = target - C.was;
+  if (dt > 1e-4) { const double v = glm::length(moved) / dt; if (v < 400) C.v += (v - C.v) * (1 - std::exp(-dt * 6)); }
+  C.was = target;
+  double k = 1;
+  for (double t : {0.0, 0.2, 0.4, 0.7}) k = std::min(k, clearTo(world, sc, target + along * (C.v * t), target + along * (C.v * t) + want));
+  if (k * glm::length(want) < 11) return false;
+  C.near = k < C.near ? C.near + (k - C.near) * (1 - std::exp(-dt * 9)) : std::min(k, C.near + dt * 0.16);
+  want *= C.near;
+  return true;
+}
 // the shared part of both chase cameras: `want` the orbit's offset from the target, `back` where the camera goes when it
 // has to follow the track (already at its height); returns the camera's place
-void applyChase(TrainChase& C, Camera& cam, const dvec3& target, dvec3 want, bool follow, bool rigid, const dvec3& back, double dt, double fov0) {
+void applyChase(TrainChase& C, Camera& cam, const World& world, const Scenery* sc, const dvec3& target, dvec3 want, bool follow, bool rigid, const dvec3& back, double dt, double fov0) {
   const double k6 = 1 - std::exp(-dt * 6);
   if (follow) { want = back - target; C.yaw *= 1 - k6; }
   if (!C.has || rigid) { C.off = want; C.has = true; }
   else C.off += (want - C.off) * (1 - std::exp(-dt * 5));
+  // (and wherever it is on its way from one place to the other: never inside anything)
+  if (!rigid) {
+    if (const double k = clearTo(world, sc, target, target + C.off); k < 1 && k * glm::length(C.off) > 9) C.off *= k;
+    const dvec3 p = target + C.off;
+    if (const double g = world.height(p.x, p.z) + 1.4; p.y < g) C.off.y += g - p.y;
+  }
   cam.lookAt(target + C.off, target);
+  // (Dec 31 2026, the user: "before entering a tunnel the camera shows the inside of the mountain": it counted as in the tunnel
+  // from 60 m before it, and there the mountain is not drawn. Only once the camera itself is under the ground)
+  C.underground = rigid && world.height(cam.pos.x, cam.pos.z) > cam.pos.y + 1.2;
   C.fov = C.fov < 0 ? fov0 : C.fov + (fov0 - C.fov) * k6;
   cam.fovY = float(C.fov); cam.nearZ = 0.1f;
 }
@@ -55,10 +108,12 @@ bool Railway::chaseCamera(Camera& cam, double dt, float lookX, float lookY, floa
   const Line::P f = R.line.at(s);
   const double heading = std::atan2(f.dx, f.dz) + (dirSign < 0 ? PI : 0) + PI + C.yaw, cp = std::cos(C.pitch);
   const dvec3 want(std::sin(heading) * cp * C.dist, std::sin(C.pitch) * C.dist + 2, std::cos(heading) * cp * C.dist);
-  const bool tunnelNear = inSpans(R.tunnels, s, -60, 0);
+  const bool tunnelNear = inSpans(R.tunnels, s, -std::max(60.0, C.v * 1.9), 0);
   bool follow = tunnelNear;
+  dvec3 out = want;
+  if (!keepClear(C, world_, scenery, target, out, dvec3(f.dx, 0, f.dz) * dirSign, dt)) follow = true;
   for (int i = 1; i <= 10 && !follow; i++) {   // (any terrain in the way: the whole sight line, the camera with room for the near plane)
-    const dvec3 p = target + want * (i / 10.0);
+    const dvec3 p = target + out * (i / 10.0);
     if (world_.height(p.x, p.z) > p.y - (i == 10 ? 3 : 2)) follow = true;
   }
   if (follow) C.hold = 1.2; else if (C.hold > 0) { C.hold -= dt; follow = true; }
@@ -70,8 +125,7 @@ bool Railway::chaseCamera(Camera& cam, double dt, float lookX, float lookY, floa
     back = trackPoint(clamp(camS, 0, R.line.length), onLoop) + dvec3(0, inTube || tunnelNear ? 4.6 : 7.5, 0);
     rigid = inTube;
   }
-  C.underground = follow && (tunnelNear || rigid);
-  applyChase(C, cam, target, want, follow, rigid, back, dt, 60);
+  applyChase(C, cam, world_, scenery, target, out, follow, rigid, back, dt, 60);
   return true;
 }
 
@@ -188,10 +242,12 @@ bool Express::chaseCamera(Camera& cam, double dt, float lookX, float lookY, floa
   const dvec3 p = trackAt(s, d, &dir), target = p + dvec3(0, 2.2, 0);
   const double heading = std::atan2(dir.x * d, dir.y * d) + PI + C.yaw, cp = std::cos(C.pitch);
   const dvec3 want(std::sin(heading) * cp * C.dist, std::sin(C.pitch) * C.dist + 2, std::cos(heading) * cp * C.dist);
-  const bool roofNear = inSpans(E.covered, s, -46, L), tunnelNear = roofNear || inSpans(E.tunnels, s, -70, L);
+  const bool roofNear = inSpans(E.covered, s, -std::max(46.0, C.v * 1.6), L), tunnelNear = roofNear || inSpans(E.tunnels, s, -std::max(70.0, C.v * 1.9), L);
   bool follow = tunnelNear;
+  dvec3 out = want;
+  if (!keepClear(C, world_, scenery, target, out, dvec3(dir.x, 0, dir.y) * double(d), dt)) follow = true;
   for (int i = 1; i <= 10 && !follow; i++) {
-    const dvec3 q = target + want * (i / 10.0);
+    const dvec3 q = target + out * (i / 10.0);
     if (world_.height(q.x, q.z) > q.y - (i == 10 ? 3 : 2)) follow = true;
   }
   if (follow) C.hold = 1.2; else if (C.hold > 0) { C.hold -= dt; follow = true; }
@@ -203,8 +259,7 @@ bool Express::chaseCamera(Camera& cam, double dt, float lookX, float lookY, floa
     back = trackAt(camS, d) + dvec3(0, roofNear || inSpans(E.covered, camS, -24, L) ? 4.2 : inTube || tunnelNear ? 4.6 : 8, 0);
     rigid = inTube;
   }
-  C.underground = follow && (tunnelNear || rigid);
-  applyChase(C, cam, target, want, follow, rigid, back, dt, 58);
+  applyChase(C, cam, world_, scenery, target, out, follow, rigid, back, dt, 58);
   return true;
 }
 
@@ -232,6 +287,7 @@ bool Express::pickSpot(const dvec3& target) {
     bool clear = true;
     for (const dvec3& tx : {target, dvec3(q.x, q.y + 2, q.z)})
       for (int i = 1; i < 10 && clear; i++) { const double f = i / 10.0, px = x + (tx.x - x) * f, pz = z + (tx.z - z) * f; if (world_.height(px, pz) > y + (tx.y - y) * f - 0.6) clear = false; }
+    if (clear && clearTo(world_, scenery, dvec3(q.x, q.y + 2, q.z), dvec3(x, y, z)) < 1) clear = false;   // (not in a tree or a house, none before the lens)
     if (clear) { spot_ = Spot{true, x, y, z, s, 0, true}; return true; }
   }
   spot_.on = false;

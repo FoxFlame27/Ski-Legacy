@@ -14,6 +14,7 @@
 // (misty) no world is drawn for the glass: behind a thin mist and a little frost round its edges stands a soft all-round
 // photo of our own village, by day and by night (textures/window_village.webp, made by tools/village_panorama.py).
 #pragma once
+#include <array>
 #include "core/math.h"
 #include "engine/renderer.h"
 #include "game/play.h"
@@ -23,6 +24,10 @@
 
 namespace sl {
 
+/// the village photographed all round from three spots, a row by day and a row by night each: what the houses' windows mirror
+/// (textures/street_mirror.webp, tools/street_mirror.py: the same spots; w: how far off the houses stand)
+gfx::Texture streetMirror(gfx::Device& dev, const AssetManager& assets);
+inline const std::array<vec4, 3> STREET_SPOTS = {vec4(-12, 2.2f, -44, 25), vec4(-16, 2.2f, 6, 24), vec4(2, 2.4f, 42, 30)};
 class WindowView {
 public:
   /// a window plane in the room's frame (x across, y up, centred; +z into the room), its size. deep > 0: the opening of

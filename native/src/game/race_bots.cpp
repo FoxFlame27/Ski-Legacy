@@ -911,7 +911,7 @@ void BotRacer::decide(double dt, const std::vector<Racer>& racers) {
     mistakeOff = -(k != 0 ? sgn(k) : 1.0) * mistake.mag * env;   // drift to the outside of the turn
   }
   // mild rubber band (set by the session) so races stay close
-  rb += (clampd(rbTarget, 0.95, 1.03) - rb) * std::min(1.0, dt / 2);
+  rb += (clampd(rbTarget, 0.95, 1.08) - rb) * std::min(1.0, dt / 2);
 }
 
 // After the line: no racing, but keep clear of everyone in the finish area (incl. the player). Racers ahead in my

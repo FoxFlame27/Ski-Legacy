@@ -25,7 +25,15 @@ struct CabinSpec {
   std::vector<std::pair<int, vec4>> colours = {};   // (a material whose own colour is wrong: linear rgb, a its roughness)
   bool own = false;   // the model's own look stays as it is inside: only its mirrors are dressed
   int belt = -1;   // the material of a belt the model wears on its empty driver's seat: left out there (the driver has his own)
+  // (Dec 31 2026) a car whose inside is a model of its own, public/models/cabin/<inside>_*.glb: the old one, material
+  // `gone` of its body but what lies in the box keep, is not drawn from its seats; the new wheel's rake and grip circle
+  const char* inside = nullptr;
+  int gone = -1;
+  vec3 keepLo{0}, keepHi{0};
+  float tilt = 0, rimR = 0;
+  bool old(int mat, const vec3& c) const { return inside && mat == gone && !(c.x > keepLo.x && c.y > keepLo.y && c.z > keepLo.z && c.x < keepHi.x && c.y < keepHi.y && c.z < keepHi.z); }
 };
+inline const char* OLD_CABIN = "old cabin";   // (the name of that material on the split-up body)
 /// the cabin of a car model ("car_bmw_x3", "car_vw_golf_gti_full"), null when it has none described
 const CabinSpec* cabinOf(const std::string& car);
 /// what a material is, from the table or its name, its finish and colour

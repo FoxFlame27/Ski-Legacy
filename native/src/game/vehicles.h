@@ -69,6 +69,7 @@ struct VehicleModel {
   // off: where the driver's seat slides to and where the hands hold it (drive.js placeRig, carpeople.js)
   bool steerKnown = false;
   float steerTilt = 0.38f, steerRimR = 0.185f;
+  vec3 steerGrip{0};   // (the rim cut at a quarter to three, felt on its own triangles: its middle out from the hub and along the column, half its thickness)
   vec3 lampF{0.7f, 0.68f, 2.3f}, lampR{0.68f, 0.85f, -2.3f};   // a headlamp / tail lamp (right side; mirrored in x)
   const CarSpec* spec = nullptr;          // (the exported lamps: world/transport)
   std::vector<gfx::Texture> matTex;       // the GLB materials' base colour maps (the lamps glow through them)
@@ -98,7 +99,8 @@ public:
   const VehicleModel* full(const std::string& baseName);
   /// the same beside the game: a worker thread loads it, it goes to the graphics card bit by bit.
   /// also: made on that thread with it (its instruments: game/cockpit), whether or not the car has such a model
-  void fetchFull(const std::string& baseName, std::function<void(gfx::Device&, const VehicleModel*)> also);
+  void fetchFull(const std::string& baseName, std::function<void(gfx::Device&, const VehicleModel*, AssetManager&)> also);
+  AssetManager* assets() const { return assets_; }
   class Beside* beside = nullptr;   // (engine/beside; none: full() loads it on the spot)
   bool late = false;   // (the game runs: nothing big in one frame any more)
   /// (carconfig.js dressCar) a car's model dressed as a config: its paint's finish on the body (`finish`: carconfig.js

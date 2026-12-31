@@ -67,6 +67,8 @@ const named = (n) => {
   return false;
 };
 for (const n of have) if (named(n)) found.add(n);
+// the cars' own insides: every piece of cabin/<inside>_*.glb whose <inside> the C++ names (game/cabin.cpp, cockpit.cpp)
+for (const n of have) if (n.startsWith('cabin/') && strings.has(n.slice(6).split('_')[0])) found.add(n);
 // the LODs the loader picks up beside a model (<name>_lo)
 for (const n of [...found]) if (have.has(`${n}_lo`)) found.add(`${n}_lo`);
 

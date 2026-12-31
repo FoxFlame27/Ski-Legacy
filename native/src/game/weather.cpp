@@ -145,7 +145,12 @@ void Weather::drawSnow(Renderer& r, VehicleDraw& vd, gfx::Device& dev, Shapes& s
   s.rain = float(rain);
   s.time = float(std::fmod(snowT_, 3600.0));
   s.drift = vec3(float(std::fmod(snowOff_.x, 2944.0)), float(std::fmod(snowOff_.y, 2944.0)), float(std::fmod(snowOff_.z, 2944.0)));
-  s.vel = vec3(float(w.x), float(-fall), float(w.y));
+  // (as it goes past you: the air's way less the camera's own; a cut to another camera is none)
+  dvec3 own = dt > 1e-4 ? (cam.pos - camWas_) / dt : dvec3(0);
+  camWas_ = cam.pos;
+  if (glm::length(own) > 75) own = dvec3(0);
+  camVel_ += (own - camVel_) * (1 - std::exp(-dt * 12));
+  s.vel = vec3(float(w.x - camVel_.x), float(-fall - camVel_.y), float(w.y - camVel_.z));
   r.setSnowfall(s);
 }
 

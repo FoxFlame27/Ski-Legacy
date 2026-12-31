@@ -119,6 +119,10 @@ struct Pose {
   std::vector<quat> r;
   std::vector<mat4> global;
   std::vector<mat4> joints;    // per joint of skin 0 (global * inverse bind)
+  // (your own body through your own eyes) what is cut away: above a plane across the foot of the neck, round its axis, and
+  // whatever hangs on the head. cut[0] the neck's foot (in the pose's own space), w how far round it (0: nothing is cut);
+  // cut[1] the way up, w how high over the foot it starts; cut[2] the joints of neck and head
+  vec4 cut[3] = {vec4(0), vec4(0, 1, 0, 0), vec4(-1)};
 };
 
 /// What a whole model casts its shadow as (engine/shadow_shell.h): its solid parts as they stand, their places alone, one

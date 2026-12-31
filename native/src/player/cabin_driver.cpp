@@ -13,9 +13,9 @@ namespace {
 const dvec3 SH[2] = {{0.183, 0.425, -0.150}, {-0.183, 0.425, -0.150}}, WR[2] = {{0.196, 0.265, 0.270}, {-0.196, 0.265, 0.270}};
 const dvec3 HP[2] = {{0.088, 0, 0}, {-0.088, 0, 0}}, KN[2] = {{0.165, 0.115, 0.400}, {-0.150, 0.115, 0.400}}, AN[2] = {{0.150, -0.245, 0.620}, {-0.095, -0.245, 0.640}};
 constexpr double UA = 0.285, FA = 0.262;
-// tools/gear/fp_glove.py: the wrist in the glove's frame (the rim along +y, the back of the hand +x, ahead +z) and the
+// tools/gear/drive_glove.py: the wrist in the glove's frame (the rim along +y, the back of the hand +x, ahead +z) and the
 // way the forearm leaves it
-const dvec3 G_WRIST(0.020, -0.010, -0.083), G_ARM = glm::normalize(dvec3(0.06, -0.42, -0.90));
+const dvec3 G_WRIST(0.0653, -0.0175, -0.0614), G_ARM = glm::normalize(dvec3(0.247, -0.173, -0.953));
 
 // the bend of a two-bone limb: the middle joint, towards `pole`
 dvec3 bend(const dvec3& a, const dvec3& c, double l1, double l2, const dvec3& pole) {
@@ -61,9 +61,9 @@ std::shared_ptr<Model> gloveModel(gfx::Device& dev, const Model& src, int side) 
 bool CabinDriver::load(gfx::Device& dev, AssetManager& assets) {
   tried_ = true;
   ModelLoadOptions o;
-  o.keepCpu = true; o.whole = true; o.maxTextureSize = 512;
+  o.keepCpu = true; o.whole = true; o.maxTextureSize = 1024;
   auto g = assets.loadFile(assets.modelPath("drive_glove"), "drive_glove#cab", o);
-  o.keepCpu = false;
+  o.keepCpu = false; o.maxTextureSize = 512;
   auto b = assets.loadFile(assets.modelPath("drive_body"), "drive_body#cab", o);
   if (!g || !b || b->skins.empty()) { SL_WARN("the driver's own body: drive_glove / drive_body missing"); return false; }
   for (int s = 0; s < 2; s++) glove_[s] = gloveModel(dev, *g, s);
@@ -76,9 +76,10 @@ void CabinDriver::setColours(const vec3& jacket, const vec3& trousers, const vec
   if (!ok()) return;
   auto lum = [](const vec3& c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; };
   vec3 g = glove;
-  // (a dark leather glove, but lighter than the black rim it holds, so that you see your fingers)
-  if (lum(g) > 0.11f) g *= 0.11f / lum(g);
-  g = glm::max(glm::mix(g, vec3(lum(g)), 0.5f), vec3(0.085f, 0.082f, 0.080f));
+  // (a dark leather glove, but lighter than the black rim it holds, so that you see your fingers; its picture holds the
+  // leather at 0.62 and the thread of the seams at 1)
+  if (lum(g) > 0.19f) g *= 0.19f / lum(g);
+  g = glm::max(glm::mix(g, vec3(lum(g)), 0.5f), vec3(0.150f, 0.144f, 0.139f));
   for (auto& h : glove_) for (Material& m : h->materials) if (m.name == "glove") m.baseColor = vec4(g, 1);
   for (Material& m : body_->materials) {
     if (m.name == "jacket") m.baseColor = vec4(glm::clamp(jacket, vec3(0.02f), vec3(0.72f)), 1);
@@ -151,9 +152,11 @@ void CabinDriver::pose(double dt, const glm::dmat4& g, const CarTemplate& t, dou
 
   // ---- the hands: the rim runs through them at a quarter to three. They go round with the wheel as far as an arm
   // likes to, then let the rim slide through the fingers
-  const dvec3 C(t.steerC), A = glm::normalize(dvec3(0, -std::sin(t.tilt), std::cos(t.tilt)));   // (A: the column, away from you)
+  const dvec3 A = glm::normalize(dvec3(0, -std::sin(t.tilt), std::cos(t.tilt)));   // (the column, away from you)
+  const dvec3 C = dvec3(t.steerC) + A * t.gripA;
   const dvec3 Xw(1, 0, 0), Uw = glm::normalize(glm::cross(A, Xw));   // (to the left, up the wheel's face)
-  const double r = t.rimR;
+  // (the glove is closed round a rim 41 mm thick: on a thinner one the palm comes in to it)
+  const double r = t.gripR > 0 ? t.gripR - std::clamp(0.0205 - t.gripT, 0.0, 0.006) * 0.6 : t.rimR;
   std::vector<glm::dmat4> J(9, glm::translate(glm::dmat4(1), H));
   const glm::dmat4 lean = glm::rotate(glm::dmat4(1), -0.12, Xw);   // (leant back into the backrest: the chest out of the picture)
   J[0] = J[0] * lean;

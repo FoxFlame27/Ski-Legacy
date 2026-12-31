@@ -14,9 +14,13 @@ public:
 
   /// where the wheels stand (car frame: x left, z forward), the ground under each: the body at rest over them
   void rest(const dvec2 at[4], const double ground[4]);
-  /// one step: the ground under each wheel, how hard it brakes / turns (m/s2: along, and out of the bend to the right +);
+  /// the line of the road along one side of the car, for its body: the ground at `n` places from z0 on, `gap` apart, laid
+  /// straight over `reach` metres before and behind `z`. A road is made of flat pieces: at 150 km/h their joints are ten jolts a
+  /// second, which no real road has
+  static double line(const double* h, int n, double z0, double gap, double z, double reach);
+  /// one step: the ground under each wheel, the road's smooth line there (what the body follows), how hard it brakes / turns (m/s2: along, and out of the bend to the right +);
   /// air: off the ground, falling with the height and speed given
-  void step(double dt, const dvec2 at[4], const double ground[4], double middle, double along, double across, bool air, double airY, double airV);
+  void step(double dt, const dvec2 at[4], const double ground[4], const double line[4], double middle, double along, double across, bool air, double airY, double airV);
 
 private:
   double g_[4] = {0, 0, 0, 0}, rise_[4] = {0, 0, 0, 0}, off_[4] = {0, 0, 0, 0};   // the ground last step, how fast it rose, what a wheel has still to climb

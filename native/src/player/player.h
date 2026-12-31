@@ -96,6 +96,9 @@ public:
   /// (Phase 5, vehiclehits.js / peoplehits.js knock) thrown over by a vehicle or a person: velocity v, kind 0 slam,
   /// 1 tumble, 2 roll; `strike`: a Crash event (counts toward the rescue), else a Bump (you just get up)
   void knockDown(int side, const dvec3& v, int kind, bool strike);
+  /// somebody or something soft beside you (a person, a pole along the piste): never a fall, never a strike. depth > 0:
+  /// moved out of it, you slide round; else you go over it at speed: a knock, a little slower, a touch to the side
+  void softBump(const dvec2& away, double depth, bool fresh, bool heard);
   /// somebody skied into you: pushed, knocked over by a hard one
   void bumped(const dvec3& push, double speed);
   /// (online) another player and you ran into each other, `speed` between you: over 60 km/h a wipeout that counts
@@ -244,6 +247,7 @@ private:
   double popT_ = 1, liftT_ = 0, airEnd_ = 0;
   double airHeading_ = 0, airTravel_ = 0, airSteer_ = 0;
   dvec3 lastGroundNormal_{0, 1, 0};
+  bool stepRound_ = false, goNow_ = false;   // (stepping round on the spot until the skis run; forward held)
   double brakeStopT_ = 0, launch_ = 0;
   double wobble_ = 0, wobbleT_ = 0;   // (straight down at speed: the skis' flutter, 0 .. 1, a fall at 1)
   double skidAmt_ = 0, skidSide_ = 1, turnRate_ = 0, prevVelYaw_ = PI, lastTurnSide_ = 1;

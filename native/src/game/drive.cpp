@@ -128,7 +128,7 @@ void Drive::readyInstruments() {
 }
 void Drive::fetch(const std::string& model) {
   readyInstruments();
-  models_.fetchFull(model, [c = cockpit_.get(), model](gfx::Device& dev, const VehicleModel* vm) { c->prepare(model, vm, dev); });
+  models_.fetchFull(model, [c = cockpit_.get(), model](gfx::Device& dev, const VehicleModel* vm, AssetManager& assets) { c->prepare(model, vm, dev, &assets); });
 }
 void Drive::dress(int idx, const std::string& paint, const std::string& rims) {
   if (idx < 0 || size_t(idx) >= parked.size()) return;
@@ -246,13 +246,29 @@ double Drive::footing(double x, double z, double y) const {
 }
 
 // where its wheels stand (the car's frame) and the ground under each
-void Drive::wheelsAt(dvec2 at[4], double ground[4]) const {
+void Drive::wheelsAt(dvec2 at[4], double ground[4], double* line) const {
   const D& d = d_;
   const double wb = d.wheelBase / 2, tr = d.w / 2 - 0.15, fx = std::sin(d.yaw), fz = std::cos(d.yaw), lx = fz, lz = -fx;
   at[0] = dvec2(tr, wb); at[1] = dvec2(-tr, wb); at[2] = dvec2(tr, -wb); at[3] = dvec2(-tr, -wb);
   const VehicleModel* vm = fullVm_ ? fullVm_ : d.e >= 0 ? parked[size_t(d.e)].vm : nullptr;
   if (vm && vm->split()) for (const auto& w : vm->wheels) at[w.at()] = dvec2(w.c.x, w.c.z);
   for (int i = 0; i < 4; i++) ground[i] = footing(d.x + fx * at[i].y + lx * at[i].x, d.z + fz * at[i].y + lz * at[i].x, d.y + 1);
+  if (!line) return;
+  // the road's line along the left and the right wheels, laid over more of it the faster you go (a sixth of a second each way)
+  const double v = std::hypot(d.vx, d.vz), k = smoothstep(1.5, 7.0, v), reach = clamp(v * 0.17, 1.3, 9.0);
+  for (int i = 0; i < 4; i++) line[i] = ground[i];
+  if (k <= 0 || d.footT > 0) return;
+  constexpr int N = 13;
+  for (int s = 0; s < 2; s++) {
+    const double zf = at[s].y, zr = at[s + 2].y, xs = (at[s].x + at[s + 2].x) / 2, z0 = zr - reach, gap = (zf - zr + 2 * reach) / (N - 1);
+    const double mid = (ground[s] + ground[s + 2]) / 2, up = clamp((ground[s] - ground[s + 2]) / std::max(0.5, zf - zr), -0.5, 0.5);
+    double h[N];
+    for (int j = 0; j < N; j++) {
+      const double z = z0 + gap * j, a = std::fabs(z - (zf + zr) / 2), plain = mid + up * (z - (zf + zr) / 2);
+      h[j] = clamp(footing(d.x + fx * z + lx * xs, d.z + fz * z + lz * xs, plain + 1), plain - 0.08 - 0.14 * a, plain + 0.08 + 0.14 * a);   // (a wall, a drop beside the road: not the road's line)
+    }
+    for (int i : {s, s + 2}) line[i] += (CarSprings::line(h, N, z0, gap, at[i].y, reach) - line[i]) * k;
+  }
 }
 
 Drive::Pose Drive::now() const {
@@ -267,6 +283,7 @@ void Drive::settle() {
   dvec2 at[4]; double g[4];
   wheelsAt(at, g);
   body_.rest(at, g);
+  d_.flySet = false;
   snap();
 }
 
@@ -284,7 +301,10 @@ CarTemplate Drive::carTemplate() const {
   if (!S) S = carSeatsFor(e.name);
   const VehicleModel* vm = fullVm_ ? fullVm_ : e.vm;
   CarTemplate T = CarTemplate::of(S, vm && vm->ok() ? double(vm->size.y) : d_.spec ? double(d_.spec->size.y) : 1.5);
-  if (vm && vm->steerKnown) T.wheel(three::V3(vm->steerC.x, vm->steerC.y, vm->steerC.z), vm->steerTilt, vm->steerRimR);
+  const CabinSpec* own = view_ == View::Cockpit ? cabinOf(e.name) : nullptr;   // (from its seat: the wheel of its new inside)
+  if (own && !own->inside) own = nullptr;
+  if (vm && vm->steerKnown) T.wheel(three::V3(vm->steerC.x, vm->steerC.y, vm->steerC.z), own ? own->tilt : vm->steerTilt, own ? own->rimR : vm->steerRimR);
+  if (vm && !own && vm->steerGrip.x > 0) { T.gripR = vm->steerGrip.x; T.gripA = vm->steerGrip.y; T.gripT = vm->steerGrip.z; }
   return T;
 }
 
@@ -300,6 +320,11 @@ bool Drive::clearAt(double x, double z, double r, int own) const {
         if (std::fabs(lx) < c.hw + r && std::fabs(lz) < c.hd + r) return false;
       }
     }
+  }
+  for (const Collider& c : around) {   // (a fence, a shed, a house of the chalets)
+    if (c.r >= 0) { if (std::hypot(x - c.x, z - c.z) < c.r + r) return false; continue; }
+    const double cs = std::cos(-c.rot), sn = std::sin(-c.rot);
+    if (std::fabs((x - c.x) * cs - (z - c.z) * sn) < c.hw + r && std::fabs((x - c.x) * sn + (z - c.z) * cs) < c.hd + r) return false;
   }
   for (size_t i = 0; i < parked.size(); i++) {
     if (int(i) == own) continue;
@@ -391,6 +416,9 @@ void Drive::step(double dt, double thr, double brk, double steerIn, bool hb, boo
   const double e = 1.4, h0 = footing(d.x, d.z, d.y + 1);
   double gx = (footing(d.x + e, d.z, d.y + 1) - footing(d.x - e, d.z, d.y + 1)) / (2 * e);
   double gz = (footing(d.x, d.z + e, d.y + 1) - footing(d.x, d.z - e, d.y + 1)) / (2 * e);
+  // (the slope that pushes it: the road's, not that of the flat piece it is on just now)
+  if (!d.flySet) { d.gxS = gx; d.gzS = gz; }
+  { const double q = 1 - std::exp(-dt * 11); d.gxS += (gx - d.gxS) * q; d.gzS += (gz - d.gzS) * q; gx = d.gxS; gz = d.gzS; }
   double cosT = 1 / std::sqrt(1 + gx * gx + gz * gz);
   // gearbox: S at a standstill engages reverse, W drive
   if (std::fabs(u) < 0.4) {
@@ -502,11 +530,23 @@ void Drive::step(double dt, double thr, double brk, double steerIn, bool hb, boo
     double vyG = clamp(std::fabs(stp) > 0.3 ? d.vy * 0.5 : stp / dt, -9, 5);
     // (pressed against a guard rail it stays down: the bank of snow behind the beam is no ramp)
     const bool wedged = d.railT > 0;
-    if (!wedged && vyG < d.vy - G * dt - 3.2 && std::fabs(u) > 10 && stp > -1.5) { d.air = true; d.vy = clamp(d.vy, -9, 4) - G * dt; d.y += d.vy * dt; }
-    else { d.y = g1; d.vy += (vyG - d.vy) * 0.5; if (wedged) d.vy = std::min(d.vy, 1.5); }
+    d.vy += (vyG - d.vy) * (1 - std::exp(-dt * 14)); if (wedged) d.vy = std::min(d.vy, 1.5);
+    // it has left the road when, thrown the way it was going, it would by now be further over it than its springs reach.
+    // (Until Dec 31 2026 the edge between two flat pieces of the road was enough: at speed it was in the air and down again
+    // several times a second, its tyres letting go each time: the car trembled)
+    if (!d.flySet) { d.fly = g1; d.flyV = d.vy; d.flySet = true; }
+    d.flyV -= G * dt; d.fly += d.flyV * dt;
+    if (d.fly <= g1 || wedged || std::fabs(u) < 10 || std::fabs(stp) > 1.5) { d.fly = g1; d.flyV = clamp(d.vy, -9, 4); }
+    if (d.fly - g1 > 0.18) { d.air = true; d.y = d.fly; d.vy = d.flyV; }
+    else d.y = g1;
   } else {
     d.vy = std::min(d.vy, 6.0) - G * dt; d.y += d.vy * dt;
-    if (d.y <= g1) { events.push_back({VehicleEvent::Type::Land, float(clamp((-d.vy - 1) / 11, 0, 1))}); d.y = g1; d.vy = 0; d.air = false; }
+    if (d.y <= g1) {
+      // (how hard: how fast it meets the ground, which may fall away under it)
+      const double to = clamp((g1 - h0) / dt, -9, 5), hard = clamp((to - d.vy - 1) / 11, 0, 1);
+      if (hard > 0.03) events.push_back({VehicleEvent::Type::Land, float(hard)});
+      d.y = g1; d.vy = to; d.air = false; d.flySet = false;
+    }
   }
   // engine revs and gears
   const double speedAbs = std::fabs(u) + (d.gear == 'D' ? d.spin * 2.2 : 0);
@@ -572,6 +612,8 @@ void Drive::effects(double dt, const dvec3& cam, double windX, double windZ) {
   for (size_t i = 0; i < parked.size(); i++) {
     Parked& e = parked[i];
     const bool mine = d_.on && int(i) == d_.e;
+    // (no radiator, no engine under the bonnet: an electric car has nothing that could steam or smoke)
+    if (e.spec && e.spec->electric) { if (e.smoke) e.smoke->clear(); continue; }
     const vec3 sz = e.vm ? e.vm->size : vec3(1.9f, 1.5f, 4.7f);
     const glm::dvec4 bonnet(0, sz.y * 0.78, sz.z / 2 - 0.8, 1);
     if (mine) {
@@ -592,7 +634,7 @@ void Drive::effects(double dt, const dvec3& cam, double windX, double windZ) {
 
 void Drive::addFx(Renderer& r) const {
   for (const Parked& e : parked) if (e.smoke && e.smoke->any()) e.smoke->draw(r);
-  if (d_.on && cockpit_) cockpit_->draw(r, carMatrix(), clamp(-at_.steer * 3, -WHEEL_TURN, WHEEL_TURN));
+  if (d_.on && cockpit_) cockpit_->draw(r, carMatrix(), clamp(-at_.steer * 3, -WHEEL_TURN, WHEEL_TURN), view_ == View::Cockpit);
 }
 
 // ---------------------------------------------------------------- per frame: springs, keys, the camera
@@ -629,9 +671,9 @@ void Drive::frame(double dt, const DriveFrameInput& in) {
 
 // (the body on its springs; Dec 31 2026. The ground it is on is the one under its wheels, not under its middle)
 void Drive::springs(double dt) {
-  dvec2 at[4]; double g[4];
-  wheelsAt(at, g);
-  body_.step(dt, at, g, d_.y, d_.la, d_.yawRate * std::hypot(d_.vx, d_.vz), d_.air, d_.y, d_.vy);
+  dvec2 at[4]; double g[4], line[4];
+  wheelsAt(at, g, line);
+  body_.step(dt, at, g, line, d_.y, d_.la, d_.yawRate * std::hypot(d_.vx, d_.vz), d_.air, d_.y, d_.vy);
 }
 
 // The driver's eye in the car's frame: over the seat's cushion, under the headlining (game/cabin). It used to be taken

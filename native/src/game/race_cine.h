@@ -132,7 +132,7 @@ private:
   dvec3 curve(const std::vector<dvec3>& pts, double t) const;
   World& world_;
   double t_ = 0, sEnd_ = 0;
-  bool done_ = false, cut_ = false;
+  bool done_ = false, cut_ = false, cutB_ = false;
   std::vector<dvec3> pathA_, lookA_;
 };
 

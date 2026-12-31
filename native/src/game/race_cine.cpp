@@ -283,7 +283,7 @@ ReplayDirector::Shot ReplayDirector::makeFinish() {
   const racebots::Track& tr = *o_.track;
   racebots::Frame fr;
   tr.frame(tr.finishS + 7, fr);
-  const double lat = std::max(2.0, fr.w - 2.5);
+  const double lat = clamp(fr.w - 2.5, 2.0, 8.5);   // (between the gantry's padded legs, 12.75 m either side: it stood behind one)
   Shot sh;
   sh.kind = 3; sh.t0 = t_; sh.max = 1e300;
   sh.pos = dvec3(fr.x + fr.nx * lat, 0, fr.z + fr.nz * lat);
@@ -384,17 +384,27 @@ bool CourseIntro::update(double dt, bool holding, const dvec3& p, double h) {
     blend = 0;
   } else {
     if (!cut_) { cut_ = true; cutNow = true; }
-    // shot B, the crane: in front of the field (looking up at the racers and the start house), up and over to one
-    // side, down behind the player. (Inside the START arch, which stands 12 m below the gate.)
+    // shot B: along the field in the gate, low in front of it and rising a little; then a cut behind you, and that eases
+    // into the game's own camera. (Until Dec 31 2026 one crane over the field: the start house stands round the gate now,
+    // it went through the snow on its roof and through a wall)
+    constexpr double FRONT = 0.56;
     const double k = (t - SHOT_A) / SHOT_B;
     const double fx = std::sin(h), fz = std::cos(h), rx = -fz, rz = fx;
-    const double e = ease(k);
-    const double a = lerp(0.18, PI, e), R = lerp(9.5, 7, e), side = 1, lift = std::sin(a);
-    dvec3 pos(p.x + fx * R * std::cos(a) + rx * side * R * 0.55 * lift, p.y + 1.5 + 8 * lift + 0.04 * std::sin(k * 9), p.z + fz * R * std::cos(a) + rz * side * R * 0.55 * lift);
-    keepAbove(world_, pos, 1.2);
-    cam.pos = pos; cam.look = dvec3(p.x + fx * 1.5 * e, p.y + 1.25, p.z + fz * 1.5 * e); cam.fov = lerp(36, 52, e);
-    // the last part blends into the gameplay camera (computed by the game this frame)
-    blend = smoothstep(0.6, 1, k);
+    if (k < FRONT) {
+      const double e = ease(k / FRONT), a = lerp(0.46, -0.30, e), R = lerp(11.5, 8.2, e);
+      dvec3 pos(p.x + fx * R * std::cos(a) + rx * R * std::sin(a), p.y + lerp(1.15, 2.3, e) + 0.03 * std::sin(k * 9), p.z + fz * R * std::cos(a) + rz * R * std::sin(a));
+      keepAbove(world_, pos, 0.9);
+      cam.pos = pos; cam.look = dvec3(p.x, p.y + 1.35, p.z); cam.fov = lerp(40, 46, e);
+      blend = 0;
+    } else {
+      if (!cutB_) { cutB_ = true; cutNow = true; }
+      const double e = ease((k - FRONT) / (1 - FRONT)), R = lerp(8.2, 7, e);
+      dvec3 pos(p.x - fx * R, p.y + lerp(2.1, 1.6, e), p.z - fz * R);
+      keepAbove(world_, pos, 1.2);
+      cam.pos = pos; cam.look = dvec3(p.x + fx * 1.5, p.y + 1.25, p.z + fz * 1.5); cam.fov = 52;
+      // the last part blends into the gameplay camera (computed by the game this frame)
+      blend = smoothstep(0.2, 1, (k - FRONT) / (1 - FRONT));
+    }
   }
   return true;
 }

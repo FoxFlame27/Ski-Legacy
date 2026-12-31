@@ -301,7 +301,9 @@ void RaceCourses::bakeCrowd(const std::vector<std::shared_ptr<FanKit>>& kits) {
     if (!kit || kit->kq.empty()) continue;
     for (int act = 0; act < ACTS; act++, look++) {
       // (its jacket in another colour: the average of the cloth's own is what the new one replaces)
-      const FanKit::Geo& G1 = kit->geos[1];
+      // (Dec 31 2026: the new characters keep their colours in a picture up to the middle distance; the crowd looked for
+      // painted corners there, found none and stood round the finish all grey. Their own picture now, the cloth dyed over it)
+      const FanKit::Geo& G1 = kit->geos[kit->geos[1].col ? 1 : 2];
       dvec3 mean(0); double n = 0;
       if (G1.col) for (size_t i = 0; i < G1.nBody; i++) if (G1.Info[i * 3 + 1] > 0.5f) { mean += dvec3(G1.C[i * 3], G1.C[i * 3 + 1], G1.C[i * 3 + 2]); n++; }
       const vec3 want = hexColor(COL[size_t(look * 5 + act) % (sizeof COL / sizeof *COL)]);
@@ -332,9 +334,20 @@ void RaceCourses::bakeCrowd(const std::vector<std::shared_ptr<FanKit>>& kits) {
             if (n > 20 && G.Info[i * 3 + 1] > 0.5f) c = glm::min(c * ratio, vec3(0.95f));
             g.pos[i] = q; g.nor[i] = glm::length(m) > 1e-5f ? glm::normalize(m) : vec3(0, 1, 0); g.col[i] = c;
           }
+          Material m = plain("spectator", 0.85f, 0);
+          const Model* own = kit->lod[d + 1].get();
+          if (!G.col && G.uv && own && !own->materials.empty() && own->materials[0].baseTex) {
+            constexpr float DYE = 6;   // (a corner's colour goes up to 1: the rest of the dye's strength in the material's)
+            for (size_t i = 0; i < G.nBody; i++) {
+              g.uv[i] = vec2(G.U[i * 2], G.U[i * 2 + 1]);
+              g.col[i] = glm::min((n > 20 && G.Info[i * 3 + 1] > 0.5f ? ratio : vec3(1)) / DYE, vec3(1));
+            }
+            m.baseTex = own->materials[0].baseTex; m.baseImage = own->materials[0].baseImage;
+            m.baseColor = vec4(DYE, DYE, DYE, 1);
+          }
           g.idx.assign(G.idx.begin(), G.idx.begin() + long(G.nBodyIdx));
           if (d == 0 && ph == 0) tris += g.idx.size() / 3;
-          crowd_[d].push_back(buildModel(*dev_, {{std::move(g), plain("spectator", 0.85f, 0)}}, "spectator"));
+          crowd_[d].push_back(buildModel(*dev_, {{std::move(g), m}}, "spectator"));
         }
       }
     }

@@ -20,6 +20,9 @@ struct TreeKind { const char* model; double r, crown, reach; };
 static const TreeKind TREES[Scenery::TREE_KINDS] = {
   {"trees/spruce_a", 0.185, 0.115, 0.275}, {"trees/spruce_b", 0.140, 0.09, 0.182}, {"trees/fir", 0.225, 0.135, 0.335}, {"trees/laden", 0.165, 0.10, 0.228}, {"trees/young", 0.33, 0.18, 0.325}};
 
+// (far_trees.webp: half the width of each column's picture, of the tree's height; the sixth: a clump of three or four)
+static const float FAR_HALF[Scenery::TREE_KINDS + 1] = {0.385f, 0.340f, 0.521f, 0.358f, 0.548f, 0.520f};
+
 // ---- the rocks (boulders.js ROCKS, vegetation.js rockSpot / placeRock)
 // the models' proportions (unit width = the longest horizontal side, base at y = 0): h height / width, d depth / width,
 // sy the placement's vertical scale, albedo the texture's brightness evened out
@@ -409,7 +412,9 @@ std::vector<ImpostorBatch::Inst> Scenery::layImpostors(const std::vector<std::sh
     constexpr int BINS = 256;
     double n[BINS] = {}, sum[BINS] = {};
     for (const C& c : list) { const int b = std::min(BINS - 1, int((double(c.d2) - r0) / (R2 - r0) * BINS)); n[b]++; sum[b] += 1.0 / double(c.d2); }
-    double lo = r0, hi = R2;
+    // (d1 may lie nearer than the first of them: over wide valleys even one in (r0 / d)^2 was more than the budget, and the
+    // cells that came last got none at all: whole slopes stood bare, one of them right behind the Legacy Village)
+    double lo = r0 * 0.02, hi = R2;
     for (int it = 0; it < 20; it++) {
       const double m = (lo + hi) / 2;
       double all = 0;
@@ -423,8 +428,14 @@ std::vector<ImpostorBatch::Inst> Scenery::layImpostors(const std::vector<std::sh
   for (const C& c : list) {
     const float p = float(std::min(1.0, d1 / double(c.d2)));
     if (c.u >= p || inst.size() >= size_t(most)) continue;
-    const float wide = std::min(2.3f, 1 / std::sqrt(p)), tall = std::min(1.3f, std::sqrt(std::sqrt(1 / p)));
-    inst.push_back({vec4(c.t->x, c.t->y, c.t->z, c.t->s * tall), vec4(c.t->seed, float(TREES[c.t->type].r * 1.15) * wide / tall, f0, fl)});
+    const float q = 1 / p, seed = c.t->seed * 0.999f;   // (it stands for q trees)
+    if (q < 2) {
+      const float wide = std::min(1.30f, std::sqrt(q)), tall = std::min(1.15f, std::sqrt(std::sqrt(q)));
+      inst.push_back({vec4(c.t->x, c.t->y, c.t->z, c.t->s * tall), vec4(float(c.t->type) + seed, FAR_HALF[c.t->type] * wide / tall, f0, fl)});
+    } else {
+      const float tall = std::clamp(std::sqrt(std::sqrt(q / 3)), 1.f, 1.3f), wide = std::clamp(std::sqrt(q / 3), 0.85f, 1.6f);
+      inst.push_back({vec4(c.t->x, c.t->y, c.t->z, std::max(c.t->s, 9.f) * tall), vec4(float(TREE_KINDS) + seed, FAR_HALF[TREE_KINDS] * wide / tall, f0, fl)});
+    }
   }
   return inst;
 }
@@ -565,7 +576,7 @@ void Scenery::submitView(Renderer& r) {
         const double d = glm::length(b - eye);
         if (d > R && (l == 3 || (l == 2 && treeList_[t][3].empty()) || i.rot.w <= 0 || d < i.rot.w)) {   // (once per tree: from the list it is drawn in out there)
           const float seed = float(hash2(int(b.x * 3), int(b.z * 3), 9));
-          imp.push_back({vec4(i.posScale), vec4(seed, float(TREES[t].r * 1.15), float(R), float(RB))});
+          imp.push_back({vec4(i.posScale), vec4(float(t) + seed * 0.999f, FAR_HALF[t], float(R), float(RB))});
         }
         if (d > R + RB + 2 || i.rot.z > R + RB) continue;
         InstanceBatch::Inst q = i;

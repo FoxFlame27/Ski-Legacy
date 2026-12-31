@@ -133,7 +133,7 @@ private:
   uint32_t count_ = 0, capacity_ = 0;
 };
 
-/// Far forest impostors: per instance vec4(x, y, z, height) + vec4(seed, type, fade start, fade length).
+/// Far forest impostors: per instance vec4(x, y, z, height) + vec4(column + seed, half width / height, fade start, fade length).
 class ImpostorBatch {
 public:
   struct Inst { vec4 a, b; };
@@ -191,7 +191,7 @@ public:
   /// The scanned surfaces of the snow (RG powder's slope, BA wind crust's slope) and the cliffs (RG slope, B hollows,
   /// A brightness); set before init, freed by it. Without them the renderer bakes its own from noise.
   struct Surface { int w = 0, h = 0; std::vector<uint8_t> px; };
-  Surface snowScan, cliffScan;
+  Surface snowScan, cliffScan, woodsScan, treesScan;
   bool init(gfx::Device& dev, const RenderSettings& s);
   void resize(int w, int h);
   /// (SETTINGS) 3D resolution scale and the sun's shadows, live
@@ -471,7 +471,7 @@ private:
   gfx::VertexInput hudVi_, emptyVi_;
   gfx::Program mesh_, meshOpq_, meshSkin_, meshInst_, meshPine_, meshInstEq_, preInst_, meshInstMOpq_, meshInstM_, meshHouse_, terrain_, depthMesh_, depthSkin_, depthInst_, depthInstM_, depthSolid_, depthSolidM_, depthPineOpq_, depthTerrain_, sky_, hud_;
   bool snowScan_ = false;
-  gfx::Texture noise_, white_, flatN_, skyNoise_, detail_, snowTex_, rockTex_, blackTex_, tracksTex_;
+  gfx::Texture noise_, white_, flatN_, skyNoise_, detail_, snowTex_, rockTex_, blackTex_, tracksTex_, woodsTex_, treesTex_;
   void bakeTracks();
   gfx::RenderTarget snowRT_, rockRT_;
   // the valley mist: half-resolution target, the ground height map (R16F, mip-mapped)

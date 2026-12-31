@@ -158,7 +158,7 @@ gfx::Program Renderer::build(const char* name, const char* defines, const char* 
     dev_->setUniformBlock("Lights", 1); dev_->setUniformBlock("LightCells", 2);
     dev_->setInt("uBase", U_BASE); dev_->setInt("uMR", U_MR); dev_->setInt("uNormalMap", U_NORMAL); dev_->setInt("uNoise", U_NOISE);
     dev_->setInt("uEmissiveMap", U_EMISSIVE); dev_->setInt("uShadowMap", U_SHADOW); dev_->setInt("uEnvMap", U_ENV);
-    dev_->setInt("uTrailMap", U_TRAIL); dev_->setInt("uDetail", U_DETAIL); dev_->setInt("uTracks", U_MR); dev_->setInt("uRaceMap", U_EMISSIVE); dev_->setInt("uSnowTex", U_SNOW); dev_->setInt("uRockTex", U_ROCK);
+    dev_->setInt("uTrailMap", U_TRAIL); dev_->setInt("uDetail", U_DETAIL); dev_->setInt("uTracks", U_MR); dev_->setInt("uWoods", U_NORMAL); dev_->setInt("uTrees", U_BASE); dev_->setInt("uRaceMap", U_EMISSIVE); dev_->setInt("uSnowTex", U_SNOW); dev_->setInt("uRockTex", U_ROCK);
     dev_->setInt("uSkyNoise", U_SKYNOISE); dev_->setInt("uDepth", U_DEPTH); dev_->setInt("uBloom", U_BLOOM); dev_->setInt("uAO", U_AO);
     dev_->setInt("uHdr", 0); dev_->setInt("uSrc", 0);
     dev_->setInt("uGround", U_GROUND); dev_->setInt("uTrailFine", U_BLOOM);
@@ -385,6 +385,16 @@ void Renderer::bakeTracks() {
 // the 2048 px snow / rock detail maps, baked on the GPU once (periodic noise, mip-mapped, maximum anisotropy)
 void Renderer::bakeTextures() {
   bakeTracks();
+  if (woodsScan.w > 1 && woodsScan.px.size() >= size_t(woodsScan.w) * size_t(woodsScan.h) * 4) {   // (the far woods: public/textures/ground/woods.webp)
+    gfx::TextureDesc wt; wt.width = woodsScan.w; wt.height = woodsScan.h; wt.anisotropy = std::min(8.f, float(dev_->info().maxAnisotropy));
+    woodsTex_ = dev_->createTexture(wt, woodsScan.px.data());
+    woodsScan = Surface{};
+  }
+  if (treesScan.w > 1 && treesScan.px.size() >= size_t(treesScan.w) * size_t(treesScan.h) * 4) {   // (the far forest's trees: far_trees.webp)
+    gfx::TextureDesc tt; tt.width = treesScan.w; tt.height = treesScan.h; tt.format = gfx::TexFormat::SRGBA8; tt.wrap = gfx::Wrap::Clamp; tt.anisotropy = 1;
+    treesTex_ = dev_->createTexture(tt, treesScan.px.data());
+    treesScan = Surface{};
+  }
   int S = set_.detailTex;
   if (S <= 0) { snowTex_ = rockTex_ = flatN_; return; }
   auto bake = [&](const char* name, const char* fs, gfx::RenderTarget& rt, gfx::Texture& tex) {
@@ -1529,7 +1539,7 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
       dev_->setVec4("uRace", glm::value_ptr(rm));
       dev_->bindTexture(U_EMISSIVE, race ? raceMap.tex : blackTex_);
     }
-    if (!shadowPass && was != cur.id) dev_->bindTexture(U_MR, tracksTex_);   // (the meshes' slot: they bind their own again after a change of program)
+    if (!shadowPass && was != cur.id) dev_->bindTexture(U_MR, tracksTex_), dev_->bindTexture(U_NORMAL, woodsTex_ ? woodsTex_ : blackTex_);   // (the meshes' slot: they bind their own again after a change of program)
     ps.cull = shadowPass ? gfx::Cull::None : gfx::Cull::Back;
     ps.alphaToCoverage = false;
     dev_->setPipeline(ps);
@@ -1543,8 +1553,9 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
   if (it.kind == Item::Kind::Impostor) {
     if (shadowPass) return;
     use(impostor_);
+    dev_->bindTexture(U_BASE, treesTex_ ? treesTex_ : white_);
     ps.cull = gfx::Cull::None;
-    ps.alphaToCoverage = false;
+    ps.alphaToCoverage = set_.msaa > 1;
     dev_->setPipeline(ps);
     if (TRILOG) triCount(nullptr, "far forest", 0, 6ull * it.instances);
     dev_->drawIndexed(it.vi, gfx::IndexType::U16, 6, 0, it.instances);

@@ -507,9 +507,9 @@ int runGame(const GameOptions& opt) {
   q.renderSettings(rs);   // (the preset's look: cascades, MSAA, AO, detail maps, trails, tone mapping)
   assets.anisotropy = q.aniso;
   SL_INFO("quality: %s (textures <= %d%s, shadow map %d over %.0f m, LOD x%.2f, far %.0f m, NPCs x%.2f, %d lights%s%s)", q.name.c_str(), q.maxTexture, q.compressTextures ? (dev->supportsBC(true) ? " BC1/BC3" : " (no BC support: RGBA8)") : "", q.shadowSize, q.shadowRange, q.lodScale, q.farZ, q.npcScale, q.maxLights, q.lowShaders ? ", simplified shaders" : "", q.dynamicRes ? ", dynamic resolution" : "");
-  for (auto [name, to] : {std::pair<const char*, Renderer::Surface*>{"snow", &renderer.snowScan}, {"cliff", &renderer.cliffScan}}) {
+  for (auto [name, to] : {std::pair<const char*, Renderer::Surface*>{"snow", &renderer.snowScan}, {"cliff", &renderer.cliffScan}, {"woods", &renderer.woodsScan}, {"far_trees", &renderer.treesScan}}) {
     std::vector<uint8_t> file;
-    if (rs.detailTex > 0 && plat->readFile(paths.publicRoot + "/textures/ground/" + name + ".webp", file)) decodeImageRGBA(file, to->w, to->h, to->px);
+    if ((rs.detailTex > 0 || to == &renderer.woodsScan || to == &renderer.treesScan) && plat->readFile(paths.publicRoot + "/textures/ground/" + name + ".webp", file)) decodeImageRGBA(file, to->w, to->h, to->px);
   }
   if (!renderer.init(*dev, rs)) { SL_ERROR("renderer init failed"); return 4; }
   int dw, dh;

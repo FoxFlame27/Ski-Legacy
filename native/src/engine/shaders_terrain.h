@@ -95,6 +95,7 @@ float trailFade(vec2 xz) {
   return 1.0 - smoothstep(0.82, 0.97, max(d.x, d.y));
 }
 float trailH(vec4 t) { return t.g * 0.05 - t.r * 0.12; }
+uniform sampler2D uWoods;     // a wooded slope seen level: R snow on the tops, G light between them, B every tree's own number; 256 m
 uniform sampler2D uRaceMap;   // (Renderer::RaceMap) what a race leaves on the snow: dye and wear, near (rg) and far (ba)
 uniform vec4 uRace;     // xy its centre, z on
 #ifndef SL_LOW
@@ -558,33 +559,39 @@ void main() {
       float farSnow = smoothstep(0.5, 0.68, upF) * (1.0 - smoothstep(0.62, 0.9, slope));
       alb = mix(alb, snow, farF * farSnow);
     }
-    // distant forests: dark conifer green tint fading in where the real trees become impostors
+    // distant forests: where the real trees become impostors the ground takes their colour, past them the woods themselves
     float forestFar = max(vData.x, 0.0) * smoothstep(160.0, 420.0, tDist), massK = smoothstep(650.0, 1900.0, tDist);
     forestFar = mix(forestFar, smoothstep(0.0, 0.50, forestFar), smoothstep(700.0, 2400.0, tDist));   // (from kilometres away a thin wood closes to the eye: soft edges, no torn white patches)
     if (forestFar > 0.001) {
-      // (crowns 8 m across, darker and lighter stands 150 m across; band-limited, so far off it settles to its mean)
-      float cr1 = nTexG(vWPos.xz * 0.12, tDx.xz * 0.12, tDy.xz * 0.12).r, cr2 = nTexG(vWPos.xz * 0.0065 + 4.4, tDx.xz * 0.0065, tDy.xz * 0.0065).r;
-      // (the owner's photo: the wooded foothill is one dark blue-green mass, hardly a light spot in it)
-      float crownK = 1.0 - smoothstep(500.0, 2000.0, tDist);
-      vec3 forestCol = mix(vec3(0.019, 0.031, 0.028), vec3(0.062, 0.079, 0.082), smoothstep(0.5, 0.85, cr1) * (0.35 + 0.45 * crownK) + 0.18 * smoothstep(0.35, 0.7, cr2));
-      forestCol *= 0.85 + 0.3 * cr2;
-      // (past the last single trees: groups of crowns and the gaps between them, dark and snowy, so a wooded mountain
-      // kilometres away still looks wooded and not like smooth rock)
-      float cr3 = nTexG(vWPos.xz * 0.021 + 9.1, tDx.xz * 0.021, tDy.xz * 0.021).r;
-      // (single crowns near by, farther off groups of them, always a few pixels wide: a wood never turns to flat paint)
-      float gl = clamp(log2(max(tFw, 1e-3) * 0.30), 0.0, 6.0), g0 = floor(gl), gf = smoothstep(0.2, 0.8, gl - g0), q0 = 0.12 * exp2(-g0), q1 = q0 * 0.5;
-      float crP = mix(nTexG(vWPos.xz * q0 + 0.618 * g0, tDx.xz * q0, tDy.xz * q0).r, nTexG(vWPos.xz * q1 + 0.618 * (g0 + 1.0), tDx.xz * q1, tDy.xz * q1).r, gf);
-      forestCol *= mix(1.0, mix(0.78, 1.3, smoothstep(0.36, 0.66, cr3)), smoothstep(800.0, 2200.0, tDist) * (1.0 - 0.55 * smoothstep(2400.0, 5000.0, tDist)));
-      // the wood's edge and the tree line: the crowns' own pattern eats into it, so it thins out into groups and single trees
-      float grain3 = cr3 * 0.35 + crP * 0.65;
+      // (stands 150 m across, groups of trees 48 m across, crowns 8 m across)
+      float cr2 = nTexG(vWPos.xz * 0.0065 + 4.4, tDx.xz * 0.0065, tDy.xz * 0.0065).r, cr3 = nTexG(vWPos.xz * 0.021 + 9.1, tDx.xz * 0.021, tDy.xz * 0.021).r;
       float farS = 0.26 * smoothstep(900.0, 3000.0, tDist);   // (single trees melt together with the distance: the edge of a far wood is soft)
-      float cover = smoothstep(-0.05 - farS, 0.13 + farS, forestFar * 1.15 - 0.10 - (grain3 - 0.36) * 2.6 * (1.0 - smoothstep(0.38, 0.85, forestFar)));
-      // (the owner, of dark ground with pale trees on it: "a printed pattern": under the trees lies snow, in their shade)
-      vec3 floorC = snow * mix(vec3(0.40, 0.46, 0.53), vec3(0.62, 0.68, 0.75), smoothstep(0.42, 0.62, crP)) * 0.9;
-      forestCol *= 0.75 + 0.7 * smoothstep(0.50, 0.60, crP);
-      // (snowy gaps between the crowns; from kilometres away they melt into the dark mass, no print of little dashes)
-      forestCol = mix(vec3(0.225, 0.26, 0.295), forestCol, mix(0.12 + 0.88 * smoothstep(0.39, 0.47, crP), 0.86, 0.80 * smoothstep(1400.0, 4200.0, tDist)));
-      alb = mix(alb, mix(floorC, forestCol, massK), cover * mix(0.9, 0.95, massK));
+      float thin = (cr3 - 0.36) * 1.5 * (1.0 - smoothstep(0.38, 0.85, forestFar)), dens = saturate((forestFar * 1.15 - 0.10 - thin) * 1.25);
+      float rank = 0.5; vec3 floorC = vec3(0.0), forestCol = vec3(0.0);
+      if (massK < 1.0) {   // (the owner, of dark ground with pale trees on it: "a printed pattern": under the trees lies snow, in their shade)
+        float crP = nTexG(vWPos.xz * 0.12, tDx.xz * 0.12, tDy.xz * 0.12).r;
+        floorC = snow * mix(vec3(0.40, 0.46, 0.53), vec3(0.62, 0.68, 0.75), smoothstep(0.42, 0.62, crP)) * 0.9;
+        rank = smoothstep(0.30, 0.66, cr3 * 0.35 + crP * 0.65);
+      }
+      if (massK > 0.0) {
+        // A wooded slope as one sees it from across the valley: row behind row of tops (tools/ground/make_woods.py, made of
+        // the trees that stand near by), laid on the side it faces (in eighths of a turn, the borders frayed), upright.
+        float az = floor((atan(wn.z, wn.x) + (cr3 - 0.5) * 0.9) * 1.27324 + 0.5) * 0.785398;
+        vec2 dn = vec2(cos(az), sin(az)), ac = vec2(-dn.y, dn.x);
+        vec2 wp = vec2(dot(vWPos.xz, ac), 0.22 * dot(vWPos.xz, dn) - vWPos.y) / 256.0;
+        vec2 wx = vec2(dot(tDx.xz, ac), 0.22 * dot(tDx.xz, dn) - tDx.y) / 256.0, wy = vec2(dot(tDy.xz, ac), 0.22 * dot(tDy.xz, dn) - tDy.y) / 256.0;
+        // (from 2 km on a tree would be thinner than two pixels: the picture grows with the distance, it never turns to flat paint)
+        float gl = clamp(log2(max(tFw, 1e-3) * 0.32), 0.0, 2.0), g0 = floor(gl), gf = smoothstep(0.25, 0.75, gl - g0), k0 = exp2(-g0);
+        vec3 wd = textureGrad(uWoods, wp * k0 + 0.37 * g0, wx * k0, wy * k0).rgb;
+        if (gf > 0.0) wd = mix(wd, textureGrad(uWoods, wp * k0 * 0.5 + 0.37 * (g0 + 1.0), wx * k0 * 0.5, wy * k0 * 0.5).rgb, gf);
+        // (the owner's photo: the wooded foothill is one dark blue-green mass, the snow only a breath on its tops)
+        forestCol = vec3(0.022, 0.036, 0.032) * (0.45 + 0.85 * wd.g) + vec3(0.36, 0.41, 0.46) * wd.r * mix(0.55, 1.35, smoothstep(0.35, 0.70, cr2));
+        forestCol *= mix(1.0, mix(0.82, 1.22, smoothstep(0.36, 0.66, cr3)), smoothstep(800.0, 2200.0, tDist));
+        rank = mix(rank, wd.b, massK);
+      }
+      // (a thin wood leaves out whole trees, the last ones stand alone)
+      float T = 0.12 + farS, cover = smoothstep(-T, T, dens * (1.0 + 2.0 * T) - T - rank);
+      alb = mix(alb, mix(floorC, forestCol, massK), cover * mix(0.9, 0.96, massK));
     }
 #if TERRAIN_FX >= 1
     {

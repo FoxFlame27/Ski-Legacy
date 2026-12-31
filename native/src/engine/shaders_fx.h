@@ -786,27 +786,30 @@ void main() {
 }
 )GLSL";
 
-// ---- far forest impostors (vegetation.js's billboard forests): cylindrical billboards of a procedural conifer
-// in the pines' own colours, snow on the tiers facing the sky, lit by the sun / sky / shadows; they dissolve in
-// where the 3D trees end
+// ---- far forest impostors: upright cards with pictures of the game's own trees (public/textures/ground/far_trees.webp,
+// tools/ground/make_far_trees.py: 6 columns: five trees and clumps of them, 4 rows: turns), fading in from the 3D trees.
+// (Until Dec 31 2026 striped cones worked out here: nothing like the trees near by.)
 inline const char* kImpostorVS = R"GLSL(
 layout(location = 0) in vec2 aCorner;   // x -1..1, y 0..1
 layout(location = 1) in vec4 aInst0;    // xyz world, w height (m)
-layout(location = 2) in vec4 aInst1;    // x seed, y type, z fade-in start (m), w fade length
+layout(location = 2) in vec4 aInst1;    // x column + seed, y half width / height, z fade-in start (m), w fade length
 out vec2 vUV;
+out vec2 vTile;
 out vec3 vRel;
-flat out vec4 vI;
+flat out vec2 vI;
 out float vFade;
 void main() {
   vec3 base = aInst0.xyz - uCamPos.xyz;
   vec3 toCam = -base; toCam.y = 0.0;
   float tl = length(toCam);
   vec3 side = tl > 1e-3 ? vec3(toCam.z, 0.0, -toCam.x) / tl : vec3(1.0, 0.0, 0.0);
-  float H = aInst0.w, W = H * aInst1.y;   // (as wide as the 3D firs they take over from)
-  vec3 p = base + side * aCorner.x * W + vec3(0.0, aCorner.y * H, 0.0);
+  float H = aInst0.w, col = floor(aInst1.x), seed = fract(aInst1.x), turn = floor(seed * 7.999);
+  vec3 p = base + side * aCorner.x * H * aInst1.y + vec3(0.0, (aCorner.y * 1.06 - 0.03) * H, 0.0);
   vUV = aCorner;
+  float u = turn >= 4.0 ? -aCorner.x : aCorner.x;   // (and each turn mirrored)
+  vTile = vec2((col + 0.5 + 0.496 * u) / 6.0, (mod(turn, 4.0) + 1.0 - aCorner.y * 0.996 - 0.002) / 4.0);
   vRel = p;
-  vI = vec4(aInst1.x, aInst1.y, H, W);
+  vI = vec2(seed, H);
   float d = length(base);
   vFade = saturate((d - aInst1.z) / max(aInst1.w, 1.0));
   gl_Position = uViewProj * vec4(p, 1.0);
@@ -814,50 +817,41 @@ void main() {
 )GLSL";
 inline const char* kImpostorFS = R"GLSL(
 in vec2 vUV;
+in vec2 vTile;
 in vec3 vRel;
-flat in vec4 vI;
+flat in vec2 vI;
 in float vFade;
 out vec4 oColor;
-uniform sampler2D uNoise;
+uniform sampler2D uTrees;
 void main() {
-  float y = vUV.y, x = vUV.x;
-  float seed = vI.x;
-  // tiers of drooping branches: the radius saws down to the next tier's base
-  float tiers = 9.0 + floor(seed * 4.0);
-  float ty = fract(y * tiers + seed * 3.1);
-  float cone = (1.0 - y) * 0.92 + 0.04;
-  float jag = texture(uNoise, vec2(x * 0.7 + seed * 7.0, y * 3.0 + seed)).r;
-  float r = cone * (0.78 + 0.22 * ty) * (0.85 + 0.3 * jag);
-  float trunk = step(y, 0.08) * step(abs(x), 0.06);
-  float a = max(step(abs(x), r) * step(0.05, y), trunk);
-  // edge softness (stable under minification)
-  float e = (r - abs(x)) / max(fwidth(x) * 1.2, 1e-4);
-  a = max(saturate(e) * step(0.05, y), trunk);
+  float y = vUV.y, x = vUV.x, seed = vI.x, dist = length(vRel);
+  vec4 t = texture(uTrees, vTile, -0.6);   // (a little crisper: the 3D trees next to them are)
   // dither in over the hand-over band (no pop against the 3D trees)
-  float dith = ign(gl_FragCoord.xy + seed * 97.0);
-  if (a < 0.5 || vFade < dith) discard;
-  // a cylinder-ish normal: across the billboard, and up on the top of each tier
+  if (vFade < ign(gl_FragCoord.xy + seed * 97.0)) discard;
+  float a = (t.a - 0.42) / max(fwidth(t.a), 1e-3) + 0.5;
+#ifdef SL_A2C
+  if (a < 0.02) discard;
+#else
+  if (a < 0.5) discard;
+#endif
+  // a cylinder-ish normal across the card, leaning up (boughs)
   vec3 toCam = normalize(vec3(-vRel.x, 0.0, -vRel.z));
   vec3 side = vec3(toCam.z, 0.0, -toCam.x);
-  float nx = clamp(x / max(r, 1e-3), -1.0, 1.0);
-  float up = smoothstep(0.55, 1.0, ty) * 0.8;
-  vec3 n = normalize(side * nx + toCam * sqrt(max(1.0 - nx * nx, 0.0)) + vec3(0.0, up, 0.0));
-  // pine colours (vegetation.js pineNeedle range), snow on the tiers' tops
-  vec3 alb = mix(vec3(0.011, 0.023, 0.015), vec3(0.040, 0.066, 0.034), jag) * (0.8 + 0.4 * ty);
-  // (as much snow on the tiers as the 3D firs carry at the hand-over distance: they read half white from afar)
-  // (further off the snow on the boughs and the shade under them run together: a dark blue-green wood, no printed dots;
-  // every tree carries its own share)
-  float farT = smoothstep(350.0, 1300.0, length(vRel));
-  float own = fract(seed * 57.31);
-  float snow = smoothstep(0.48, 0.88, ty) * smoothstep(0.34, 0.66, jag + uMisc.y * 0.3) * mix(0.35 + 0.5 * own, 0.10 + 0.14 * own, farT);
-  alb = mix(alb, vec3(0.83, 0.85, 0.88), snow);
-  alb = mix(alb, vec3(0.030, 0.046, 0.045) * (0.75 + 0.5 * own), farT * 0.55);
-  if (trunk > 0.5 && abs(x) < r * 0.3) alb = vec3(0.03, 0.025, 0.02);
+  float nx = clamp(x / max((1.0 - y) * 0.9 + 0.1, 0.1), -0.95, 0.95);
+  vec3 n = normalize(side * nx + toCam * sqrt(1.0 - nx * nx) + vec3(0.0, 0.55, 0.0));
+  float own = fract(seed * 57.31), snowy = smoothstep(0.10, 0.55, t.g);
+  // (further off the snow on the boughs and the shade under them run together: a dark blue-green wood; every tree its own)
+  float farT = smoothstep(500.0, 1700.0, dist);
+  vec3 alb = mix(t.rgb, vec3(0.82, 0.845, 0.875), 0.30 * uMisc.y * snowy) * mix(0.80, 0.58 + 0.40 * own, 0.5);
+  alb = mix(alb, vec3(0.030, 0.046, 0.045) * (0.75 + 0.5 * own) + alb * 0.18, farT * 0.75);
   float sh = shadowAt(vRel, n);
   Lit L = lightSurface(alb, 0.0, 0.85, n, normalize(-vRel), sh, n);
-  L.iDiff *= mix(0.55, 1.0, y);   // the crown's own shade low down
+  // (as shaders.h lights the 3D trees at this distance: the crown's own shade, no common shine)
+  float shine = 0.12 + 0.88 * snowy;
+  L.dDiff *= 0.55; L.dSpec *= 0.42 * shine; L.iSpec *= shine;
+  L.iDiff *= mix(0.62, 1.0, y);
   vec3 col = sumLit(L, 1.0);
-  oColor = vec4(applyFog(col, vRel), 1.0);
+  oColor = vec4(applyFog(col, vRel), clamp(a, 0.0, 1.0));
 }
 )GLSL";
 

@@ -25,7 +25,6 @@ def main(out):
     plain=V.raw
     def raw_(P,tag='l'): o=plain(P,tag); o[:,0]+=sum(g(np.asarray(P)[:,::-1]) for g in G); return o
     V.raw=raw_
-    rail=near(V.fix[:,:2],0,0) if False else None
     keep=np.ones(len(V.fix),bool)
     for _,s0,s1,_,_ in SPAN:
         a=EX[int(s0/2)-13:int(s1/2)+14][:,[0,2]]; d=V.cKDTree(a).query(V.fix[:,:2])[0]; keep&=~((d<0.6)&(np.abs(V.fix[:,2]-10)<.01))

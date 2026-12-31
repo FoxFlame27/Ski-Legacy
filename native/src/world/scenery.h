@@ -36,6 +36,7 @@ struct Collider {
   double brk = 0;                 // breakable (world/breakables.js): a car faster than this (m/s) knocks it flying
   bool lamp = false;              // ...a street lamp
   mutable double downUntil = -1;  // knocked down until this time (s): no collider
+  double low = -1e30;             // world y of its underside: whoever is wholly below it passes (a bridge's parapet)
 };
 
 struct Tree { float x, y, z, s, rot, trunk, crown; uint8_t type; };

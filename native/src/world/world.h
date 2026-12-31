@@ -142,6 +142,10 @@ public:
   /// Walkable decks given as functions (the railways' track beds, the Legacy Express's viaducts): NaN off them; taken
   /// like a sampled surface (above the ground, not far above yHint).
   void addDeck(std::function<double(double, double)> f) { decks_.push_back(std::move(f)); }
+  /// the snow of a ski bridge at (x, z), NaN elsewhere (world/ski_bridges)
+  std::function<double(double, double)> overLine;
+  /// what one skis on along a run: height(), on a ski bridge its snow instead of the cutting below
+  double pisteHeight(double x, double z) const { if (overLine) { const double d = overLine(x, z); if (!std::isnan(d)) return d; } return height(x, z); }
 
   /// (Nov 2026) the native game's own village (world/village.h): its relief is part of height()
   Village& village() { return village_; }

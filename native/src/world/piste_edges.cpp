@@ -116,7 +116,7 @@ void PisteEdges::plan(const World& world, const std::vector<Run>& runs, const st
   const Ground ground(world);
   struct Spot { dvec2 at{0}, out{0}, along{0}; bool ok = false; uint8_t need = 0; float wood = 0; double lat = 0; };
   auto wood = [&](double x, double z) {   // (how thick the forest stands there: 0 .. 1)
-    const double h = world.height(x, z), s = std::hypot(world.height(x + 2, z) - h, world.height(x, z + 2) - h) / 2;
+    const double h = world.pisteHeight(x, z), s = std::hypot(world.pisteHeight(x + 2, z) - h, world.pisteHeight(x, z + 2) - h) / 2;
     return std::max(world.forest(x, z, h, s), world.groves(x, z, h, s, world.corridorAt(x, z)));
   };
   auto crowded = [&](const dvec2& p, double r) {
@@ -185,13 +185,13 @@ void PisteEdges::plan(const World& world, const std::vector<Run>& runs, const st
       for (int i = 0; i < n; i += 3) {
         Spot& p = e[size_t(i)];
         if (!p.ok) continue;
-        auto H = [&](double k) { return world.height(p.at.x + p.out.x * k, p.at.y + p.out.y * k); };
+        auto H = [&](double k) { return world.pisteHeight(p.at.x + p.out.x * k, p.at.y + p.out.y * k); };
         p.wood = float(std::max(wood(p.at.x + p.out.x * 5, p.at.y + p.out.y * 5), wood(p.at.x + p.out.x * 9, p.at.y + p.out.y * 9)));
         const double h0 = H(0.6), a = h0 - H(4), b = h0 - H(8), c = h0 - H(14), d = h0 - H(22);
         const bool snow = ground.out(p.at.x + p.out.x * 9, p.at.y + p.out.y * 9) < 0;   // (another run right below: nothing to keep you from)
         const double s = i * STEP;
         const dvec2 t0 = dir(s - 22, 7), t1 = dir(s + 22, 7);
-        const double turn = std::atan2(t0.x * t1.y - t0.y * t1.x, glm::dot(t0, t1)), up = world.height(at(s - 70).x, at(s - 70).y) - world.height(at(s).x, at(s).y);   // (> 0: to the right)
+        const double turn = std::atan2(t0.x * t1.y - t0.y * t1.x, glm::dot(t0, t1)), up = world.pisteHeight(at(s - 70).x, at(s - 70).y) - world.pisteHeight(at(s).x, at(s).y);   // (> 0: to the right)
         const bool cliff = a > 3.4 || b > 6.6 || c > 11, drop = a > 2.5 || b > 5 || c > 8.4 || d > 13;
         const bool bend = run.diff >= 1 && std::fabs(turn) > (run.diff >= 2 ? 0.55 : 0.8) && (turn > 0) == (side == 0) && s > 70 && up > 70 * (run.diff >= 2 ? 0.2 : 0.26);
         p.need = snow ? 0 : cliff || (drop && p.wood < 0.55) || (bend && p.wood < 0.4 && b > 1.2) ? 1 : 0;
@@ -223,7 +223,7 @@ void PisteEdges::plan(const World& world, const std::vector<Run>& runs, const st
         for (size_t i = 1; i < P.size(); i++) A.push_back(A.back() + glm::length(P[i] - P[i - 1]));
         const int m = std::max(4, int(std::lround(A.back() / POST)));
         Net net;
-        auto add = [&](const dvec2& p, const dvec2& o) { if (ground.out(p.x, p.y) < 0.3) return; net.line.push_back({p.x, world.height(p.x, p.y), p.y}); net.out.push_back(o); };
+        auto add = [&](const dvec2& p, const dvec2& o) { if (ground.out(p.x, p.y) < 0.3) return; net.line.push_back({p.x, world.pisteHeight(p.x, p.y), p.y}); net.out.push_back(o); };
         const dvec2 oa = e[size_t(a)].out, ta = e[size_t(a)].along, ob = e[size_t(b - 1)].out, tb = e[size_t(b - 1)].along;
         add(P.front() - ta * 2.9 + oa * 2.2, oa); add(P.front() - ta * 1.7 + oa * 0.7, oa);
         for (int k = 0; k <= m; k++) {
@@ -242,7 +242,7 @@ void PisteEdges::plan(const World& world, const std::vector<Run>& runs, const st
         const Spot& p = e[size_t(i)];
         if (crowded(p.at, 6)) return;
         Pole q;
-        q.at = {p.at.x, world.height(p.at.x, p.at.y), p.at.y}; q.along = p.along;
+        q.at = {p.at.x, world.pisteHeight(p.at.x, p.at.y), p.at.y}; q.along = p.along;
         const uint32_t k = uint32_t(poles_.size());
         q.yaw = noise(k) * 6.28f; q.lean = (noise(k, 7) - 0.5f) * 0.05f; q.kind = uint8_t(std::clamp(run.diff, 0, 3) * 2 + side);
         poleGrid_[cell(p.at.x, p.at.y, 16)].push_back(int(poles_.size()));
@@ -278,7 +278,7 @@ void PisteEdges::plan(const World& world, const std::vector<Run>& runs, const st
         bool near = false;
         for (const Number& m : numbers_) near = near || (std::fabs(m.at.x - q.x) < 25 && std::fabs(m.at.z - q.y) < 25);
         if (near) continue;
-        numbers_.push_back({{q.x, world.height(q.x, q.y), q.y}, float(std::atan2(-p.along.x, -p.along.y)), int(ri)});   // (its face up the run)
+        numbers_.push_back({{q.x, world.pisteHeight(q.x, q.y), q.y}, float(std::atan2(-p.along.x, -p.along.y)), int(ri)});   // (its face up the run)
         take(q.x, q.y, 3.8);
         next = s + 230;
       }

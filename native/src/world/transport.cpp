@@ -998,7 +998,12 @@ double Transport::railCut(double x, double z, double h) const {
     const double s = express.line.wrap(n.s);
     if (n.d > 26 || s <= c.s0 || s >= c.s1) continue;
     // (down to under the ballast of both tracks, then up to the hillside; the ends run out into the ground as it is)
-    const double cut = express.line.at(s).y - 0.72 + std::max(0.0, n.d - express.trackOff - 3.2) * 0.9;
+    double cut = express.line.at(s).y - 0.72 + std::max(0.0, n.d - express.trackOff - 3.2) * 0.9;
+    // (under a ski bridge the gallery has its own floor and walls: the ground keeps out of both)
+    for (const Span& b : express.covered) if (s > b.s0 && s < b.s1) {
+      const double in = smoothstep(0, 3, std::min(s - b.s0, b.s1 - s)), room = express.line.at(s).y - 1.7 + std::max(0.0, n.d - 7.6) * 2.2;
+      cut += (std::min(cut, room) - cut) * in;
+    }
     const double e = smoothstep(0, 9, std::min(s - c.s0, c.s1 - s));
     if (h > cut) h += (cut - h) * e;
   }

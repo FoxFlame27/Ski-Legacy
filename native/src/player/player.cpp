@@ -719,8 +719,8 @@ void Player::walkTick(double dt, const PlayerControls& c) {
   dvec3& p = pos;
   double feetY = p.y - footJumpY;
   const dvec3 was = p;
-  double gx = (world_.height(p.x + 1, p.z) - world_.height(p.x - 1, p.z)) / 2;
-  double gz = (world_.height(p.x, p.z + 1) - world_.height(p.x, p.z - 1)) / 2;
+  double gx = (world_.pisteHeight(p.x + 1, p.z) - world_.pisteHeight(p.x - 1, p.z)) / 2;
+  double gz = (world_.pisteHeight(p.x, p.z + 1) - world_.pisteHeight(p.x, p.z - 1)) / 2;
   double slope = std::hypot(gx, gz);
   double ux = slope > 1e-6 ? gx / slope : 0, uz = slope > 1e-6 ? gz / slope : 0;
   bool blocked = false;
@@ -832,6 +832,7 @@ void Player::collide(double speed, double feetY, double above) {
   size_t n = scenery_->hasResort() ? (near ? near->size() : 0) : scenery_->colliders().size();
   auto test = [&](const Collider& c) {
     if (c.top < 1e29 ? feetY > c.top : above > 2.5) return;
+    if (feetY + 1.75 < c.low) return;   // (under a ski bridge's parapet)
     double reach = (c.r >= 0 ? c.r : std::max(c.hw, c.hd)) + R;
     if (std::fabs(p.x - c.x) > reach || std::fabs(p.z - c.z) > reach) return;
     if (c.r >= 0) {

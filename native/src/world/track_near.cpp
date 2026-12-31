@@ -35,7 +35,14 @@ double RailSweep::snowCover(const Way& w, double s) const {
   double c = 0.30 + 0.62 * noise2(s / 41.0, w.seed) + 0.22 * (noise2(s / 9.0, w.seed + 3) - 0.5);
   for (const Span& st : w.stops) c *= 1 - 0.62 * sm(st.s0 - 26, st.s0 + 6, s) * (1 - sm(st.s1 - 6, st.s1 + 26, s));
   for (const Span& tn : *w.tunnels) c *= std::max(sm(tn.s0 - 1, tn.s0 - 24, s), sm(tn.s1 + 1, tn.s1 + 24, s));
-  return clamp(c, 0, 1);
+  return clamp(c * (1 - roofed(w, s)), 0, 1);
+}
+
+/// 1: under a ski bridge's roof, where only a little snow blows in at the ends
+double RailSweep::roofed(const Way& w, double s) const {
+  double r = 0;
+  if (w.roofs) for (const Span& b : *w.roofs) r = std::max(r, sm(b.s0 - 1, b.s0 + 11, s) * sm(b.s1 + 1, b.s1 - 11, s));
+  return r;
 }
 
 /// The bed's surface at u (metres from the middle of its own track; `mid`: between a double line's two) over the rails' top.
@@ -48,7 +55,7 @@ double RailSweep::bedHeight(const Way& w, double s, double u, bool mid, double c
   if (a < 0.5) snow = c * 0.074 * sm(0.055, 0.20, 0.5 - a) * (0.55 + 0.75 * n) * (0.72 + 0.28 * off);
   else snow = c * (0.055 + 0.085 * sm(0.75, 1.35, a)) * sm(0.075, 0.33, a - 0.5) * (0.5 + 0.8 * n);
   snow += c * 0.022 * (n2 - 0.4) * sm(0.10, 0.25, std::fabs(a - 0.5));
-  if (!mid && !br) snow = std::max(snow, 0.075 * sm(1.75, 2.45, a) * (0.4 + 0.6 * std::min(1.0, c * 2)));
+  if (!mid && !br) snow = std::max(snow, 0.075 * sm(1.75, 2.45, a) * (0.4 + 0.6 * std::min(1.0, c * 2)) * (1 - roofed(w, s)));
   if (mid) snow += c * 0.05 * sm(1.2, 1.9, a);
   snow = std::max(0.0, snow);
   return y + snow;
@@ -78,7 +85,7 @@ void RailSweep::initNear(gfx::Device& dev, const Transport& t, AssetManager& ass
     w.loop = true; w.seed = 17; ways_.push_back(w);
   }
   if (t.express.ok) {
-    Way w; w.line = &t.express.line; w.tunnels = &t.express.tunnels; w.bridges = &t.express.bridges; w.t = &t; w.seed = 29; w.to = t.express.trackOff;
+    Way w; w.line = &t.express.line; w.tunnels = &t.express.tunnels; w.bridges = &t.express.bridges; w.roofs = &t.express.covered; w.t = &t; w.seed = 29; w.to = t.express.trackOff;
     for (const Transport::Station& s : t.express.stations) w.stops.push_back({s.s - 104, s.s + 104});   // (their platforms are 240 m long)
     ways_.push_back(w);
   }

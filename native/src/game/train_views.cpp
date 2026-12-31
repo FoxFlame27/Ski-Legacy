@@ -188,7 +188,7 @@ bool Express::chaseCamera(Camera& cam, double dt, float lookX, float lookY, floa
   const dvec3 p = trackAt(s, d, &dir), target = p + dvec3(0, 2.2, 0);
   const double heading = std::atan2(dir.x * d, dir.y * d) + PI + C.yaw, cp = std::cos(C.pitch);
   const dvec3 want(std::sin(heading) * cp * C.dist, std::sin(C.pitch) * C.dist + 2, std::cos(heading) * cp * C.dist);
-  const bool tunnelNear = inSpans(E.tunnels, s, -70, L);
+  const bool roofNear = inSpans(E.covered, s, -46, L), tunnelNear = roofNear || inSpans(E.tunnels, s, -70, L);
   bool follow = tunnelNear;
   for (int i = 1; i <= 10 && !follow; i++) {
     const dvec3 q = target + want * (i / 10.0);
@@ -199,8 +199,8 @@ bool Express::chaseCamera(Camera& cam, double dt, float lookX, float lookY, floa
   dvec3 back(0);
   if (follow) {
     const double camS = E.line.wrap(s - d * (2 * pitchLen + 12));
-    const bool inTube = inSpans(E.tunnels, camS, -4, L) || inSpans(E.tunnels, s, 0, L);
-    back = trackAt(camS, d) + dvec3(0, inTube || tunnelNear ? 4.6 : 8, 0);
+    const bool inTube = inSpans(E.tunnels, camS, -4, L) || inSpans(E.tunnels, s, 0, L) || inSpans(E.covered, camS, -4, L) || inSpans(E.covered, s, 0, L);
+    back = trackAt(camS, d) + dvec3(0, roofNear || inSpans(E.covered, camS, -24, L) ? 4.2 : inTube || tunnelNear ? 4.6 : 8, 0);
     rigid = inTube;
   }
   C.underground = follow && (tunnelNear || rigid);

@@ -327,7 +327,7 @@ void PlayerSkier::updateCoat(double dt, Player& p, World& world) {
   c.melt(dt, v, warm, SnowCoat::falling > 0.05f);
   if (warm || showcase) return;
   c.sky(dt, SnowCoat::falling);
-  const bool onSnow = p.pos.y - world.height(p.pos.x, p.pos.z) < 0.6;
+  const bool onSnow = p.pos.y - world.pisteHeight(p.pos.x, p.pos.z) < 0.6;
   if (!onSnow) return;
   const float soft = std::max(0.f, SnowTrails::softness(world, p.pos.x, p.pos.z));
   if (p.mode == PlayerMode::Ski && !p.air && v > 1.5) c.ski(dt, v, soft, float(std::clamp(p.skidAmt(), 0.0, 1.0)));
@@ -337,7 +337,7 @@ void PlayerSkier::updateCoat(double dt, Player& p, World& world) {
     const RigModel& m = rig.model();
     if (!c.falling_) { static unsigned crashes = 0; c.crash(unsigned(std::lround(std::fabs(p.pos.x) * 131 + std::fabs(p.pos.z) * 77)) + 7919u * ++crashes); }
     c.lost(int(p.doll.lost[0]) + int(p.doll.lost[1]));
-    for (int b = 0; b < RigModel::NB; b++) if (m.b[b] >= 0) { const V3 q(rig.worldMatrix(m.b[b])[3]); c.lie(b, dt, vec3(q), q.y - world.height(q.x, q.z), 0.25f + 0.75f * soft); }
+    for (int b = 0; b < RigModel::NB; b++) if (m.b[b] >= 0) { const V3 q(rig.worldMatrix(m.b[b])[3]); c.lie(b, dt, vec3(q), q.y - world.pisteHeight(q.x, q.z), 0.25f + 0.75f * soft); }
     // (which side is down: the way to the ground in the chest's own frame)
     if (m.b[RigModel::spine2] >= 0 && !pose_.joints.empty()) {
       const Model& md = *m.body;

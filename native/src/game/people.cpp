@@ -410,7 +410,7 @@ void Npcs::moveDoll(Skier& s, double dt) {
   }
   if (s.fall == 1 || s.fall == 2) {
     const V3 c = d.pose(1).pelvis;
-    s.pos = dvec3(c.x, std::max(world_->height(c.x, c.z), c.y - 0.95), c.z);
+    s.pos = dvec3(c.x, std::max(world_->pisteHeight(c.x, c.z), c.y - 0.95), c.z);
     s.vel = dvec3(d.velocity()); s.v = glm::length(s.vel);
     if (s.fall == 1) { if (d.quiet() > 0.2 || s.ft > 13) { s.fall = 2; s.ft = 0; } return; }
     if (s.ft < 0.8 + s.face * 1.5) return;
@@ -427,7 +427,7 @@ void Npcs::moveDoll(Skier& s, double dt) {
     d.letGo();
     return;
   }
-  s.pos.y = world_->height(s.pos.x, s.pos.z);
+  s.pos.y = world_->pisteHeight(s.pos.x, s.pos.z);
   if (s.fall == 3) {
     s.v = 0;
     if (s.ft > 1.55) { s.ft = 0; if (d.lost[0] || d.lost[1]) s.fall = 4; else { s.fall = 0; s.lean = 0; s.doll.reset(); s.R ? s.R->rig.setCarry(false) : void(); } }
@@ -442,7 +442,7 @@ void Npcs::moveDoll(Skier& s, double dt) {
   s.heading += clampd(dh * std::min(1.0, dt * 5), -3 * dt, 3 * dt);
   s.v = lerpd(s.v, 1.25 * std::max(0.2, std::cos(dh)), std::min(1.0, dt * 4));
   s.pos.x += std::sin(s.heading) * s.v * dt; s.pos.z += std::cos(s.heading) * s.v * dt;
-  s.pos.y = world_->height(s.pos.x, s.pos.z);
+  s.pos.y = world_->pisteHeight(s.pos.x, s.pos.z);
   s.vel = dvec3(std::sin(s.heading) * s.v, 0, std::cos(s.heading) * s.v);
 }
 
@@ -464,14 +464,14 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
     if (s.doll) { moveDoll(s, dt); return; }
     if (s.fall == 1) {   // tumbling, then sliding out on its side: the snow brakes it, the slope pulls
       const double hx = std::sin(s.heading), hz = std::cos(s.heading);
-      const double sl = (world_->height(s.pos.x - hx, s.pos.z - hz) - world_->height(s.pos.x + hx, s.pos.z + hz)) / 2;
+      const double sl = (world_->pisteHeight(s.pos.x - hx, s.pos.z - hz) - world_->pisteHeight(s.pos.x + hx, s.pos.z + hz)) / 2;
       s.v = std::max(0.0, s.v + (9.81 * clampd(sl, -0.6, 0.6) - 0.52 * 9.81) * dt);
       s.heading += s.fspin * std::exp(-s.ft * 1.6) * dt * std::min(1.0, s.v / 4);
       s.pos.x += hx * s.v * dt; s.pos.z += hz * s.v * dt;
       if (s.v < 0.25 && s.ft > 0.7) { s.fall = 2; s.ft = 0; s.v = 0; }
     } else if (s.fall == 2) { if (s.ft > 1.6 + s.face * 2) { s.fall = 3; s.ft = 0; } }
     else if (s.ft > 1.7) { s.fall = 0; s.ft = 0; s.v = 0; s.lean = 0; }
-    s.pos.y = world_->height(s.pos.x, s.pos.z);
+    s.pos.y = world_->pisteHeight(s.pos.x, s.pos.z);
     s.vel = dvec3(std::sin(s.heading) * s.v, 0, std::cos(s.heading) * s.v);
     return;
   }
@@ -534,7 +534,7 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
   if (ease > 0) vt = std::min(vt, std::max(2.0, s.v * (1 - 0.55 * ease)));
   if (room < 1e8) vt = std::min(vt, std::sqrt(2 * BRAKE * 0.7 * std::max(0.0, room - 1.0)));
   if (left < 80) vt = std::min(vt, std::sqrt(2 * 1.9 * std::max(0.0, left - 4)));
-  const double sl = (world_->height(s.pos.x - f.x, s.pos.z - f.y) - world_->height(s.pos.x + f.x, s.pos.z + f.y)) / 2;
+  const double sl = (world_->pisteHeight(s.pos.x - f.x, s.pos.z - f.y) - world_->pisteHeight(s.pos.x + f.x, s.pos.z + f.y)) / 2;
   const double g = 9.81 * sl / std::sqrt(1 + sl * sl) - 0.04 * 9.81 - 0.0032 * s.v * s.v - 0.012 * s.v * std::fabs(s.rate);
   const double over = clampd((s.v - vt) / 1.5, 0, 1);
   s.brake += clampd(over - s.brake, -2.5 * dt, 4 * dt);
@@ -552,7 +552,7 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
   const double lat = s.v * s.rate;
   s.lean = lerpd(s.lean, clampd(-lat / 9.0, -1, 1), 1 - std::exp(-dt * 6));
   s.pos.x += std::sin(s.heading) * s.v * dt; s.pos.z += std::cos(s.heading) * s.v * dt;
-  s.pos.y = world_->height(s.pos.x, s.pos.z);
+  s.pos.y = world_->pisteHeight(s.pos.x, s.pos.z);
   s.vel = dvec3(std::sin(s.heading) * s.v, 0, std::cos(s.heading) * s.v);
   // contacts: a brush only checks them, a real hit puts them down
   auto meet = [&](const dvec3& q, const dvec3& qv, double r) { const dvec3 d(q.x - s.pos.x, 0, q.z - s.pos.z); return glm::length(d) < r && std::fabs(q.y - s.pos.y) < 2 ? glm::length(dvec2(s.vel.x - qv.x, s.vel.z - qv.z)) : -1.0; };
@@ -605,7 +605,7 @@ void Npcs::moveDrag(size_t i, double dt, const dvec3& player) {
     s.heading += clampd(wrapA(to - s.heading), -2.2 * dt, 2.2 * dt);
     if (place == 0 && dist < 0.35 && std::fabs(wrapA(l.yaw - s.heading)) < 0.25) if (const int h = drags->nextFree(li); h >= 0) { s.plate = h; drags->take(li, h, DragLifts::Skier); }
   }
-  s.pos.y = world_->height(s.pos.x, s.pos.z);
+  s.pos.y = world_->pisteHeight(s.pos.x, s.pos.z);
   s.vel = dvec3(std::sin(s.heading) * s.v, 0, std::cos(s.heading) * s.v);
 }
 
@@ -690,7 +690,7 @@ void Npcs::spawnSkier(const dvec3& p, bool filling, const Where& w) {
         const dvec2 pa = path[size_t(i)], pb = path[size_t(i + 1)], t = pb - pa;
         const double l = std::max(1e-6, glm::length(t)), room = rw > 4 ? std::min(amp, std::max(1.5, rw - 4.5)) : amp;
         const dvec2 at0 = pa + t * clampd(s.u - i, 0, 1) + dvec2(-t.y, t.x) / l * (std::sin(s.u / s.wave * 6.283 + s.phase) * room);
-        s.pos = dvec3(at0.x, world_->height(at0.x, at0.y), at0.y);
+        s.pos = dvec3(at0.x, world_->pisteHeight(at0.x, at0.y), at0.y);
         s.heading = std::atan2(t.x, t.y);
         s.vel = dvec3(std::sin(s.heading) * s.v, 0, std::cos(s.heading) * s.v);
       }
@@ -824,7 +824,7 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
       const double x = c0.x - tz / tl * s.side, z = c0.y + tx / tl * s.side;
       const double down = std::atan2(tx, tz), across = std::atan2(tz / tl * s.side, -tx / tl * s.side);   // (skis across the slope, the body to the run)
       s.heading = s.face < 0.5 ? across + (s.face - 0.25) * 0.9 : down + (s.side > 0 ? 1 : -1) * (1.2 + s.face * 0.3);
-      s.pos = dvec3(x, world_->height(x, z), z);
+      s.pos = dvec3(x, world_->pisteHeight(x, z), z);
       s.R->rig.rootPos = V3(s.pos);
       s.R->animAcc += dt;
       const double d = glm::length(s.pos - playerPos);
@@ -923,7 +923,7 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
         w.pos.z += std::cos(w.heading) * w.speed * dt;
       }
     }
-    w.pos.y = world_->height(w.pos.x, w.pos.z);
+    w.pos.y = world_->pisteHeight(w.pos.x, w.pos.z);
     double wd = glm::length(w.pos - playerPos);
     w.R->animAcc += dt;
     w.R->rig.rootPos = V3(w.pos);
@@ -976,7 +976,7 @@ void Npcs::submit(Renderer& r, const dvec3& cam) {
     constexpr double SIDE = 10;
     auto ground = [&](size_t i, double nx, double nz) {
       vec3& q = farY_[size_t(o.path)][i];
-      if (q.x < -1e8f) for (int k = 0; k < 3; k++) q[k] = float(world_->height(P[i].x + nx * SIDE * (k - 1), P[i].y + nz * SIDE * (k - 1)));
+      if (q.x < -1e8f) for (int k = 0; k < 3; k++) q[k] = float(world_->pisteHeight(P[i].x + nx * SIDE * (k - 1), P[i].y + nz * SIDE * (k - 1)));
       const double s = clampd(lat / SIDE, -1, 1);
       return s < 0 ? double(q.y) + (q.y - q.x) * s : double(q.y) + (q.z - q.y) * s;
     };

@@ -504,7 +504,7 @@ void SceneFx::submit(Renderer& r, VehicleDraw& vd, Shapes& shapes, const Camera&
       l.dir = glm::normalize(vec3(glm::dmat3(c.M) * dvec3(0, -0.13, 1)));
       l.color = vec3(1.0f, 0.95f, 0.85f) * (c.mine ? 320.f : 240.f);
       l.range = c.mine ? 55.f : 42.f;
-      l.cosOuter = std::cos(0.5f); l.cosInner = std::cos(0.26f);
+      l.cosOuter = std::cos(0.62f); l.cosInner = std::cos(0.06f);   // (fading out from its middle, no rim on the road)
       r.addLight(l);
       nCarLights_++;
     }

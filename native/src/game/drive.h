@@ -41,6 +41,9 @@ public:
   bool active() const { return d_.on; }
   /// E while driving: out at a standstill; fills the spot to stand on (x, z, heading)
   bool exit(dvec3& out);
+  /// where you would stand after getting out of a car there; false: shut in on all sides (then beside its door all the same)
+  bool exitSpot(double x, double z, double yaw, double w, double half, int own, dvec3& out) const;
+  bool standsClear(double x, double z, double r, int own = -1) const { return clearAt(x, z, r, own); }
   /// (drive.js wreckOut) wrecked and come to rest: out beside it (the side that's up), the wreck left lying as it is
   bool wreckOut(dvec3& out);
   /// (debug wrecktest) a crash at v m/s into something on the car's left (wrecked at EXTREME_V), rolling to rollTo

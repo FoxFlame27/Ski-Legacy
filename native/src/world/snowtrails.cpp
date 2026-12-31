@@ -128,7 +128,7 @@ void SnowTrails::emitSpray(const dvec3& at, const dvec3& vel, int n, float size,
   const int np = int(float(n) * spray_ * 0.34f + rnd());
   for (int i = 0; i < np && sparks_.size() < 5000; i++) {
     dvec3 v = vel * double(0.55f + 0.55f * rnd()) + dvec3((rnd() - 0.5f) * speed, up * (0.3f + 0.7f * rnd()), (rnd() - 0.5f) * speed);
-    Spark s{at + dvec3((rnd() - 0.5f) * 0.3f, rnd() * 0.10f, (rnd() - 0.5f) * 0.3f), v, (0.45f + 0.55f * rnd()) * (1 - 0.35f * low), 0, size * (0.55f + 0.5f * rnd()), rnd() * 6.28f, (0.07f + 0.09f * rnd()) * (1 - 0.35f * low)};
+    Spark s{at + dvec3((rnd() - 0.5f) * 0.3f, rnd() * 0.10f, (rnd() - 0.5f) * 0.3f), v, (0.45f + 0.55f * rnd()) * (1 - 0.35f * low), 0, size * (0.55f + 0.5f * rnd()), rnd() * 6.28f, (0.09f + 0.12f * rnd()) * (1 - 0.35f * low)};
     s.seed = rnd(); s.grow = 2.6f + 1.4f * rnd();
     sparks_.push_back(s);
   }
@@ -167,11 +167,11 @@ void SnowTrails::curtain(const dvec3& from, const dvec3& to, const dvec3& vel, c
   const dvec3 fw(f.x, 0, f.y);
   auto spot = [&]() { return glm::mix(from, to, double(rnd())) + fw * (0.30 - 1.05 * double(rnd())) + out * (0.08 + 0.10 * double(rnd())) + dvec3(0, 0.02, 0); };
   const float soft = world_ ? std::clamp(softness(*world_, to.x, to.z), 0.f, 1.f) : 0.3f;   // (a groomed run gives grains, loose snow dust as well)
-  const int np = int((0.5f + (1.8f + 3.2f * soft) * k) * dens + rnd());
+  const int np = int((0.5f + (5.5f + 6.f * soft) * k) * dens + rnd());
   for (int i = 0; i < np && sparks_.size() < 5000; i++) {
     const float q = rnd(), hi = rnd();
     const dvec3 v = out * double((1.4f + 2.8f * k) * (0.4f + 0.7f * q)) + vel * double(0.20f + 0.25f * rnd()) + dvec3((rnd() - 0.5f) * 0.6f, (0.35f + 1.2f * k) * (0.2f + hi), (rnd() - 0.5f) * 0.6f);
-    Spark s{spot(), v, 0.35f + 0.45f * rnd(), 0, (0.05f + 0.06f * rnd()) * (0.8f + 0.5f * k), rnd() * 6.28f, (0.06f + 0.10f * rnd()) * (0.8f + 0.6f * soft)};
+    Spark s{spot(), v, 0.35f + 0.45f * rnd(), 0, (0.05f + 0.07f * rnd()) * (0.8f + 0.6f * k), rnd() * 6.28f, (0.09f + 0.14f * rnd()) * (0.8f + 0.6f * soft)};
     s.seed = rnd(); s.grow = 3.0f + 1.6f * rnd();
     sparks_.push_back(s);
   }
@@ -218,7 +218,7 @@ void SnowTrails::skiMarks(Mover& m, const SkiIn& P) {
   }
   m.t[2].on = m.t[3].on = false;
   // spray: off the downhill edges in a hard carve, a fan in a hockey stop / skid
-  float carveK = edge * float(std::clamp((sp - 6) / 14, 0.0, 1.0));
+  float carveK = edge * float(std::clamp((sp - 4.5) / 11, 0.0, 1.0));   // (from some 20 km/h: at 30 a real edge already throws powder)
   float skidK = float(slide * std::clamp((sp - 3) / 10, 0.0, 1.0));
   // (dev / screenshots: SKI_LEGACY_DEBUG=spraytest throws the full plumes all the time)
   static const bool sprayTest = [] { const char* e = std::getenv("SKI_LEGACY_DEBUG"); return e && std::strstr(e, "spraytest"); }();
@@ -231,7 +231,9 @@ void SnowTrails::skiMarks(Mover& m, const SkiIn& P) {
   if (skidK > 0.05) {
     dvec3 dir = glm::length(v) > 0.1 ? glm::normalize(v) : dvec3(f.x, 0, f.y);
     const double fastK = std::clamp((sp - 12) / 12, 0.0, 1.0);   // (a hockey stop's fan at walking pace; a skid at speed is left behind)
-    emitSpray(P.pos + dir * (0.5 - 0.9 * fastK), dir * (sp * (0.55 - 0.4 * fastK)) + out * 1.5, int(skidK * (8 - 4 * fastK) + 0.5), 0.16f - 0.04f * float(fastK), 2.2f - 1.0f * float(fastK),
+    // (so much a second, however many pictures there are in it: at 120 a second a stop threw twice the snow it did at 60)
+    const double span = std::min(6.0, glm::length(P.pos - m.prev) / sp * 60);
+    emitSpray(P.pos + dir * (0.5 - 0.9 * fastK), dir * (sp * (0.55 - 0.4 * fastK)) + out * 1.5, int(skidK * (11 - 6 * fastK) * span + rnd()), 0.16f - 0.04f * float(fastK), 2.2f - 1.0f * float(fastK),
               1.6f + skidK * 1.2f - 1.6f * float(fastK), float(0.35 + 0.65 * fastK));
     if (rnd() < skidK * 0.4f) {   // the thrown snow piles up downhill
       TrailStamp s;

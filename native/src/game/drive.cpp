@@ -169,6 +169,26 @@ bool Drive::enter(int idx) {
   return true;
 }
 
+// drive.js exitSpot: beside the driver's door (the car's left), else the other side, behind, in front, at the corners:
+// the first where you can stand and that nothing stands before (a fence right beside the door)
+bool Drive::exitSpot(double cx, double cz, double yaw, double w, double half, int own, dvec3& out) const {
+  const double fx = std::sin(yaw), fz = std::cos(yaw), lx = fz, lz = -fx, sd = w / 2, en = half;
+  const double spots[10][4] = {   // (along the car and to its left: where you step from, where you stand)
+    {0.4, sd, 0.4, sd + 0.9}, {0.4, -sd, 0.4, -(sd + 0.9)}, {0.4, sd, 0.4, sd + 0.5}, {0.4, -sd, 0.4, -(sd + 0.5)}, {-en, 0, -(en + 1.0), 0}, {en, 0, en + 1.0, 0},
+    {-en, sd - 0.3, -(en + 0.8), sd + 0.3}, {-en, -(sd - 0.3), -(en + 0.8), -(sd + 0.3)}, {en, sd - 0.3, en + 0.8, sd + 0.3}, {en, -(sd - 0.3), en + 0.8, -(sd + 0.3)}};
+  const auto at = [&](double a, double l) { return dvec2(cx + lx * l + fx * a, cz + lz * l + fz * a); };
+  for (const auto& s : spots) {
+    const dvec2 from = at(s[0], s[1]), to = at(s[2], s[3]);
+    if (!clearAt(to.x, to.y, std::fabs(s[3]) > sd + 0.7 || s[3] == 0 ? 0.4 : 0.32, own)) continue;
+    bool way = true;
+    for (int k = 1; k <= 6 && way; k++) { const dvec2 q = glm::mix(from, to, k / 7.0); way = clearAt(q.x, q.y, 0.06, own); }
+    if (way) { out = dvec3(to.x, to.y, yaw); return true; }
+  }
+  const dvec2 q = at(0.4, sd + 0.9);
+  out = dvec3(q.x, q.y, yaw);
+  return false;
+}
+
 bool Drive::exit(dvec3& out) {
   if (!d_.on || d_.offT > 0 || d_.crash || speed() > 2.0) return false;
   Parked& e = parked[size_t(d_.e)];
@@ -178,18 +198,7 @@ bool Drive::exit(dvec3& out) {
     e.x = d_.x; e.z = d_.z; e.y = s.y + 0.03; e.yaw = d_.yaw; e.pitch = s.pitch; e.roll = s.roll; e.driving = false;
   }
   if (e.smoke) e.smoke->clear();   // (drive.js park: parked, no more steam)
-  // drive.js exitSpot: beside the driver's door (the car's left), else the other side, behind, in front
-  double fx = std::sin(d_.yaw), fz = std::cos(d_.yaw), lx = fz, lz = -fx;
-  const double spots[4][2] = {{0.4, d_.w / 2 + 0.9}, {0.4, -(d_.w / 2 + 0.9)}, {-(d_.half + 1.0), 0}, {d_.half + 1.0, 0}};
-  double ox = d_.x + lx * spots[0][1] + fx * spots[0][0], oz = d_.z + lz * spots[0][1] + fz * spots[0][0];
-  for (auto& s : spots) {
-    double x = d_.x + lx * s[1] + fx * s[0], z = d_.z + lz * s[1] + fz * s[0];
-    // (nothing thin on the way there either: a fence right beside the door)
-    const double k = s[1] != 0 ? (d_.w / 2 + 0.38) / (d_.w / 2 + 0.9) : (d_.half + 0.4) / (d_.half + 1.0);
-    const double mx = s[1] != 0 ? d_.x + lx * s[1] * k + fx * s[0] : d_.x + fx * s[0] * k, mz = s[1] != 0 ? d_.z + lz * s[1] * k + fz * s[0] : d_.z + fz * s[0] * k;
-    if (clearAt(x, z, 0.4, d_.e) && clearAt(mx, mz, 0.28, d_.e)) { ox = x; oz = z; break; }
-  }
-  out = dvec3(ox, oz, d_.yaw);
+  exitSpot(d_.x, d_.z, d_.yaw, d_.w, d_.half, d_.e, out);
   d_.on = false;
   return true;
 }

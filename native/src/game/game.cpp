@@ -3469,10 +3469,12 @@ int runGame(const GameOptions& opt) {
               else if (op == "racedrive") { mpLive.raceDrive = num(1) != 0; if (!mpLive.raceDrive) input.releaseInjected(); }
               else if (op == "render") mpLive.renderFrames = int(num(1, 60));
               else if (op == "seatyaw") { seatYaw = num(1); seatPitch = num(2, -0.05); }
+              else if (op == "speed") { const double v = num(1) / 3.6; player.vel = dvec3(std::sin(player.heading) * v, player.vel.y, std::cos(player.heading) * v); }   // ("speed <km/h>": straight ahead)
               else if (op == "log") {
                 SL_INFO("[mplive] me at (%.2f, %.2f, %.2f) yaw %.2f interior '%s' ride %d; clock %.3f h, server now %.0f", player.pos.x, player.pos.y, player.pos.z, player.heading, mp.interior().c_str(), int(rideKind), mp.hourNow().value_or(-1), mp.net.serverNow());
                 for (auto& [id, r] : mp.players) SL_INFO("[mplive] %s (pid %d) at (%.2f, %.2f, %.2f) yaw %.2f st %d flags 0x%x veh '%s' interior '%s' look %s -> %s", r.name.c_str(), id, r.sm.x, r.sm.y, r.sm.z, r.smYaw, r.st, r.flags, r.veh.c_str(), r.interior.c_str(), r.look.dump().c_str(), mpv.describe(id).c_str());
                 if (mpLiveLog) mpLiveLog();
+                SL_INFO("[mplive] strikes %d, mode %d, rescue helicopter %s", strikes, int(player.mode), heli.rescuing() ? "yes" : "no");
               }
               else if (op == "ride") askRide(word(1));   // ("ride <owner>": ask for a ride in their car)
               else if (op == "allow") { SL_INFO("[mplive] %zu ask for a ride", mp.asks.size()); if (!mp.asks.empty()) mp.answerPerm(mp.asks.front().rid, true); }   // (yes to the first who asks)
@@ -4751,6 +4753,10 @@ int runGame(const GameOptions& opt) {
       else if (step == 2 && simTime > t0 + 9) { say("away for 9 s"); std::fflush(stdout); std::exit(0); }
     }
     if (opt.autotest && at == AT::Ski && off("gotest")) { goTest(player, world); std::fflush(stdout); std::exit(0); }   // (debug: does forward always get you going on skis)
+    if (opt.autotest && at == AT::Ski && off("exittest")) {
+      drive.around.clear(); chalets.fillColliders(drive.around); werk.fillColliders(drive.around); showroom.fillColliders(drive.around, dvec3(-90, 0, 33));
+      exitTest(drive, scenery); std::fflush(stdout); std::exit(0);
+    }
     if (opt.autotest && at == AT::Ski && off("speedtest")) {   // (debug: does the picture shake when you drive fast)
       speedTest(drive, world, transport, [&](const dvec3& p, double yaw) {
         if (drive.active()) { drive.stopNow(); dvec3 ex; if (!drive.exit(ex)) drive.wreckOut(ex); }

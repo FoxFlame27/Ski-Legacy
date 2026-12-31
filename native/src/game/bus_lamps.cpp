@@ -89,7 +89,7 @@ void BusLamps::submit(Renderer& r, VehicleDraw& vd, const Camera& cam, const std
       l.dir = glm::normalize(vec3(glm::dmat3(b.M) * dvec3(0, -0.115, 1)));
       l.color = vec3(1.0f, 0.95f, 0.85f) * (b.mine ? 360.f : 290.f);
       l.range = b.mine ? 60.f : 50.f;
-      l.cosOuter = std::cos(0.54f); l.cosInner = std::cos(0.27f);
+      l.cosOuter = std::cos(0.66f); l.cosInner = std::cos(0.06f);   // (fading out from its middle: a hard rim made the light on the road look like a heap of snow)
       r.addLight(l);
       if (d < 70) {   // (the red it throws on the snow behind it)
         PointLight t;

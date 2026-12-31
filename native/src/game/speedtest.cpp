@@ -1,4 +1,5 @@
 #include "game/speedtest.h"
+#include "world/scenery.h"
 #include "core/log.h"
 #include "engine/renderer.h"
 #include "world/transport.h"
@@ -198,6 +199,40 @@ void speedTest(Drive& drive, World& world, const Transport& t, const std::functi
             frames ? vsum / double(frames) * 3.6 : 0, hops, 100 * airT / std::max(1.0, secs), away, l.c_str(), worstAt.x, worstAt.y, worstAt.z, worstAt.w);
   }
   drive.gatherOthers = others;
+}
+
+void exitTest(const Drive& drive, const Scenery& scenery) {
+  std::vector<Collider> all = scenery.colliders();
+  const size_t map = all.size();
+  all.insert(all.end(), drive.around.begin(), drive.around.end());
+  int tried = 0, shut = 0, inside = 0, through = 0, side[3] = {0, 0, 0}, own = 0;
+  const double W = 1.95, H = 2.35;
+  for (size_t i = 0; i < all.size(); i++) {
+    const Collider& c = all[i];
+    if (c.r >= 0 || c.rail || c.soft || c.low > -1e29 || std::max(c.hw, c.hd) < 1.2 || (i < map && i % 3)) continue;
+    const double cs = std::cos(c.rot), sn = std::sin(c.rot);
+    for (int f = 0; f < 4; f++) for (double gap : {0.12, 0.45, 0.8}) {   // (along each of its sides, the driver's door to it and away from it)
+      const bool alongX = f < 2; const double s = f & 1 ? -1 : 1, off = (alongX ? c.hd : c.hw) + gap + W / 2;
+      if ((alongX ? c.hw : c.hd) < 1.2) continue;
+      const double lx = alongX ? 0 : off * s, lz = alongX ? off * s : 0, x = c.x + lx * cs - lz * sn, z = c.z + lx * sn + lz * cs;
+      const dvec2 d = alongX ? dvec2(cs, sn) : dvec2(-sn, cs);
+      for (int t = 0; t < 2; t++) {
+        const double yaw = std::atan2(d.x, d.y) + t * PI;
+        bool fits = true;   // (the car itself stands free)
+        for (double a = -H; a <= H && fits; a += 0.47) for (double b : {-0.9, 0.0, 0.9}) fits = fits && drive.standsClear(x + std::sin(yaw) * a + std::cos(yaw) * b, z + std::cos(yaw) * a - std::sin(yaw) * b, 0.05);
+        if (!fits) continue;
+        tried++; if (i >= map) own++;
+        dvec3 out(0);
+        if (!drive.exitSpot(x, z, yaw, W, H, -1, out)) { shut++; if (shut < 6) SL_INFO("[exittest] shut in at (%.1f, %.1f) yaw %.2f, gap %.2f", x, z, yaw, gap); continue; }
+        if (!drive.standsClear(out.x, out.y, 0.28)) inside++;
+        const double a = (out.x - x) * std::sin(yaw) + (out.y - z) * std::cos(yaw), b = (out.x - x) * std::cos(yaw) - (out.y - z) * std::sin(yaw);
+        side[std::fabs(a) > H ? 2 : b > 0 ? 0 : 1]++;
+        const dvec2 e(x + std::sin(yaw) * std::clamp(a, -H, H) + std::cos(yaw) * std::clamp(b, -W / 2, W / 2), z + std::cos(yaw) * std::clamp(a, -H, H) - std::sin(yaw) * std::clamp(b, -W / 2, W / 2));
+        for (int k = 1; k < 30; k++) { const dvec2 q = glm::mix(e, dvec2(out.x, out.y), k / 30.0); if (!drive.standsClear(q.x, q.y, 0.02)) { through++; if (through < 6) SL_INFO("[exittest] through something at (%.1f, %.1f) yaw %.2f", x, z, yaw); break; } }
+      }
+    }
+  }
+  SL_INFO("[exittest] %d places (%d of them at the chalets', the workshop's and the dealer's own fences and walls): out at the driver's door %d, the other door %d, behind or in front %d; shut in %d, inside something %d, through something %d", tried, own, side[0], side[1], side[2], shut, inside, through);
 }
 
 } // namespace sl

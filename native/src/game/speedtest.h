@@ -7,6 +7,7 @@
 #include <vector>
 namespace sl {
 class World;
+class Scenery;
 class Transport;
 struct Camera;
 struct Road;
@@ -25,5 +26,7 @@ private:
   std::vector<double> S_[2][5];
   void report();
 };
+/// (debug: SKI_LEGACY_DEBUG=exittest) a car put down close along every thin fence, wall and house: where you get out
+void exitTest(const Drive& drive, const Scenery& scenery);
 void speedTest(Drive& drive, World& world, const Transport& transport, const std::function<bool(const dvec3&, double)>& seat);
 }

@@ -39,6 +39,8 @@ void follow(float& v, float goal, double dt, float speed = 14);
 
 // ---- the pictures (public/ui/kit_*.webp + kit.json, made by the picture script: rendered from the game's own models)
 void load(gfx::Device* dev, platform::Platform* plat);
+/// (photos of single panels: the pictures there and then, not unpacked beside the game)
+void waitForPictures(bool on);
 bool has(const std::string& name);
 /// width / height of a picture (1 when it is missing)
 float aspect(const std::string& name);

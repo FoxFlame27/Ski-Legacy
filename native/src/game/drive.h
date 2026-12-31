@@ -79,7 +79,9 @@ public:
   /// camera sits there
   static dvec3 eyeAt(const CarTemplate& T, double lookYaw, double lookPitch, double lat, double along);
   void setEyeRig(bool ok, const dvec3& local) { eyeRigOk_ = ok; eyeRig_ = local; }
-  void cameraFor(Camera& cam) const { cam.lookAt(camPos_, camLook_); cam.fovY = float(camFov_); cam.nearZ = view_ == View::Cockpit ? 0.05f : 0.1f; }
+  /// (the frame you get in the car has no camera yet: the one you had stays. Until Dec 31 2026 that frame was seen, and its
+  /// ground loaded, from the middle of the map or from where you left your last car)
+  void cameraFor(Camera& cam) const { if (!camPlaced_) return; cam.lookAt(camPos_, camLook_); cam.fovY = float(camFov_); cam.nearZ = view_ == View::Cockpit ? 0.05f : 0.1f; }
   void addDraw(VehicleDraw& draw, const dvec3& cam) const;
   /// (Phase 7) the cars to light / plate (yours: headlights with L or at night, brake lights)
   void carPoses(std::vector<CarPose>& out, const dvec3& cam, double maxD, bool night) const;
@@ -221,7 +223,7 @@ private:
   dvec3 camPos_{0}, camLook_{0};
   double camFov_ = 62, camYaw_ = 0, camPitch_ = 0.17, lastMouse_ = -1e9, lookYaw_ = 0, lookPitch_ = -0.05, shake_ = 0;
   double stopK_ = 0;         // (0..1: the view of a police stop)
-  bool camReady_ = false, lookBackPrev_ = false, eyeRigOk_ = false;
+  bool camPlaced_ = false, camReady_ = false, lookBackPrev_ = false, eyeRigOk_ = false;
   dvec3 eyeRig_{0};
   double wheelSpin_ = 0;
   double knockT_ = -1e9, bangT_ = -1e9, unstuckT_ = -1e9, now_ = 0;

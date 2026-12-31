@@ -522,6 +522,7 @@ int runGame(const GameOptions& opt) {
   Ui ui;
   ui.init(*dev, *plat, paths);
   kit::load(dev.get(), plat.get());
+  kit::waitForPictures(uiOnlyRun);
   if (uiOnlyRun) { Input uiIn; return runUiOnly(*plat, *dev, ui, save, uiIn, opt.png); }
   auto loadingFrame = [&](const char* what, const std::function<void()>& over = {}) {
     if (!over) dev->memTag(what);

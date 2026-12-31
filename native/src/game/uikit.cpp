@@ -5,7 +5,9 @@
 #include "platform/platform.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <future>
 #include <map>
 
 namespace sl::kit {
@@ -34,14 +36,15 @@ std::string commas(std::string t) {
 // ---------------------------------------------------------------- the pictures
 namespace {
 struct Sprite { int atlas = -1; float x = 0, y = 0, w = 0, h = 0; };
-struct Atlas { std::string file; gfx::Texture tex; int w = 0, h = 0; bool tried = false; };
+struct Pixels { int w = 0, h = 0; std::vector<uint8_t> rgba; };
+struct Atlas { std::string file; gfx::Texture tex; int w = 0, h = 0; bool tried = false; std::future<Pixels> coming; };
 struct Store {
   gfx::Device* dev = nullptr;
   platform::Platform* plat = nullptr;
   std::string root;
   std::vector<Atlas> atlases;
   std::map<std::string, Sprite> sprites;
-  bool read = false;
+  bool read = false, wait = false;
 } S;
 
 const Atlas* open(int i) {   // (an atlas is read when something of it is first drawn: opening a shop, not starting the game)
@@ -49,11 +52,22 @@ const Atlas* open(int i) {   // (an atlas is read when something of it is first 
   Atlas& a = S.atlases[size_t(i)];
   if (!a.tried && S.dev && S.plat) {
     a.tried = true;
-    std::vector<uint8_t> file, rgba;
-    if (S.plat->readFile(S.root + a.file, file) && decodeImageRGBA(file, a.w, a.h, rgba) && a.w > 1 && a.h > 1) {
+    // (Dec 31 2026, "no stutters": unpacked beside the game, the page stands two or three frames without them; it held the
+    // game for 40 ms. The menu's own sheet at once: it is read behind the start picture)
+    a.coming = std::async(S.wait || a.file == "kit_menu.webp" ? std::launch::deferred : std::launch::async, [plat = S.plat, path = S.root + a.file] {
+      Pixels p;
+      std::vector<uint8_t> file;
+      if (!plat->readFile(path, file) || !decodeImageRGBA(file, p.w, p.h, p.rgba)) p = Pixels();
+      return p;
+    });
+  }
+  if (a.coming.valid() && a.coming.wait_for(std::chrono::seconds(0)) != std::future_status::timeout) {
+    const Pixels p = a.coming.get();
+    if (p.w > 1 && p.h > 1) {
+      a.w = p.w; a.h = p.h;
       gfx::TextureDesc d;
       d.width = a.w; d.height = a.h; d.format = gfx::TexFormat::RGBA8; d.filter = gfx::Filter::Trilinear; d.wrap = gfx::Wrap::Clamp; d.mipmaps = true;
-      a.tex = S.dev->createTexture(d, rgba.data());
+      a.tex = S.dev->createTexture(d, p.rgba.data());
     } else SL_WARN("menus: picture %s missing", a.file.c_str());
   }
   return a.tex ? &a : nullptr;
@@ -82,13 +96,14 @@ void load(gfx::Device* dev, platform::Platform* plat) {
   if (!plat->readFile(S.root + "kit.json", meta)) { SL_WARN("menus: public/ui/kit.json missing: no product pictures"); return; }
   nlohmann::json j = nlohmann::json::parse(meta.begin(), meta.end(), nullptr, false);
   if (!j.is_object() || !j.contains("files") || !j.contains("sprites")) return;
-  for (const auto& f : j["files"]) { Atlas a; a.file = f.get<std::string>(); S.atlases.push_back(a); }
+  for (const auto& f : j["files"]) { Atlas a; a.file = f.get<std::string>(); S.atlases.push_back(std::move(a)); }
   for (auto it = j["sprites"].begin(); it != j["sprites"].end(); ++it) {
     const auto& v = it.value();
     if (!v.is_array() || v.size() != 5) continue;
     S.sprites[it.key()] = {v[0].get<int>(), v[1].get<float>(), v[2].get<float>(), v[3].get<float>(), v[4].get<float>()};
   }
 }
+void waitForPictures(bool on) { S.wait = on; }
 bool has(const std::string& name) { return S.sprites.count(name) || S.sprites.count(name + "_d"); }
 float aspect(const std::string& name) {
   auto it = S.sprites.find(name);

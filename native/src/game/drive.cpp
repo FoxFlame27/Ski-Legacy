@@ -191,7 +191,7 @@ bool Drive::enter(int idx) {
   if (topF <= 0) topF = d_.dyn->power * 0.88 / e.spec->top;
   topF = std::min(topF, e.spec->mass * e.spec->accel) - 0.015 * e.spec->mass * G;
   d_.dragC = std::max(200.0, topF) / (e.spec->top * e.spec->top);
-  camReady_ = false; lookYaw_ = 0; lookPitch_ = -0.05;
+  camReady_ = false; camPlaced_ = false; lookYaw_ = 0; lookPitch_ = -0.05;
   return true;
 }
 
@@ -986,6 +986,7 @@ void Drive::placeCamera(double dt, const DriveFrameInput& in) {
     camFov_ += (62 + (in.fovSetting - 65) + sp * 0.2 - camFov_) * (1 - std::exp(-dt * 3));
   }
   (void)fx; (void)fz;
+  camPlaced_ = true;
   // shake: a crash (strong, dying away), rough snow at speed (a smooth wobble)
   double k = shake_ * shake_ * 0.16, kr = d.rough * std::min(1.0, sp / 25) * 0.01, tt = in.now;
   if (k > 1e-4) camPos_ += dvec3((rnd() - 0.5) * k, (rnd() - 0.5) * k, (rnd() - 0.5) * k);

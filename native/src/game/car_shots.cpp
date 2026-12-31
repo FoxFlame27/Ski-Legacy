@@ -69,6 +69,7 @@ int carShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
     const VehicleModel* full = models.full(s.name);
     cockpit.use(s.name, full);
     const VehicleModel* vm = full ? full : base;
+    if (const char* e = std::getenv("SKI_LEGACY_SETRIMS")) vm = models.dressed(vm, -1, e);   // (with wheels of that colour)
     const CarSeats* S = full ? carSeatsFor(s.name + "_full") : nullptr;
     if (!S) S = carSeatsFor(s.name);
     CarTemplate T = CarTemplate::of(S, double(vm->size.y));

@@ -27,6 +27,8 @@ namespace sl {
 /// the village photographed all round from three spots, a row by day and a row by night each: what the houses' windows mirror
 /// (textures/street_mirror.webp, tools/street_mirror.py: the same spots; w: how far off the houses stand)
 gfx::Texture streetMirror(gfx::Device& dev, const AssetManager& assets);
+/// a picture of public/ on its own (sRGB, repeating); nothing when it is not there
+gfx::Texture pictureFile(gfx::Device& dev, const AssetManager& assets, const char* name);
 inline const std::array<vec4, 3> STREET_SPOTS = {vec4(-12, 2.2f, -44, 25), vec4(-16, 2.2f, 6, 24), vec4(2, 2.4f, 42, 30)};
 class WindowView {
 public:

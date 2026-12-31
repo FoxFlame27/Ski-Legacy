@@ -32,7 +32,7 @@ void WindowView::clear() {
 }
 
 // (4096 x 1824: read and unpacked it took 64 ms at every door, and 30 MB of the graphics memory)
-static gfx::Texture pictureFile(gfx::Device& dev, const AssetManager& assets, const char* name) {
+gfx::Texture pictureFile(gfx::Device& dev, const AssetManager& assets, const char* name) {
   const std::string p = assets.modelPath("x");
   std::vector<uint8_t> file, px;
   int w = 0, h = 0;

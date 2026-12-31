@@ -4239,7 +4239,7 @@ int runGame(const GameOptions& opt) {
     }
 
     // autotest pilot: tuck down the run, steering toward a point 35 m ahead on its line
-    if (opt.autotest && run && onPiste && at == AT::Ski && !off("autoin") && !off("buswalk")) {   // (the way-in and the bus test hold the stick themselves)
+    if (opt.autotest && run && onPiste && at == AT::Ski && !off("autoin") && !off("buswalk") && !off("dragtest")) {   // (the way-in, the bus and the button lift test hold the keys themselves)
       size_t best = 0;
       double bd = 1e18;
       for (size_t i = 0; i < run->pts.size(); i++) {
@@ -6756,6 +6756,17 @@ int runGame(const GameOptions& opt) {
       const double t = simTime - t0;
       if (t > 4 && upAt < 0 && !drags.active() && offAt < 0) { drags.start(size_t(li), player); SL_INFO("[dragtest] in the queue"); upAt = -2; }
       if (upAt == -2 && drags.pulled()) { upAt = t; SL_INFO("[dragtest] on the plate after %.1f s", t); }
+      // (SKI_LEGACY_DRAGKEYS=<a>,<b>,<c>: Space held from a to b seconds into the pull, E at c: twice as fast, and skipped)
+      if (const char* e = std::getenv("SKI_LEGACY_DRAGKEYS"); e && upAt >= 0 && offAt < 0) {
+        double a = 1e9, b = 1e9, c = 1e9; std::sscanf(e, "%lf,%lf,%lf", &a, &b, &c);
+        const double u = t - upAt;
+        static bool was = false, pressed = false; static dvec3 from; static double since = 0, said = 0;
+        const bool on = u >= a && u < b;
+        if (on != was) { input.inject(Action::Jump, on); was = on; from = player.pos; since = t; }
+        if (t > said + 1) { if (since > 0 && t > since + 0.5) SL_INFO("[dragtest] %s: %.2f m/s, hint '%s', prompt '%s'", on ? "Space held" : "normal", glm::length(player.pos - from) / (t - since), rideLine.c_str(), prompt.c_str()); if (since == 0) { from = player.pos; since = t; } said = t; }
+        if (u >= c && !pressed) { pressed = true; input.inject(Action::Interact, true); SL_INFO("[dragtest] E pressed at %.1f %.1f %.1f", player.pos.x, player.pos.y, player.pos.z); }
+        else if (pressed) input.inject(Action::Interact, false);
+      }
       if (upAt >= 0 && !drags.active() && offAt < 0) { offAt = t; next = t; SL_INFO("[dragtest] off after %.1f s", t); }
       if (upAt >= 0 && offAt < 0) { static const double from[4] = {0.0, 0.9, 1.6, -0.6}; player.debugCamYaw(player.heading + PI + from[n % 4]); }   // (from behind, from the side)
       if (std::getenv("SKI_LEGACY_DRAGFP") && upAt >= 0 && offAt < 0 && t > upAt + 4) {   // (through your own eyes: ahead, then down at the disc and the skis)

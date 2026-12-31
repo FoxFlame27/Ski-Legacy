@@ -184,7 +184,10 @@ bool Drive::exit(dvec3& out) {
   double ox = d_.x + lx * spots[0][1] + fx * spots[0][0], oz = d_.z + lz * spots[0][1] + fz * spots[0][0];
   for (auto& s : spots) {
     double x = d_.x + lx * s[1] + fx * s[0], z = d_.z + lz * s[1] + fz * s[0];
-    if (clearAt(x, z, 0.4, d_.e)) { ox = x; oz = z; break; }
+    // (nothing thin on the way there either: a fence right beside the door)
+    const double k = s[1] != 0 ? (d_.w / 2 + 0.38) / (d_.w / 2 + 0.9) : (d_.half + 0.4) / (d_.half + 1.0);
+    const double mx = s[1] != 0 ? d_.x + lx * s[1] * k + fx * s[0] : d_.x + fx * s[0] * k, mz = s[1] != 0 ? d_.z + lz * s[1] * k + fz * s[0] : d_.z + fz * s[0] * k;
+    if (clearAt(x, z, 0.4, d_.e) && clearAt(mx, mz, 0.28, d_.e)) { ox = x; oz = z; break; }
   }
   out = dvec3(ox, oz, d_.yaw);
   d_.on = false;
@@ -199,7 +202,11 @@ bool Drive::wreckOut(dvec3& out) {
   Parked& e = parked[size_t(d_.e)];
   e.wreckM = carMatrix(); e.wreckPose = true; e.wrecked = true; e.wreckT = 0;
   e.x = d_.x; e.z = d_.z; e.y = world_.groundHeight(d_.x, d_.z, d_.y + 1) + 0.03; e.yaw = d_.yaw; e.driving = false;
-  const double sg = d_.crashRollTo > 0.1 ? -1 : 1;   // (on its left side: out to the right)
+  double sg = d_.crashRollTo > 0.1 ? -1 : 1;   // (on its left side: out to the right)
+  if (std::fabs(d_.crashRollTo) < 0.1) {   // (on its wheels: the side that is free)
+    auto open = [&](double g) { for (double r : {0.4, 0.9, 1.4}) if (!clearAt(d_.x + std::cos(d_.yaw) * g * (d_.w / 2 + r), d_.z - std::sin(d_.yaw) * g * (d_.w / 2 + r), 0.3, d_.e)) return false; return true; };
+    if (!open(sg) && open(-sg)) sg = -sg;
+  }
   const double sx = std::cos(d_.yaw) * sg, sz = -std::sin(d_.yaw) * sg;
   out = dvec3(d_.x + sx * (d_.w / 2 + 1.4), d_.z + sz * (d_.w / 2 + 1.4), d_.yaw + PI / 2 * sg);
   d_.on = false; d_.crash = false; d_.crashRoll = d_.crashRollTo = 0; d_.vx = d_.vz = 0;

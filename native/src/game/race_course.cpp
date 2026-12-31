@@ -677,7 +677,6 @@ void RaceCourses::startArea(Site& s, AssetManager& assets, const FontSet& fonts)
   const Course& c = *s.c;
   const dvec3 o = s.start; const double yaw = s.startYaw + PI;   // (modelled looking up the run: -z goes down it)
   put(part(assets, "rc_hall", 4096), o, yaw, 2600, 200);
-  for (double x : {-5.178, -3.746, 3.746, 5.178}) for (double q : {-1.0, 1.0}) addScreen("race:" + c.id, o, yaw, dvec3(x, 2.032, 9.924 + q * 0.011), dvec3(0, 0, q), 0.184f, 0.045f, 16, 0.003);
   put(part(assets, "rc_yard"), o, yaw, 1300);
   put(part(assets, "rc_gates"), o, yaw, 500, 60);
   // walls, the timekeepers' cabin, the posts between the wands, what stands in the yard
@@ -917,7 +916,7 @@ void RaceCourses::finishArea(Site& s, AssetManager& assets, const FontSet& fonts
     put(buildModel(*dev_, {{std::move(q), lit}}, "finish_screen"), p, y, 2200, 0);
     box(p, y, -4.1, -1.7, -1.4, 0.4, 7); box(p, y, 0.9, 3.4, -1.4, 0.4, 7);
   }
-  { const dvec3 p = level(S * 20.0, -9); const double y = facing(0.9); put(part(assets, "rc_tower"), p, y, 1600, 140); for (double q : {-1.0, 1.0}) addScreen("tower:" + c.id, p, y, dvec3(1.05, 5.328, -1.586 + q * 0.003), dvec3(0, 0, q), 0.480f, 0.283f, 25, 0.004); box(p, y, -1.7, 1.7, -3.2, 0.2, 5); }
+  { const dvec3 p = level(S * 20.0, -9); const double y = facing(0.9); put(part(assets, "rc_tower"), p, y, 1600, 140); for (double q : {-1.0, 1.0}) addScreen("tower:" + c.id, p, y, dvec3(1.05, 5.328, -1.620 + q * 0.032), dvec3(0, 0, q), 0.480f, 0.283f, 25, 0.004); box(p, y, -1.7, 1.7, -3.2, 0.2, 5); }
   { const dvec3 p = level(S * 20.2, 14); const double y = facing(0.4); put(part(assets, "rc_leader", 1024), p, y, 700); box(p, y, -1.65, 1.8, -1.55, -0.75, 2.6); box(p, y, 1.8, 2.9, -1.0, -0.35, 1.2); }
   {
     const dvec3 p = level(S * 20.6, 48); const double y = facing(0.0);

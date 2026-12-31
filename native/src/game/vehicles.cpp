@@ -1,5 +1,6 @@
 #include "core/flat_map.h"
 #include "game/vehicles.h"
+#include "game/window_view.h"
 #include "engine/beside.h"
 #include "engine/beside_assets.h"
 #include "engine/tex_stream.h"
@@ -592,6 +593,7 @@ const VehicleModel* VehicleModels::dressed(const VehicleModel* vm, int finish, c
     const bool black = std::string(rim.id) == "black";
     auto tyre = [](std::string n) {   // (dressCar: /tire|tyre|rubber|disk|disc|rotor|brake|break|calip|callip/i)
       std::transform(n.begin(), n.end(), n.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
+      if (n == "tire_rims") return false;   // (the Tesla's wheels themselves)
       for (const char* k : {"tire", "tyre", "rubber", "disk", "disc", "rotor", "brake", "break", "calip", "callip"}) if (n.find(k) != std::string::npos) return true;
       return false;
     };
@@ -601,6 +603,18 @@ const VehicleModel* VehicleModels::dressed(const VehicleModel* vm, int finish, c
       m->sameShape();
       for (Material& q : m->materials) {
         if (tyre(q.name)) continue;
+        // (the spokes of these are black in their own pictures, and a colour on black stays black: in silver for a colour of
+        // your own; tyre, disc and badge are in the same pictures and stay as they were)
+        if (q.baseTex && !black && dev_ && assets_) {
+          static const std::pair<const char*, const char*> DARK[] = {{"taycan_turbo_s_wheel", "textures/rims/porsche_taycan.webp"}, {"TNR_Rim127A", "textures/rims/lamborghini_huracan.webp"}, {"GRYarisRewardRecycled_2021_Wheel", "textures/rims/toyota_gr_yaris.webp"}};
+          static std::map<const char*, gfx::Texture> silver;
+          for (const auto& [part, file] : DARK) {
+            if (q.name.find(part) == std::string::npos) continue;
+            auto [at, first] = silver.try_emplace(file);
+            if (first) at->second = pictureFile(*dev_, *assets_, file);
+            if (at->second) q.baseTex = at->second;
+          }
+        }
         // (a plain rim: the colour picked, not that colour on its own silver)
         q.baseColor = vec4(!q.baseTex && q.metallic > 0.5f ? lin : vec3(q.baseColor) * lin, q.baseColor.w);
         if (black) q.roughness = std::min(q.roughness, 0.3f);

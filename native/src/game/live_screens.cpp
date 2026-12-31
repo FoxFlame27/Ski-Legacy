@@ -266,7 +266,7 @@ void LiveScreens::show(const std::string& what, Pic& p, float aspect) {
         Canvas2D g(w, h, &F); const float X = float(w), Y = float(h);
         g.fillStyle("#0b1626"); g.fillRect(0, 0, X, Y); g.fillStyle(RED); g.fillRect(0, 0, X, Y * 0.2f);
         put(g, name, X * 0.03f, Y * 0.155f, Y * 0.16f, X * 0.72f, "#ffffff", "left", "italic 700 "); put(g, now, X * 0.97f, Y * 0.155f, Y * 0.16f, X * 0.2f, "#ffffff", "right", "700 ");
-        const std::pair<std::string, std::string> R[3] = {{"Snow surface", sky}, {"Air", deg}, {"Wind", std::to_string(wind) + " km/h"}};
+        const std::pair<std::string, std::string> R[3] = {{"Weather", sky}, {"Air", deg}, {"Wind", std::to_string(wind) + " km/h"}};
         for (int k = 0; k < 3; k++) { const float y = Y * (0.40f + 0.20f * float(k)); put(g, R[k].first, X * 0.03f, y, Y * 0.12f, X * 0.45f, "#9fb3d6"); put(g, R[k].second, X * 0.97f, y, Y * 0.14f, X * 0.5f, "#ffffff", "right", "700 "); }
         return upright(g);
       };

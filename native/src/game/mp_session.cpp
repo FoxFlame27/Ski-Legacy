@@ -1040,6 +1040,8 @@ void Multiplayer::updateRemotes(double dt) {
     const RemotePlayer::Snap* use = a ? a : &r.slot(r.count - 1);
     if (a && b) {
       double f = std::clamp((t - a->v[0]) / std::max(1.0, b->v[0] - a->v[0]), 0.0, 1.0);
+      // (put somewhere else between the two rows: there or here, never the kilometres between)
+      if (const double gx = b->v[1] - a->v[1], gz = b->v[3] - a->v[3], far = std::hypot(gx, gz); far > 30 && far > 0.13 * (b->v[0] - a->v[0])) f = f < 0.5 ? 0 : 1;
       auto L = [&](int i) { return a->v[i] + (b->v[i] - a->v[i]) * f; };
       x = L(1); y = L(2); z = L(3); vx = L(5); vy = L(6); vz = L(7); crouch = L(9); lean = L(10);
       yaw = a->v[4] + wrapPi(b->v[4] - a->v[4]) * f;

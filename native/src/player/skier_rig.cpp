@@ -558,6 +558,7 @@ void SkierRig::snapPose() {
   for (auto& p : plant_) p.t = 1;
   sk_.init = false; poleDirOk_ = false; poleShow_[0].own = poleShow_[1].own = -1;
   fj_.init = false; fj_.w = 0;
+  headOk_ = false; turnR_ = turnW_ = 0;   // (put down somewhere else: no turning steps on the skis from the way you faced before)
 }
 
 void SkierRig::setSkisVisible(bool v) {

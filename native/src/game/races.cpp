@@ -15,6 +15,7 @@
 #include "game/race_bots.h"
 #include "game/race_course.h"
 #include "world/snowtrails.h"
+#include <chrono>
 #include <cctype>
 #include <cstring>
 #include <cstdlib>
@@ -114,6 +115,7 @@ struct Races::Session {
   bool mp = false;   // (startMp) a race with the other players: the server's start, ranking and prize
   enum class St { Grid, Race, Finished, Results, Done } st = St::Grid;
   double t = 0, clock = 0, penalty = 0;
+  std::chrono::steady_clock::time_point goReal;   // (mp) the moment of GO: the same for everyone, however slow a computer's frames are
   int nextCp = 1, lastCp = 0, nextGate = 0;
   double prevS = 0, prevLat = 0, progS = 0, progT = 0, offT = 0, fellT = 0, crashT = -1, wrongT = 0;
   std::vector<int> missed;
@@ -151,7 +153,7 @@ struct Races::Session {
   std::unique_ptr<racecine::ReplayBuffer> rep;
   std::unique_ptr<racecine::Podium> podium;
   std::unique_ptr<racecine::ReplayDirector> replay;
-  bool podiumDone = false, replayEnding = false, camOn = false, hasResults = false;
+  bool podiumDone = false, replayEnding = false, camOn = false, hasResults = false, recorded = false;
   racecine::CineCam cam;
   double cineT = 0;        // real s since this cinematic began (keys held from before: ignored for 0.4 s)
   double podiumHideT = -1; // when the podium's lower third and bars went (SKIP, or the results came up)
@@ -190,6 +192,8 @@ int Races::gatesPassed() const { return s_ ? s_->nextGate : 0; }
 
 void Races::abort() {
   if (!s_) return;
+  // (given up in the middle of an online race: the others see it at once and do not wait for you)
+  if (s_->mp && s_->st < Session::St::Finished && !starting_ && c_.raceFinished) c_.raceFinished(0, 0, true);
   if (c_.slowCancel) c_.slowCancel();
   endCine();
   s_.reset();
@@ -555,7 +559,9 @@ void Races::debugSkip(double toFinish) {
 }
 
 bool Races::startMp(const Course& co, int slot, double secondsToGo, bool practice) {
+  starting_ = true;   // (an old race goes away for this one: nothing given up)
   if (s_) abort();
+  starting_ = false;
   noField_ = true;
   const bool ok = start(co, 0, false, practice, true);
   noField_ = false;
@@ -574,6 +580,7 @@ bool Races::startMp(const Course& co, int slot, double secondsToGo, bool practic
   // (session.js syncGo) the 3-2-1-GO ends at the server's start: the same moment for everyone in the race
   const double goAt = LEAD_IN + 3;
   s.t = goAt - std::max(0.0, secondsToGo);
+  s.goReal = std::chrono::steady_clock::now() + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(std::max(0.0, secondsToGo)));
   SL_INFO("race: multiplayer race on %s: slot %d (s %.1f, lat %+.1f), GO in %.2f s%s", co.name.c_str(), slot, q, lat, secondsToGo, practice ? " (practice)" : "");
   return true;
 }
@@ -609,6 +616,9 @@ void Races::finishPlayer() {
   s.st = Session::St::Finished;
   s.finalTime = s.rawTime + s.penalty;
   s.finishT = s.t;
+  // (Dec 31 2026) to the server at the line, the penalties apart: it went out with the results screen, seconds later and with
+  // the penalties inside, so the server took its own clock instead (longer, and without your missed gates)
+  if (c_.online && c_.raceFinished) c_.raceFinished(s.rawTime, s.penalty, false);
   s.resultsAt = s.t + RESULTS_DELAY;
   // records.js submitTime: PB, medal by time, splits, runs (at the line: a quit before the results loses nothing)
   if (!s.practice) {
@@ -623,6 +633,7 @@ void Races::finishPlayer() {
   }
   int ahead = 0;
   for (auto& b : s.bots) ahead += b->finished && b->finishTime < s.finalTime;
+  if (s.mp && c_.raceRivals) for (const PlayCtx::RaceRival& r : c_.raceRivals()) ahead += !r.dnf && r.time >= 0 && r.time < s.finalTime;
   // (session.js: finishers heading for a lane too close to where you ski out pick another one)
   for (auto& b : s.bots)
     if (b->parked && !b->stopped && std::fabs(b->parkLat - s.platL) < 2.6) {
@@ -636,34 +647,12 @@ void Races::finishPlayer() {
   if (!s.practice) if (const char* m = medalForTime(s.finalTime, *s.c)) sounds.push_back(std::string("medal:") + m);
 }
 
-void Races::showResults() {
+/// your place into the records (records.js submitPlace)
+void Races::recordPlace() {
   Session& s = *s_;
-  s.st = Session::St::Results;
-  sounds.push_back("results");
-  // the order: finished racers by time; the ones still out by their projected time
-  struct Row { std::string name; double t; bool you; };
-  std::vector<Row> rows{{"You", s.finalTime, true}};
-  for (auto& b : s.bots) {
-    rows.push_back({b->name, b->projectFinish(), false});
-  }
-  // (session.js raceResultFor / the live board) a race with the other players: their finishes so far, the rest
-  // behind them (still racing or out)
-  if (s.mp && c_.raceRivals) for (const PlayCtx::RaceRival& r : c_.raceRivals()) rows.push_back({r.name + (r.dnf ? " (DNF)" : r.time < 0 ? " (racing)" : ""), r.dnf ? 1e7 : r.time < 0 ? 1e6 : r.time, false});
-  std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.t < b.t; });
-  for (size_t i = 0; i < rows.size(); i++) if (rows[i].you) s.place = int(i) + 1;
-  int field = int(rows.size());
-  if (c_.online && c_.raceFinished) c_.raceFinished(s.finalTime, false);
-  if (s.mp && !s.practice && c_.racePrize) { const int pz = c_.racePrize(); if (pz > 0) s.prize = pz; }   // (the server pays; its 'money' brings it in)
-  // the prize (freeworld.js prize / busracedefs.js busRacePrize) and records.js submitPlace
-  if (s.forMoney) {
-    if (s.c->bus) {
-      bool podium = s.place >= 1 && s.place <= 3 && s.place < field;
-      double share = podium ? BUS_SHARE[s.place - 1] : s.finalTime <= s.c->par ? 0.4 : 0.3;
-      s.prize = int(std::round(s.c->reward * share));
-    } else s.prize = s.place <= 3 ? int(std::round(prizeFor(*s.c, s.ai) * PRIZE_SHARE[s.place - 1])) : 0;
-    if (s.prize > 0) c_.earn(s.prize);
-  }
-  if (!s.practice) {
+  if (s.recorded || s.practice) return;
+  s.recorded = true;
+  {
     nlohmann::json& r = c_.save->data("records")[s.c->id];
     if (r.is_object()) {
       const char* m = s.place == 1 ? "gold" : s.place == 2 ? "silver" : s.place == 3 ? "bronze" : nullptr;
@@ -674,8 +663,66 @@ void Races::showResults() {
       const char* k = AI_KEY[s.ai];
       if (!bd.contains(k) || !bd[k].is_number() || s.place < bd[k].get<int>()) bd[k] = s.place;
     }
-    if (s.place == 1) c_.save->stats.wins++;
   }
+  if (s.place == 1) c_.save->stats.wins++;
+  c_.save->markDirty();
+}
+
+/// (Dec 31 2026) an online race's results while the others are still coming down: whoever is in takes their place, by the
+/// server's times. The first over the line and the last both read "Winner" before
+void Races::settleOnline() {
+  Session& s = *s_;
+  if (!s.hasResults || !s.mp || s.practice || !c_.raceRivals) return;
+  const PlayCtx::RaceOwn own = c_.raceOwn ? c_.raceOwn() : PlayCtx::RaceOwn();
+  struct Row { std::string name; double t; bool you; };
+  std::vector<Row> rows{{"You", own.time > 0 ? own.time : s.finalTime, true}};
+  for (const PlayCtx::RaceRival& r : c_.raceRivals()) rows.push_back({r.name + (r.dnf ? " (DNF)" : r.time < 0 ? " (racing)" : ""), r.dnf ? 1e7 : r.time < 0 ? 1e6 : r.time, false});
+  std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.t < b.t; });
+  int place = 1;
+  for (size_t i = 0; i < rows.size(); i++) if (rows[i].you) place = int(i) + 1;
+  if (own.final && own.place > 0) place = own.place;
+  RaceResults& R = s.res;
+  bool same = R.rows.size() == rows.size() && R.place == place;
+  for (size_t i = 0; same && i < rows.size(); i++) same = R.rows[i].name == rows[i].name && std::fabs(R.rows[i].time - rows[i].t) < 1e-6;
+  if (!same) {
+    s.place = R.place = place;
+    R.medal = place <= 3 && rows.size() > 1 ? place : 0;
+    R.rows.clear();
+    for (const Row& r : rows) R.rows.push_back({r.name, r.t, r.t - rows[0].t, r.you, false});
+    SL_INFO("race: online results: place %d of %zu%s", place, rows.size(), own.final ? ", everyone is in" : "");
+  }
+  if (own.final) recordPlace();
+}
+
+void Races::showResults() {
+  Session& s = *s_;
+  s.st = Session::St::Results;
+  sounds.push_back("results");
+  // the order: finished racers by time; the ones still out by their projected time
+  struct Row { std::string name; double t; bool you; };
+  std::vector<Row> rows{{"You", s.finalTime, true}};
+  // (online the server's own time for you, so the order here is the order everyone sees)
+  if (s.mp && c_.raceOwn) if (const double t = c_.raceOwn().time; t > 0) rows[0].t = t;
+  for (auto& b : s.bots) {
+    rows.push_back({b->name, b->projectFinish(), false});
+  }
+  // (session.js raceResultFor / the live board) a race with the other players: their finishes so far, the rest
+  // behind them (still racing or out)
+  if (s.mp && c_.raceRivals) for (const PlayCtx::RaceRival& r : c_.raceRivals()) rows.push_back({r.name + (r.dnf ? " (DNF)" : r.time < 0 ? " (racing)" : ""), r.dnf ? 1e7 : r.time < 0 ? 1e6 : r.time, false});
+  std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.t < b.t; });
+  for (size_t i = 0; i < rows.size(); i++) if (rows[i].you) s.place = int(i) + 1;
+  int field = int(rows.size());
+  if (s.mp && !s.practice && c_.racePrize) { const int pz = c_.racePrize(); if (pz > 0) s.prize = pz; }   // (the server pays; its 'money' brings it in)
+  // the prize (freeworld.js prize / busracedefs.js busRacePrize) and records.js submitPlace
+  if (s.forMoney) {
+    if (s.c->bus) {
+      bool podium = s.place >= 1 && s.place <= 3 && s.place < field;
+      double share = podium ? BUS_SHARE[s.place - 1] : s.finalTime <= s.c->par ? 0.4 : 0.3;
+      s.prize = int(std::round(s.c->reward * share));
+    } else s.prize = s.place <= 3 ? int(std::round(prizeFor(*s.c, s.ai) * PRIZE_SHARE[s.place - 1])) : 0;
+    if (s.prize > 0) c_.earn(s.prize);
+  }
+  if (!s.practice && !s.mp) recordPlace();   // (online once everyone is in: settleOnline)
   c_.save->markDirty();
   lastRows.clear();
   for (size_t i = 0; i < rows.size() && i < 15; i++) lastRows.push_back(ordinal(int(i) + 1) + "  " + rows[i].name + "  " + fmtRaceTime(rows[i].t));
@@ -684,7 +731,7 @@ void Races::showResults() {
   R = RaceResults();
   R.courseName = s.c->name;
   R.trial = s.practice;
-  R.difficulty = s.practice ? "" : s.c->bus ? "Free race" : AI_LABEL[s.ai];
+  R.difficulty = s.practice ? "" : s.mp ? "Online race" : s.c->bus ? "Free race" : AI_LABEL[s.ai];
   R.rating = s.c->difficulty;
   R.place = s.practice ? 0 : s.place;
   R.time = s.finalTime;
@@ -1075,6 +1122,7 @@ void Races::hudCine(Ui& ui) {
 void Races::confirmResults() {
   if (!s_) return;
   if (c_.slowCancel) c_.slowCancel();
+  if (s_->mp && s_->hasResults) recordPlace();   // (gone before the last one was in: the place you have now)
   endCine();   // (the podium behind the results)
   if (c_.menus->dialogOpen()) c_.menus->close();
   const RaceCourses::Office* home = s_->c && !s_->stand && c_.courses ? c_.courses->officeOf(s_->c->id) : nullptr;
@@ -1123,6 +1171,7 @@ void Races::update(double dt) {
   const int respawned = s.respawns;
   // (session.js raceResult) finished before the others: the server's prize comes with its result, once everyone is in
   // (or out); the results screen shows it as it arrives
+  settleOnline();
   if (s.hasResults && s.mp && !s.practice && c_.racePrize) {
     const int pz = c_.racePrize();
     if (pz > 0 && pz != s.res.prize) { s.prize = s.res.prize = pz; SL_INFO("race: the server's prize $%d (results screen updated)", pz); }
@@ -1139,6 +1188,8 @@ void Races::update(double dt) {
   Player& pl = *c_.player;
   s.t += dt;
   double goAt = LEAD_IN + 3;
+  // (online the countdown and your time run on the real clock: a frame that took long lost its time, so you started after the others)
+  if (s.mp && (s.st == Session::St::Grid || s.st == Session::St::Race)) s.t = goAt + std::chrono::duration<double>(std::chrono::steady_clock::now() - s.goReal).count();
   if (s.st == Session::St::Grid) {
     pl.vel = dvec3(0);
     int k = int(std::ceil(goAt - s.t));

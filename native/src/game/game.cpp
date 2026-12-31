@@ -1391,6 +1391,16 @@ int runGame(const GameOptions& opt) {
       }
     return out;
   };
+  pc.raceOwn = [&]() {
+    PlayCtx::RaceOwn o;
+    if (!mp.raceStart_.is_object() && mp.raceResult.is_object() && mp.raceResult.contains("order")) {
+      for (auto& e : mp.raceResult["order"]) if (e.value("pid", 0) == mp.pid) {
+        if (e.contains("time") && e["time"].is_number()) o.time = e["time"].get<double>() / 1000;
+        o.place = e.value("place", 0); o.final = true;
+      }
+    } else if (auto it = mp.raceDone.find(mp.pid); it != mp.raceDone.end() && it->second.contains("time") && it->second["time"].is_number()) o.time = it->second["time"].get<double>() / 1000;
+    return o;
+  };
   pc.racePrize = [&]() {
     if (!mp.raceResult.is_object() || !mp.raceResult.contains("order")) return -1;
     for (auto& o : mp.raceResult["order"]) if (o.value("pid", 0) == mp.pid) return int(o.value("prize", 0.0));
@@ -1401,9 +1411,9 @@ int runGame(const GameOptions& opt) {
     if (pc.data) for (const Course& c : pc.data->busRaces) if (c.id == race) return c.name;
     return race;
   };
-  pc.raceFinished = [&](double t, bool dnf) {
+  pc.raceFinished = [&](double raw, double penalty, bool dnf) {
     if (mpRaceRid < 0) return;
-    mp.net.request("raceFinish", {{"rid", mpRaceRid}, {"time", std::llround(t * 1000)}, {"raw", std::llround(t * 1000)}, {"pen", 0}, {"dnf", dnf}}, [](const net::NetResult&) {});
+    mp.net.request("raceFinish", {{"rid", mpRaceRid}, {"time", std::llround((raw + penalty) * 1000)}, {"raw", std::llround(raw * 1000)}, {"pen", std::llround(penalty * 1000)}, {"dnf", dnf}}, [](const net::NetResult&) {});
     mpRaceRid = -1;
   };
   pc.onJail = [&](double seconds, const std::string& reason, bool onFoot) {
@@ -1602,6 +1612,7 @@ int runGame(const GameOptions& opt) {
                                    int(races.active()), int(races.mpRace()), int(races.finished()), int(races.resultsUp()), races.place(), races.raceTime(), races.progress(),
                                    (long long)save.money, mp.raceQueued.c_str(), mp.raceQueues.size(), int(mp.raceStart_.is_object()));
     if (c[0] == "raceok" && races.resultsUp()) races.confirmResults();
+    if (c[0] == "raceabort") races.abort();
     if (c[0] == "wxlog") SL_INFO("[mplive] clock: hour %.3f (server %.3f) weather %s (server %s, upcoming %s in %.0f s) snow %.3f cloud %.3f mist %.3f wind %.3f frozen %d",
                                  hour, mp.hourNow().value_or(-1), weather.label().c_str(), mp.weather().c_str(), mp.upcomingWeather().c_str(), mp.upcomingIn(), weather.snow, weather.cloud, weather.mist, weather.wind, int(weather.frozen));
     if (c[0] == "lift" && c.size() > 2 && size_t(std::atoi(c[1].c_str())) < lifts.lines().size()) {
@@ -3413,6 +3424,15 @@ int runGame(const GameOptions& opt) {
               const double T = mp.net.serverNow();
               if (long(T / 5000) != busQ) { busQ = long(T / 5000); SL_INFO("[buslog] %ld %.0f%s", busQ * 5000, T, buses.debugFleet().c_str()); }
             }
+            if (const Course* rc = mpLive.raceDrive && races.active() ? races.courseById(races.courseId()) : nullptr) {
+              const bool go = !races.finished() && !races.frozen();
+              const CourseLine::Proj pr = rc->line.project(player.pos.x, player.pos.z, races.progress() + rc->start.s, 120);
+              const dvec3 to = rc->line.point(std::min(rc->line.length(), pr.s + 26), 0);
+              const double err = wrapPi(std::atan2(to.x - player.pos.x, to.z - player.pos.z) - player.heading), sp = player.speed();
+              input.inject(Action::Forward, go && sp < 19);
+              input.inject(Action::Back, go && (sp > 25 || (std::fabs(err) > 0.7 && sp > 12)));
+              input.injectMove(go ? -float(clamp(err * 2.4, -1, 1)) : 0.f, go && sp < 19 ? 1.f : 0.f);
+            }
             for (const auto& c : mpLive.poll(frameDt)) {
               auto num = [&](size_t i, double d = 0) { return c.size() > i ? std::atof(c[i].c_str()) : d; };
               auto word = [&](size_t i) { return c.size() > i && c[i] != "-" ? c[i] : std::string(); };
@@ -3437,6 +3457,7 @@ int runGame(const GameOptions& opt) {
               else if (op == "key") { static const std::pair<const char*, Action> KEYS[] = {{"forward", Action::Forward}, {"back", Action::Back}, {"left", Action::Left}, {"right", Action::Right}, {"jump", Action::Jump}, {"interact", Action::Interact}, {"sprint", Action::Sprint}, {"view", Action::View}, {"skis", Action::Skis}, {"horn", Action::Horn}, {"duty", Action::Duty}};
                 for (auto& [n, a] : KEYS) if (word(1) == n) input.inject(a, num(2) != 0); }
               else if (op == "png" && !opt.png.empty()) pendingPng = pngVariant(opt.png, word(1).c_str());
+              else if (op == "racedrive") { mpLive.raceDrive = num(1) != 0; if (!mpLive.raceDrive) input.releaseInjected(); }
               else if (op == "render") mpLive.renderFrames = int(num(1, 60));
               else if (op == "seatyaw") { seatYaw = num(1); seatPitch = num(2, -0.05); }
               else if (op == "log") {

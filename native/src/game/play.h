@@ -75,7 +75,7 @@ struct PlayCtx {
   int mpPid = 0;                                                    // your player id in the world (multiplayer)
   std::function<void(int64_t amount, const std::string& source)> earnFrom;   // payouts by source ('job', 'sell')
   std::function<void(const std::string& race)> raceSolo;            // a practice race at the server
-  std::function<void(double time, bool dnf)> raceFinished;          // your finish, at the line
+  std::function<void(double raw, double penalty, bool dnf)> raceFinished;   // your finish, at the line: the time and the gate penalties apart
   /// (session.js raceJoin / the queue) a race with the other players in the world: join its queue; its state
   std::function<void(const std::string& race)> raceJoin;
   std::function<void()> raceLeave;
@@ -84,6 +84,8 @@ struct PlayCtx {
   /// the other racers of the race you are in: name, time (s; < 0 still racing), dnf; and your prize from the server's
   /// result (-1: not in yet)
   struct RaceRival { std::string name; double time = -1; bool dnf = false; };
+  struct RaceOwn { double time = -1; int place = 0; bool final = false; };   // (your own line on the server: the time it took, your place once everyone is in)
+  std::function<RaceOwn()> raceOwn;
   std::function<std::vector<RaceRival>()> raceRivals;
   std::function<int()> racePrize;
   std::function<std::string(int plot)> chaletOwner;                 // another player's chalet ("" none)

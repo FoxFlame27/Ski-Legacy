@@ -107,6 +107,8 @@ private:
   void respawn(const char* why);
   void finishPlayer();
   void showResults();
+  void recordPlace();
+  void settleOnline();
   void presentResults();
   // the broadcast presentation (session.js: recordReplay, startPodium, startReplay, finishReplay, endCine, updateCine)
   void recordReplay();
@@ -123,6 +125,7 @@ private:
   void hudCine(Ui& ui);
   struct Session;
   PlayCtx& c_;
+  bool starting_ = false;
   bool noField_ = false;   // (startMp: the other players instead of the AI field)
   int standCourse_ = 0, standDiff_ = 1;   // (the stand remembers your last pick)
   Ui* ui_ = nullptr;   // (the frame's 2D layer: the results screen draws from the menus' frame)

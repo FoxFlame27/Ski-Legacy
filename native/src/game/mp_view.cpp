@@ -369,7 +369,8 @@ void MpView::poseRig(const RemotePlayer& r, People& people, int kind, const dvec
   SkierRig& rig = a.R.rig;
   // the gait's speed: the row's velocity, but never more than they really move here (smoothed): standing still
   // (paused mid-run, a stalled row) they stand idle, not running on the spot
-  const double step = a.mHas ? std::hypot(pos.x - a.mx, pos.z - a.mz) : 0;
+  double step = a.mHas ? std::hypot(pos.x - a.mx, pos.z - a.mz) : 0;
+  if (step > 30 && step > 120 * dt) { a.snap = true; a.mspd = 0; step = 0; }   // (put somewhere else: onto the start grid, back at a gate)
   a.mx = pos.x; a.mz = pos.z; a.mHas = true;
   if (dt > 0) a.mspd += (std::min(60.0, step / dt) - a.mspd) * (1 - std::exp(-dt * 6));
   const double speed = std::min(std::hypot(r.vel.x, r.vel.z), a.mspd * 1.25 + 0.1);

@@ -627,7 +627,7 @@ void main() {
       float rm = max(abs(rd.x), abs(rd.y));
       if (rm < 408.0) {
         float rw = max(length(tDx.xz), length(tDy.xz));
-        float rf = max(smoothstep(90.0, 100.0, rm), smoothstep(0.35, 0.8, rw));
+        float rf = max(smoothstep(90.0, 100.0, rm), smoothstep(0.7, 1.4, rw));
         vec2 rcN = textureLod(uRaceMap, rd / 204.8 + 0.5, 0.0).rg;
         float rcW = min(rw * 0.8, 0.3);   // (the line's edge: one pixel wide, never narrower than sprayed dye runs)
         rcN.x = smoothstep(0.50 - rcW, 0.72 + rcW, rcN.x);   // (0.6 m of distance from the line's middle: RaceCourses::paint)

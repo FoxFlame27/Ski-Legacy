@@ -1012,7 +1012,7 @@ void RaceCourses::paint(const dvec3& cam) {
     for (int m = 0; m < 2; m++) {
       const double T = m ? FAR_T : NEAR_T, o = N / 2.0;
       const bool ramp = ch == 0 && m == 0;   // (the blue line close by: how far from its middle, not how blue; the shader cuts a clean edge out of it)
-      const double ax = (a.x - at.x) / T + o, ay = (a.y - at.y) / T + o, bx = (b.x - at.x) / T + o, by = (b.y - at.y) / T + o, r0 = full / T, r1 = ramp ? DYE_RAMP / T : std::max(edge / T, r0 + 0.75);
+      const double ax = (a.x - at.x) / T + o, ay = (a.y - at.y) / T + o, bx = (b.x - at.x) / T + o, by = (b.y - at.y) / T + o, r0 = full / T, r1 = ramp ? DYE_RAMP / T : ch == 0 ? 1.6 : std::max(edge / T, r0 + 0.75);
       const int x0 = std::max(0, int(std::floor(std::min(ax, bx) - r1))), x1 = std::min(N - 1, int(std::ceil(std::max(ax, bx) + r1))), y0 = std::max(0, int(std::floor(std::min(ay, by) - r1))), y1 = std::min(N - 1, int(std::ceil(std::max(ay, by) + r1)));
       if (x0 > x1 || y0 > y1) continue;
       any = true;
@@ -1020,7 +1020,7 @@ void RaceCourses::paint(const dvec3& cam) {
       for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
         const double px = x + 0.5 - ax, py = y + 0.5 - ay, t = clamp((px * ex + py * ey) / l2, 0, 1), d = std::hypot(px - ex * t, py - ey * t);
         if (d >= r1) continue;
-        const int v = ramp ? int(255 * (1 - d / r1)) : int(255 * val * thin * (1 - smoothstep(r0, r1, d)));
+        const int v = ramp ? int(255 * (1 - d / r1)) : ch == 0 ? int(97 * (1 - d / r1)) : int(255 * val * thin * (1 - smoothstep(r0, r1, d)));
         uint8_t& q = px_[(size_t(y) * N + size_t(x)) * 4 + size_t(ch + (m ? 2 : 0))];
         q = uint8_t(std::max(int(q), v));
       }

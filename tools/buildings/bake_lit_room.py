@@ -4,7 +4,8 @@
 #   panes.json: [{"axis": "x" | "y", "at": m, "a0", "a1", "z0", "z1"}, ...] the panes in the room's frame (Blender: z up,
 #   street front -y); "eye": how high over the room's floor the street's eyes are
 #   env: PRE=<python file run on the opened scene> (pictures on the POSTER_ panels, changes), SPP (light, 20), THREADS,
-#   DAY=<strength of the daylight that comes in>, EXPO=<brightness of the finished picture, 1>
+#   DAY=<strength of the daylight that comes in>, EXPO=<brightness of the finished picture, 1>,
+#   WB=<how much of the lamps' colour is taken out, 0..1>
 # Objects named LAMP_... stay parts of their own (material own_lamp), the rest becomes "baked".
 import bpy, sys, os, math, json, time
 import numpy as np
@@ -13,7 +14,7 @@ def say(*a): print('[%4d s]' % (time.time() - T0), *a, flush=True)
 src, out, pf = sys.argv[1:4]
 N = int(sys.argv[4]) if len(sys.argv) > 4 else 4096
 P = json.load(open(pf)); panes = P['panes']; EYE = P.get('eye', 1.1)
-SPP = int(os.environ.get('SPP', '20')); THREADS = int(os.environ.get('THREADS', '3'))
+WB = float(os.environ.get('WB', '0')); SPP = int(os.environ.get('SPP', '20')); THREADS = int(os.environ.get('THREADS', '3'))
 bpy.ops.wm.open_mainfile(filepath=src); sc = bpy.context.scene
 if os.environ.get('PRE'): exec(compile(open(os.environ['PRE']).read(), os.environ['PRE'], 'exec'))
 # ---- everything as plain meshes in the room's frame; the materials' object / generated coordinates survive as attributes
@@ -153,6 +154,7 @@ def bake(typ, spp, filt=None, view='ABOVE_SURFACE', **k):
 alb = bake('DIFFUSE', 2, {'COLOR'}); mask = alb[..., 3] > .5; alb = alb[..., :3].copy()
 nor = bake('NORMAL', 1)[..., :3] * 2 - 1; pos = bake('POSITION', 1)[..., :3].copy()
 irr = bake('DIFFUSE', SPP, {'DIRECT', 'INDIRECT'})[..., :3].copy(); glo = bake('GLOSSY', max(6, SPP // 2), {'DIRECT', 'INDIRECT', 'COLOR'}, 'ACTIVE_CAMERA')[..., :3].copy()
+emi = np.clip(bake('EMIT', 1)[..., :3], 0, 2.5).copy()   # (screens, small glowing things: they carry their own light)
 import numba as nb
 @nb.njit(parallel=True, fastmath=True)
 def atrous(x, nor, pos, mask, step, px, sl):
@@ -184,11 +186,12 @@ px = nd.median_filter(px, 3)
 f32 = lambda a: np.ascontiguousarray(a, np.float32)
 irr, glo, nor, pos = map(f32, (irr, glo, nor, pos))
 med = np.median(irr[mask].mean(1)); irr = np.minimum(irr, 40 * med)
+if WB: q = np.median(irr[mask], 0); q = q / q.mean(); irr = irr * (q ** -WB).astype(np.float32)   # (the lamps' colour, part of the way to white)
 for st, sl in ((1, 2.2), (2, 1.3), (4, .8), (1, .6)): irr = atrous(irr, nor, pos, mask, st, px, sl)
 glo = np.minimum(glo, 30 * med)
 for st, sl in ((1, 2.0), (2, .9)): glo = atrous(glo, nor, pos, mask, st, px, sl)
 say('smoothed; light median %.3f' % med)
-c = alb * irr + glo * .85; L = c[mask] @ np.array([.2126, .7152, .0722], np.float32); k = float(os.environ.get('EXPO', '1')) * .30 / max(1e-6, np.percentile(L, 72)); c *= k
+c = alb * irr + glo * .85 + emi * med * 1.5; L = c[mask] @ np.array([.2126, .7152, .0722], np.float32); k = float(os.environ.get('EXPO', '1')) * .30 / max(1e-6, np.percentile(L, 72)); c *= k
 l = (c @ np.array([.2126, .7152, .0722], np.float32))[..., None]; t = np.where(l > .55, .55 + .45 * (1 - np.exp(-(l - .55) / .45)), l); c = np.clip(c * t / np.maximum(l, 1e-6), 0, 1); say('brightness: x %.2f, median %.2f, 95 %% %.2f' % (k, np.median(t[mask]), np.percentile(t[mask], 95)))
 i = nd.distance_transform_edt(~mask, return_distances=False, return_indices=True); c = c[i[0], i[1]]
 srgb = np.where(c <= .0031308, c * 12.92, 1.055 * np.maximum(c, 1e-9) ** (1 / 2.4) - .055)

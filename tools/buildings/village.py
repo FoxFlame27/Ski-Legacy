@@ -896,7 +896,7 @@ def bus_terminal(k):
     r = at.text(['BUSBAHNHOF'], 5.6, .80, '#fbf1d8', '#3a2417', border='#a87f3e')
     dep = table(at, 'ABFAHRT  \u00b7  DEPARTURES', [(('10:15', .04), ('Chalet Village', .24), ('A', .90)), (('10:20', .04), ('Sonnenkopf', .24), ('B', .90)), (('10:35', .04), ('Bergbahnstrasse', .24), ('A', .90)), (('10:50', .04), ('Passh\u00f6he', .24), ('C', .90)), (('11:15', .04), ('Chalet Village', .24), ('A', .90))], 2.5, 1.35, (24, 27, 31), (255, 196, 60))
     tt = table(at, 'FAHRPLAN', [((h, .06), (m, .34)) for h, m in (('6', '15  45'), ('7', '05  20  35  50'), ('8', '05  20  35  50'), ('9', '15  35  50'), ('10', '15  35  50'), ('11', '15  45'), ('12', '15  45'), ('13', '15  45'))], .95, 1.3, (250, 247, 238), (34, 34, 34), head=(214, 158, 8))
-    sg = [at.text([c], .55, .55, Y, K) for c in 'ABCD']; fk = at.text(['FAHRKARTEN  \u00b7  TICKETS'], 3.3, .42, '#2f4237', '#fdf6e3'); ws = at.text(['WARTESAAL'], 3.3, .42, '#2f4237', '#fdf6e3')
+    sg = [at.text([c], .55, .55, Y, K) for c in 'ABCD']; fk = at.text(['KIOSK  \u00b7  INFO'], 3.3, .42, '#2f4237', '#fdf6e3'); ws = at.text(['WARTESAAL'], 3.3, .42, '#2f4237', '#fdf6e3')
     hw, hd, zc, a, s, yr = 9.1, 4.7, -1.5, 5.62, .60, 11.25; f1 = 4.75; ye = yr - hd * s - .1; zw = zc + hd; pz = 5.95; pw = 3.2; pl = .48
     with k.at(T(0, 0, zc)):
         plinth(k, hw, hd, 1.0, gaps=[('F', -hw - .1, hw + .1), ('B', 4.2, 6.2)])
@@ -966,7 +966,7 @@ def lift_hall(k):
     """the lift company's hall: a larch-slatted timber hall with a glazed gable between two low wings (tickets, ski school)"""
     common(k, trim='#54371f', soffit='#c0935c', door='#22333d', shut='#22333d'); woodset(k, 'dark', '#262f35', rough=.5); mat('slat_v', 'boards', 1.6, wtint('#a87b4c', (.47, .40, .34)), rough=.85, turn=True); mat('red', 'white', 1, lin('#a8231d'), rough=.5)
     at = Atlas(k); R, W_ = '#a8231d', '#ffffff'
-    r = at.text(['BERGBAHNEN'], 7.4, .95, R, W_, border=W_); t1 = at.text(['TICKETS'], 3.0, .5, R, W_); t2 = at.text(['SKISCHULE'], 3.0, .5, R, W_); t3 = at.text(['SKIPASS'], 1.6, .36, '#1d2b33', W_)
+    r = at.text(['BERGBAHNEN'], 7.4, .95, R, W_, border=W_); t1 = at.text(['INFO'], 3.0, .5, R, W_); t2 = at.text(['SKISCHULE'], 3.0, .5, R, W_); t3 = at.text(['OFFEN'], 1.6, .36, '#1d2b33', W_)
     hw, hd, a, s, yr, D = 6.6, 8.15, 8.3, .46, 10.13, 9.72; ye = yr - hw * s - .1; xw = 9.55; zb, zf = -7.2, 7.0; y0, dr = 5.15, 1.25
     fr = {n: (h, M) for n, h, M in sides(k, hw, hd)}
     plinth(k, hw, hd, .7, gaps=[('F', -hw - .1, hw + .1), ('R', -hd - .1, hd + .1), ('L', -hd - .1, hd + .1)])

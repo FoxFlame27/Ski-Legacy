@@ -30,7 +30,7 @@ struct Massif {
 
 struct Pad { double x, z, r, blend, h; };
 enum class CorridorKind : uint8_t { Piste = 0, Race = 1, Lift = 2 };
-struct CorridorSeg { double ax, az, bx, bz, w; CorridorKind kind; };
+struct CorridorSeg { double ax, az, bx, bz, w; CorridorKind kind; bool lead = false; };   // (lead: a race lane down from a platform, laid by addSnowWay: no banks of its own)
 /// A walkable surface above the terrain (a station's deck and stair): world.addSurface's height(x, z) sampled on a
 /// grid by export_resort.mjs (int16 cm over `base`; -32768 = not over it).
 struct SampledSurface {

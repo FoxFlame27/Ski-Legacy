@@ -43,7 +43,7 @@ public:
   bool chaseUnderground() const { return chase_.underground; }
   /// the tunnel's lamps near the train you ride as light pools on the lining, the track and the train (railtrack.js /
   /// expresstrack.js: a lamp at the crown every 18 m / 24 m, the lining lit by them where the daylight does not reach)
-  void tunnelLights(Renderer& r) const;
+  void tunnelLights(Renderer& r, bool seat) const;   // (seat: with your own eyes in the carriage; from behind the lamps have the tube to light)
   /// the trains' own light in the dark (0..1), those near the camera: headlights, tail lamps, the light out of the windows
   void lamps(Renderer& r, const dvec3& cam, float dark, bool seat) const;
   void resetChase() { chase_ = TrainChase{}; }
@@ -168,7 +168,7 @@ public:
   bool chaseUnderground() const { return chase_.underground; }
   /// the tunnel's lamps near the train you ride as light pools on the lining, the track and the train (railtrack.js /
   /// expresstrack.js: a lamp at the crown every 18 m / 24 m, the lining lit by them where the daylight does not reach)
-  void tunnelLights(Renderer& r) const;
+  void tunnelLights(Renderer& r, bool seat) const;   // (seat: with your own eyes in the carriage; from behind the lamps have the tube to light)
   /// the trains' own light in the dark (0..1), those near the camera: headlights, tail lamps, the light out of the windows
   void lamps(Renderer& r, const dvec3& cam, float dark, bool seat) const;
   void resetViews() { chase_ = TrainChase{0, 0.16, 46}; spot_.on = false; walk_.on = false; seat_ = -1; }

@@ -125,7 +125,7 @@ void trainLamps(Renderer& r, const dvec3& cam, float dark, int n, int lead, int 
     if (k == mine || glm::length(dvec3(M[3]) - cam) > 60) continue;
     for (double q : {-4.4, 4.4}) {
       PointLight l;
-      l.pos = dvec3(M * glm::dvec4(0, 2.85, q, 1)); l.color = vec3(1.0f, 0.86f, 0.68f) * (30.f * dark); l.range = 8.5f;
+      l.pos = dvec3(M * glm::dvec4(0, 2.85, q, 1)); l.color = vec3(1.0f, 0.86f, 0.68f) * (75.f * dark); l.range = 8.5f;
       r.addLight(l);
     }
   }
@@ -142,13 +142,13 @@ void Express::lamps(Renderer& r, const dvec3& cam, float dark, bool seat) const 
     trainLamps(r, cam, dark, 4, 0, seat && ride_.on && ride_.train == i ? ride_.car : -1, t_.rail.car.half, [&](int k, glm::dmat4& M) { carMatrix(i, k, M); });
 }
 
-void Railway::tunnelLights(Renderer& r) const {
+void Railway::tunnelLights(Renderer& r, bool seat) const {
   if (!ride_.on) return;
   const State& st = trains_[size_t(ride_.train)].st;
   const double dirSign = st.dir > 0 ? 1 : st.dir < 0 ? -1 : (ride_.up ? 1 : -1);
   const bool onLoop = st.dir < 0 && st.s > t_.rail.loop.s0 && st.s < t_.rail.loop.s1;
   const double L = t_.rail.line.length;
-  tubeLamps(r, t_.rail.tunnels, st.s, st.s - dirSign * 20, 18, 0, 6, 26.f, 24.f,
+  tubeLamps(r, t_.rail.tunnels, st.s, st.s - dirSign * (seat ? 20 : 34), 18, 0, seat ? 6 : 8, seat ? 26.f : 80.f, seat ? 24.f : 30.f,
             [&](double ls) {   // (at the luminaires on the left wall: world/tunnel_lamps.cpp; in the top station's hall over the middle)
               const dvec3 p = trackPoint(clamp(ls, 0, L), onLoop);
               if (ls > t_.rail.stations.back().s0 - 12) return p + dvec3(0, 4.7, 0);
@@ -157,11 +157,11 @@ void Railway::tunnelLights(Renderer& r) const {
             });
 }
 
-void Express::tunnelLights(Renderer& r) const {
+void Express::tunnelLights(Renderer& r, bool seat) const {
   if (!ride_.on) return;
   const Train& tr = trains_[size_t(ride_.train)];
   const double L = t_.express.line.length, s = t_.express.line.wrap(tr.st.s);
-  tubeLamps(r, t_.express.tunnels, s, s - tr.dir * 30, 24, L, 6, 42.f, 32.f,
+  tubeLamps(r, t_.express.tunnels, s, s - tr.dir * (seat ? 30 : 44), 24, L, seat ? 6 : 8, seat ? 42.f : 130.f, seat ? 32.f : 40.f,
             [&](double ls) { const Line::P p = t_.express.line.at(t_.express.line.wrap(ls)); return dvec3(p.x, p.y + 6.3, p.z); });
 }
 

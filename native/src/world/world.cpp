@@ -330,7 +330,20 @@ bool World::load(platform::Platform& p, const AssetPaths& paths) {
     for (const CorridorSeg& c : corridors_) n += c.kind == CorridorKind::Race;
     if (paths.readData(p, "races.json", b)) {
       const auto r = nlohmann::json::parse(b.begin(), b.end(), nullptr, false);
-      if (!r.is_discarded() && r.contains("corridors") && r["corridors"].size() == n) for (auto& w : r["corridors"]) raceW_.push_back(w.get<double>() / 10);
+      if (!r.is_discarded() && r.contains("corridors") && r["corridors"].size() == n) {
+        for (auto& w : r["corridors"]) raceW_.push_back(w.get<double>() / 10);
+        // (tools/races/ways.py: the lanes from the starts beside the platforms are part of the piste, groomed like the rest)
+        if (r.contains("leads") && r.contains("leadw"))
+          for (const auto& [id, p] : r["leads"].items()) {
+            const auto& w = r["leadw"][id];
+            for (size_t i = 1; i < p.size() && i < w.size(); i++) {
+              const double hw = (w[i - 1].get<double>() + w[i].get<double>()) / 20;
+              CorridorSeg s{p[i - 1][0].get<double>(), p[i - 1][2].get<double>(), p[i][0].get<double>(), p[i][2].get<double>(), hw, CorridorKind::Race, true};
+              addCorridor(s);
+              corridors_.back().w = -60; raceW_.push_back(hw);   // (raceLanes() swaps them in)
+            }
+          }
+      }
       else SL_WARN("races.json does not fit this world: %zu race pieces", n);
     }
     raceLanes(true);
@@ -799,7 +812,7 @@ double World::groomedRise(double x, double z) const {
   double d = 1e9, W = 20;
   for (int id : it->second) {
     const CorridorSeg& s = corridors_[id];
-    if (s.kind == CorridorKind::Lift) continue;
+    if (s.kind == CorridorKind::Lift || s.lead) continue;
     const double ex = s.bx - s.ax, ez = s.bz - s.az, l2 = std::max(1e-9, ex * ex + ez * ez);
     const double t = clamp(((x - s.ax) * ex + (z - s.az) * ez) / l2, 0, 1);
     const double q = std::hypot(s.ax + ex * t - x, s.az + ez * t - z) - s.w;

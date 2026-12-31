@@ -125,6 +125,11 @@ for st in E['stations']:
 R['host'] = HOST
 # the lanes from the starts beside the platforms into the old lines: their ground (RaceCourses::layGround)
 R['leads'] = {k: [[round(v, 2) for v in p] for p in q['pts']] for k, q in LEADS.items()}
+PB = rd('play.bin.zst')
+# (and their half width in dm, as the lane's own is there, but no wider than the ground laid for them: World::load marks them groomed)
+def leadw(id):
+    L = courses[id]['line']; X, Z = (np.frombuffer(PB, '<f4', L[q]['n'], L[q]['off']) for q in 'XZ'); w = R[id]['w']; return [min(100, int(w[int(np.argmin(np.hypot(X - p[0], Z - p[2])))]) + 4) for p in R['leads'][id]]
+R['leadw'] = {k: leadw(k) for k in R['leads']}
 # where every course starts and ends (the ground there is made level before the play pack is read)
 R['places'] = {c['id']: [[round(float(c[k][q]), 4) for q in ('x', 'y', 'z', 'heading')] for k in ('start', 'finish')] for c in play['courses'] + play['busRaces']}
 from zstandard import ZstdCompressor, ZstdCompressionParameters

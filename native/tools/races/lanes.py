@@ -90,9 +90,10 @@ for key in ('courses', 'busRaces'):
 from scipy.spatial import cKDTree
 R = [l for l in LINES if l[3] == 'courses']; T = cKDTree(np.concatenate([np.stack([l[0], l[1]], 1) for l in R])); WW = np.concatenate([l[2] for l in R])
 d, i = T.query(np.stack([(RACE[:, 0] + RACE[:, 2]) / 2, (RACE[:, 1] + RACE[:, 3]) / 2], 1))
-# (the first metres of the old lines are not raced any more, leads.py: the wood closes over them)
+# (the first metres of the old lines are not raced any more, leads.py: the wood closes over them. A width far below nothing:
+# with 0.2 m a groomed strip and its snow banks still followed their middle, across the new start)
 gone = d >= 6; print('old pieces given back to the wood:', int(gone.sum()), 'of', len(d)); assert gone.sum() < 200, gone.sum()
-out['corridors'] = [int(round(x * 10)) for x in np.where(gone, 2.0, WW[i] + 0.4)]
+out['corridors'] = [int(round(x * 10)) for x in np.where(gone, -60.0, WW[i] + 0.4)]
 raw = json.dumps(out, separators=(',', ':')).encode()
 z = zstandard.ZstdCompressor(level=19, write_content_size=True, write_checksum=True).compress(raw); [open(os.path.join(p, 'races.json.zst'), 'wb').write(z) for p in (HERE, D)]   # (kept beside this script, copied into native/data by the build)
 print('races.json', len(raw), '->', os.path.getsize(D + 'races.json.zst'), 'bytes,', len(out), 'courses')

@@ -15,7 +15,7 @@ constexpr double BUS_DOOR_Z = 2.63;   // (the front door's middle, along the bus
 // bus.js: braking for something in the lane (m/s^2), the gap it stops at behind something moving / standing (m), how
 // long it waits behind something standing before it pulls out (s), its speed round it (m/s), the horn (s), held up
 // this long in all it drives on through (s) at RAM_V (m/s); roads.js ROAD_HALF: half the plowed width
-constexpr double CLEAR_DEC = 1.8, CLEAR_GAP = 4, STOP_GAP = 6, PASS_WAIT = 3, PASS_V = 5, HORN_T = 2, RAM_T = 20, RAM_V = 4.2;
+constexpr double CLEAR_DEC = 1.8, CLEAR_GAP = 4, STOP_GAP = 6, PASS_WAIT = 3, PASS_V = 5, HORN_T = 2, RAM_T = 20, BUS_T = 90, RAM_V = 4.2;
 constexpr double ROAD_HALF = 3.4, INF = 1e18;
 // the fleet (bus.js): extra speed over the timetable's while behind it (share) and at most; s a bus that got to a stop
 // after its timetable left still stands there; nearer you than FLEET_SIM a bus drives itself, drawn within FLEET_SHOW
@@ -271,11 +271,16 @@ double BusLine::clearAhead(const Leg& t, Bus& r, double dt, double want, int sel
     const bool ped = o.kind == Ob::Ped;
     const double reach = ped ? look + 12 : far + 12;   // (people: only where it might have to stop for them)
     if (std::fabs(o.x - g.x) > reach || std::fabs(o.z - g.z) > reach) continue;
-    if (o.hasY && std::fabs(o.y - g.y) > 5) continue;   // (on a bridge over the road, in a tunnel under it)
-    // the nearest point of the road: how far along, how far to the side of the centre line
+    // the nearest point of the road: how far along, how far to the side of the centre line. (On the road's own height there:
+    // not what is on a bridge over it or in a tunnel under it. It went by the bus's height, and on a mountain road saw a car
+    // only from 40 m off)
     int bj = -1;
     double bd = INF;
-    for (int j = i0; j <= std::min(n - 2, i1); j++) { double d = sq(t.X[size_t(j)] - o.x) + sq(t.Z[size_t(j)] - o.z); if (d < bd) { bd = d; bj = j; } }
+    for (int j = i0; j <= std::min(n - 2, i1); j++) {
+      if (o.hasY && std::fabs(o.y - t.Y[size_t(j)]) > 5) continue;
+      const double d = sq(t.X[size_t(j)] - o.x) + sq(t.Z[size_t(j)] - o.z);
+      if (d < bd) { bd = d; bj = j; }
+    }
     if (bj < 0) continue;
     const size_t J = size_t(bj);
     const double hx = t.X[J + 1] - t.X[J], hz = t.Z[J + 1] - t.Z[J], hl0 = std::hypot(hx, hz), hl = hl0 > 0 ? hl0 : 1, ux = hx / hl, uz = hz / hl;
@@ -340,7 +345,9 @@ double BusLine::clearAhead(const Leg& t, Bus& r, double dt, double want, int sel
     if (r.heldT > HORN_T && r.horn == 0) { r.horn = 1; departures.push_back(g); }
     else if (r.heldT > HORN_T + 6 && r.horn == 1) { r.horn = 2; departures.push_back(g); }
   } else if (!held) r.horn = 0;
-  if (!r.ram && r.blockT > RAM_T) { r.ram = true; r.ramFree = 0; rams++; }
+  // (behind another bus it waits until that has left its stop: a bus can't be bumped aside, it would go through it. BUS_T is
+  // only the way out for two that wait for each other)
+  if (!r.ram && r.blockT > (blocker && blocker->kind == Ob::BusK ? BUS_T : RAM_T)) { r.ram = true; r.ramFree = 0; rams++; }
   if (r.ram) {
     lim = std::max(lim, RAM_V);   // (what its front runs into is shoved aside: ramContact)
     r.ramFree = !blocker || tGap > 12 ? r.ramFree + dt : 0;
@@ -556,7 +563,7 @@ void BusLine::driveRide(double dt, bool fast) {
       // (another bus or a car where the next road begins: behind it until it has left; it used to stand inside it)
       const Pose nx = place(b.legs[size_t(b.li) + 1], b.legs[size_t(b.li) + 1].s0);
       const double sy = std::sin(nx.yaw), cy = std::cos(nx.yaw);
-      if (ride_.queue < 30 && std::any_of(obs_.begin(), obs_.end(), [&](const Ob& o) {
+      if (ride_.queue < 60 && std::any_of(obs_.begin(), obs_.end(), [&](const Ob& o) {
             const double dx = o.x - nx.pos.x, dz = o.z - nx.pos.z;
             if (o.kind == Ob::BusK) return o.fleet != k && std::hypot(dx, dz) < t_.bus.len + 1;
             return std::abs(dx * sy + dz * cy) < t_.bus.len / 2 + 3.5 && std::abs(dx * cy - dz * sy) < 2.6;   // (along it, beside it)

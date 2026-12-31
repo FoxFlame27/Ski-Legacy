@@ -7451,6 +7451,9 @@ int runGame(const GameOptions& opt) {
       if (seatView && (rideKind == Ride::Rail || rideKind == Ride::Express)) {   // (in the carriage: what its lamps throw back from ceiling, walls and seats)
         const vec3 warm = vec3(1.0f, 0.84f, 0.66f) * 0.11f;
         frameLight.zenith = warm * 1.3f; frameLight.mid = warm; frameLight.horizon = warm; frameLight.glow = warm * 0.5f; frameLight.ambientScale = 1;
+      } else if (rideKind == Ride::Rail || rideKind == Ride::Express) {   // (from behind: what the row of lamps throws back from the concrete)
+        const vec3 grey = vec3(1.0f, 0.93f, 0.84f) * 0.035f;
+        frameLight.zenith = frameLight.mid = frameLight.horizon = grey; frameLight.ambientScale = 1;
       }
     }
     pt0 = perfMs();
@@ -7501,8 +7504,8 @@ int runGame(const GameOptions& opt) {
         renderer.addLight(l);
       }
     }
-    if (camUnderground && rideKind == Ride::Rail) railway.tunnelLights(renderer);
-    else if (camUnderground && rideKind == Ride::Express) express.tunnelLights(renderer);
+    if (camUnderground && rideKind == Ride::Rail) railway.tunnelLights(renderer, seatView);
+    else if (camUnderground && rideKind == Ride::Express) express.tunnelLights(renderer, seatView);
     bool indoor = rooms.inside() && pass == 1;
     if (const float dk = clamp((vmodels.cabinLight() - 0.3f) / 0.9f, 0.f, 1.f); dk > 0.05f && !indoor) {   // (the trains' headlights, tail lamps and lit windows)
       railway.lamps(renderer, cam.pos, dk, seatView && rideKind == Ride::Rail);

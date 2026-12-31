@@ -39,6 +39,7 @@
 #include "player/body_check.h"
 #include "player/player.h"
 #include "player/skier_rig.h"
+#include "world/screen_spot.h"
 #include "world/resort.h"
 #include "world/rail_sweep.h"
 #include "world/rail_signs.h"
@@ -6812,6 +6813,17 @@ int runGame(const GameOptions& opt) {
           if (sh.name.rfind("auto_", 0) == 0) {   // ("auto_...": x and z in the Autohaus's lot, z toward the road)
             const double fx = transport.autohausDir.x, fz = transport.autohausDir.y;
             for (int k : {0, 3}) { const double lx = sh.v[k], lz = sh.v[k + 2]; sh.v[k] = transport.autohaus.x + fz * lx + fx * lz; sh.v[k + 2] = transport.autohaus.z - fx * lx + fz * lz; }
+          }
+          if (sh.name.rfind("scr_", 0) == 0) {   // ("scr_tower:<distance>,<which>,0,0,0,0": in front of the live screen of that kind, absolute heights)
+            int left = int(sh.v[1]); bool got = false;
+            for (const ScreenSpot& q : screenSpots()) if (q.what.rfind(sh.name.substr(4), 0) == 0 && left-- == 0) {
+              const dvec3 at(q.at[3]), e = at + glm::normalize(dvec3(q.at[2])) * sh.v[0];
+              const double hg = std::getenv("SKI_LEGACY_SHOT_GROUND") ? 1 : 0;
+              sh.v[0] = e.x; sh.v[1] = e.y - hg * world.height(e.x, e.z); sh.v[2] = e.z; sh.v[3] = at.x; sh.v[4] = at.y - hg * world.height(at.x, at.z); sh.v[5] = at.z; got = true;
+              SL_INFO("[shot] %s: screen %s at %.1f %.1f %.1f", sh.name.c_str(), q.what.c_str(), at.x, at.y, at.z);
+              break;
+            }
+            if (!got) { SL_WARN("[shot] no screen %s", sh.name.c_str()); continue; }
           }
           list.push_back(sh);
         }

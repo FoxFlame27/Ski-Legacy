@@ -541,20 +541,20 @@ void main() {
     vCutEye.w = dot(aWeights, vec4(limbOf(aJoints.x), limbOf(aJoints.y), limbOf(aJoints.z), limbOf(aJoints.w)));
     // (your head turned: chest, shoulders and collar are folded flat into a lid at the waist. You look at a closed jacket
     // with your legs before it, never into one)
-    float k = vCutEye.w < -0.5 ? 0.0 : 1.0 - smoothstep(0.3, 0.5, vCutEye.w), lid = mix(0.02, -0.46, uCutJ.z), c = dot(vCut.xyz, uCutB.xyz);
+    float k = vCutEye.w < -0.5 ? 0.0 : 1.0 - smoothstep(0.39, 0.41, vCutEye.w), lid = mix(0.02, -0.46, uCutJ.z), c = dot(vCut.xyz, uCutB.xyz);
     if (uCutJ.z > 0.0 && k > 0.0 && c > lid) {
       float t = clamp((c - lid) / max(-0.04 - lid, 0.02), 0.0, 1.0);
       p.xyz = uCutA.xyz + mix(vCut.xyz, (vCut.xyz - uCutB.xyz * c) * (1.0 - t) * (1.0 - t) + uCutB.xyz * (lid + 0.05 * t), k);
       n = mix(n, uCutB.xyz, k * min(1.0, t * 3.0));
     }
     // (and each sleeve is closed at the shoulder)
-    if (uCutJ.z > 0.0 && vCutEye.w > 0.3) {
+    if (uCutJ.z > 0.0 && vCutEye.w > 0.39) {
       vec3 q = vCut.xyz + uCutA.xyz;
       bool r = distance(q, uCutShR.xyz) < distance(q, uCutShL.xyz);
       vec3 sh = r ? uCutShR.xyz : uCutShL.xyz, dn = r ? uCutUpR.xyz : uCutUpL.xyz;
       float a = dot(q - sh, dn), end = mix(-0.20, 0.13, uCutJ.z);
       if (a < end && distance(q, sh) < 0.24) {
-        float t = clamp((end - a) / 0.075, 0.0, 1.0), kk = smoothstep(0.3, 0.5, vCutEye.w);
+        float t = clamp((end - a) / 0.075, 0.0, 1.0), kk = smoothstep(0.39, 0.41, vCutEye.w);
         vec3 lidded = sh + (q - sh - dn * a) * (1.0 - t * t) + dn * (end - 0.045 * t);
         p.xyz = mix(p.xyz, lidded, kk);
         n = mix(n, -dn, kk * t);
@@ -946,7 +946,7 @@ void main() {
     if (uCutJ.z > 0.0) {   // (between arm and trunk nothing is stretched across: what became much longer than it was made)
       vec3 a = dFdx(vRel), b = dFdy(vRel), a0 = dFdx(vCut.xyz) * vScale, b0 = dFdy(vCut.xyz) * vScale;
       float g11 = dot(a0, a0), g12 = dot(a0, b0), g22 = dot(b0, b0);
-      if (dot(a, a) * g22 - 2.0 * dot(a, b) * g12 + dot(b, b) * g11 > 5.5 * max(g11 * g22 - g12 * g12, 1e-14)) discard;
+      if (dot(a, a) * g22 - 2.0 * dot(a, b) * g12 + dot(b, b) * g11 > 9.0 * max(g11 * g22 - g12 * g12, 1e-14)) discard;
     }
     if (!gl_FrontFacing) inJacket = 1.0 - 0.75 * exp(-max(uCutB.w - ch, 0.0) * 22.0);
     // (what you see through the opening the cut leaves lies inside you: arms, neck, seams. Dark, all of it)

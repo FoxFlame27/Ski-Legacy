@@ -137,7 +137,7 @@ struct Races::Session {
   std::vector<double> avoid;
   std::vector<size_t> botGate;   // the next gate of each racer
   bool away = false;             // signed up at a race office (or walked up from it): back there afterwards
-  int parkCount = 0;
+  int parkCount = 0, packFalls = 0;   // (packFalls: racers brought down by one another)
   double platL = 0, pSpeed = 0;   // your lateral (left +) and speed, for the racers
   bool went = false;
   std::vector<float> first;   // the clock as the first racer came by, every GAP_STEP m from the start: the live gaps
@@ -1365,7 +1365,7 @@ void Races::updateBots(double dt) {
       const double gapT = (b->s - s.prevS) / std::max(12.0, (b->v + s.pSpeed) * 0.5);
       if (gapT > 1.5) rb = 1 - 0.05 * smoothstep(1.5, 10, gapT);
       else if (gapT < -0.6) rb = 1 + (b->s >= hunt[2] ? 0.075 - (b->s < hunt[0] ? 0.015 : 0) - (b->s < hunt[1] ? 0.015 : 0) : 0.025) * smoothstep(0.6, 4, -gapT)
-                                    + (b->s >= hunt[2] ? 0.035 * smoothstep(5, 14, -gapT) : 0);   // (a really long lead: the three risk everything)
+                                    + (b->s >= hunt[2] ? 0.035 * smoothstep(5, 14, -gapT) + 0.05 * smoothstep(9, 22, -gapT) : 0);   // (a really long lead: the three risk everything)
     }
     b->rbTarget = rb;
   }
@@ -1437,7 +1437,12 @@ void Races::botSeparation() {
       // (sideways only while either is in the air: a hop over a roller keeps its speed)
       racebots::BotRacer& back = a.s < b.s ? a : b;
       // (one runs into another at real speed: over it goes)
-      if (std::fabs(a.v - b.v) > 7 && !a.finished && !b.finished) { back.fall(back.vel * 0.75 + dvec3(0, 1.2, 0), sg); continue; }
+      // (twice in a race at most, and the three quickest of the field keep their feet: they are the race you came for)
+      if (std::fabs(a.v - b.v) > 7 && !a.finished && !b.finished && s_->packFalls < 2) {
+        int quicker = 0;
+        for (auto& o : B) if (o->spec.targetTime < back.spec.targetTime) quicker++;
+        if (quicker >= 3) { s_->packFalls++; back.fall(back.vel * 0.75 + dvec3(0, 1.2, 0), sg); continue; }
+      }
       const double cutV = (a.finished && b.finished) || a.air || b.air ? 0 : 0.25;
       a.bump(-sg * need * 0.5, &back == &a ? cutV : 0);
       b.bump(sg * need * 0.5, &back == &b ? cutV : 0);
@@ -1483,10 +1488,10 @@ void Races::botContact() {
     const double vn = (pl.vel.x - b.vel.x) * nx + (pl.vel.z - b.vel.z) * nz;
     if (vn < 0) {
       // (a brush of the shoulders, a knock that costs balance, or a real crash: you may go over as well as with any
-      // other skier; the racer does from 4.5 m/s, and a glancing touch never throws anybody)
+      // other skier; the racer does from 7.5 m/s (27 km/h faster than they are): a push from behind does not win you the race; a glancing touch never throws anybody)
       const dvec3 was = b.vel;
       pl.bumped(dvec3(-nx * vn * 1.2, 0, -nz * vn * 1.2), -vn);
-      if (-vn > 4.5 && s.st != Session::St::Grid) b.fall(was + dvec3(nx * vn * 0.6, 1.0, nz * vn * 0.6), (nx * std::cos(b.heading) - nz * std::sin(b.heading)) > 0 ? -1 : 1);
+      if (-vn > 7.5 && s.st != Session::St::Grid) b.fall(was + dvec3(nx * vn * 0.6, 1.0, nz * vn * 0.6), (nx * std::cos(b.heading) - nz * std::sin(b.heading)) > 0 ? -1 : 1);
       else b.v = std::max(0.0, b.v - std::min(2.0, -vn * 0.3));
     }
   }

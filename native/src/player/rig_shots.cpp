@@ -493,10 +493,12 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
             auto ss = [](double a, double b, double v) { const double k = std::clamp((v - a) / (b - a), 0.0, 1.0); return k * k * (3 - 2 * k); };
             const double nod = ss(0.45, 1.4, -pitch), k = ss(0.55, 1.25, -pitch), back = st.mode == RigMode::Ski ? 0.85 * (1 - ss(0.5, 1.15, -pitch)) : 0;
             static const double fk = std::getenv("SKI_LEGACY_EYEFWD") ? std::atof(std::getenv("SKI_LEGACY_EYEFWD")) : 1;   // (how much of the way forward)
+            static const std::pair<double, double> YV = [] { double a = 0, b = 0; if (const char* e = std::getenv("SKI_LEGACY_EYEYAW")) std::sscanf(e, "%lf,%lf", &a, &b); return std::pair<double, double>(a, b); }();   // (the head turned)
+            const double yaw = view == 0 ? YV.first : YV.second;
             const double hd = st.heading;
             const double ahead = (0.085 * nod + 0.16 * k) * fk - back;
             cam.pos = dvec3(x.rig.eyeStable) + dvec3(std::sin(hd) * ahead, -0.03 * nod - 0.05 * k, std::cos(hd) * ahead);
-            cam.basis = mat3(glm::mat3_cast(three::mul(three::axisAngle(V3(0, 1, 0), PI + st.heading), three::axisAngle(V3(1, 0, 0), pitch))));
+            cam.basis = mat3(glm::mat3_cast(three::mul(three::axisAngle(V3(0, 1, 0), PI + st.heading + yaw), three::axisAngle(V3(1, 0, 0), pitch))));
             cam.fovY = 74;
           }
           Lighting L;

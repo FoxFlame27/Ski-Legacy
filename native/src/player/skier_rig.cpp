@@ -1,5 +1,6 @@
 // skier.js SkierRig, ported operation for operation (see skier_rig.h). Comments in quotes are the JS's own.
 #include "player/skier_rig.h"
+#include "engine/own_limbs.h"
 #include "world/drag_gear.h"
 #include "core/log.h"
 #include <algorithm>
@@ -2580,6 +2581,18 @@ void SkierRig::writePose(Pose& out) const {
     const vec3 a(out.global[size_t(nk)][3]), low(out.global[size_t(sp)][3]);
     const auto& J = md.skins[0].joints;
     for (size_t j = 0; j < J.size(); j++) { if (J[j] == nk) out.cut[2].x = float(j); if (J[j] == hd) out.cut[2].y = float(j); }
+    ownLimbs = {};
+    for (int s = 0; s < 2; s++) {
+      const int a0 = M_->b[s ? RigModel::rArm : RigModel::lArm], a1 = M_->b[s ? RigModel::rFore : RigModel::lFore];
+      if (a0 < 0 || a1 < 0) continue;
+      const vec3 from(out.global[size_t(a0)][3]), to(out.global[size_t(a1)][3]);
+      ownLimbs.shoulder[s] = vec4(from, 0); ownLimbs.along[s] = vec4(glm::normalize(to - from + vec3(0, -1e-4f, 0)), 0);
+    }
+    for (size_t j = 0; j < J.size() && j < 64; j++)   // (which limb each joint belongs to: with the head turned the trunk goes, arms and legs stay)
+      for (int q = J[j], up = 0; q >= 0 && up < 32; q = md.nodes[size_t(q)].parent, up++) {
+        const bool arm = q == M_->b[RigModel::lArm] || q == M_->b[RigModel::rArm], leg = q == M_->b[RigModel::lUp] || q == M_->b[RigModel::rUp];
+        if (arm || leg) { (arm ? ownLimbs.arms : ownLimbs.legs)[int(j / 16)] += float(1u << (j % 16)); break; }
+      }
     static const float R0 = std::getenv("SKI_LEGACY_CUTR") ? float(std::atof(std::getenv("SKI_LEGACY_CUTR"))) : 0.27f, H0 = std::getenv("SKI_LEGACY_CUTH") ? float(std::atof(std::getenv("SKI_LEGACY_CUTH"))) : -0.03f;   // (debug)
     out.cut[0] = vec4(a, R0);
     out.cut[1] = vec4(glm::normalize(a - low + vec3(0, 1e-4f, 0)), H0);

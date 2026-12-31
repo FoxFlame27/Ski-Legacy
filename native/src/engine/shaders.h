@@ -435,7 +435,14 @@ layout(location = 2) in vec2 aUV;
 layout(location = 3) in vec4 aJoints;
 layout(location = 4) in vec4 aWeights;
 uniform mat4 uJoints[64];
-out vec3 vCutEye;                      // (the eye itself, there)
+out vec4 vCutEye;                      // (the eye itself, there); w: how much it hangs on an arm (over 0) or a leg (under 0)
+uniform vec4 uCutArm, uCutLeg;         // (which joints those are: one bit each, sixteen to a number)
+uniform vec4 uCutShL, uCutShR, uCutUpL, uCutUpR;   // (each arm's shoulder, and its way down to the elbow)
+float limbOf(float joint) {
+  int j = int(joint), w = j / 16, b = 1 << (j - w * 16);
+  if (w > 3) return 0.0;
+  return (int(uCutArm[w]) & b) != 0 ? 1.0 : (int(uCutLeg[w]) & b) != 0 ? -1.0 : 0.0;
+}
 out vec4 vCut;                         // (your own eyes: engine/model.h Pose::cut) from the neck's foot; how much it hangs on neck and head
 uniform vec4 uCutA, uCutB, uCutJ;
 out vec4 vSnowOn;                      // the snow on the clothes (player/snow_coat.h): dust, clods, from the sky, the side lain on
@@ -529,6 +536,31 @@ void main() {
   vCut = vec4(p.xyz - uCutA.xyz, dot(aWeights, vec4(greaterThan(max(1.0 - abs(aJoints - uCutJ.x), 1.0 - abs(aJoints - uCutJ.y)), vec4(0.5)))));
   n = mat3(sk) * n;
   vFanMask = aFanMask;
+  vCutEye.w = 0.0;
+  if (uCutA.w > 0.0) {
+    vCutEye.w = dot(aWeights, vec4(limbOf(aJoints.x), limbOf(aJoints.y), limbOf(aJoints.z), limbOf(aJoints.w)));
+    // (your head turned: chest, shoulders and collar are folded flat into a lid at the waist. You look at a closed jacket
+    // with your legs before it, never into one)
+    float k = vCutEye.w < -0.5 ? 0.0 : 1.0 - smoothstep(0.3, 0.5, vCutEye.w), lid = mix(0.02, -0.46, uCutJ.z), c = dot(vCut.xyz, uCutB.xyz);
+    if (uCutJ.z > 0.0 && k > 0.0 && c > lid) {
+      float t = clamp((c - lid) / max(-0.04 - lid, 0.02), 0.0, 1.0);
+      p.xyz = uCutA.xyz + mix(vCut.xyz, (vCut.xyz - uCutB.xyz * c) * (1.0 - t) * (1.0 - t) + uCutB.xyz * (lid + 0.05 * t), k);
+      n = mix(n, uCutB.xyz, k * min(1.0, t * 3.0));
+    }
+    // (and each sleeve is closed at the shoulder)
+    if (uCutJ.z > 0.0 && vCutEye.w > 0.3) {
+      vec3 q = vCut.xyz + uCutA.xyz;
+      bool r = distance(q, uCutShR.xyz) < distance(q, uCutShL.xyz);
+      vec3 sh = r ? uCutShR.xyz : uCutShL.xyz, dn = r ? uCutUpR.xyz : uCutUpL.xyz;
+      float a = dot(q - sh, dn), end = mix(-0.20, 0.13, uCutJ.z);
+      if (a < end && distance(q, sh) < 0.24) {
+        float t = clamp((end - a) / 0.075, 0.0, 1.0), kk = smoothstep(0.3, 0.5, vCutEye.w);
+        vec3 lidded = sh + (q - sh - dn * a) * (1.0 - t * t) + dn * (end - 0.045 * t);
+        p.xyz = mix(p.xyz, lidded, kk);
+        n = mix(n, -dn, kk * t);
+      }
+    }
+  }
 #endif
   p = uModel * p;
   n = mat3(uModel) * n;
@@ -608,7 +640,7 @@ void main() {
   vOX = OW[0]; vOY = OW[1]; vOZ = OW[2];
   vRel = p.xyz;
 #ifdef SKINNED
-  vCutEye = vCut.xyz - transpose(mat3(uModel)) * vRel / max(dot(uModel[0].xyz, uModel[0].xyz), 1e-6);
+  vCutEye.xyz = vCut.xyz - transpose(mat3(uModel)) * vRel / max(dot(uModel[0].xyz, uModel[0].xyz), 1e-6);
 #endif
   vNormal = n;
   vUV = aUV;
@@ -680,7 +712,7 @@ in float vRkHG;
 #endif
 #ifdef SKINNED
 in vec4 vCut;
-in vec3 vCutEye;
+in vec4 vCutEye;
 uniform vec4 uCutA, uCutB, uCutJ;
 in vec4 vSnowOn;
 in vec3 vSnowP;
@@ -900,31 +932,32 @@ float roadLook(vec2 Wp, float e, float el, float c, float s, float lane, float l
 }
 void main() {
 #ifdef SKINNED
-  float inJacket = 0.0; bool inNeck = false;
+  float inJacket = 0.0; bool inNeck = false, capped = false;
   if (uCutA.w > 0.0) {
     // (Dec 31 2026, the user, a picture from a seat of the train: "fix this everywhere but still keep it so you see your
     // body": neck and head were folded into one point under the eye, and the collar and shoulders were drawn out to it in
     // long streaks. Cut off cleanly now, and where you look down into the jacket there is its dark inside)
     float ch = dot(vCut.xyz, uCutB.xyz), cr = length(vCut.xyz - uCutB.xyz * ch);
-    if ((ch > uCutB.w && cr < uCutA.w) || (vCut.w > 0.5 && ch > uCutB.w - 0.05) || (length(vRel) < 0.16 && cr < 0.34)) discard;
+    if ((uCutJ.z < 0.2 && ch > uCutB.w && cr < uCutA.w) || (vCut.w > 0.5 && ch > uCutB.w - 0.05) || (length(vRel) < 0.16 && cr < 0.34)) discard;
     // (Dec 31 2026, the user, from a seat: "MAKE IT SO EVEYWHERE YOU DONT SEE YOUR JACKET WHEN YOU LOOK DOWN JUST YOUR BODY
     // AND LEGS and hands": with your head turned to the side you looked past your own shoulder into the neck of the jacket.
     // Back and shoulders give way as you turn; the front, legs and hands stay)
     vec3 cutSide = normalize(cross(uCutB.xyz, vec3(0.0, 0.0, 1.0)));
-    if (uCutJ.z > 0.0) {   // (the chest goes whole, or it stands there as a torn rag; of the arms only the shoulders)
-      bool chest = abs(dot(vCut.xyz, cutSide)) < 0.22;
-      if (ch > (chest ? mix(-0.52, -0.62, uCutJ.z) : -0.42) && dot(vCut.xyz, cross(cutSide, uCutB.xyz)) < mix(-0.45, chest ? 0.60 : 0.24, uCutJ.z)) discard;
+    if (uCutJ.z > 0.0) {   // (between arm and trunk nothing is stretched across: what became much longer than it was made)
+      vec3 a = dFdx(vRel), b = dFdy(vRel), a0 = dFdx(vCut.xyz) * vScale, b0 = dFdy(vCut.xyz) * vScale;
+      float g11 = dot(a0, a0), g12 = dot(a0, b0), g22 = dot(b0, b0);
+      if (dot(a, a) * g22 - 2.0 * dot(a, b) * g12 + dot(b, b) * g11 > 5.5 * max(g11 * g22 - g12 * g12, 1e-14)) discard;
     }
     if (!gl_FrontFacing) inJacket = 1.0 - 0.75 * exp(-max(uCutB.w - ch, 0.0) * 22.0);
     // (what you see through the opening the cut leaves lies inside you: arms, neck, seams. Dark, all of it)
-    float eh = dot(vCutEye, uCutB.xyz);
+    float eh = dot(vCutEye.xyz, uCutB.xyz);
     if (eh > uCutB.w && ch < uCutB.w) {
-      vec3 q = mix(vCutEye, vCut.xyz, (eh - uCutB.w) / (eh - ch)) - uCutB.xyz * uCutB.w;
+      vec3 q = mix(vCutEye.xyz, vCut.xyz, (eh - uCutB.w) / (eh - ch)) - uCutB.xyz * uCutB.w;
       inNeck = length(vec2(dot(q, cutSide) / 0.165, (dot(q, cross(cutSide, uCutB.xyz)) - 0.015) / 0.105)) < 1.0;
       if (inNeck) inJacket = 1.0;
     }
-    // (turned: there is no chest left to look into, so nothing is dark, and no cloth is seen from its inside)
-    if (uCutJ.z > 0.2) { if (!gl_FrontFacing) discard; inNeck = false; inJacket = 0.0; }
+    // (turned: no hole anywhere: what a cut opens is closed again, seen as cloth lying across it)
+    if (uCutJ.z > 0.2) { capped = !gl_FrontFacing; inNeck = false; inJacket = 0.0; }
   }
 #endif
   if (uFanBase.w < -0.5) {   // fans.js blobMaterial: the soft contact shade under a crowd person (multiplied onto the snow)
@@ -1067,7 +1100,8 @@ void main() {
   vec3 v = normalize(-vRel);
   float dist = length(vRel);
 #ifdef SKINNED
-  if (uCutA.w > 0.0 && (inNeck || !gl_FrontFacing)) { base.rgb = vec3(dot(base.rgb, vec3(0.3333))) * 0.35 * (1.0 - 0.97 * inJacket); gn = -gn; rough = 1.0; metallic = 0.0; }
+  if (capped) { if (uFlags.x > 0.5) base.rgb *= textureLod(uBase, vUV, 5.0).rgb / max(texel, vec3(0.02)); gn = vec3(0.0, 1.0, 0.0); rough = 0.9; metallic = 0.0; }
+  else if (uCutA.w > 0.0 && (inNeck || !gl_FrontFacing)) { base.rgb = vec3(dot(base.rgb, vec3(0.3333))) * 0.35 * (1.0 - 0.97 * inJacket); gn = -gn; rough = 1.0; metallic = 0.0; }
 #endif
   if (uFlags.w > 0.5 && (SHK < 0.5 || SHK > 1.5)) {   // (the spruces' boughs keep their own normals: the crown is lit as one body)
     // double sided: the side of the triangle you see (its own plane from the derivatives, as gl_FrontFacing in the

@@ -1,4 +1,5 @@
 #include "engine/shadow_shell.h"
+#include "engine/own_limbs.h"
 #include "engine/renderer.h"
 #include "engine/tex_stream.h"
 #include "engine/shaders.h"
@@ -1712,6 +1713,9 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
       j.z = glm::smoothstep(0.5f, 0.95f, t);
     }
     dev_->setVec4("uCutA", glm::value_ptr(c[0])); dev_->setVec4("uCutB", glm::value_ptr(c[1])); dev_->setVec4("uCutJ", glm::value_ptr(j));
+    dev_->setVec4("uCutArm", glm::value_ptr(ownLimbs.arms)); dev_->setVec4("uCutLeg", glm::value_ptr(ownLimbs.legs));
+    dev_->setVec4("uCutShL", glm::value_ptr(ownLimbs.shoulder[0])); dev_->setVec4("uCutShR", glm::value_ptr(ownLimbs.shoulder[1]));
+    dev_->setVec4("uCutUpL", glm::value_ptr(ownLimbs.along[0])); dev_->setVec4("uCutUpR", glm::value_ptr(ownLimbs.along[1]));
   }
   if (it.skinned && it.joints) dev_->setMat4("uJoints[0]", glm::value_ptr((*it.joints)[0]), int(std::min<size_t>(64, it.joints->size())));
   if (TRILOG) triCount(it.src, "mesh", shadowPass ? 1 : 0, uint64_t(shadowPass && it.sCount ? it.sCount : it.count) * inst, it.mat);

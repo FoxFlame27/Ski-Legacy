@@ -4709,7 +4709,10 @@ int runGame(const GameOptions& opt) {
       ward.update(frameDt, !menus.isOpen() && !tmap.isOpen());
       shopRoom.update(frameDt);
       werk.update(frameDt);
-      if (opt.autotest && at == AT::Ski && off("fpview")) if (const char* e = std::getenv("SKI_LEGACY_FPPITCH")) player.debugLookPitch(std::atof(e));   // (debug: looking down at yourself on skis)
+      if (opt.autotest && at == AT::Ski && off("fpview")) if (const char* e = std::getenv("SKI_LEGACY_FPPITCH")) {   // (debug: looking down at yourself on skis; the head turned too)
+        player.debugLookPitch(std::atof(e));
+        if (const char* y = std::getenv("SKI_LEGACY_FPYAW")) player.debugLookYaw(std::atof(y));
+      }
       rooms.chaletStep(frameDt);
       if (outfitShop.isOpen() && !menus.customOpen("shop")) outfitShop.close();
       if (races.active() && oddJobs.active()) oddJobs.drop();

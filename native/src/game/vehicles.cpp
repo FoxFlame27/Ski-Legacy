@@ -621,56 +621,102 @@ const VehicleModel* VehicleModels::dented(const VehicleModel* vm, uint64_t owner
   const uint64_t sig = dentSig(dents);
   DentEntry& E = dented_[{owner, vm}];
   E.used = frameNo_;
-  if (E.c.vm && E.sig == sig) return E.c.vm.get();
-  if (E.c.vm) { E.c.at = frameNo_; dentGrave_.push_back(std::move(E.c)); E.c = DentCopy{}; }
-  E.sig = sig;
-  auto out = std::make_unique<VehicleModel>(*vm);
-  auto body = std::make_shared<Model>(*vm->body);
-  body->sameShape();   // (a dent is not seen in the shadow)
-  std::vector<uint8_t> vb;
-  size_t moved = 0;
-  for (size_t mi = 0; mi < body->meshes.size(); mi++)
-    for (size_t pi = 0; pi < body->meshes[mi].primitives.size(); pi++) {
-      Primitive& p = body->meshes[mi].primitives[pi];
-      p.cpuVerts.reset(); p.cpuIdx.reset();
-      if (!p.packed || p.stride != 28 || !dev_->readBuffer(p.vbo, vb) || vb.size() < 28) continue;   // (drawn from the shared one)
-      const size_t n = vb.size() / 28;
-      for (size_t i = 0; i < n; i++) {
-        uint8_t* o = &vb[i * 28];
+  // (what is shown until the newest dent is in: the car as it was with the ones before it; not after a repair)
+  const auto before = [&](size_t n, uint64_t was) { return was == sig || (n < dents.size() && dentSig(std::vector<Dent>(dents.begin(), dents.begin() + long(n))) == was); };
+  const auto shown = [&] { return E.c.vm && before(E.n, E.sig) ? E.c.vm.get() : vm; };
+  if (E.c.vm && E.sig == sig && !E.job) return shown();
+  if (E.job) {
+    if (E.job->work.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return shown();   // (as it was, until it is done: a few hundredths of a second)
+    auto got = E.job->work.get();
+    const uint64_t did = E.job->sig;
+    const size_t count = E.job->n;
+    E.job.reset();
+    if (E.c.vm) { E.c.at = frameNo_; dentGrave_.push_back(std::move(E.c)); E.c = DentCopy{}; }
+    E.sig = did; E.n = count;
+    auto out = std::make_unique<VehicleModel>(*vm);
+    auto body = std::make_shared<Model>(*vm->body);
+    body->sameShape();   // (a dent is not seen in the shadow)
+    size_t n = 0, at = 0;
+    for (Mesh& mesh : body->meshes)
+      for (Primitive& p : mesh.primitives) {
+        const size_t me = n++;
+        p.cpuVerts.reset(); p.cpuIdx.reset();
+        if (at >= got.size() || got[at].first != me) continue;   // (untouched: drawn from the shared one)
+        const std::vector<uint8_t>& vb = got[at++].second;
+        p.vbo = dev_->createBuffer(gfx::BufferUsage::Vertex, vb.data(), vb.size());
+        p.input = dev_->createVertexInput(vertexLayout(p), {p.vbo}, p.ibo);
+        E.c.bufs.push_back(p.vbo); E.c.ins.push_back(p.input);   // (this copy's own: freeDented)
+      }
+    body->name = vm->body->name + "_dented";
+    out->body = body;
+    out->bodyMid.reset();   // (the dents are in the whole body only)
+    E.c.vm = std::move(out);
+    if (E.sig == sig) return shown();
+  }
+  // the pieces a dent reaches, worked out beside the game
+  auto job = std::make_unique<DentJob>();
+  job->sig = sig; job->n = dents.size();
+  std::vector<std::pair<size_t, Corners>> in;
+  size_t n = 0;
+  for (const Mesh& mesh : vm->body->meshes)
+    for (const Primitive& p : mesh.primitives) {
+      const size_t me = n++;
+      if (!p.packed || p.stride != 28) continue;
+      bool near = false;
+      for (const Dent& D : dents) { const vec3 c(D.x, D.y, D.z), q = glm::clamp(c, p.bmin, p.bmax) - c; near = near || glm::dot(q, q) < D.r * D.r * 1.7f; }
+      if (!near) continue;
+      if (Corners c = cornersOf(vm->body.get(), me, p)) in.push_back({me, c});
+    }
+  job->work = std::async(std::launch::async, [in = std::move(in), dents] {
+    std::vector<std::pair<size_t, std::vector<uint8_t>>> out;
+    for (const auto& piece : in) {
+      std::vector<uint8_t> vb;
+      const std::vector<uint8_t>& from = *piece.second;
+      for (size_t i = 0; i + 28 <= from.size(); i += 28) {
         vec3 pos;
-        std::memcpy(&pos, o, 12);
+        std::memcpy(&pos, &from[i], 12);
+        bool near = false;
+        for (const Dent& D : dents) { const vec3 d = pos - vec3(D.x, D.y, D.z); near = near || glm::dot(d, d) < D.r * D.r * 1.7f; }   // (one dent moves a corner on into the next)
+        if (!near) continue;
         uint32_t nn;
-        std::memcpy(&nn, o + 12, 4);
+        std::memcpy(&nn, &from[i + 12], 4);
         vec3 nor = unpackNormal(nn);
         const vec3 p0 = pos;
         for (const Dent& D : dents) dentVertex(D, pos, nor);
         if (pos == p0) continue;
-        moved++;
-        std::memcpy(o, &pos, 12);
+        if (vb.empty()) vb = from;
+        std::memcpy(&vb[i], &pos, 12);
         nn = packNormal(nor);
-        std::memcpy(o + 12, &nn, 4);
+        std::memcpy(&vb[i + 12], &nn, 4);
       }
-      p.vbo = dev_->createBuffer(gfx::BufferUsage::Vertex, vb.data(), vb.size());
-      p.input = dev_->createVertexInput(vertexLayout(p), {p.vbo}, p.ibo);
-      E.c.bufs.push_back(p.vbo); E.c.ins.push_back(p.input);   // (this copy's own: freeDented)
+      if (!vb.empty()) out.push_back({piece.first, std::move(vb)});
     }
-  body->name = vm->body->name + "_dented";
-  out->body = body;
-  out->bodyMid.reset();   // (the dents are in the whole body only)
-  static int logged = 0;
-  if (logged++ < 20) {
-    // (and read back: the copy on the GPU really holds the moved vertices)
-    size_t diff = 0;
-    std::vector<uint8_t> a, b;
-    for (size_t mi = 0; mi < body->meshes.size(); mi++)
-      for (size_t pi = 0; pi < body->meshes[mi].primitives.size(); pi++)
-        if (dev_->readBuffer(body->meshes[mi].primitives[pi].vbo, a) && dev_->readBuffer(vm->body->meshes[mi].primitives[pi].vbo, b) && a.size() == b.size())
-          for (size_t i = 0; i + 28 <= a.size(); i += 28) diff += std::memcmp(&a[i], &b[i], 12) != 0;
-    SL_INFO("cardamage: %s dented (%zu dents, %zu vertices moved, %zu differ on the GPU; body bounds (%.2f %.2f %.2f) .. (%.2f %.2f %.2f))", vm->body->name.c_str(), dents.size(), moved, diff,
-            vm->body->bmin.x, vm->body->bmin.y, vm->body->bmin.z, vm->body->bmax.x, vm->body->bmax.y, vm->body->bmax.z);
-  }
-  E.c.vm = std::move(out);
-  return E.c.vm.get();
+    return out;
+  });
+  E.job = std::move(job);
+  return shown();
+}
+VehicleModels::Corners VehicleModels::cornersOf(const Model* body, size_t n, const Primitive& p) const {
+  Corners& c = corners_[{body, n}];
+  if (c) return c;
+  std::vector<uint8_t> vb;
+  if (!dev_->readBuffer(p.vbo, vb) || vb.size() < 28) return nullptr;
+  return c = std::make_shared<const std::vector<uint8_t>>(std::move(vb));
+}
+void VehicleModels::readyToDent(const VehicleModel* vm) const {
+  if (!vm || !vm->split() || !dev_) return;
+  const Model* body = vm->body.get();
+  // (one car's at a time: up to 14 MB)
+  if (!corners_.empty() && corners_.begin()->first.first != body)
+    for (auto it = corners_.begin(); it != corners_.end();) it = it->first.first != body ? corners_.erase(it) : std::next(it);
+  size_t n = 0;
+  for (const Mesh& mesh : body->meshes)
+    for (const Primitive& p : mesh.primitives) {
+      const size_t me = n++;
+      if (!p.packed || p.stride != 28 || corners_.count({body, me})) continue;
+      cornersOf(body, me, p);
+      return;
+    }
 }
 void VehicleModels::freeDented(DentCopy& c) {
   if (!dev_) return;
@@ -682,7 +728,7 @@ void VehicleModels::endFrame() {
   frameNo_++;
   for (size_t i = 0; i < cabins_.size();) { if (frameNo_ - cabins_[i].used > 240) cabins_.erase(cabins_.begin() + long(i)); else i++; }
   for (auto it = dented_.begin(); it != dented_.end();) {
-    if (frameNo_ - it->second.used > 600) {
+    if (frameNo_ - it->second.used > 600 && !(it->second.job && it->second.job->work.wait_for(std::chrono::seconds(0)) != std::future_status::ready)) {
       if (it->second.c.vm) { it->second.c.at = frameNo_; dentGrave_.push_back(std::move(it->second.c)); }
       it = dented_.erase(it);
     } else ++it;

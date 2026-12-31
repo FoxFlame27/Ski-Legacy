@@ -103,6 +103,26 @@ metal_clang.m4a     "Metallic Clang.aif" by jasonLON
                     https://freesound.org/people/AardsReal/sounds/842171/          CC0 1.0
 metal_scrape.m4a    "METLImpt_Metal Resonant Scrape Impact" by SoundDesignForYou
                     https://freesound.org/people/SoundDesignForYou/sounds/697758/  CC0 1.0
+rail_hit.m4a        "MTLimpt_Metal Impact Medium Bang Resonate x17" by harrisonlace
+                    https://freesound.org/people/harrisonlace/sounds/798843/       CC0 1.0
+                    "Metal Sheet Cabinet Hit against 50cmx50cmx200cm hollow Part 2.wav" by breiti
+                    https://freesound.org/people/breiti/sounds/342977/             CC0 1.0
+                    "Loud Bang Crashing Metal Chunk Dropped in Metal Dumpster" by qubodup
+                    https://freesound.org/people/qubodup/sounds/859154/            CC0 1.0
+                    "Metal thud.WAV" by DDT197
+                    https://freesound.org/people/DDT197/sounds/445775/             CC0 1.0
+                    "S021_Metal_Impact_Mono.wav" by Pol (Pól)
+                    https://freesound.org/people/P%C3%B3l/sounds/385937/           CC0 1.0
+                    "Kicking_Dumpster.wav" by kmyers1316
+                    https://freesound.org/people/kmyers1316/sounds/344592/         CC0 1.0
+                    "Car_Door_Hit.wav" by mickyman5000
+                    https://freesound.org/people/mickyman5000/sounds/340539/       CC0 1.0
+                    "230104-021_normalized_and_low_pass_inside_car_scrape.wav" by mmmtoop
+                    https://freesound.org/people/mmmtoop/sounds/674024/            CC0 1.0
+rail_scrape.m4a     "S023_Metal_Rail_Scrape_Mono.wav" by Pol (Pól)
+                    https://freesound.org/people/P%C3%B3l/sounds/385939/           CC0 1.0
+                    "230104-021_normalized_and_low_pass_inside_car_scrape.wav" by mmmtoop
+                    https://freesound.org/people/mmmtoop/sounds/674024/            CC0 1.0
 snow_thump.m4a      "S29-30 Body falls in hard snow.wav" by craigsmith
                     https://freesound.org/people/craigsmith/sounds/675895/         CC0 1.0
 

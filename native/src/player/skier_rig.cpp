@@ -770,9 +770,9 @@ void SkierRig::update(double dt, const RigState& st) {
   hipsBase_.valid = true;
   setRoot(rootPos, rootHeading);
   eyeStable = eyeWorld();
-  // on a seat, seen through your own eyes: the neck folded down into the collar as at the wheel (placeDriver); the head
-  // alone left the high collar of a down jacket standing right in front of the eye
-  if (st.ownSeat && headHidden_ && R.b[RigModel::neck] >= 0) {
+  // on a seat or pulled up a button lift, seen through your own eyes: the neck folded down into the collar as at the wheel
+  // (placeDriver); the head alone left the high collar of a down jacket standing right in front of the eye
+  if ((st.ownSeat || (fp_ && st.fpBody && st.tow > 0.02)) && headHidden_ && R.b[RigModel::neck] >= 0) {
     const int nk = R.b[RigModel::neck];
     setWorldPos(nk, wpos(nk) + UP * -0.16 - V3(std::sin(st.heading), 0, std::cos(st.heading)) * 0.03);
     s_[size_t(nk)] = V3(0.001); touch(nk);

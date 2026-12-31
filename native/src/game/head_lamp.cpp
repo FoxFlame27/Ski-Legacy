@@ -35,12 +35,12 @@ Geo disc(float z, float r) {
 }
 } // namespace
 
-// Level eyes on a steep slope look far over the snow, and the beam would be lost in the night: it meets the snow a dozen metres
+// Level eyes on a steep slope look far over the snow, and the beam would be lost in the night: it meets the snow a dozen and a half metres
 // ahead (further on as you go faster); where you look down or up it follows.
 vec3 HeadLamp::aim(World& world, const Shine& s) {
   const double flat = std::hypot(s.dir.x, s.dir.z);
   if (flat < 0.2) return s.dir;
-  const double far = 12 + std::min(1.0, s.v / 25) * 12;
+  const double far = (s.own ? 17 : 12) + std::min(1.0, s.v / 25) * 12;
   const dvec3 q = s.at + dvec3(s.dir.x, 0, s.dir.z) / flat * far;
   const double y = world.groundHeight(q.x, q.z, s.at.y);
   vec3 to = glm::normalize(vec3(dvec3(q.x, std::clamp(y + 0.2, s.at.y - far * 1.2, s.at.y + far * 0.8), q.z) - s.at));
@@ -51,17 +51,25 @@ vec3 HeadLamp::aim(World& world, const Shine& s) {
 
 void HeadLamp::light(Renderer& r, World& world, const Shine& s) const {
   if (s.k < 0.01f) return;
-  const vec3 to = aim(world, s), cool(0.94f, 0.97f, 1.0f);
+  const vec3 to = aim(world, s), cool(0.84f, 0.93f, 1.0f);
+  // Snow lit from a head's height gets brighter by the third power the nearer it lies: one cone bright enough to ski by
+  // bleaches the snow at your feet and leaves the run ahead dark. So the flood is weak and the beam looks over the near snow.
   PointLight wide;   // (the flood round your skis and the edges of the run)
   wide.pos = s.at + dvec3(s.dir) * 0.04; wide.dir = glm::normalize(to + vec3(0, -0.10f, 0));
-  wide.color = cool * (62.f * s.k); wide.range = 30; wide.cosOuter = std::cos(0.78f); wide.cosInner = std::cos(0.22f);
+  wide.color = cool * ((s.own ? 40.f : 62.f) * s.k); wide.range = 30; wide.cosOuter = std::cos(0.86f); wide.cosInner = std::cos(0.12f);
   if (s.own) wide.first = 900;
   r.addLight(wide);
-  PointLight spot;   // (and the narrow beam far ahead)
+  PointLight spot;   // (the run in front of you)
   spot.pos = wide.pos; spot.dir = to;
-  spot.color = cool * ((s.own ? 430.f : 260.f) * s.k); spot.range = 68; spot.cosOuter = std::cos(0.33f); spot.cosInner = std::cos(0.07f);
+  spot.color = cool * ((s.own ? 150.f : 260.f) * s.k); spot.range = 68; spot.cosOuter = std::cos(s.own ? 0.46f : 0.33f); spot.cosInner = std::cos(0.05f);
   if (s.own) spot.first = 1000;
   r.addLight(spot);
+  if (!s.own) return;
+  PointLight beam;   // (and the narrow beam far ahead)
+  beam.pos = wide.pos; beam.dir = glm::normalize(to + vec3(0, 0.032f, 0));
+  beam.color = cool * (900.f * s.k); beam.range = 105; beam.cosOuter = std::cos(0.18f); beam.cosInner = std::cos(0.015f);
+  beam.first = 950;
+  r.addLight(beam);
 }
 
 void HeadLamp::draw(Renderer& r, const Camera& cam, const Shine& s) {

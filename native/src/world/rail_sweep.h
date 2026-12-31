@@ -20,6 +20,7 @@ class AssetManager;
 class AssetPaths;
 struct Line;
 struct Span;
+class RailBend;
 namespace platform { class Platform; }
 
 /// a tunnel's mouth: on the line's middle at the portal's plane, top of the rail; (fx, fz) points out of the tunnel
@@ -42,8 +43,10 @@ public:
   /// the stone entrances of both railways' tunnels (world/tunnel_portals.cpp)
   void buildPortals(const Transport& t, AssetManager& assets);
   void submit(Renderer& r, const dvec3& cam);
-  /// (world/breakables.js) the sections of the rail lines broken through (Guardrail::offUntil past now: back) hidden
-  void railsOff(const Transport& t, double now);
+  /// (world/guardrails.cpp) once a frame: the sections broken through (Guardrail::offUntil past now) hidden, those the cars
+  /// have run into drawn as they stand now, bent
+  void guardrails(const Transport& t, double now);
+  const RailBend* bend = nullptr;   // how far they are out of line (game/drive)
   /// (breakables.js breakRail) one drawn 4 m section (railSegs[seg]) as a model of its own round `origin` (its middle):
   /// the bent beam that flies off when it is broken through
   std::shared_ptr<Model> sectionModel(const Transport& t, int seg, dvec3& origin) const;
@@ -80,10 +83,18 @@ private:
   Material bedMat_, steel_, rust_;
   dvec3 tieCam_{1e18}, tieFar_{1e18}, tieOrigin_[2]{dvec3(0), dvec3(0)};
   int64_t frame_ = 0;
-  struct RailCell { std::vector<int> segs; std::shared_ptr<Model> model; dvec3 origin{0}, bmin{0}, bmax{0}; };
+  // (world/guardrails.cpp) ~200 m of guard rail as one model; full: with every section, model: without the ones that are gone
+  // or bent, the same buffers with holes in them (nothing is built anew when a car hits a rail)
+  struct RailCell { std::vector<int> segs; std::shared_ptr<Model> full, model; dvec3 origin{0}, bmin{0}, bmax{0}; };
+  struct BentRail { std::shared_ptr<Model> model; dvec3 origin{0}, bmin{0}, bmax{0}; uint32_t rev = 0; bool seen = false; };
   void buildRailCell(const Transport& t, RailCell& c);
+  void holesInCell(RailCell& c) const;
+  void submitGuardrails(Renderer& r, const dvec3& cam);
   std::vector<RailCell> rails_;
-  std::vector<uint8_t> railOff_;
+  std::vector<int> railCell_;                    // per drawn section: its cell
+  std::vector<uint8_t> railOff_, railWas_;
+  std::unordered_map<int, BentRail> bentRails_;  // by the Guardrail's index
+  std::vector<std::shared_ptr<Model>> spareBent_;   // (of mended ones, for the next)
   std::vector<Chunk> chunks_;
   std::vector<Sleeper> sleeperSpots_;            // every sleeper of both lines (positions only)
   std::vector<std::vector<int>> sleeperCells_;   // 128 m grid -> indices

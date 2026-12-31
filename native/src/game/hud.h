@@ -1,7 +1,7 @@
 // The HUD, drawn like the race's graphics and the resort's signs (game/ui_widgets.h, the live family), tight on the
 // picture's edges.
 //   top left      where you are as a piste marker: the run's colour and number, its name on white; clock and weather
-//                 under it, then what there is to do
+//                 under it, then what there is to do; off the runs the key that takes you back to one
 //   top centre    the way to the mark as a sign that points: the next turn, how far, the street, run or lift it takes you
 //                 on to (game/navguide.h); without such a way a compass tape with the mark on it. The messages under it
 //   bottom left   the money, a change sliding out beside it; the controls board above it (once per save)
@@ -17,6 +17,7 @@
 #include "engine/ui.h"
 #include "game/economy.h"
 #include "game/navguide.h"
+#include <array>
 #include <string>
 #include <vector>
 
@@ -29,10 +30,12 @@ struct HudFrame {
   int runDiff = -1, runNumber = 0;  // the location is a run: its grade and number (else -1)
   std::string gear;                 // driving: what the gear lever says ("3", "R"), the road's limit (km/h, 0 none), the damage (%)
   int limit = 0;
-  double damage = 0;
+  double damage = 0, sinceHit = 1e9;   // (its damage in per cent, s since the last blow that left a dent)
+  std::array<float, 8> hurt{};      // how badly each eighth of it is hurt, from the nose on round over its left side (Drive::hurt)
   double hour = 10;
   std::string prompt, promptKey;    // promptKey: the keycap label (K('interact'))
   std::string objective;
+  std::string corner, cornerKey;    // a small hint under them all, its key first ("Back to the piste")
   bool waypoint = false;
   double wpAngle = 0, wpDist = 0;   // angle relative to the view (rad, + = right)
   double heading = 0;               // the view's compass heading (rad, 0 = north, + = clockwise)
@@ -64,6 +67,8 @@ public:
   void draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double now);
   std::string lastFlash() const { return flashText_; }
 private:
+  void drawDamage(Ui& ui, const HudFrame& f, float rest, float foot, float dt);
+  float damageShown_ = 0;
   std::string trick_;
   double trickAt_ = -10;
   std::string flashText_;
@@ -78,6 +83,8 @@ private:
   double placeAt_ = -10, last_ = -1, moving_ = 0;
   std::string prompt_, promptKey_;  // the prompt on its way out keeps its words
   float promptK_ = 0;
+  std::string corner_, cornerKey_;  // (the small hint, the same way)
+  float cornerK_ = 0;
   float quiet_ = 0, navK_ = 0, navW_ = 0, flashY_ = -1;   // (eased: cleared for skiing, the guide's card and its width, the flash's place)
 };
 

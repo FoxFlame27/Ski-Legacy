@@ -23,6 +23,7 @@
 #include "game/cardamage.h"
 #include "world/transport.h"
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <string>
@@ -118,6 +119,8 @@ public:
   /// (game/cabin) the car you sit in as it looks from its seat (the model itself where no cabin is described)
   const VehicleModel* cabinView(const VehicleModel* vm, const std::string& car) const;
   const VehicleModel* dented(const VehicleModel* vm, uint64_t owner, const std::vector<Dent>& dents) const;
+  /// the car you drive: its corners fetched ahead, a piece a frame, so that the first dent finds them there
+  void readyToDent(const VehicleModel* vm) const;
   /// once a frame: the dented copies nobody drew for a while, and the replaced ones, freed (a few frames late: never
   /// while a batch still holds one)
   void endFrame();
@@ -161,7 +164,12 @@ private:
   std::vector<int> busGlassMats_;
   std::vector<int> busCabinMats_;   // (the Micruss's cabin: seats, racks, panels; lit by setCabinLight)
   struct DentCopy { std::unique_ptr<VehicleModel> vm; std::vector<gfx::Buffer> bufs; std::vector<gfx::VertexInput> ins; uint64_t at = 0; };
-  struct DentEntry { uint64_t sig = 0; DentCopy c; uint64_t used = 0; };
+  // (the corners pushed in are worked out beside the game: a car's body has up to half a million of them)
+  struct DentJob { uint64_t sig = 0; size_t n = 0; std::future<std::vector<std::pair<size_t, std::vector<uint8_t>>>> work; };   // (a primitive's number, its corners as they stand now)
+  struct DentEntry { uint64_t sig = 0; size_t n = 0; DentCopy c; std::unique_ptr<DentJob> job; uint64_t used = 0; };
+  using Corners = std::shared_ptr<const std::vector<uint8_t>>;
+  mutable std::map<std::pair<const Model*, size_t>, Corners> corners_;   // a body's own corners, read once
+  Corners cornersOf(const Model* body, size_t n, const Primitive& p) const;
   mutable std::map<std::pair<uint64_t, const VehicleModel*>, DentEntry> dented_;
   mutable std::vector<DentCopy> dentGrave_;   // (at: the frame it was let go)
   struct CabinCopy { std::shared_ptr<Model> body, steer; std::unique_ptr<VehicleModel> vm; uint64_t used = 0; };
@@ -198,6 +206,11 @@ private:
 struct Obb { double x, z, yaw, hw, hd; };
 
 /// Rumble / sound events the game turns into controller vibration (and later audio)
-struct VehicleEvent { enum class Type : uint8_t { Bump, Crash, Land, Knock, RailHit, Break } type; float amount = 0; std::string text; };
+struct VehicleEvent {
+  enum class Type : uint8_t { Bump, Crash, Land, Knock, RailHit, Break } type;
+  float amount = 0;   // how hard, 0..1
+  enum class On : uint8_t { None, Wall, Tree, Rock, Car, Rail, Lamp, Pole, Snow, Net } on = On::None;   // what it hit
+  std::string text;   // (only what you have to know: "Unstuck again in 5 s")
+};
 
 } // namespace sl

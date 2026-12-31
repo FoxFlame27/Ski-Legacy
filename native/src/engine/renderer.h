@@ -113,7 +113,7 @@ struct TrailStamp {
   float strength = 1, along = 0, extra = 0.05f, seed = 0;
 };
 /// A soft lit particle (snow spray, powder): world position, size (m), albedo + opacity.
-struct Particle { dvec3 pos{0}; float size = 0.2f; vec4 color{1}; float rot = 0, soft = 0.3f; float kind = 0, seed = 0; };   // kind 0: a powder puff, 1: a clump, 2: a snow gun's mist, 3: a lamp's glow (additive; color = radiance, a = strength)
+struct Particle { dvec3 pos{0}; float size = 0.2f; vec4 color{1}; float rot = 0, soft = 0.3f; float kind = 0, seed = 0; };   // kind 0: a powder puff, 1: a clump, 2: a snow gun's mist, 5: a spark, 6: a shard (game/crash_fx), 3: a lamp's glow (additive; color = radiance, a = strength)
 /// the snowfall (the renderer's GPU flakes): amount 0..1, the air's accumulated drift and velocity, rain 0..1 (sleet), time
 struct Snowfall { float amount = 0, rain = 0, time = 0; vec3 drift{0}, vel{0, -1, 0}; };
 

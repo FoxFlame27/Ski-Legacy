@@ -41,6 +41,7 @@ const double WALK_FULL = std::tan(30 * DEG), WALK_MAX = std::tan(50 * DEG);
 // ---- first person (player.js FP_*)
 const double FP_PITCH = -21 * DEG;     // default look-down while skiing
 const double FP_SLOPE_PITCH = 0.7;     // share of the snow's pitch the view follows (looks down a steep run)
+const double FACE = 0.07;             // from the neck's axis to the eyes (m, SkierRig::eyeOffset)
 const double FP_EYE_H = 1.26;          // eye over the snow in the athletic stance (m), until the rig has one
 const double FP_NEAR = 0.08;
 const double FP_FOV = 78;              // vertical field of view at rest (deg)...
@@ -1089,6 +1090,7 @@ void Player::frameUpdate(double dt, double alpha, const PlayerFrameControls& f, 
     lookYaw_ -= f.lookX * sens;
     lookPitch_ = clamp(lookPitch_ - f.lookY * sens, -1.3, 1.2);
     if (mode == PlayerMode::Ski) lookYaw_ = clamp(lookYaw_, -2.0, 2.0);
+    else if (mode == PlayerMode::Sit && view == View::First) lookYaw_ = clamp(lookYaw_, -2.2, 2.2);   // (as far round as a neck goes)
   } else {
     camYaw_ -= f.lookX * sens;
     camPitch_ = clamp(camPitch_ - f.lookY * sens, -1.2, 0.6);
@@ -1293,8 +1295,14 @@ void Player::updateFirstPerson(double dt, const PlayerFrameControls& f, double s
   const double ahead = 1 - towEye_;
   // (pulled up a button lift you see your own whole body: the eye well clear of its collar and hood; on a chair only as
   // you look down)
-  const double clear = towEye_ * (liftSeat ? lerp(0.09, 0.21, sstep(0.25, 0.6, -(fpBase_ + lookPitch_))) : 0.21);
-  eye.x += std::sin(yaw0) * clear; eye.z += std::cos(yaw0) * clear; eye.y -= 0.03 * towEye_;
+  const double clear = towEye_ * (liftSeat ? lerp(0.09, 0.21, sstep(0.25, 0.6, -(fpBase_ + lookPitch_)) * std::max(0.0, std::cos(lookYaw_))) : 0.21);
+  // (Dec 31 2026, the user: "when you're in the lift make sure that you can't look inside your own head": it stood before the
+  // face whichever way you looked, so looking round over the shoulder it looked back into the hood and the collar. It goes
+  // round the head with the look, always on the side you look to)
+  if (towEye_ > 0) {
+    const double yl = yaw0 + lookYaw_, r = FACE * towEye_ + clear;
+    eye.x += std::sin(yl) * r - std::sin(yaw0) * FACE * towEye_; eye.z += std::cos(yl) * r - std::cos(yaw0) * FACE * towEye_; eye.y -= 0.03 * towEye_;
+  }
   if (nod > 0) { double yl = yaw0 + lookYaw_; eye.x += std::sin(yl) * 0.085 * nod * ahead; eye.z += std::cos(yl) * 0.085 * nod * ahead; eye.y -= 0.03 * nod; }
   const double leadT = skiing && !air ? clamp(turnRate_ * FP_LEAD, -FP_LEAD_MAX, FP_LEAD_MAX) * sstep(3, 9, sp) : 0;
   spring(S.lead, S.leadV, leadT, 6.5, h);

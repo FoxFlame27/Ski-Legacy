@@ -23,7 +23,7 @@ static const ActionInfo kActions[kActionCount] = {
   {"lookback", "Look back (car)", "ACTIONS", false},
   {"pickup", "Pick up (chalet build mode)", "ACTIONS", false},
   {"alt", "Sell (chalet build mode)", "ACTIONS", false},
-  {"unstuck", "Unstuck car", "ACTIONS", false},
+  {"unstuck", "Back to the piste, unstick car", "ACTIONS", false},
   {"restart", "Restart race", "ACTIONS", false},
   {"furnish", "Furnish chalet · stand up (train) · flip car", "ACTIONS", false},
   {"prevItem", "Previous furniture (build mode)", "ACTIONS", false},

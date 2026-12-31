@@ -450,7 +450,7 @@ const char* kSfx[] = {
   "whoosh", "slam", "chime", "click", "tick", "ski_carve", "ski_scrape", "ski_powder", "wind_rush", "wind_mountain", "lift_hum",
   "step", "land", "bodyfall", "bodyfall_heavy", "snow_burst", "swish", "cash", "error", "buzzer", "ding",
   "beep", "beep_go", "horn", "crowd", "crowd_roar", "lift_clunk",
-  "crash_car", "metal_hit", "glass", "wood_crack", "branches", "debris", "rock_hit", "metal_clang", "metal_scrape", "snow_thump",
+  "crash_car", "metal_hit", "glass", "wood_crack", "branches", "debris", "rock_hit", "metal_clang", "metal_scrape", "snow_thump", "rail_hit", "rail_scrape",
   "car_start", "car_door",
   "eng_v8_0", "eng_v8_1", "eng_gti_0", "eng_gti_1", "eng_gti_2", "eng_gti_3", "eng_i6_0", "eng_i6_1", "eng_i6_2", "eng_i4_0", "eng_i4_1",
 };
@@ -472,6 +472,8 @@ const std::unordered_map<std::string, std::vector<Sprite>>& sprites() {
     {"wood_crack", {{0, 0.85f}, {1.05f, 0.9f}, {2.15f, 0.9f}, {3.25f, 2.25f}}},
     {"branches", {{0, 1.4f}, {1.6f, 1.3f}}},
     {"metal_clang", {{0, 1.55f}, {1.75f, 0.6f}}},
+    // (Dec 31 2026) a guard rail struck: two light knocks, three blows, two hard ones, the last torn through
+    {"rail_hit", {{0, 0.75f}, {0.87f, 0.75f}, {1.74f, 0.86f}, {2.72f, 0.86f}, {3.7f, 0.85f}, {4.67f, 1.44f}, {6.23f, 1.33f}, {7.68f, 2.21f}}},
     {"snow_thump", {{0, 0.65f}, {0.85f, 0.65f}, {1.7f, 0.7f}, {2.6f, 0.65f}}},
     {"car_door", {{0, 1}, {1.2f, 0.8f}}},
   };
@@ -995,10 +997,14 @@ void Audio::impact(const std::string& kind, float amount, const dvec3* at) {
       return;
     }
     burst(0.12f, 900, 0.7f * a, Biquad::BP, 8); tone(140, 0.18f, 0, 0.4f * a, 90.f / 140);
-  } else if (kind == "metal") {
-    if (shot("metal_clang", S(0.35f + 0.55f * a, rnd(0.85f, 1.05f) * heavy, lp, 0, -1))) {
-      if (a > 0.35f) shot("metal_scrape", S(0.55f * a, rnd(0.9f, 1.05f), lp, 0.03f));
-      bodyHit();
+  } else if (kind == "metal" || kind == "post" || kind == "rail" || kind == "railtorn") {
+    // (the user, Dec 31: "the sound when you crash through guard rails sounds super bad": it was one bell-like clang, a
+    // single note 37 dB over everything else in it. A real rail is a thud, sheet metal giving way and posts rattling)
+    const bool torn = kind == "railtorn", rails = torn || kind == "rail", post = kind == "post";
+    const std::vector<int> pick = torn ? std::vector<int>{7} : a < 0.3f || post ? std::vector<int>{0, 1} : a < 0.62f || !rails ? std::vector<int>{2, 3, 4} : std::vector<int>{5, 6};
+    const float vol = (torn ? 0.7f + 0.3f * a : 0.32f + 0.6f * a) * (rails ? 1.f : 0.8f);
+    if (shot("rail_hit", S(vol, rnd(0.94f, 1.06f) * (post ? 1.25f : rails ? 1.f : 1.08f), torn ? 0.f : 3500 + 15000 * a, 0, -1, pick))) {
+      if (rails) sub(95, 48, 0.3f * a, 0.25f);
       return;
     }
     const float F[4][2] = {{420, 0.3f}, {1130, 0.18f}, {1870, 0.12f}, {2710, 0.07f}};
@@ -1160,6 +1166,7 @@ void Audio::ensureLoops() {
   start(loopRush_, "wind_rush", 1200, 0);
   start(loopMountain_, "wind_mountain", 0, 90);
   start(loopHum_, "lift_hum", 2400, 0);
+  start(loopRail_, "rail_scrape", 0, 0);
 }
 
 int Audio::pickTrack(const std::string& c) {
@@ -1265,6 +1272,12 @@ void Audio::update(double dt) {
   // ---- the car (audio.js setCar)
   const Car& c = car_;
   bool live = c.on && !paused_;
+  {   // along a guard rail: the scrape, and its posts going by under it
+    const float v = live ? std::max(0.f, c.scrape) : 0.f;
+    set(loopRail_, v > 0.4f ? 0.05f + std::min(0.5f, v * 0.02f) : 0.f, std::clamp(0.75f + v / 60, 0.75f, 1.5f), 2500 + v * 160, 0, v > 0.4f ? 0.03f : 0.12f);
+    railWay_ = v > 0.4f ? railWay_ + v * float(dt) : 2.f;
+    if (railWay_ > 4) { railWay_ = std::fmod(railWay_, 4.f); Shot o; o.sprite = -1; o.pick = {0, 1}; o.vol = 0.05f + std::min(0.16f, v * 0.008f); o.rate = rnd(0.9f, 1.15f); o.lp = 2500 + v * 120; shot("rail_hit", o); }
+  }
   if (!c.on && carWasOn_) { carWasOn_ = false; carDoor(true); Shot o; o.pick = {1}; o.vol = 0.45f; o.delay = 0.9f; shot("car_door", o); }
   if (c.on) carWasOn_ = true;
   const int voice = CarSynth::voiceOf(c.profile);

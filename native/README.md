@@ -194,7 +194,8 @@ MULTIPLAYER.
 **Vehicles (Phase 3, drive.js's keys):** **E** beside your car drives it (at the Autohaus: buys one, see below), **E** at
 a standstill gets out; **W** / RT throttle, **S** / LT brake then reverse, **A D** / left stick steer (analog),
 **Space** / bottom button handbrake, **R** chase / cockpit view, **C** / LS look back, **H** horn, **L** lights,
-**U** unstuck (slow, every 10 s: onto the nearest clear lane), **F** flip back onto the wheels. At a bus stop or a
+**U** unstuck (slow, every 10 s: onto the nearest clear lane), **F** flip back onto the wheels. On your skis off the runs, **U**
+(D-pad left) takes you back to the nearest piste; the small plate under the place's name says so. At a bus stop or a
 Legacy Express station **E** rides, **[ ]** (controller: d-pad left / right) choose the destination; at a
 Wolkenspitzbahn station E boards (at a halt: up, or down while holding S), E gets off at a halt; **hold Space** runs the
 bus x8, the Wolkenspitzbahn x6, the Express x10 (as the web game). Rumble: knocks, crashes, landings, guardrails. Lifts: **E** (interact; controller: left button) at a station boards (at a mid-station: up, or down
@@ -751,7 +752,9 @@ resort's skiers in your character's suit, not in your own outfit.
   cockpit view showed the car's own interior only as far as its GLB has one (the `_full` models, your seated body with
   its hands on the turning wheel: done since, see "The cockpit, 1:1"); paint colours of the parked / traffic cars are the models' own; the Werkstatt, the tow truck's job, taxi and bad
   drivers are not ported (Phase 3; later phases and "The Autohaus, 1:1" below port most of them).
-- Knocked poles, signs, lamps and broken guardrail sections lose their colliders for 90 s but stay drawn.
+- Knocked poles, signs and lamps lose their colliders for 90 s but stay drawn. Guard rails bend and stay bent for 90 s
+  (`world/rail_bend`), lead the car along and tear only at a steep, fast hit (`game/car_crash.cpp`); online everybody sees
+  the torn sections, the bends only whoever drove into them.
 - **Traffic** turns into a car park bay and out of it without the arcs (it appears in / leaves the bay), the scenic
   roads' cars drive them as ordinary roads (no `scenicWalk` round the roundabouts), no tow zones, trains / helicopter
   blockers, no swerving past a car stopped in the lane, no cars put ahead of the bus you ride (`aroundBus`); *(later:

@@ -99,6 +99,7 @@ public:
     float rpm = 800, load = 0, squeal = 0, speed = 0, crank = 0, firing = 1;
     std::string profile;          // the car's model name: its own voice (engine/engine_synth.h)
     float brake = 0, slip = 0, tar = 1, snow = 0, deep = 0;   // the brake pedal; the tyres' slide and what they roll on
+    float scrape = 0;             // m/s along a guard rail (0: not touching one)
   };
   void setCar(const Car& c);
   void setSled(bool on, float rpm, float load, float speed);
@@ -152,7 +153,8 @@ private:
   dvec3 lpos_{0};
   vec3 lright_{1, 0, 0}, lfwd_{0, 0, 1};
   // the skier's loops (ids in the mixer), started once their samples are in
-  int loopCarve_ = 0, loopScrape_ = 0, loopPowder_ = 0, loopRush_ = 0, loopMountain_ = 0, loopHum_ = 0;
+  int loopCarve_ = 0, loopScrape_ = 0, loopPowder_ = 0, loopRush_ = 0, loopMountain_ = 0, loopHum_ = 0, loopRail_ = 0;
+  float railWay_ = 0;   // m since the last post went by
   State st_;
   bool paused_ = false;
   float liftNear_ = 0;

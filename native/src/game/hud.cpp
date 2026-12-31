@@ -57,6 +57,46 @@ void goalSign(Ui& ui, float cx, float cy, float s, const vec4& c) {
 } // namespace
 
 // Every length is in x s: the HUD's unit (it grows with the window, uiw::hudU) times SETTINGS - HUD size.
+// the car from above, nose up: where it was hit, yellow for a dent to red for a crushed corner, and how much of it is gone.
+// It comes up for a few seconds after a blow and stands there while the car does. (Dec 31 2026, the user: "the knock car
+// damage text looks very bad": until then every knock wrote its line across the middle of the picture)
+void Hud::drawDamage(Ui& ui, const HudFrame& f, float rest, float foot, float dt) {
+  using namespace uiw;
+  const float s = hudU(ui), W = float(ui.width());
+  if (f.damage < 1) { damageShown_ = 0; return; }
+  const float hit = f.sinceHit < 4.3 ? ease(f.sinceHit / 0.18) * (1 - ease((f.sinceHit - 4) / 0.3)) : 0.f, k = std::max(hit, rest * rest * (3 - 2 * rest));
+  // (it counts up to what the blow has cost)
+  damageShown_ = damageShown_ > f.damage || k < 0.004f ? float(f.damage) * (k < 0.004f && f.sinceHit < 1 ? 0.f : 1.f) : damageShown_ + (float(f.damage) - damageShown_) * (1 - std::exp(-dt * 7));
+  if (k < 0.004f) return;
+  const std::string num = std::to_string(int(std::lround(damageShown_)));
+  const float h = 74 * s, fs = 42 * s, ps = 22 * s, cl = 58 * s, cw = 27 * s;
+  const float nw = ui.textWidth("100", fs, UiFont::CondHeavy) + 2 * s + ui.textWidth("%", ps, UiFont::CondBold), w = 24 * s + nw + 16 * s + cw + 14 * s;
+  const float y = foot - 67 * s - 26 * s * rest * rest * (3 - 2 * rest) - h;
+  ui.pushTranslate((w + LEAN * h + 12 * s) * (1 - k), 0);
+  slab(ui, W - w - 9 * s, y, w + 9 * s, h, live::red, true, false);
+  slab(ui, W - w, y, w, h, live::ink, true, false);
+  ui.textLH(W - 24 * s, y + 8 * s, h, ps, UiFont::CondBold, live::onInk, "%", UiAlign::Right);
+  ui.textLH(W - 24 * s - 2 * s - ui.textWidth("%", ps, UiFont::CondBold), y, h, fs, UiFont::CondHeavy, live::white, num, UiAlign::Right);
+  // the body in eight pieces round the cabin (u across, v from the nose down)
+  const vec2 C(W - 24 * s - nw - 16 * s - cw / 2, y + h / 2);
+  const auto P = [&](float u, float v, float in = 0) { return C + vec2(u * (1 - 0.42f * in) * cw / 2, v * (1 - 0.2f * in) * cl / 2); };
+  static const std::vector<vec2> EDGE[8] = {
+    {{0.41f, -0.985f}, {0, -1}, {-0.41f, -0.985f}}, {{-0.41f, -0.985f}, {-0.66f, -0.95f}, {-0.86f, -0.84f}, {-0.95f, -0.66f}, {-0.97f, -0.4f}}, {{-0.97f, -0.4f}, {-0.97f, 0.4f}},
+    {{-0.97f, 0.4f}, {-0.96f, 0.72f}, {-0.88f, 0.89f}, {-0.7f, 0.97f}, {-0.41f, 0.995f}}, {{-0.41f, 0.995f}, {0, 1}, {0.41f, 0.995f}}, {{0.41f, 0.995f}, {0.7f, 0.97f}, {0.88f, 0.89f}, {0.96f, 0.72f}, {0.97f, 0.4f}},
+    {{0.97f, 0.4f}, {0.97f, -0.4f}}, {{0.97f, -0.4f}, {0.95f, -0.66f}, {0.86f, -0.84f}, {0.66f, -0.95f}, {0.41f, -0.985f}}};
+  const vec4 whole(0.62f, 0.655f, 0.7f, 1);
+  for (int i = 0; i < 8; i++) {
+    const float q = f.hurt[size_t(i)];
+    vec4 c = whole;
+    if (q > 0) c = q < 0.6f ? glm::mix(live::yellow, vec4(0.96f, 0.45f, 0.06f, 1), std::clamp((q - 0.35f) / 0.25f, 0.f, 1.f)) : glm::mix(vec4(0.96f, 0.45f, 0.06f, 1), vec4(0.93f, 0.12f, 0.12f, 1), std::clamp((q - 0.6f) / 0.3f, 0.f, 1.f));
+    for (size_t j = 0; j + 1 < EDGE[i].size(); j++) ui.poly({P(EDGE[i][j].x, EDGE[i][j].y), P(EDGE[i][j + 1].x, EDGE[i][j + 1].y), P(EDGE[i][j + 1].x, EDGE[i][j + 1].y, 1), P(EDGE[i][j].x, EDGE[i][j].y, 1)}, c);
+  }
+  for (const auto& e : EDGE) ui.line(P(e[0].x, e[0].y, 1.15f), P(e[0].x * 1.06f, e[0].y * 1.03f), 1.5f * s, live::ink);
+  // the cabin: its roof between the windscreen and the rear window
+  ui.polyAA({P(-0.44f, -0.2f), P(0.44f, -0.2f), P(0.42f, 0.42f), P(-0.42f, 0.42f)}, whole);
+  ui.popTransform();
+}
+
 void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double now) {
   using namespace uiw;
   const float W = float(ui.width()), H = float(ui.height()), d = ui.dpr();
@@ -80,6 +120,7 @@ void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double no
   auto from = [&](float w, float k) { const float e = k * k * (3 - 2 * k); ui.pushTranslate(-(w + LEAN * 60 * s) * (1 - e), 0); };
 
   // ---- top left: the piste marker with where you are, clock and weather, what there is to do
+  float under = 24 * s;   // (where the next plate below them goes)
   if (showInfo) {
     char clk[32];
     int hh = int(f.hour) % 24, mm = int((f.hour - std::floor(f.hour)) * 60);
@@ -127,7 +168,24 @@ void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double no
       float ty = y + 8 * s;
       for (const auto& l : ls) { ui.textLH(x0, ty, lh, f2, UiFont::Cond, live::ink, l); ty += lh; }
       ui.popTransform();
+      y += hb;
     }
+    under = y + 10 * s;
+  }
+  // ---- and below them, small, what a key of its own does here (Dec 31 2026, the user on the way back to the piste: "put it in a
+  // better location, it's kind of big, and make sure it doesn't overlap": it was the big plate in the middle of the picture)
+  const bool corner = !f.corner.empty() && !aside && !f.hidePrompt;
+  cornerK_ += ((corner ? 1.f : 0.f) - cornerK_) * (1 - std::exp(-dt * (corner ? 12.f : 20.f)));
+  if (corner) { corner_ = f.corner; cornerKey_ = f.cornerKey; }
+  if (aside || f.hidePrompt) cornerK_ = 0;
+  if (cornerK_ > 0.01f && !corner_.empty()) {
+    const float h = 28 * s, fs = 18 * s, ks = 20 * s, x0 = 24 * s, kw = keyWidth(ui, ks, cornerKey_), w = x0 + kw + 9 * s + ui.textWidth(corner_, fs, UiFont::CondBold) + 16 * s;
+    from(w, cornerK_);
+    slab(ui, 0, under, w, h, live::white, false, true);
+    slab(ui, 0, under, 13 * s, h, live::red, false, false);
+    key(ui, x0, std::round(under + (h - ks) / 2), ks, cornerKey_, 1, true);
+    ui.textLH(x0 + kw + 9 * s, under, h, fs, UiFont::CondBold, live::ink, corner_);
+    ui.popTransform();
   }
 
   // ---- top centre: the way sign, its point to the side the way turns to
@@ -282,16 +340,16 @@ void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double no
     ui.popTransform();
   }
 
-  // ---- bottom right: the speed; what you are on over it while you stand
+  // ---- bottom right: the speed; what you are on over it while you stand; what the car has taken
   if (showSpeedo && f.speedo) {
+    drawDamage(ui, f, rest, foot, float(dt));
     drawSpeedBar(ui, f.speed, save.settingStr("speedUnit", "kmh") == "mph", f.gear, f.limit);
     const float h = 26 * s, fs = 18 * s, y = foot - 67 * s - h;
     if (!f.skiName.empty() && rest > 0.004f) {
-      const std::string nm = ellipsis(ui, f.skiName, fs, UiFont::Cond, W * 0.24f), dm = f.damage >= 1 ? std::to_string(int(std::lround(f.damage))) + "% damaged" : "";
-      const float nw = ui.textWidth(nm, fs, UiFont::Cond), mw = dm.empty() ? 0 : ui.textWidth(dm, fs, UiFont::CondBold) + 18 * s, w = nw + mw + 38 * s, e = rest * rest * (3 - 2 * rest);
+      const std::string nm = ellipsis(ui, f.skiName, fs, UiFont::Cond, W * 0.24f);
+      const float w = ui.textWidth(nm, fs, UiFont::Cond) + 38 * s, e = rest * rest * (3 - 2 * rest);
       ui.pushTranslate((w + LEAN * h) * (1 - e), 0);
       slab(ui, W - w, y, w, h, live::ink2, true, false);
-      if (mw > 0) { slab(ui, W - w - mw, y, mw + LEAN * h + 1, h, live::red, true, false); slab(ui, W - w, y, w, h, live::ink2, true, false); ui.textLH(W - w - mw / 2 + LEAN * h / 2, y, h, fs, UiFont::CondBold, white, dm, UiAlign::Center); }
       ui.textLH(W - 24 * s, y, h, fs, UiFont::Cond, white, nm, UiAlign::Right);
       ui.popTransform();
     }

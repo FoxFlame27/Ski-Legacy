@@ -254,7 +254,7 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
   st.lookPitch = fp ? p.lookPitch() * 0.4 : 0;
   st.hasSeat = p.mode == PlayerMode::Sit;
   st.ease = st.hasSeat && p.liftSeat;
-  st.ownSeat = st.hasSeat && seatHeadHidden;
+  st.ownSeat = st.hasSeat && (seatHeadHidden || (fp && p.liftSeat));
   st.step = step;
   st.seat = V3(p.renderPos);
   if (p.mode == PlayerMode::Sit && sled) { st.hasSled = true; st.sled = sledShape; }

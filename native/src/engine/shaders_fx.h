@@ -201,7 +201,9 @@ out vec3 vCenter;
 out vec4 vMisc;
 void main() {
   float c = cos(aMisc.x), s = sin(aMisc.x);
-  vec2 k = mat2(c, s, -s, c) * aCorner;
+  vec2 q = aCorner;
+  if (aMisc.z > 4.5) q *= aMisc.z < 5.5 ? vec2(1.0, aMisc.w) : vec2(0.18 + 0.82 * abs(cos(aMisc.y)), 1.0);   // (a spark's streak: seed = its length / width; a shard turning over)
+  vec2 k = mat2(c, s, -s, c) * q;
   vec3 right = vec3(uView[0][0], uView[1][0], uView[2][0]), up = vec3(uView[0][1], uView[1][1], uView[2][1]);
   if (aMisc.z > 2.5 && aMisc.z < 3.5) k.y *= aMisc.w;   // (a lamp's halo: seed = its height / width)
   if (aMisc.z < 0.5) k *= vec2(1.12, 0.72 + 0.34 * fract(aMisc.w * 5.7));   // (a wisp of dust is longer than it is high)
@@ -232,6 +234,45 @@ void main() {
   if (r > 1.0) discard;
   float a, grain = 0.0;
   float hgt = sqrt(max(1.0 - r * r, 0.0));
+  if (vMisc.y > 4.5) {
+    // what flies off a car that hits something (game/crash_fx)
+    float d5 = texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).x, n5 = uNearFar.x, f5 = uNearFar.y;
+    if (2.0 * n5 * f5 / (f5 + n5 - (d5 * 2.0 - 1.0) * (f5 - n5)) < dot(vRel, uCamFwd.xyz) - 0.02) discard;
+    if (vMisc.y < 5.5) {
+      // a spark: brightest at its head, thinning out behind it
+      float tail = saturate(0.5 + 0.5 * vUV.y);
+      oColor = vec4(vCol.rgb * (vCol.a * exp(-vUV.x * vUV.x * 5.0) * tail * tail), 0.0);
+      return;
+    }
+    // a shard: three broken edges round its middle, flat, lit from the side it turns to us
+    float s5 = fract(vMisc.z), t5 = vMisc.x, edge = 1.0;
+    for (int i = 0; i < 3; i++) {
+      float an = s5 * 6.2832 + float(i) * 2.0944 + 0.8 * sin(s5 * 40.0 + float(i) * 2.4);
+      edge = min(edge, 0.3 + 0.32 * fract(s5 * (13.7 + float(i) * 5.3)) - dot(vUV, vec2(cos(an), sin(an))));
+    }
+    if (edge < 0.0) discard;
+    vec3 n6 = normalize(vec3(sin(t5 * 1.3 + s5 * 9.0), 0.25 + abs(cos(t5)), cos(t5 * 0.7 + s5 * 17.0))), v6 = normalize(-vRel);
+    float sh6 = shadowAt(vCenter, vec3(0.0, 1.0, 0.0));
+    vec3 e6 = uSunColor.rgb * (sh6 * abs(dot(n6, uSunDir.xyz)) * RECIPROCAL_PI) + (envIrradiance(n6) + hemiIrradiance(n6)) * RECIPROCAL_PI;
+    uvec4 cell6 = slLamps(vCenter);
+    for (int k = 0; k < SL_MAX_LIGHTS; k++) {
+      int i = slLamp(cell6, k);
+      if (i > 127) break;
+      vec4 la = uLight[i * 3], lb = uLight[i * 3 + 1], lc = uLight[i * 3 + 2];
+      vec3 dl = la.xyz - vCenter;
+      float d2 = dot(dl, dl);
+      if (d2 > la.w * la.w) continue;
+      vec3 l6 = dl / sqrt(max(d2, 1e-6));
+      float win = 1.0 - d2 * d2 / (la.w * la.w * la.w * la.w), cone = lb.w < -1.5 ? 1.0 : smoothstep(lb.w, lc.w, dot(-l6, lc.xyz));
+      e6 += lb.rgb * (win * win / (d2 + 1.0) * cone * abs(dot(n6, l6)) * RECIPROCAL_PI);
+    }
+    // (glass lets most of the light through and flashes when a face throws the sun at the eye)
+    bool glass = vMisc.z >= 1.0;
+    float flash = pow(saturate(abs(dot(n6, normalize(uSunDir.xyz + v6)))), glass ? 90.0 : 24.0) * sh6 * (glass ? 2.4 : 0.12);
+    float a6 = vCol.a * (glass ? 0.5 + 0.4 * smoothstep(0.12, 0.0, edge) : 1.0);
+    oColor = vec4(applyFog(vCol.rgb * e6 * (glass ? 1.3 : 1.0), vRel) * a6 + uSunColor.rgb * (flash * vCol.a), a6);
+    return;
+  }
   if (vMisc.y > 3.5) {
     // an ice crystal: turning over as it falls, it flashes when a face throws the sun at the eye; a small star
     float d1 = texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).x, n1 = uNearFar.x, f1 = uNearFar.y;

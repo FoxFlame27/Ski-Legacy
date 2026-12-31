@@ -1,4 +1,5 @@
-// The first-person view model's meshes: a padded ski glove closed round its pole and a jacket sleeve, sculpted by
+// The first-person view model's meshes: a padded ski glove closed round its pole (on foot the same one open and at ease)
+// and a jacket sleeve, sculpted by
 // tools/gear/fp_glove.py (a left arm; the right one is its mirror image), in your character's glove and jacket colours,
 // and the same poles the third person carries. The rig poses them (SkierRig::updateFpView); drawn here.
 #pragma once
@@ -28,8 +29,9 @@ public:
 
 private:
   bool tried_ = false;
-  std::shared_ptr<Model> src_[2];   // the GLBs (their textures)
+  std::shared_ptr<Model> src_[3];   // the GLBs (their textures)
   std::shared_ptr<Model> arm_[4];   // left glove, left sleeve, right glove, right sleeve
+  std::shared_ptr<Model> open_[2];  // the open hands (null: missing, the closed ones stay)
 };
 
 /// skier.js fpRigColour: the main colour of a character's own texture where one bone carries the skin (the commonest

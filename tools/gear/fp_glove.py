@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """The first-person hand (public/models/fp_glove.glb) and jacket sleeve (fp_sleeve.glb), sculpted by script: distance
 fields blended into a padded ski glove closed round a pole grip, meshed with surface nets and pulled exactly onto the
-surface. A left hand; the game mirrors it for the right one.
+surface. A left hand; the game mirrors it for the right one. The same hand open and at ease, for walking and running
+without poles: public/models/fp_hand.glb.
 Frame: the grip's axis +Y (the thumb's side up), +Z ahead over the knuckles, +X the back of the hand, metres.
 The sleeve, with the knitted cuff and its strap: +Y from the wrist to the elbow (see JOINT).
 The baked occlusion rides in the length of the normals (the game multiplies the colour by it); the textures are grain
 (leather, weave, knit) as small tiling normal maps laid on by the face's main direction.   python3 tools/gear/fp_glove.py"""
-import json, math, os, struct
+import json, math, os, struct, sys
 import numpy as np
 V = lambda *a: np.array(a, float)
 
@@ -39,6 +40,22 @@ for f, (y, r) in enumerate(zip(YS, RS)):
 # the thumb: bent at both joints, closed down over the first two fingers
 THUMB = [V(0.004, 0.024, -0.056), V(-0.0240, 0.0390, -0.0320), V(-0.0425, 0.0330, 0.0010), V(-0.0375, 0.0170, 0.0275)]
 
+OPEN = False
+def at_ease():
+    """the same hand with nothing in it: the fingers fall into their loose curl, the little one most, the thumb lies along
+    the first finger; the forearm straight behind it"""
+    global FINGERS, THUMB, ARM, OPEN
+    OPEN = True
+    ARM = V(0.02, -0.10, -0.99); ARM /= np.linalg.norm(ARM)
+    turn = [(12, 43, 62), (18, 53, 74), (23, 62, 84), (28, 70, 93)]; long = [0.95, 1.0, 0.95, 0.80]; tilt = [0.035, 0.0, -0.045, -0.10]
+    FINGERS = []
+    for f, (y, r) in enumerate(zip(YS, RS)):
+        P = [around([-14, -8, -10, -16][f], 0.0345 * [0.99, 1.04, 1.0, 0.92][f], y * 1.05)]
+        for a, l in zip(turn[f], (0.0455, 0.0315, 0.0250)):
+            a = math.radians(a); P.append(P[-1] + V(-math.sin(a), tilt[f], math.cos(a)) * l * long[f])
+        FINGERS.append(P)
+    THUMB = [V(0.004, 0.024, -0.056), V(-0.0130, 0.0440, -0.0260), V(-0.0150, 0.0475, 0.0060), V(-0.0170, 0.0430, 0.0310)]
+
 def finger(p, f):
     P, r = FINGERS[f], RS[f]
     d = cap(p, P[0], P[1], r * 1.08, r * 1.05)
@@ -46,7 +63,7 @@ def finger(p, f):
     d = smin(d, cap(p, P[2], P[3], r * 0.98, r * 0.84), 0.003)
     # the padding: flat rolls between the joints, a crease at each
     for a, b, s, w in ((P[0], P[1], 0.52, 1.25), (P[1], P[2], 0.5, 1.2), (P[2], P[3], 0.45, 1.0)):
-        c = a + (b - a) * s; t = (b - a) / np.linalg.norm(b - a); o = V(c[0], 0, c[2]); o = o - t * (o @ t); o /= np.linalg.norm(o)
+        c = a + (b - a) * s; t = (b - a) / np.linalg.norm(b - a); o = np.cross(V(0, 1, 0), t) if OPEN else V(c[0], 0, c[2]); o = o - t * (o @ t); o /= np.linalg.norm(o)
         q = p - (c + o * r * 0.30); u = q @ t; v = q @ o; y = q[:, 1]
         e = np.stack([u, y, v], 1); d = smin(d, ell(e, V(0, 0, 0), V(r * w, r * 0.93, r * 0.86)), 0.005)
     return d
@@ -70,10 +87,11 @@ def glove(p):
     d = smin(d, smax(t, p[:, 2] + 0.030, 0.006), 0.012); d = smin(d, t, 0.0025)
     # the wrist: round, so it can turn inside the cuff (the cuff and strap belong to the sleeve and follow the forearm)
     d = smin(d, cap(p, WRIST + V(0, 0.002, 0.014), WRIST + ARM * 0.010, 0.0318, 0.0330), 0.014)
-    # the grip runs through
-    d = smax(d, -(np.hypot(p[:, 0], p[:, 2]) - 0.0150), 0.002)
-    # (an empty fist is closed: inside the grip, so with a pole you never see it)
-    d = np.minimum(d, cap(p, V(0, -0.022, 0), V(0, 0.020, 0), 0.0142))
+    if not OPEN:
+        # the grip runs through
+        d = smax(d, -(np.hypot(p[:, 0], p[:, 2]) - 0.0150), 0.002)
+        # (an empty fist is closed: inside the grip, so with a pole you never see it)
+        d = np.minimum(d, cap(p, V(0, -0.022, 0), V(0, 0.020, 0), 0.0142))
     # soft leather: broad creases across the hand's back towards the wrist, a fine unevenness
     s = (p - WRIST) @ -ARM
     d += 0.0009 * np.sin(s * 330 + 5 * np.sin(p[:, 1] * 60)) * np.exp(-((s - 0.012) / 0.022) ** 2)
@@ -254,19 +272,22 @@ def write(name, parts):
     open(out, 'wb').write(struct.pack('<4sII', b'glTF', 2, 28 + len(j) + len(bin_)) + struct.pack('<I4s', len(j), b'JSON') + j + struct.pack('<I4s', len(bin_), b'BIN\0') + bin_)
     print(name, tris, 'triangles', os.path.getsize(out) // 1024, 'KB')
 
-if __name__ == '__main__':
-    lo, hi = V(-0.065, -0.075, -0.19), V(0.085, 0.085, 0.075)
+def make_hand(name):
+    lo, hi = V(-0.065, -0.075, -0.19), V(0.085, 0.085, 0.105 if OPEN else 0.075)
     fs = [glove, guard]
     parts = []
     for mn, col, ro, f, h, gr in (('glove', '#23262b', 0.66, glove, 0.0022, 'leather'), ('guard', '#3a3f47', 0.45, guard, 0.0014, None)):
         M = mesh(f, lo, hi, h); parts.append((mn, col, ro, M, ao(M[0], M[1], fs, 0.014), gr))
+    seam = [V(0.010, 0.040, -0.074), V(0.004, 0.056, -0.052), V(-0.004, 0.064, -0.028), V(-0.006, 0.066, 0.000), V(-0.009, 0.060, 0.026)] if OPEN else [V(0.010, 0.040, -0.074), V(0.000, 0.052, -0.056), V(-0.016, 0.059, -0.038), V(-0.032, 0.057, -0.016), V(-0.044, 0.050, 0.002)]
     # the thread: round the guard, along both edges of the strap, down the thumb's seam
     solid = lambda p: np.minimum(glove(p), guard(p))
     edge = [V(0.05, y, z) for y, z in ((-0.0315, 0.012), (0.033, 0.012), (0.0335, -0.018), (0.031, -0.036), (-0.028, -0.036), (-0.0315, -0.018), (-0.0315, 0.012))]
     st = [stitches(solid, edge, 58)]
-    st.append(stitches(glove, [V(0.010, 0.040, -0.074), V(0.000, 0.052, -0.056), V(-0.016, 0.059, -0.038), V(-0.032, 0.057, -0.016), V(-0.044, 0.050, 0.002)], 22))
+    st.append(stitches(glove, seam, 22))
     M = merge(st); parts.append(('stitch', '#c9ccd1', 0.8, M, np.full(len(M[0]), 0.9), None))
-    write('fp_glove', parts)
+    write(name, parts)
+
+def make_sleeve():
     lo, hi = V(-0.095, -0.055, -0.095), V(0.095, L + 0.012, 0.095)
     parts = []
     for mn, col, ro, f, h, gr in (('sleeve', '#1f6fd1', 0.7, sleeve, 0.0042, 'weave'), ('hem', '#16181c', 0.9, hem, 0.0017, 'knit'), ('knit', '#1a1c20', 0.95, cuff, 0.0019, 'knit'), ('strap', '#e8641e', 0.6, strap, 0.0015, 'weave')):
@@ -274,3 +295,9 @@ if __name__ == '__main__':
     M = merge([stitches(strap, [V(math.cos(a) * 0.041, ds - JOINT, -math.sin(a) * 0.041) for a in np.linspace(-1.9, 2.4, 60)], 46) for ds in (0.0105, 0.0275)])
     parts.append(('stitch', '#c9ccd1', 0.8, M, np.full(len(M[0]), 0.9), None))
     write('fp_sleeve', parts)
+
+if __name__ == '__main__':   # (python3 fp_glove.py [fp_glove] [fp_sleeve] [fp_hand]: all of them without a name)
+    want = sys.argv[1:] or ['fp_glove', 'fp_sleeve', 'fp_hand']
+    if 'fp_glove' in want: make_hand('fp_glove')
+    if 'fp_sleeve' in want: make_sleeve()
+    if 'fp_hand' in want: at_ease(); make_hand('fp_hand')

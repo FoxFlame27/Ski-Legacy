@@ -108,7 +108,7 @@ bool BreakFx::knock(int idx, double vx, double vz, double now, Audio* audio, con
     const double d = std::hypot(cam.x - c.x, cam.z - c.z), sp = std::hypot(vx, vz);
     const float amt = float(0.5 * std::min(1.0, 0.35 + sp / 25) * std::max(0.0, 1 - d / 80));
     if (amt > 0.03f) {
-      audio->impact("metal", amt, &e.P0);
+      audio->impact(c.lamp ? "metal" : "post", amt, &e.P0);
       if (c.lamp) { Audio::Shot s; s.vol = 0.3f + 0.5f * amt; s.rate = float(1.1 + rnd() * 0.2); audio->shot("glass", s); }
     }
   }
@@ -139,7 +139,7 @@ bool BreakFx::rail(int idx, double vx, double vz, double now, Audio* audio, cons
   if (audio) {
     const double d = std::hypot(cam.x - o.x, cam.z - o.z);
     const float amt = float(std::min(1.0, 0.35 + std::hypot(vx, vz) / 25) * std::max(0.0, 1 - d / 80));
-    if (amt > 0.03f) audio->impact("metal", amt, &e.P0);
+    if (amt > 0.03f) audio->impact("railtorn", amt, &e.P0);
   }
   emit(e, now);
   pieces_.push_back(std::move(e));

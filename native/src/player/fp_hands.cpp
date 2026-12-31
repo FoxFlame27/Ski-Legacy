@@ -114,6 +114,7 @@ bool FpHands::load(gfx::Device& dev, AssetManager& assets) {
   tried_ = true;
   for (int s = 0; s < 2; s++) { arm_[s * 2] = fpPart(dev, assets, "fp_glove", src_[0], s); arm_[s * 2 + 1] = fpPart(dev, assets, "fp_sleeve", src_[1], s); }
   for (auto& a : arm_) if (!a) { for (auto& b : arm_) b = nullptr; return false; }
+  for (int s = 0; s < 2; s++) open_[s] = fpPart(dev, assets, "fp_hand", src_[2], s);
   return true;
 }
 
@@ -127,8 +128,8 @@ void FpHands::setColours(const vec3& glove, const vec3& sleeve) {
   g = glm::max(g, vec3(0.012f));
   vec3 acc = sleeve;
   if (lum(acc) > 0.5f || (std::max({acc.x, acc.y, acc.z}) - std::min({acc.x, acc.y, acc.z})) < 0.08f) acc = hexColor("#e8641e");
-  for (auto& a : arm_)
-    for (Material& m : a->materials) {
+  for (Model* a : {arm_[0].get(), arm_[1].get(), arm_[2].get(), arm_[3].get(), open_[0].get(), open_[1].get()})
+    if (a) for (Material& m : a->materials) {
       if (m.name == "glove") m.baseColor = vec4(g, 1);
       else if (m.name == "guard") m.baseColor = vec4(g * 1.7f + vec3(0.01f), 1);
       else if (m.name == "strap") m.baseColor = vec4(acc, 1);
@@ -145,7 +146,7 @@ void FpHands::submit(Renderer& r, const SkierRig::FpView& v, const RigGear* gear
     if (v.poles && gear && gear->pole && (i || !v.both)) r.submitModel(*gear->pole, v.pos, mat4(base * gear->poleFit), nullptr, false);
     if (v.poles && gear && gear->pole && i && v.both) r.submitModel(*gear->pole, v.pos, mat4(base * three::compose(V3(-0.017, 0.02, 0.012), three::axisAngle(V3(0, 0, 1), 0.02), V3(1)) * gear->poleFit), nullptr, false);   // (both in the one hand)
     if (!v.arms || !arm_[0]) continue;
-    r.submitModel(*arm_[i * 2], v.pos, mat4(base), nullptr, false);
+    r.submitModel(!v.poles && open_[i] ? *open_[i] : *arm_[i * 2], v.pos, mat4(base), nullptr, false);
     r.submitModel(*arm_[i * 2 + 1], v.pos, mat4(C * three::compose(H.cuffP, H.cuffQ, V3(1))), nullptr, false);
   }
 }

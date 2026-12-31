@@ -5,8 +5,9 @@
 //  - a pole plant (the rig's own timer): the arm reaches forward, the pole swings to the snow, and falls back past you;
 //  - a jump: loaded low while it charges, thrown up with the pop, wide in the air, giving with the landing;
 //  - bumps, the wind's buzz at speed, breathing when you stand;
-//  - on foot: walking, the hands swing up into the bottom corners of the view, at a run the fists pump through them,
-//    in step with your legs, without poles; also up the steps of a train or bus and along its aisle.
+//  - on foot: open hands, at ease; walking, the one in front comes up into the bottom corner of the view and goes again,
+//    at a run a little higher, in step with your legs, never both at a time; also up the steps of a train or bus and along
+//    its aisle.
 // The meshes: player/fp_hands.cpp.
 #include "player/skier_rig.h"
 
@@ -17,6 +18,7 @@ namespace {
 const V3 FP_HAND(0.262, -0.262, -0.475), FP_ELBOW(0.375, -0.455, -0.02);   // (camera frame: x right, y up, -z ahead; the left mirrored)
 const V3 FP_POLE(0.20, -0.93, 0.26);                                       // the pole from the fist down
 const V3 G_ARM = normalize(V3(0.06, -0.42, -0.90)), G_WRIST(0.020, -0.010, -0.083);   // tools/gear/fp_glove.py ARM, WRIST (a left hand)
+const V3 O_ARM = normalize(V3(0.02, -0.10, -0.99));                         // (the open one's ARM, at_ease)
 // exact critically damped spring step of x (velocity v) toward t at angular frequency w (stable at any h)
 void springTo(V3& x, V3& v, const V3& t, double w, double h) {
   const double e = std::exp(-w * h);
@@ -93,10 +95,15 @@ void SkierRig::updateFpView(double dt, const V3& camPos, const Q& camQ, const Fp
     V3 p, e, d;   // the hand, the elbow, the pole's way down: a right arm's
     if (foot) {
       // (poseFootClassic's swing: against the leg of its own side)
-      const double k0 = 0.5 + 0.5 * s * std::cos(2 * PI * turn - 0.15), k = 1 - (1 - k0) * (1 - k0 * 0.55);   // (a moment longer in front of you than behind)
-      p = vlerp(vlerp(V3(0.31, -0.50, -0.16), V3(0.200, -0.222, -0.46), k), vlerp(V3(0.30, -0.47, -0.20), V3(0.165, -0.190, -0.44), k), run);
-      e = vlerp(vlerp(V3(0.35, -0.36, 0.10), V3(0.330, -0.475, -0.14), k), vlerp(V3(0.36, -0.42, 0.16), V3(0.34, -0.50, -0.09), k), run);
-      d = V3(-0.25, -0.9, -0.25);
+      // (Dec 31 2026, the user: "you walk with 2 fists, it looks like you're boxing": two closed fists held up before you,
+      // both in the picture most of the time. An arm swings from its shoulder: the hand low, the thumb in and on top, the
+      // wrist loose, and it is behind you as long as it is in front)
+      const double k = 0.5 + 0.5 * s * std::cos(2 * PI * turn - 0.15);
+      p = vlerp(vlerp(V3(0.315, -0.60, -0.08), V3(0.245, -0.292, -0.43), k), vlerp(V3(0.32, -0.56, -0.10), V3(0.200, -0.240, -0.42), k), run);
+      e = vlerp(vlerp(V3(0.345, -0.40, 0.14), V3(0.335, -0.445, -0.09), k), vlerp(V3(0.37, -0.42, 0.18), V3(0.345, -0.475, -0.07), k), run);
+      const double front = smoothT(k, 0.45, 1);
+      p.y += 0.007 * std::sin(4 * PI * turn + 0.6) * (1 + run);   // (each step gives it a little jolt)
+      d = V3(0.30 + 0.10 * front, -0.92, -0.16 - 0.10 * front);
     } else {
       p = FP_HAND; e = FP_ELBOW; d = FP_POLE;
       // the turn: s * edge > 0: this is the inside hand
@@ -149,10 +156,10 @@ void SkierRig::updateFpView(double dt, const V3& camPos, const Q& camQ, const Fp
     V3 cuff = fore;
     {   // (the wrist gives a little towards the pole, no further than one likes to bend)
       const V3 ax = glm::cross(fore, dn);
-      const double have = std::acos(clamp(glm::dot(fore, dn), -1, 1)), want = std::acos(-G_ARM.y);
+      const double have = std::acos(clamp(glm::dot(fore, dn), -1, 1)), want = std::acos(-(foot ? O_ARM : G_ARM).y);
       if (lengthSq(ax) > 1e-6) cuff = applyAxisAngle(fore, normalize(ax), 0.34 * std::tanh((have - want) / 0.34));
     }
-    const V3 arm(G_ARM.x * -s, G_ARM.y, G_ARM.z);
+    const V3 ga = foot ? O_ARM : G_ARM, arm(ga.x * -s, ga.y, ga.z);
     const glm::dmat3 M = frame(cuff, dn) * glm::transpose(frame(arm, V3(0, -1, 0)));
     H.rootP = q;
     H.rootQ = qnormalize(glm::quat_cast(M));

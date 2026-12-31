@@ -7,7 +7,9 @@
 #include "game/cockpit.h"
 #include "game/vehicles.h"
 #include "player/car_seat.h"
+#include "world/rail_bend.h"
 #include "world/scenery.h"
+#include <array>
 
 namespace sl {
 
@@ -104,6 +106,8 @@ public:
   double halfLen() const { return d_.half; }
   double halfWidth() const { return d_.w / 2; }
   /// a bus pushing through (bus.js ramContact 'drive'): your car moved out of its way and given some of its speed
+  /// (tests: rolling at this speed, a gear in)
+  void debugRoll(double vx, double vz) { if (!d_.on) return; d_.gear = 'D'; d_.vx = vx; d_.vz = vz; d_.yawRate = 0; }
   void push(double dx, double dz, double vx, double vz) { if (!d_.on) return; d_.x += dx; d_.z += dz; d_.vx += (vx - d_.vx) * 0.5; d_.vz += (vz - d_.vz) * 0.5; }
   bool air() const { return d_.air; }
   double damage() const;
@@ -145,6 +149,22 @@ public:
   struct Knocked { int idx; bool rail; double vx, vz; };
   std::vector<TreeBump> treeHits;   // (trees driven into: game/treefx breaks them; drained each frame)
   std::vector<Knocked> knocked;
+  /// the guard rails this car has bent (drawn so by world/rail_sweep)
+  RailBend bend;
+  /// where a blow throws off glass, plastic and snow (game/crash_fx shows it; drained each frame): `away` from what was
+  /// hit; end: 1 at the nose, -1 at the tail, 0 on a side
+  struct Bits { dvec3 at, vel, away; double hard; VehicleEvent::On on; int end; };
+  std::vector<Bits> bits;
+  /// scraping along a guard rail: how fast (m/s, 0: it does not), where, and the way off the rail
+  double scrape() const { return d_.on && d_.railT > 0 ? d_.railSlide : 0; }
+  const dvec3& scrapeAt() const { return scrapeAt_; }
+  const dvec3& scrapeAway() const { return scrapeN_; }
+  /// s since the last blow that left a dent; how badly each eighth of it is hurt (0..1), from the nose on round over its
+  /// left side
+  double sinceHit() const { return d_.on ? now_ - hitT_ : 1e9; }
+  std::array<float, 8> hurt() const;
+  /// the colour of the car you drive (linear)
+  vec3 paint() const;
 
   std::function<void(std::vector<OtherBody>&)> gatherOthers;
   std::function<void(const OtherBody&, double vx, double vz, double w)> onKnock;
@@ -173,15 +193,21 @@ public:
 
 private:
   void step(double h, double thr, double brk, double steerIn, bool hb, bool thrKey, bool brkKey);
+  // what it runs into (game/car_crash.cpp)
+  struct Touch; struct RailTouch;
   void terrainHit(double g1);
-  void collide(double now);
-  void railHit(double px, double pz, int rk, double now);
-  void railBreak(double into, double nx, double nz);
-  void bash(double h);
-  void knock(double v, double nx, double nz, double now);
+  void collide(double now, double dt);
+  void strike(const Touch* t, int n);
+  bool railAt(double cx, double cz, double R, double now, RailTouch& best) const;
+  void railHit(const RailTouch& T, double cx, double cz, double R, double now, double dt);
+  void tear(double x, double z, double now);
+  void bash();
+  void blow(double dvx, double dvz, double into, double x, double z, VehicleEvent::On on, double harm);
   void crash(double v, double nx, double nz);
-  void dent(double nx, double nz, double hard);
+  void wreck(double v, double nx, double nz);
   void crashStep(double h);
+  void dentOf(Parked& e, double yaw, double rx, double rz, double hard);
+  double turnMass() const;
   void springs(double dt);
   void wheelsAt(dvec2 at[4], double ground[4]) const;
   void settle();
@@ -213,7 +239,7 @@ private:
     double squeal = 0, offT = 0, wheelBase = 2.8, half = 2.35, w = 1.9, start = 0, load = 0, thrP = 0, brkP = 0;
     bool restSet = false;
     double restX = 0, restZ = 0;
-    double flipT = 0, stuckT = 0, railT = 0, railSlide = 0, downhill = 0;
+    double flipT = 0, stuckT = 0, railT = 0, footT = 0, railSlide = 0, downhill = 0;
     bool thruSet = false;
     double thruX = 0, thruZ = 0, thruT = 0;
     bool crash = false;
@@ -237,7 +263,11 @@ private:
   bool camPlaced_ = false, camReady_ = false, lookBackPrev_ = false, eyeRigOk_ = false;
   dvec3 eyeRig_{0};
   double wheelSpin_ = 0;
-  double knockT_ = -1e9, bangT_ = -1e9, unstuckT_ = -1e9, now_ = 0;
+  struct Blow { double t = -1e9, dv = 0, paid = 0, dent = -1e9, bang = -1e9; } blow_;   // (the blow it is in: a rail's comes in many steps)
+  /// the ground under the car at (x, z): pressed against a guard rail, the road beside it, not the bank of snow behind the beam
+  double footing(double x, double z, double y) const;
+  dvec3 scrapeAt_{0}, scrapeN_{0};
+  double hitT_ = -1e9, unstuckT_ = -1e9, now_ = 0;
   unsigned seed_ = 12345;
   uint64_t nextUid_ = 1;
   double rnd() { seed_ = seed_ * 1103515245u + 12345u; return double((seed_ >> 8) & 0xffffff) / double(0x1000000); }

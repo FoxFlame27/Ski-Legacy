@@ -74,6 +74,8 @@
 #include "game/races.h"
 #include "game/race_course.h"
 #include "world/ski_bridges.h"
+#include "world/ski_crossing.h"
+#include "world/village_ends.h"
 #include "world/viaducts.h"
 #include "game/jobs.h"
 #include "game/police.h"
@@ -189,6 +191,7 @@ std::vector<Piste> loadPistes(platform::Platform& p, const AssetPaths& paths) {
   if (!paths.readData(p, "world.json", b)) return out;
   auto j = nlohmann::json::parse(b.begin(), b.end(), nullptr, false);
   if (j.is_discarded()) return out;
+  leadVillageRuns(j);
   for (auto& q : j["layout"]["pistes"]) {
     Piste ps;
     ps.name = q["name"]; ps.diff = q["diff"]; ps.number = q.contains("number") && q["number"].is_number() ? q["number"].get<int>() : int(out.size()) + 1;
@@ -655,9 +658,14 @@ int runGame(const GameOptions& opt) {
   if (transport.loaded()) { world.village().roundPeaks(world); world.setVillageRelief(world.village().reliefOn); }
   // (the two runs that go over the open line do it on a bridge: their snow is kept before the line is cut free of it)
   SkiBridges skiBridges;
+  SkiCrossing crossing;   // (at the village the runs cross it level: lamps, a bell, barriers)
   if (transport.loaded() && transport.express.ok) {
+    skiBridges.findLane(transport, world);
+    world.laneLevel = [&skiBridges](double x, double z, double h) { return skiBridges.level(x, z, h); };
+    world.setVillageRelief(world.village().reliefOn);
     skiBridges.plan(transport, world);
     transport.express.covered = skiBridges.spans();
+    if (const SkiBridges::Lane& q = skiBridges.lane(); q.ok) transport.express.lane = {q.s - q.half - 1.6, q.s + q.half + 1.6};
     world.overLine = [&skiBridges](double x, double z) { return skiBridges.snow(x, z); };
     world.addDeck(world.overLine);
   }
@@ -884,7 +892,8 @@ int runGame(const GameOptions& opt) {
   if (transport.express.ok) {
     viaducts.build(*dev, transport, world, resort.viaductMat());
     skiBridges.build(*dev, transport, world, resort.viaductMat());
-    std::vector<Collider> all = scenery.colliders(); viaducts.addColliders(all); skiBridges.addColliders(all); scenery.setColliders(std::move(all));
+    std::vector<Collider> all = scenery.colliders(); viaducts.addColliders(all); skiBridges.addColliders(all);
+    crossing.build(*dev, resort.fonts(), skiBridges.lane(), [&world](double x, double z) { return world.pisteHeight(x, z); }); crossing.addColliders(all); scenery.setColliders(std::move(all));
   }
   RailSigns railSigns;   // (the stations' name boards, departure displays, posters and clocks)
   if (const nlohmann::json* net = resort.transportNet(); net && net->contains("railSigns")) railSigns.init(*dev, resort.fonts(), (*net)["railSigns"]);
@@ -1061,6 +1070,7 @@ int runGame(const GameOptions& opt) {
     for (auto& ps : pistes) pl.push_back(LiftLanes::whole(ps.name, ps.pts));   // (from the lift, and down to the next one)
     folk.init(world, pl, int((opt.autotest ? 28 : 78) * q.npcScale), std::max(2, int((opt.autotest ? 6 : 20) * q.npcScale)));
     npcs.drags = &drags;
+    npcs.halt = [&crossing](const dvec2& p, const dvec2& way) { return crossing.halt(p, way); };
     npcs.init(people, *dev, world, pl, q);   // (npcs.js: the resort's skiers and walkers, the far skiers)
   }
   memAt("npcs");
@@ -4262,7 +4272,7 @@ int runGame(const GameOptions& opt) {
       if (const char* e = std::getenv("SKI_LEGACY_WEAVE")) { const double per = std::max(0.5, std::atof(e)); static bool go = false; if (sp > (std::getenv("SKI_LEGACY_WEAVEV") ? std::atof(std::getenv("SKI_LEGACY_WEAVEV")) : 7)) go = true; if (go) { input.injectMove(std::fmod(simTime, per) < per / 2 ? -0.8f : 0.8f, 0.f); input.inject(Action::Forward, false); } }
       // a charged jump half way: crouch for 0.4 s, release to pop (exercises take-off, air and landing)
       int jf = opt.frames / 2, sf = frame - skiFrame0;
-      input.inject(Action::Jump, sf >= jf && sf < jf + 24);
+      input.inject(Action::Jump, sf >= jf && sf < jf + 24 && !std::getenv("SKI_LEGACY_ALONG"));
       // (debug: SKI_LEGACY_DEBUG=tricktest: A pressed after the pop spins, Shift grabs -> "[autotest] trick: ..." on landing)
       if (off("tricktest") && sf >= jf + 24 && sf < jf + 24 + 90 && player.air) {
         input.inject(Action::Forward, false); input.inject(Action::Back, false);
@@ -4313,6 +4323,11 @@ int runGame(const GameOptions& opt) {
       // at ski frame 5: onto a steeper piste)
       if (const char* e = std::getenv("SKI_LEGACY_CHAR"); e && frame == skiFrame0 + 1) { save.character = e; rig.load(assets, rigColour()); }   // (debug shots: skier_red / skier_blue)
       if (const char* e = std::getenv("SKI_LEGACY_GOTO")) { double x = 0, z = 0, hd = 0; if (frame == skiFrame0 + 5 && std::sscanf(e, "%lf,%lf,%lf", &x, &z, &hd) >= 2) { player.teleport(x, z, hd); SL_INFO("[debug] goto %.0f, %.0f", x, z); } }
+      if (static const bool red = std::getenv("SKI_LEGACY_REDLIGHT") != nullptr; red && (frame - skiFrame0) % 120 == 0) {   // (debug: who comes down to the closed crossing, and stops before it)
+        std::string l; dvec3 q; double h = 0; char b[80];
+        for (size_t i = 0; npcs.debugSkier(i, q, h); i++) if (const double d = std::hypot(q.x - 10.6, q.z + 134); d < 160) { std::snprintf(b, sizeof b, "  %zu: %.0f m (%.0f, %.0f)", i, d, q.x, q.z); l += b; }
+        SL_INFO("[red] f %d:%s", frame - skiFrame0, l.c_str());
+      }
       if (const char* e = std::getenv("SKI_LEGACY_ALONG")) {   // (debug, "km/h;x,z;x,z;...": skied along these points)
         static std::vector<dvec2> way; static double kmh = 0; static size_t at = 1;
         if (way.empty()) { kmh = std::atof(e); for (const char* p = std::strchr(e, ';'); p; p = std::strchr(p + 1, ';')) { dvec2 q; if (std::sscanf(p + 1, "%lf,%lf", &q.x, &q.y) == 2) way.push_back(q); } }
@@ -5345,6 +5360,9 @@ int runGame(const GameOptions& opt) {
     }
     railway.update(vdt, rideKind == Ride::Rail && fastHeld, worldPos);
     express.update(vdt, rideKind == Ride::Express && fastHeld, worldPos);
+    static const bool redLight = std::getenv("SKI_LEGACY_REDLIGHT") != nullptr;   // (debug: the crossing closed)
+    crossing.update(redLight ? std::max(vdt, 0.15) : vdt, [&](double a, double b, double t) { return redLight || express.comes(a, b, t); });
+    if (dvec3 at(0); crossing.rang(at) && glm::length(at - viewCam.pos) < 170) audio.play("gate", 1, &at);
     if (rideKind == Ride::Rail) railway.drawInfo(*dev, resort.fonts());
     buses.drawInfo(*dev, resort.fonts());   // (the sign over the aisle: the next stop)
     if (rideKind == Ride::Express) express.drawInfo(*dev, resort.fonts());   // (express.js drawInfo: the cabin's live trip display)
@@ -6773,10 +6791,12 @@ int runGame(const GameOptions& opt) {
       buses.fillColliders(scenery.dynamic);
       railway.fillColliders(scenery.dynamic, player.pos);
       express.fillColliders(scenery.dynamic, player.pos);
+      crossing.fillColliders(scenery.dynamic, player.pos);
       police.fillColliders(scenery.dynamic);
       chalets.fillColliders(scenery.dynamic);
       werk.fillColliders(scenery.dynamic);
       sleds.fillColliders(scenery.dynamic);
+      sfx.fillColliders(scenery.dynamic);
     }
     rooms.fillColliders(scenery.dynamic);
     if (!rooms.inside()) showroom.fillColliders(scenery.dynamic, player.pos);   // (the tow trucks in the yard)
@@ -7819,6 +7839,7 @@ int runGame(const GameOptions& opt) {
       courses.submit(renderer, cam.pos, light.night);
       viaducts.submit(renderer, cam.pos);
       skiBridges.submit(renderer, cam.pos);
+      crossing.submit(renderer, cam.pos);
       if (!paused) { edges.brush(player.pos, dvec2(player.vel.x, player.vel.z)); edges.update(frameDt); }
       edges.submit(renderer, cam.pos);
       lanes.submit(renderer, cam.pos);

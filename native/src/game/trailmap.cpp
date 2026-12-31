@@ -10,6 +10,7 @@
 #include "world/lifts.h"
 #include "world/transport.h"
 #include "world/lift_lanes.h"
+#include "world/village_ends.h"
 #include "world/world.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -1842,6 +1843,7 @@ void TrailMap::load(platform::Platform& p, const AssetPaths& paths, const World&
   if (paths.readData(p, "world.json", b)) {
     auto j = nlohmann::json::parse(b.begin(), b.end(), nullptr, false);
     if (!j.is_discarded() && j.contains("layout")) {
+      leadVillageRuns(j);
       int idx = 0;
       for (auto& q : j["layout"]["pistes"]) {
         Impl::Piste pl;

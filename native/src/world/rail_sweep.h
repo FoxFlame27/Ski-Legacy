@@ -62,7 +62,8 @@ private:
   struct Chunk { std::shared_ptr<Model> bed, slab, detail, lining; dvec3 origin; dvec3 bmin, bmax; };
   struct Sleeper { dvec3 p; double yaw, pitch; bool concrete; float snow; };
   // ---- the track from close by (world/track_near.cpp): one way = one bed (the Express's two tracks lie on one)
-  struct Way { const Line* line = nullptr; const std::vector<Span>*tunnels = nullptr, *bridges = nullptr, *roofs = nullptr; std::vector<Span> stops; const Transport* t = nullptr; double to = 0, seed = 0; bool loop = false; };
+  struct Way { const Line* line = nullptr; const std::vector<Span>*tunnels = nullptr, *bridges = nullptr, *roofs = nullptr; double lane0 = 0, lane1 = 0; std::vector<Span> stops;   // (lane: where the runs cross it level)
+    const Transport* t = nullptr; double to = 0, seed = 0; bool loop = false; };
   /// a piece's shape as it is worked out beside the game (0.4 s of work when a train sets off: it held up the picture)
   struct NearShape { Geo bed, top, body; dvec3 origin{0}; };
   struct NearPiece { std::shared_ptr<Model> model; dvec3 origin{0}, bmin{0}, bmax{0}; bool made = false; int64_t used = 0; std::future<NearShape> work; };

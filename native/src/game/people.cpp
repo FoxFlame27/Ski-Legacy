@@ -519,6 +519,8 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
       const dvec2 q = p + f * a;
       if (const auto* T = scenery->treeAt(q.x, q.y, 1.0, false)) avoid(dvec2(T->x, T->z), dvec2(0), 1.0);
     }
+  // (the crossing's red lamps: who can still stop does)
+  if (halt) if (const double h = halt(p, f); h < 1e8 && s.v * s.v < 2 * BRAKE * 0.9 * (std::max(0.0, h) + 1.5)) room = std::min(room, std::max(0.0, h) + 1.0);
   // the way to a point of its line a second or so ahead
   const double L = clampd(s.v * 1.0, 4.5, 15);
   const dvec2 to = line(std::min(double(n - 2), s.u + L), 0) - p;

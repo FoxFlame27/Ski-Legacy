@@ -116,7 +116,28 @@ void SceneFx::init(gfx::Device& dev, AssetManager& assets, const Resort& resort,
       Cat c;
       c.path = pistes[idx[(size_t(k) * idx.size()) / size_t(nc)]];
       for (size_t i = 1; i < c.path.size(); i++) c.len += glm::length(c.path[i] - c.path[i - 1]);
-      c.s = c.len * (0.2 + 0.25 * k);
+      // where it goes back up (at the village before the railway), and stands by day: beside the groomed snow, never on it
+      const double first = glm::length(c.path.back()) < 190 ? 74 : 8;
+      c.turn = c.len - first;
+      for (double back = first; back < first + 420 && c.aside == 0; back += 12) {
+        double acc = 0; size_t i = 1;
+        const double s = c.len - back;
+        for (; i + 1 < c.path.size(); i++) { const double l = glm::length(c.path[i] - c.path[i - 1]); if (acc + l >= s) break; acc += l; }
+        const dvec2 d = glm::normalize(c.path[i] - c.path[i - 1]), p = c.path[i - 1] + d * (s - acc), n(d.y, -d.x);
+        for (double o = 9; o <= 34 && c.aside == 0; o += 1) for (int sd : {-1, 1}) {
+          const dvec2 q = p + n * (o * sd);
+          bool ok = world_->groundHeight(q.x, q.y, 1e9) - world_->height(q.x, q.y) < 0.2 && (!world_->roadGap || world_->roadGap(q.x, q.y) > 11);   // (never on a road or the railway)
+          for (double e : {-4.0, 0.0, 4.0}) {
+            const CorridorHit h = world_->corridorAt(q.x + d.x * e, q.y + d.y * e);
+            if ((h.any && h.d < 4.6) || world_->forest(q.x + d.x * e, q.y + d.y * e, world_->height(q.x, q.y), 0.1) > 0.05) ok = false;
+          }
+          if (!ok || std::fabs(world_->height(q.x, q.y) - world_->height(p.x, p.y)) > 0.2 * o || std::fabs(world_->height(q.x + n.x * 2, q.y + n.y * 2) - world_->height(q.x - n.x * 2, q.y - n.y * 2)) > 0.8) continue;
+          c.aside = o * sd; c.turn = s;
+          SL_INFO("snowcat %d: parked at (%.0f, %.0f), %.0f m beside its run, %.0f m before its end", k, q.x, q.y, o, back);
+          break;
+        }
+      }
+      c.s = std::min(c.turn, c.len * (0.2 + 0.25 * k));
       c.dir = k % 2 ? -1 : 1;
       cats_.push_back(std::move(c));
     }
@@ -146,10 +167,10 @@ void SceneFx::update(double dt, double hour, float night, double wind, const dve
   for (Cat& c : cats_) {
     if (working) {
       c.s += c.dir * 2.8 * dt;
-      if (c.s > c.len) { c.s = c.len; c.dir = -1; }
+      if (c.s > c.turn) { c.s = c.turn; c.dir = -1; }
       if (c.s < 0) { c.s = 0; c.dir = 1; }
     }
-    double s = working ? c.s : c.len - 6;
+    double s = working ? c.s : c.turn;
     double acc = 0;
     size_t i = 1;
     for (; i < c.path.size(); i++) { double l = glm::length(c.path[i] - c.path[i - 1]); if (acc + l >= s) break; acc += l; }
@@ -158,6 +179,7 @@ void SceneFx::update(double dt, double hour, float night, double wind, const dve
     double l = std::max(1e-6, glm::length(b - a)), f = std::clamp((s - acc) / l, 0.0, 1.0);
     dvec2 p = a + (b - a) * f;
     dvec2 dir = (b - a) / l * (working ? c.dir : 1.0);
+    if (!working) p += dvec2(dir.y, -dir.x) * c.aside;
     double y = world_->height(p.x, p.y);
     double yf = world_->height(p.x + dir.x * 3, p.y + dir.y * 3);
     c.pos = dvec3(p.x, y, p.y);
@@ -369,6 +391,14 @@ void SceneFx::plates(VehicleDraw& vd, const CarPose& c, bool now) {
     vd.add(pm, c.M * glm::translate(glm::dmat4(1), dvec3(0, 0.62, -L2 - 0.03)) * glm::rotate(glm::dmat4(1), PI, dvec3(0, 1, 0)), 0);
   }
   nPlates_++;
+}
+
+void SceneFx::fillColliders(std::vector<Collider>& out) const {
+  for (const Cat& cat : cats_) {
+    Collider c;
+    c.x = cat.pos.x; c.z = cat.pos.z; c.hw = 1.9; c.hd = 3.9; c.rot = -cat.yaw; c.top = cat.pos.y + 3.0;
+    out.push_back(c);
+  }
 }
 
 void SceneFx::submit(Renderer& r, VehicleDraw& vd, Shapes& shapes, const Camera& cam, const std::vector<CarPose>& cars) {

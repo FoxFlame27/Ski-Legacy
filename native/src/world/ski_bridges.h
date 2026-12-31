@@ -22,6 +22,10 @@ class Renderer;
 
 class SkiBridges {
 public:
+  /// the place of the crossing at the village (before plan: World::laneLevel needs it)
+  void findLane(const Transport& t, const World& world);
+  /// the ground at (x, z), h as it is without the crossing: level with the rails across its lane, running out into the field
+  double level(double x, double z, double h) const;
   /// before the line is cut free: where the snow lies high enough over it, that snow is kept
   void plan(const Transport& t, const World& world);
   /// along the line, portals included
@@ -57,6 +61,9 @@ private:
   std::vector<Deck> decks_;
   std::vector<Collider> cols_;
   Lane lane_;
+  const Line* line_ = nullptr;
+  double trackY_ = 0;
+  std::vector<float> smooth_;   // (what evens the ground out along the runs' new ends)
 };
 
 } // namespace sl

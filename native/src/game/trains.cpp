@@ -817,6 +817,15 @@ void Express::update(double dt, bool fast, const dvec3&) {
   if (!mpTime && ride_.on && !ride_.departed && settled && trains_[size_t(ride_.train)].st.left > 6) scale = std::max(scale, 4.0);   // (single player: it does not keep you waiting)
   timeScale_ = scale;
   t_now_ = std::fmod(t_now_ + dt * scale, up_.loop * 1000);
+  static const char* trainAt = std::getenv("SKI_LEGACY_TRAINAT");   // (debug, "s,seconds": a train passes s of the line so many seconds from now)
+  if (double at = 0, in = 0; trainAt && !mpTime && std::sscanf(trainAt, "%lf,%lf", &at, &in) == 2) {
+    trainAt = nullptr;
+    double best = 1e9, by = 0;
+    for (size_t k = 0; k < trains_.size(); k++) if (trains_[k].dir > 0)
+      for (double x = 0; x < up_.loop / 8; x += 0.1) if (const double d = std::fabs(std::remainder(trainState(way(1), std::fmod(u(int(k)) + x, up_.loop)).s - at, t_.express.line.length)); d < best) { best = d; by = x; }
+    off_[0] += by - in;
+    SL_INFO("[express] a train at %.0f in %.0f s (%.1f m off)", at, in, best);
+  }
   for (size_t k = 0; k < trains_.size(); k++) {
     int was = trains_[k].st.at;
     Train& tr = trains_[k];
@@ -849,6 +858,17 @@ int Express::stationNear(const dvec3& p) const {
     if (nn.d <= 9.5 && nn.d >= 3.5) { double ds = std::fabs(std::remainder(nn.s - st.s, E.line.length)); if (ds < 120) return int(i); }
   }
   return -1;
+}
+
+bool Express::comes(double s0, double s1, double ahead) const {
+  const double L = t_.express.line.length, half = 2 * (t_.rail.car.len + t_.rail.car.gap) + (s1 - s0) / 2, mid = (s0 + s1) / 2;
+  ahead *= timeScale_;
+  for (size_t k = 0; k < trains_.size(); k++) {
+    const Train& tr = trains_[k];
+    if (std::fabs(std::remainder(tr.st.s - mid, L)) > half + ahead * 70) continue;
+    for (double t = 0; t <= ahead; t += 1) if (std::fabs(std::remainder(trainState(way(tr.dir), u(int(k)) + t).s - mid, L)) < half) return true;
+  }
+  return false;
 }
 
 // board: the quicker way round; the next train that way is brought in to stand at the platform (express.js serve /

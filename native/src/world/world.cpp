@@ -3,6 +3,7 @@
 #include "core/log.h"
 #include "platform/platform.h"
 #include "world/gondola_station.h"
+#include "world/village_ends.h"
 
 #include <nlohmann/json.hpp>
 #include <stb_image.h>
@@ -294,6 +295,7 @@ bool World::load(platform::Platform& p, const AssetPaths& paths) {
   if (!paths.readData(p, "world.json", bytes)) { SL_WARN("world data missing: %s", paths.data("world.json").c_str()); return false; }
   nlohmann::json j = nlohmann::json::parse(bytes.begin(), bytes.end(), nullptr, false);
   if (j.is_discarded()) { SL_ERROR("world.json: parse error"); return false; }
+  if (levelRuns) leadVillageRuns(j);
 
   // Wolkenspitze trough (the railway's valley floor), bucketed like wolkenspitze.js
   trough_ = std::make_unique<Trough>();
@@ -881,6 +883,7 @@ double World::height(double x, double z, double spacing) const {
     const double w = d >= out ? 0 : (1 - smoothstep(5.2, out, d)) * (off > 0 ? (off > 0.9 && overTunnel && overTunnel(x, z) ? 1 - smoothstep(0.9, 1.5, off) : 1) : 1 - smoothstep(0.9, 1.5, -off));
     if (w > 0) h += (y - 0.12 - h) * w;
   }
+  if (ownLayers && laneLevel) h = laneLevel(x, z, h);
   if (ownLayers && railCut) h = railCut(x, z, h);
   if (!waySegs_.empty() && spacing < 10) {
     // (a trodden way: level across, the hillside cut back or filled up to it, a low bank of shovelled snow at its sides)

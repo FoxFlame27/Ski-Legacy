@@ -233,6 +233,7 @@ public:
     double trackOff = 2.3, loop = 0, dwell = 30, vmax = 125, fast = 10;
     int price = 75;
     std::vector<Span> tunnels, bridges;
+    Span lane{0, 0};             // (where the runs cross it level, at the village: world/ski_bridges)
     std::vector<Span> covered;   // (under a ski bridge: a roof over the line, the camera behind the train keeps under it)
     std::vector<float> V, T;
     /// the speed profile at full precision (export_net.mjs V64; the shared timelines' loop must match the web game's

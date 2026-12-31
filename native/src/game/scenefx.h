@@ -41,6 +41,8 @@ public:
             const std::vector<std::vector<dvec2>>& pistes, const PlayData* play, float npcScale, float lodScale);
   /// per frame: the clock (hours), how dark it is (Lighting::night), the wind (weather), the camera
   void update(double dt, double hour, float night, double wind, const dvec3& cam);
+  /// the snowcats: you crash into them, you do not go over them
+  void fillColliders(std::vector<Collider>& out) const;
   /// lights (call after Renderer::beginFrame) and the 3D pieces into the vehicle batches
   void submit(Renderer& r, VehicleDraw& vd, Shapes& shapes, const Camera& cam, const std::vector<CarPose>& cars);
 
@@ -83,7 +85,8 @@ private:
   struct Mast { dvec3 pos; int design; };
   std::vector<Mast> masts_;
   std::shared_ptr<Model> segs_[4][8];   // the cloths: per design, 8 slices of one canvas texture
-  struct Cat { std::vector<dvec2> path; double s = 0, dir = 1, len = 0; dvec3 pos{0}; double yaw = 0, pitch = 0; };
+  struct Cat { std::vector<dvec2> path; double s = 0, dir = 1, len = 0, turn = 0, aside = 0;   // (turn: where it goes back up, before the railway at the village; aside: how far beside the run it is parked)
+    dvec3 pos{0}; double yaw = 0, pitch = 0; };
   std::vector<Cat> cats_;
   std::shared_ptr<Model> catModel_;
   mat4 catFit_{1};

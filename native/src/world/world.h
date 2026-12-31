@@ -126,6 +126,7 @@ public:
   /// the exported roads (world/transport.h roadLevel): the level of the road at (x, z) and the distance d to its middle.
   /// height() holds the ground 12 cm under it across the ribbon and its shoulders, so no snow shows through the asphalt
   std::function<bool(double, double, double& d, double& y)> roadLevel;
+  std::function<double(double, double, double)> laneLevel;   // (world/ski_bridges.h level: the snow as high as the rails where the runs cross them at the village)
   std::function<double(double, double, double)> railCut;   // (world/transport.h railCut: the ground over the railway's line cut back)
   std::function<bool(double, double)> overTunnel;   // (over a road tunnel: the mountain stays)
   double groves(double x, double z, double h, double slope, const CorridorHit& c) const;

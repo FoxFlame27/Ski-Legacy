@@ -15,9 +15,10 @@ uniform sampler2D uSrc;
 uniform vec2 uTexel;       // source texel
 uniform float uFirst;      // 1: the first level (threshold, Karis average)
 uniform float uThreshold;
+uniform vec4 uPart;        // (a picture smaller than its buffer) xy: the share of the source in use, zw: its last texel (uv)
 // (no light is negative either: one such pixel came out of the average below as a green and magenta glow)
 vec3 safe(vec3 c) { return (any(isnan(c)) || any(isinf(c))) ? vec3(0.0) : clamp(c, vec3(0.0), vec3(64.0)); }
-vec3 tap(vec2 uv) { return safe(texture(uSrc, uv).rgb); }
+vec3 tap(vec2 uv) { return safe(texture(uSrc, clamp(uv * uPart.xy, vec2(0.0), uPart.zw)).rgb); }
 float karis(vec3 c) { return 1.0 / (1.0 + max(c.r, max(c.g, c.b))); }
 void main() {
   vec2 uv = vNdc * 0.5 + 0.5, t = uTexel;
@@ -48,11 +49,13 @@ out vec4 oColor;
 uniform sampler2D uSrc;    // the smaller level (added onto the bound one with additive blending)
 uniform vec2 uTexel;
 uniform float uRadius;
+uniform vec4 uPart;
+vec3 tap(vec2 uv) { return texture(uSrc, clamp(uv * uPart.xy, vec2(0.0), uPart.zw)).rgb; }
 void main() {
   vec2 uv = vNdc * 0.5 + 0.5, t = uTexel * uRadius;
-  vec3 s = texture(uSrc, uv).rgb * 4.0;
-  s += (texture(uSrc, uv + vec2(-t.x, 0)).rgb + texture(uSrc, uv + vec2(t.x, 0)).rgb + texture(uSrc, uv + vec2(0, -t.y)).rgb + texture(uSrc, uv + vec2(0, t.y)).rgb) * 2.0;
-  s += texture(uSrc, uv + vec2(-t.x, -t.y)).rgb + texture(uSrc, uv + vec2(t.x, -t.y)).rgb + texture(uSrc, uv + vec2(-t.x, t.y)).rgb + texture(uSrc, uv + vec2(t.x, t.y)).rgb;
+  vec3 s = tap(uv) * 4.0;
+  s += (tap(uv + vec2(-t.x, 0)) + tap(uv + vec2(t.x, 0)) + tap(uv + vec2(0, -t.y)) + tap(uv + vec2(0, t.y))) * 2.0;
+  s += tap(uv + vec2(-t.x, -t.y)) + tap(uv + vec2(t.x, -t.y)) + tap(uv + vec2(-t.x, t.y)) + tap(uv + vec2(t.x, t.y));
   oColor = vec4(s / 16.0, 1.0);
 }
 )GLSL";
@@ -62,8 +65,10 @@ inline const char* kDepthCommon = R"GLSL(
 uniform sampler2D uDepth;
 uniform vec2 uNearFar;
 uniform vec2 uInvProj;   // 1 / proj[0][0], 1 / proj[1][1]
+uniform vec4 uPart;      // (the depth's part in use)
+float depthAt(vec2 uv) { return texture(uDepth, clamp(uv * uPart.xy, vec2(0.0), uPart.zw)).x; }
 float viewZ(vec2 uv) {
-  float d = texture(uDepth, uv).x;
+  float d = depthAt(uv);
   float n = uNearFar.x, f = uNearFar.y;
   return 2.0 * n * f / (f + n - (d * 2.0 - 1.0) * (f - n));
 }
@@ -149,7 +154,7 @@ void main() {
     vec2 p = vUv + st * bayer4(gl_FragCoord.xy + 2.0);
     float s = 0.0, w = 1.0;
     for (int i = 0; i < 24; i++) {
-      s += (texture(uDepth, p).x > 0.99999 ? 1.0 : 0.0) * w;
+      s += (depthAt(p) > 0.99999 ? 1.0 : 0.0) * w;
       w *= 0.955;
       p += st;
     }
@@ -160,12 +165,12 @@ void main() {
 inline const char* kAoBlurFS = R"GLSL(
 in vec2 vNdc;
 out vec4 oColor;
-uniform sampler2D uAO; uniform vec2 uTexel;
+uniform sampler2D uAO; uniform vec2 uTexel;   // (uTexel: 1 / the size in use)
 void main() {
   // (whole texels, read exactly: the old taps sat on the texel edges of a nearest-sampled target, so which texel each
   // one read flipped with the rounding across the screen and left a faint grid of stripes on every flat surface; the
   // 4 x 4 window covers the whole period of the 4 x 4 Bayer jitter, so the noise averages out)
-  ivec2 p0 = ivec2(gl_FragCoord.xy), pmax = textureSize(uAO, 0) - 1;
+  ivec2 p0 = ivec2(gl_FragCoord.xy), pmax = ivec2(1.0 / uTexel + 0.5) - 1;
   vec4 c = texelFetch(uAO, p0, 0);
   float z = c.b, ao = 0.0, w = 0.0, sh = 0.0;
   for (int j = -2; j < 2; j++) for (int i = -2; i < 2; i++) {
@@ -189,6 +194,8 @@ uniform int uToneMap;     // 0 ACES filmic, 1 PBR Neutral (+ the gentle filmic c
 uniform vec4 uPost;       // x bloom strength, y vignette, z speed streaks (0..1), w flash
 uniform vec4 uPost2;      // x hit, y time, z AO strength (0: off), w shafts strength
 uniform vec4 uPost3;      // x grade (1 / 2), y aspect, z dither, w 1: output luma in alpha (FXAA follows)
+uniform vec4 uPart, uPartBloom, uPartAO;   // (xy: the share of each buffer in use, zw: its last texel)
+vec2 part(vec2 uv, vec4 p) { return clamp(uv * p.xy, vec2(0.0), p.zw); }
 uniform vec3 uSunCol;
 vec3 RRTAndODTFit(vec3 v) {
   vec3 a = v * (v + 0.0245786) - 0.000090537;
@@ -229,11 +236,11 @@ uniform float uUpscale;   // 1: the 3D was drawn below the output size (render s
 // (native) the upscale of a reduced 3D resolution: Catmull-Rom (5 bilinear taps) instead of a plain bilinear
 // stretch, its ringing clamped to the 2x2 texels round the sample (EASU-style): edges and texture detail stay crisp
 vec3 upsampleCR(vec2 uv) {
-  vec2 sz = vec2(textureSize(uHdr, 0));
+  vec2 all = vec2(textureSize(uHdr, 0)), sz = floor(all * uPart.xy + 0.5);
   vec2 p = uv * sz, tc = floor(p - 0.5) + 0.5, f = p - tc;
   vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
   vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
-  vec2 w12 = w1 + w2, t0 = (tc - 1.0) / sz, t3 = (tc + 2.0) / sz, t12 = (tc + w2 / w12) / sz;
+  vec2 w12 = w1 + w2, t0 = min((tc - 1.0) / all, uPart.zw), t3 = min((tc + 2.0) / all, uPart.zw), t12 = min((tc + w2 / w12) / all, uPart.zw);
   vec3 r = texture(uHdr, vec2(t12.x, t0.y)).rgb * (w12.x * w0.y) + texture(uHdr, vec2(t0.x, t12.y)).rgb * (w0.x * w12.y)
          + texture(uHdr, t12).rgb * (w12.x * w12.y) + texture(uHdr, vec2(t3.x, t12.y)).rgb * (w3.x * w12.y)
          + texture(uHdr, vec2(t12.x, t3.y)).rgb * (w12.x * w3.y);
@@ -245,18 +252,18 @@ vec3 upsampleCR(vec2 uv) {
 }
 void main() {
   vec2 uv = vNdc * 0.5 + 0.5;
-  vec3 c = uUpscale > 0.5 ? upsampleCR(uv) : texture(uHdr, uv).rgb;
+  vec3 c = uUpscale > 0.5 ? upsampleCR(uv) : texture(uHdr, part(uv, uPart)).rgb;
   if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0);
   c = clamp(c, vec3(0.0), vec3(64.0));
   // (native: no radial blur at speed — post.js smears the image's edges by up to 7 % of the screen there; the speed
   // reads from the streaks and the vignette below, the picture stays sharp)
   if (uPost2.z > 0.0 || uPost2.w > 0.0) {
-    vec4 a = texture(uAO, uv);
+    vec4 a = texture(uAO, part(uv, uPartAO));
     c *= mix(1.0, a.r, min(uPost2.z, 1.0));
     c += uSunCol * a.g * uPost2.w;
     if (uPost2.z > 1.5) { oColor = vec4(vec3(a.r), 1.0); return; }   // (dev: SKI_LEGACY_GFX=aoview)
   }
-  if (uPost.x > 0.0) c += texture(uBloom, uv).rgb * uPost.x;
+  if (uPost.x > 0.0) c += texture(uBloom, part(uv, uPartBloom)).rgb * uPost.x;
   c = uToneMap == 2 ? neutralSnow(c) : uToneMap == 1 ? neutral(c) : aces(c);
   c = toSRGB(clamp(c, 0.0, 1.0));
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
@@ -412,6 +419,7 @@ in vec2 vNdc;
 out vec4 oColor;
 uniform sampler2D uSrc;
 uniform vec2 uRatio;      // source size / output size
+uniform vec2 uUsed;       // the source's texels in use (it may be a part of its buffer)
 float lum(vec3 c) { return c.g + 0.5 * (c.r + c.b); }
 void look(inout vec2 dir, inout float len, float w, float up, float lf, float ce, float rt, float dn) {
   vec2 g = vec2(rt - lf, dn - up);
@@ -427,7 +435,7 @@ void tap(inout vec3 sum, inout float ws, vec2 o, vec2 dir, vec2 k, float lob, fl
   sum += c * w; ws += w;
 }
 void main() {
-  ivec2 top = textureSize(uSrc, 0) - 1;
+  ivec2 top = ivec2(uUsed + 0.5) - 1;
   vec2 p = gl_FragCoord.xy * uRatio - 0.5, f = floor(p), r = p - f;
   ivec2 q = ivec2(f);
 #define PIC(x, y) texelFetch(uSrc, clamp(q + ivec2(x, y), ivec2(0), top), 0).rgb

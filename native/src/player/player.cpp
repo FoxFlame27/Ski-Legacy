@@ -385,7 +385,7 @@ void Player::skiStep(double h) {
   // (the snow's push on the skis, in g: over 1 in a dip, under 1 over a crest)
   // (how fast the travel bends up or down, across the slope: speeding up along it is not weight)
   if (!ballistic && h > 1e-6) gLoad_ += (clamp(1 + glm::dot(vel - v0, n) / h / (G * std::max(0.3, n.y)), 0.0, 2.5) - gLoad_) * (1 - std::exp(-h * 9)); else gLoad_ += (1 - gLoad_) * (1 - std::exp(-h * 9));
-  if (mode == PlayerMode::Ski && !ballistic) collide(sp, p.y);
+  if (mode == PlayerMode::Ski && !ballistic) collide(sp, p.y, 0, h);
 }
 
 void Player::brakeStop(double h, bool brake) {
@@ -466,7 +466,7 @@ void Player::airStep(double h) {
   double gy = world_.groundHeight(p.x, p.z, p.y);
   if (p.y <= gy) { if (air) land(gy); else reattach(gy); return; }
   if (!air && (p.y - gy > 0.18 || liftT_ > 0.35)) takeoff(false);
-  collide(sp, p.y, p.y - gy);
+  collide(sp, p.y, p.y - gy, h);
 }
 
 void Player::reattach(double gy) {
@@ -636,7 +636,7 @@ void Player::fallTick(double dt) {
     normal = surfNormal(p.x, p.z, gy);
     v -= normal * glm::dot(v, normal);
   }
-  collide(0, p.y);
+  collide(0, p.y, 0, dt);
   double sp = glm::length(v);
   int side = fallSide;
   if (F.state == FallState::State::Tumble) {
@@ -775,10 +775,10 @@ void Player::walkTick(double dt, const PlayerControls& c) {
     stepInit_ = true;
     p.y = stepY_ + footJumpY;
   } else p.y = ground + footJumpY;
-  collide(0, p.y + 0.02);
+  collide(0, p.y + 0.02, 0, dt);
   // (between two boxes, a bin beside a house, the last one tested pushed you into the other: again, and back if there is no room)
   if (double in = inBoxes(p.x, p.z, p.y + 0.02); in > 0.03) {
-    collide(0, p.y + 0.02);
+    collide(0, p.y + 0.02, 0, 0);
     in = inBoxes(p.x, p.z, p.y + 0.02);
     if (in > 0.03 && inBoxes(was.x, was.z, p.y + 0.02) < in) { p.x = was.x; p.z = was.z; }
   }
@@ -824,7 +824,7 @@ double Player::inBoxes(double x, double z, double feetY) const {
   return deep;
 }
 
-void Player::collide(double speed, double feetY, double above) {
+void Player::collide(double speed, double feetY, double above, double h) {
   if (!scenery_) return;
   dvec3& p = pos;
   const double R = 0.35;
@@ -875,52 +875,78 @@ void Player::collide(double speed, double feetY, double above) {
     dvec2 nw{0};
     if (solids->push(x, z, feetY, R, true, nw) && std::hypot(x - p.x, z - p.z) < 0.6) { p.x = x; p.z = z; bounce(nw.x, nw.y, speed, false); }
   }
-  // trees: the trunk stops you; the boughs are a soft bump (player.js)
+  // trees: the stem stops you, always (Dec 31 2026, the user: "if you crash into the stem you actually crash not break the
+  // stem"); a sapling bows under your skis and springs up again
   if (above < 2.5) {
-    if (const Tree* t = scenery_->treeAt(p.x, p.z, R, false); t && !scenery_->felled(*t)) {
+    if (const Tree* t = scenery_->treeAt(p.x, p.z, R, false)) {
       double dx = p.x - t->x, dz = p.z - t->z, d = std::hypot(dx, dz);
       if (d == 0) d = 1;
       const double into = -(vel.x * dx + vel.z * dz) / d;
-      if (mode != PlayerMode::Walk && into > 1) treeHits.push_back({*t, p, vel, true});
-      if (t->type == 4 && mode == PlayerMode::Ski && speed > 5) vel *= 0.93;   // (a young tree: over it, not into it)
+      if (mode != PlayerMode::Walk && into > 1) treeHits.push_back({*t, p, vel, true, std::hypot(vel.x, vel.z) < BOUGH_BREAK_V});
+      if (t->type == 4 && t->s < 2.2f && mode != PlayerMode::Walk) vel *= std::exp(-h * 5);
       else {
         p.x = t->x + dx / d * (t->trunk + R + 0.01); p.z = t->z + dz / d * (t->trunk + R + 0.01);
-        bounce(dx / d, dz / d, speed, false);
-      }
-    } else if (mode == PlayerMode::Walk || speed <= 2) {   // (slow, the thick of the crown holds you off)
-      if (const Tree* t2 = scenery_->treeAt(p.x, p.z, R, true); t2 && !scenery_->felled(*t2)) {
-        double dx = p.x - t2->x, dz = p.z - t2->z, d = std::hypot(dx, dz);
-        if (d == 0) d = 1;
-        p.x = t2->x + dx / d * (t2->crown + R + 0.01); p.z = t2->z + dz / d * (t2->crown + R + 0.01);
-        bounce(dx / d, dz / d, speed, true);
+        bounce(dx / d, dz / d, speed, false, true);
       }
     }
-    // fast, or falling: the branches break and let you through, each step costs some speed
-    // (the user, Dec 25: "the leaves should break when you crash into them and you only slow down a bit"; Dec 29: "look
-    // here the leaves still dont break": only the inner third of a crown counted, you went through the rest of the boughs
-    // you saw and they stayed whole. Now every bough that is drawn, of every tree you touch)
-    if (mode != PlayerMode::Walk && speed > 2) {
-      scenery_->boughsAt(p.x, p.z, R * 0.8, boughs_);
-      double thick = 0;
-      for (const Tree& t : boughs_) {
-        if (scenery_->felled(t)) continue;
-        const double d = std::hypot(p.x - t.x, p.z - t.z), reach = Scenery::boughReach(t);
-        treeHits.push_back({t, p, vel, false});
-        thick = std::max(thick, std::clamp((reach + R * 0.8 - d) / std::max(0.3, reach - t.crown), 0.0, 1.0));
-      }
-      if (thick > 0) {
-        const double k = 1 - 0.0030 * thick * thick;   // (the tips hardly slow you, the thick of the crown a bit)
-        vel.x *= k; vel.z *= k;
-        shake_ = std::max(shake_, std::min(0.30, speed / 45) * thick);
-      }
-      // (the first touch the hardest knock, then the boughs drum on you as long as you are among them)
-      if (thick > 0) { const double k = std::clamp(speed / 14, 0.25, 1.0) * (0.35 + 0.65 * thick); rattle_ = std::max(rattle_, thick_ <= 0 ? std::min(1.0, 0.45 + k) : 0.55 * k); }
-      thick_ = thick;
-    }
+    throughBoughs(above, h);
   }
 }
 
-void Player::bounce(double nx, double nz, double speed, bool soft) {
+// The boughs of the trees you are in (every bough that is drawn, of every tree you touch). Dec 31 2026, the user: "they
+// should always break only if you're going like above 50 otherwise they kinda bend and stop you". How fast you come to a
+// tree decides it, once: fast, they break and cost you a little; slower they bend, hold you like a spring and let you out
+// again the way you came
+void Player::throughBoughs(double above, double h) {
+  constexpr double R = 0.35;
+  const double v = std::hypot(vel.x, vel.z);
+  const bool walk = mode == PlayerMode::Walk;
+  scenery_->boughsAt(pos.x, pos.z, R * 0.8, boughs_);
+  brushed_.swap(brush_); brush_.clear();
+  double thick = 0, hold = 0, deep = -1;
+  dvec2 out(0), core(0);
+  bool breaking = false;
+  for (const Tree& t : boughs_) {
+    if (double(t.s) < above) continue;
+    const double dx = pos.x - t.x, dz = pos.z - t.z, d = std::max(1e-6, std::hypot(dx, dz)), reach = Scenery::boughReach(t);
+    const double k = std::clamp((reach + R * 0.8 - d) / std::max(0.3, reach - t.crown), 0.0, 1.0);
+    bool breaks = !walk && v >= BOUGH_BREAK_V;
+    for (const Brush& b : brushed_) if (b.x == t.x && b.z == t.z) { breaks = b.breaks; break; }
+    brush_.push_back({t.x, t.z, breaks});
+    breaking |= breaks; thick = std::max(thick, k);
+    treeHits.push_back({t, pos, vel, false, !breaks});
+    if (breaks || scenery_->openAt(t, pos.x, pos.z)) continue;
+    if (const double c = t.crown + R - d; c > deep) { deep = c; core = dvec2(dx, dz) / d; }
+    if (const double q = k * std::clamp(double(t.s) / 2.5, 0.25, 1.0); q > hold) { hold = q; out = dvec2(dx, dz) / d; }
+  }
+  // the thick of the crown, slowly: no further. (It gives you back over a moment: you were put a metre aside in one frame)
+  if (deep > 0 && (walk || v <= 2)) {
+    const double in = -(vel.x * core.x + vel.z * core.y), by = std::min(deep, std::max(2.2, in * 1.25) * h);
+    pos.x += core.x * by; pos.z += core.y * by;
+    if (in > 0) { vel.x += core.x * in; vel.z += core.y * in; }
+  }
+  if (walk) { thick_ = 0; return; }
+  if (hold > 0 && v > 1e-4) {
+    // (going in they drag hard, along them less, and on your way out they let you go)
+    const double c = -(vel.x * out.x + vel.z * out.y) / v, slow = c > 0 ? 0.25 + 0.75 * c : 0.10, fast = c > -0.6 ? 1.0 : 0.35, f = lerp(slow, fast, smoothstep(1.2, 3.5, v)) * hold;
+    const double left = v * std::exp(-9.0 * f * h) - 5.0 * f * h, k = std::max(0.0, left) / v;
+    vel.x *= k; vel.z *= k;
+  }
+  if (hold > 0) { const double vo = vel.x * out.x + vel.z * out.y; if (vo < 1.0) { const double a = std::min(1.0 - vo, 4.5 * hold * h); vel.x += out.x * a; vel.z += out.y * a; } }
+  if (breaking) {   // (the tips hardly slow you, the thick of the crown a bit)
+    const double k = std::exp(-0.36 * thick * thick * h);
+    vel.x *= k; vel.z *= k;
+  }
+  if (thick > 0 && v > 2) {
+    shake_ = std::max(shake_, std::min(breaking ? 0.30 : 0.14, v / 45) * thick);
+    // (the first touch the hardest knock, then the boughs drum on you as long as you are among them)
+    const double k = std::clamp(v / 14, 0.25, 1.0) * (0.35 + 0.65 * thick) * (breaking ? 1 : 0.6);
+    rattle_ = std::max(rattle_, thick_ <= 0 ? std::min(1.0, (breaking ? 0.45 : 0.15) + k) : 0.55 * k);
+  }
+  thick_ = thick;
+}
+
+void Player::bounce(double nx, double nz, double speed, bool soft, bool stem) {
   double vn = vel.x * nx + vel.z * nz;
   const dvec3 v0 = vel;
   if (vn < 0 && soft) {
@@ -940,7 +966,7 @@ void Player::bounce(double nx, double nz, double speed, bool soft) {
     // you just stood still. Now the thing throws you back, you feel the knock, and the harder it is the likelier you go down)
     double hard = -vn;
     const bool ski = mode == PlayerMode::Ski, fresh = hitCool_ <= 0;
-    const bool down = ski && (steadyStraight ? hard > CRASH_HIT : hard > SURE_FALL || (fresh && hard > 3.2 && rnd01() < 0.12 + 0.68 * smoothstep(3.2, SURE_FALL, hard)));
+    const bool down = ski && (stem && hard > 4 ? true : steadyStraight ? hard > CRASH_HIT : hard > SURE_FALL || (fresh && hard > 3.2 && rnd01() < 0.12 + 0.68 * smoothstep(3.2, SURE_FALL, hard)));
     if (ski && fresh && hard > 1.2) hitCool_ = 0.7;
     if (down) {
       vel.x -= nx * vn * 1.3; vel.z -= nz * vn * 1.3;
@@ -1110,7 +1136,7 @@ void Player::updateCamera(double dt, const PlayerFrameControls& f) {
     for (double a : {0.0, 0.16, 0.32, 0.48}) {
       const double qx = renderPos.x + vel.x * a, qz = renderPos.z + vel.z * a, vv = std::hypot(vel.x, vel.z);
       const Tree* t = vv > 3 ? scenery_->treeAt(qx, qz, 0.3, true) : nullptr;
-      if (!t || scenery_->felled(*t)) continue;
+      if (!t) continue;
       const double ux = vel.x / vv, uz = vel.z / vv, lat = (qx - t->x) * uz - (qz - t->z) * ux, sg = lat < 0 ? -1 : 1;
       treeDodge_ = dvec3(uz, 0, -ux) * (sg * clamp(double(t->crown) - std::fabs(lat) + 1.7, 0.0, 3.4)); treeDodgeT_ = 0.42;
       break;

@@ -548,22 +548,23 @@ void Drive::collide(double now) {
   static thread_local int stampN = 0;
   for (double k : {d.half - R, 0.0, -(d.half - R)}) {
     double cx = d.x + fx * k, cz = d.z + fz * k;
-    if (sp > 1.5) {   // (every bough it brushes breaks, not only the thick of the crown)
+    if (sp > 0.3) {   // (every bough it brushes breaks or bends, not only the thick of the crown)
       static thread_local std::vector<Tree> near;
       scenery_.boughsAt(cx, cz, R * 0.8, near);
-      for (const Tree& t : near) if (treeHits.size() < 8 && !scenery_.felled(t) && std::hypot(cx - t.x, cz - t.z) > R + t.crown) treeHits.push_back({t, dvec3(cx, d.y, cz), dvec3(d.vx, 0, d.vz), false});
+      for (const Tree& t : near) if (treeHits.size() < 8 && std::hypot(cx - t.x, cz - t.z) > R + t.crown) treeHits.push_back({t, dvec3(cx, d.y, cz), dvec3(d.vx, 0, d.vz), false, sp < BOUGH_BREAK_V});
     }
     if (const Tree* t = scenery_.treeAt(cx, cz, R, true)) {
       double dx = cx - t->x, dz = cz - t->z, l = std::hypot(dx, dz);
       if (l < 1e-6) l = 1;
-      // (Dec 26 2026: the boughs break and only slow it; the stem stops it. A young tree it runs over)
+      // (Dec 26 2026: the boughs break and only slow it; the stem stops it. A young tree goes down under it)
       const double o = R * 0.8 + t->trunk - l;
-      if (!scenery_.felled(*t)) {
-        const double vin = -(d.vx * dx + d.vz * dz) / l;
-        const bool young = t->type == 4 && sp > 4.5;
-        if (sp > 1.5 && treeHits.size() < 8) treeHits.push_back({*t, dvec3(cx, d.y, cz), dvec3(d.vx, 0, d.vz), o > 0 && (vin > 1 || young)});
-        if (o > 0 && !young) { px += dx / l * o; pz += dz / l * o; n++; solid = true; }
-        else { const double k2 = o > 0 ? 0.94 : 0.9965; d.vx *= k2; d.vz *= k2; }
+      const double vin = -(d.vx * dx + d.vz * dz) / l;
+      const bool young = t->type == 4 && sp > 4.5;
+      if (sp > 0.3 && treeHits.size() < 8) treeHits.push_back({*t, dvec3(cx, d.y, cz), dvec3(d.vx, 0, d.vz), o > 0 && (vin > 1 || young), sp < BOUGH_BREAK_V});
+      if (o > 0 && !young) { px += dx / l * o; pz += dz / l * o; n++; solid = true; }
+      else {   // (boughs that only bend hold it a little more)
+        const double k2 = o > 0 ? 0.94 : sp < BOUGH_BREAK_V ? 0.992 : 0.9965;
+        d.vx *= k2; d.vz *= k2;
       }
     } else if (const Rock* r = scenery_.rockAt(cx, cz, R, 0.6)) {   // (drive.js: a rock from 0.6 up, as solid as a tree)
       double dx = cx - r->x, dz = cz - r->z, l = std::hypot(dx, dz);

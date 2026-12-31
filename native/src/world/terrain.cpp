@@ -191,6 +191,16 @@ void Terrain::build(const Key& k, CpuNode& out) const {
   }
   out.minY -= skirt;
   if (k.size == int64_t(MIN_SIZE) && !openings_.empty()) cut(out);
+  // how far every other line of the grid passes over the ground between (Terrain::submit: the shadows)
+  const auto y = [&](int i, int j) { return out.verts[(size_t(j) * V + i) * FLOATS + 1]; };
+  float over = 0;
+  for (int j = 0; j < V; j++)
+    for (int i = 0; i < V; i++) {
+      if (!((i | j) & 1)) continue;
+      const float c = !(j & 1) ? (y(i - 1, j) + y(i + 1, j)) / 2 : !(i & 1) ? (y(i, j - 1) + y(i, j + 1)) / 2 : (y(i + 1, j - 1) + y(i - 1, j + 1)) / 2;
+      over = std::max(over, c - y(i, j));
+    }
+  out.off = over;
 }
 
 // Behind a portal's wall the hill was cut away for the track, and the grid's two metre steps made that cut a row of teeth,
@@ -341,7 +351,7 @@ void Terrain::upload(CpuNode& n) {
   put(n.verts, g.page, g.slot);
   g.patch = uint32_t(n.patch.size() / FLOATS);
   if (g.patch) put(n.patch, g.patchPage, g.patchSlot);
-  g.minY = n.minY; g.maxY = n.maxY; g.open = std::move(n.open);
+  g.minY = n.minY; g.maxY = n.maxY; g.off = n.off; g.open = std::move(n.open);
   if (keepHeights) { g.h.resize(size_t(V) * V); for (size_t i = 0; i < g.h.size(); i++) g.h[i] = n.verts[i * FLOATS + 1]; }
   active_[n.key] = g;
 }
@@ -477,50 +487,57 @@ void Terrain::submit(Renderer& r, double shadowMax, bool coarse) {
   for (const Key& k : desired_) if (!active_.count(k)) { missing = true; break; }
   const dvec3 cam = r.camera().pos, hi = glm::floor(cam / 64.0) * 64.0;
   const int nC = std::min(4, r.shadowCascades());
+  // (the shadow maps whose texels are coarser than this take the ground by every other line of its grid, a quarter of the
+  // triangles, moved a little away from the light: it was as much ground again as the picture itself showed)
+  int far = 0;
+  float push[5] = {};
+  for (int q = 0; q < nC; q++) if (r.cascadeTexel(q) >= 0.12f) { far |= 2 << q; push[q + 1] = 0.45f; }
   seen_.clear();
   std::vector<Piece> part;
   for (auto& [k, n] : active_) {
     const bool want = desiredSet_.count(k) > 0;
     if (!want && !missing) continue;
     const dvec3 bmin(double(k.x), n.minY, double(k.z)), bmax(double(k.x + k.size), n.maxY, double(k.z + k.size));
-    int mask = r.visible(bmin, bmax) ? 1 : 0;
-    if (double(k.size) <= shadowMax && r.castsShadow(bmin, bmax)) {
-      const vec3 c((bmin + bmax) * 0.5 - cam);
-      const float R = float(glm::length(bmax - bmin) * 0.5);
-      for (int q = 0; q < nC; q++) if (r.sphereInCascade(c, R, q)) mask |= 2 << q;
-    }
-    if (!mask) continue;
+    int all = r.visible(bmin, bmax) ? 1 : 0;
+    if (double(k.size) <= shadowMax) for (int q = 0; q < nC; q++) if (r.groundInCascade(bmin, bmax, q)) all |= 2 << q;
+    if (!all) continue;
     const double d = std::hypot(std::max({bmin.x - cam.x, cam.x - bmax.x, 0.0}), std::max({bmin.z - cam.z, cam.z - bmax.z, 0.0}));
     // (the far half of where a size of tile is drawn, from some 800 m on: every other line of its grid, a quarter of the
     // triangles. The next size up, a little further off, is that coarse anyway; a cell stays under eight pixels)
-    const bool light = coarse || (double(k.size) > MIN_SIZE && d > double(k.size) * lodK_ * 1.45);
-    if (!want) {   // (an old node: only where its replacements are not built yet)
-      part = pieces(k);
-      if (part.empty()) continue;
-      if (part[0].m < SEG) {
-        for (const Piece& q : part) {
-          const int c = light ? 2 : 1;
-          if (q.m < c) { seen_.push_back({d, n.page, n.slot, cellAt(uint32_t(q.i), uint32_t(q.j)) * 6, uint32_t(q.m) * uint32_t(q.m) * 6, mask}); continue; }
-          seen_.push_back({d, n.page, n.slot, (light ? coarseFirst_ : 0) + cellAt(uint32_t(q.i / c), uint32_t(q.j / c)) * 6, uint32_t(q.m / c) * uint32_t(q.m / c) * 6, mask});
+    const bool thin = coarse || (double(k.size) > MIN_SIZE && d > double(k.size) * lodK_ * 1.45);
+    for (int pass = 0; pass < 2; pass++) {
+      const bool light = thin || pass == 1;
+      const int half = n.off < 0.40f ? far : 0;   // (a steep face or a lip: its coarse grid stood out of it and threw dark lines on it)
+      const int mask = thin ? (pass == 0 ? all : 0) : pass == 0 ? all & ~half : all & half;
+      if (!mask) continue;
+      if (!want) {   // (an old node: only where its replacements are not built yet)
+        part = pieces(k);
+        if (part.empty()) continue;
+        if (part[0].m < SEG) {
+          for (const Piece& q : part) {
+            const int c = light ? 2 : 1;
+            if (q.m < c) { seen_.push_back({d, n.page, n.slot, cellAt(uint32_t(q.i), uint32_t(q.j)) * 6, uint32_t(q.m) * uint32_t(q.m) * 6, mask}); continue; }
+            seen_.push_back({d, n.page, n.slot, (light ? coarseFirst_ : 0) + cellAt(uint32_t(q.i / c), uint32_t(q.j / c)) * 6, uint32_t(q.m / c) * uint32_t(q.m / c) * 6, mask});
+          }
+          continue;
         }
+      }
+      if (!light && !n.open.empty()) {   // (round the cells a tunnel's mouth opens, then what is left of those)
+        uint32_t at = 0;
+        for (uint32_t c : n.open) { if (c * 6 > at) seen_.push_back({d, n.page, n.slot, at, c * 6 - at, mask}); at = (c + 1) * 6; }
+        seen_.push_back({d, n.page, n.slot, at, indexCount_ - at, mask});
+        if (n.patch) seen_.push_back({d, n.patchPage, n.patchSlot, patchFirst_, n.patch, mask});
         continue;
       }
+      seen_.push_back({d, n.page, n.slot, light ? coarseFirst_ : 0, light ? coarseCount_ : indexCount_, mask});
     }
-    if (!light && !n.open.empty()) {   // (round the cells a tunnel's mouth opens, then what is left of those)
-      uint32_t at = 0;
-      for (uint32_t c : n.open) { if (c * 6 > at) seen_.push_back({d, n.page, n.slot, at, c * 6 - at, mask}); at = (c + 1) * 6; }
-      seen_.push_back({d, n.page, n.slot, at, indexCount_ - at, mask});
-      if (n.patch) seen_.push_back({d, n.patchPage, n.patchSlot, patchFirst_, n.patch, mask});
-      continue;
-    }
-    seen_.push_back({d, n.page, n.slot, light ? coarseFirst_ : 0, light ? coarseCount_ : indexCount_, mask});
   }
   std::sort(seen_.begin(), seen_.end(), [](const Seen& a, const Seen& b) { return a.d < b.d; });   // (the near ground hides the far)
   for (Page& p : pages_) for (auto& l : p.list) l.clear();
   for (const Seen& e : seen_)
     for (int q = 0; q <= nC; q++) if (e.mask >> q & 1) pages_[size_t(e.page)].list[q].push_back({e.first, e.count, uint32_t(e.slot) * uint32_t(V * V + int(ring_.size()))});
   for (const Page& p : pages_)
-    for (int q = 0; q <= nC; q++) r.submitLand(p.vi, p.list[q].data(), uint32_t(p.list[q].size()), hi, q - 1);
+    for (int q = 0; q <= nC; q++) r.submitLand(p.vi, p.list[q].data(), uint32_t(p.list[q].size()), hi, q - 1, push[q]);
   // (after a long way or a jump the tiles are in fewer buffers again: an empty last one goes)
   if (pages_.size() > 1) {
     Page& p = pages_.back();

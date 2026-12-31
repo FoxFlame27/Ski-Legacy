@@ -43,10 +43,11 @@ public:
 private:
   struct Key { int64_t x, z, size; bool operator==(const Key& o) const { return x == o.x && z == o.z && size == o.size; } };
   struct KeyHash { size_t operator()(const Key& k) const { return size_t(k.x * 73856093 ^ k.z * 19349663 ^ k.size * 83492791); } };
-  struct CpuNode { Key key; std::vector<float> verts; float minY, maxY; std::vector<uint32_t> open; std::vector<float> patch; };
+  struct CpuNode { Key key; std::vector<float> verts; float minY, maxY, off = 0; std::vector<uint32_t> open; std::vector<float> patch; };
+  // (off: how far, at most, every other line of its grid passes over the ground between, m)
   // (open: its cells that a tunnel's mouth cuts, by their place in the index buffer, in order; patch: how many corners, in
   // a slot of their own, draw what is left of them)
-  struct GpuNode { int page = 0, slot = 0; float minY = 0, maxY = 0; std::vector<float> h; std::vector<uint32_t> open; uint32_t patch = 0; int patchPage = 0, patchSlot = 0; };
+  struct GpuNode { int page = 0, slot = 0; float minY = 0, maxY = 0, off = 0; std::vector<float> h; std::vector<uint32_t> open; uint32_t patch = 0; int patchPage = 0, patchSlot = 0; };
   std::vector<Opening> openings_;
   uint32_t patchFirst_ = 0;
   void cut(CpuNode& n) const;

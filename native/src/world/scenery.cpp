@@ -59,7 +59,7 @@ Scenery::Scenery(gfx::Device& dev, World& world, JobSystem& jobs, AssetManager& 
       for (int k = 0; k < std::clamp(vs_.treeCascades, 1, 4); k++) shadowBatch_[t][l][k].init(dev_, *treeModel_[t], l >= 2 ? 24000 : l == 1 ? 16000 : 4000);
     }
   }
-  if (vs_.impostorR > vs_.farR) impostors_.init(dev_, uint32_t(std::max(1000, vs_.maxImpostors)));
+  if (vs_.impostorR > vs_.farR) for (ImpostorBatch& b : impostors_) b.init(dev_, uint32_t(std::max(1000, vs_.maxImpostors)));
   // the rocks: scanned stones with meshoptimizer LODs, snow-on-top rock shading (renderer: shading 4)
   ModelLoadOptions ro;
   ro.lodRatios = {0.25f, 0.08f};
@@ -374,7 +374,7 @@ void Scenery::updateFar(const dvec3& cam) {
     // (one at a time; what comes in meanwhile waits for the next)
     if (!farWork_.valid()) { farBuiltAt_ = now; rebuildImpostors(cam); }
   }
-  if (farWork_.valid() && farWork_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) impostors_.upload(dev_, farWork_.get());
+  if (farWork_.valid() && farWork_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) takeFar(*farWork_.get());
 }
 
 /// Lays the far forest out round `cam`: beside the game (15-23 ms of work several times a minute held up the picture), or at once
@@ -386,13 +386,14 @@ void Scenery::rebuildImpostors(const dvec3& cam, bool now) {
   for (const auto& kv : far_) cells.push_back(kv.second);
   const double farR = vs_.farR, impR = vs_.impostorR;
   const int most = vs_.maxImpostors;
-  if (now) { if (farWork_.valid()) farWork_.get(); impostors_.upload(dev_, layImpostors(cells, cam, farR, impR, most)); return; }
+  if (now) { if (farWork_.valid()) farWork_.get(); takeFar(*layImpostors(cells, cam, farR, impR, most)); return; }
   farWork_ = std::async(std::launch::async, [cells = std::move(cells), cam, farR, impR, most] { return layImpostors(cells, cam, farR, impR, most); });
 }
 
-std::vector<ImpostorBatch::Inst> Scenery::layImpostors(const std::vector<std::shared_ptr<const FarCell>>& cells, const dvec3& cam, double farR, double impostorR, int most) {
+std::unique_ptr<Scenery::FarLaid> Scenery::layImpostors(const std::vector<std::shared_ptr<const FarCell>>& cells, const dvec3& cam, double farR, double impostorR, int most) {
   const float f0 = float(farR) * 0.86f, fl = float(farR) * 0.14f;
-  const double r0 = double(f0) * f0, R2 = impostorR * impostorR;
+  // (some nearer than where they begin to show: you go on while the next ones are laid out)
+  const double rn = std::max(0.0, double(f0) - 60), r0 = rn * rn, R2 = impostorR * impostorR;
   // The whole forest out to impostorR within the budget: every tree up to some distance d1, past it ever fewer (d1 / d)^2,
   // each standing for its neighbours (wider, a little taller), so the slopes look as dense all the way to the horizon
   // (cut off at the nearest maxImpostors, the woods ended about 1 km away and the mountains behind stood bare).
@@ -423,21 +424,43 @@ std::vector<ImpostorBatch::Inst> Scenery::layImpostors(const std::vector<std::sh
     }
     d1 = lo;
   }
-  std::vector<ImpostorBatch::Inst> inst;
-  inst.reserve(size_t(most));
+  auto out = std::make_unique<FarLaid>();
+  out->at = cam;
+  const double RING = std::max(900.0, double(farR) * 1.6);
+  struct P { float d2; ImpostorBatch::Inst i; };
+  std::vector<P> part[FAR_PARTS];
+  size_t n = 0;
   for (const C& c : list) {
     const float p = float(std::min(1.0, d1 / double(c.d2)));
-    if (c.u >= p || inst.size() >= size_t(most)) continue;
+    if (c.u >= p || n >= size_t(most)) continue;
+    n++;
     const float q = 1 / p, seed = c.t->seed * 0.999f;   // (it stands for q trees)
+    const int az = std::clamp(int((std::atan2(double(c.t->x) - cam.x, double(c.t->z) - cam.z) / (2 * PI_D) + 0.5) * (FAR_PARTS / 2)), 0, FAR_PARTS / 2 - 1);
+    std::vector<P>& to = part[az + (double(c.d2) > RING * RING ? FAR_PARTS / 2 : 0)];
     if (q < 2) {
       const float wide = std::min(1.30f, std::sqrt(q)), tall = std::min(1.15f, std::sqrt(std::sqrt(q)));
-      inst.push_back({vec4(c.t->x, c.t->y, c.t->z, c.t->s * tall), vec4(float(c.t->type) + seed, FAR_HALF[c.t->type] * wide / tall, f0, fl)});
+      to.push_back({c.d2, {vec4(c.t->x, c.t->y, c.t->z, c.t->s * tall), vec4(float(c.t->type) + seed, FAR_HALF[c.t->type] * wide / tall, f0, fl)}});
     } else {
       const float tall = std::clamp(std::sqrt(std::sqrt(q / 3)), 1.f, 1.3f), wide = std::clamp(std::sqrt(q / 3), 0.85f, 1.6f);
-      inst.push_back({vec4(c.t->x, c.t->y, c.t->z, std::max(c.t->s, 9.f) * tall), vec4(float(TREE_KINDS) + seed, FAR_HALF[TREE_KINDS] * wide / tall, f0, fl)});
+      to.push_back({c.d2, {vec4(c.t->x, c.t->y, c.t->z, std::max(c.t->s, 9.f) * tall), vec4(float(TREE_KINDS) + seed, FAR_HALF[TREE_KINDS] * wide / tall, f0, fl)}});
     }
   }
-  return inst;
+  for (int k = 0; k < FAR_PARTS; k++) {
+    std::sort(part[k].begin(), part[k].end(), [](const P& a, const P& b) { return a.d2 < b.d2; });   // (the near ones hide what stands behind)
+    vec3 lo(1e30f), hi(-1e30f);
+    out->inst[k].reserve(part[k].size());
+    for (const P& p : part[k]) {
+      out->inst[k].push_back(p.i);
+      const vec3 o(p.i.a), w(p.i.a.w * p.i.b.y, 0, p.i.a.w * p.i.b.y);
+      lo = glm::min(lo, o - w - vec3(0, 1, 0)); hi = glm::max(hi, o + w + vec3(0, p.i.a.w * 1.05f, 0));
+    }
+    out->lo[k] = lo; out->hi[k] = hi;
+  }
+  return out;
+}
+
+void Scenery::takeFar(FarLaid& f) {
+  for (int k = 0; k < FAR_PARTS; k++) { impostors_[k].upload(dev_, f.inst[k]); impLo_[k] = dvec3(f.lo[k]); impHi_[k] = dvec3(f.hi[k]); }
 }
 
 void Scenery::finish(const dvec3& cam, double farWait) {
@@ -453,7 +476,9 @@ void Scenery::finish(const dvec3& cam, double farWait) {
   }
   update(cam, true);
   if (vs_.impostorR > vs_.farR) rebuildImpostors(cam, true);
-  SL_INFO("scenery: %zu far forest cells, %u impostors", far_.size(), impostors_.count());
+  uint32_t all = 0;
+  for (const ImpostorBatch& b : impostors_) all += b.count();
+  SL_INFO("scenery: %zu far forest cells, %u impostors", far_.size(), all);
 }
 
 void Scenery::rebuildInstances(const dvec3& cam, bool now) {
@@ -610,7 +635,10 @@ void Scenery::submitView(Renderer& r) {
 // frame's ~26 million triangles while skiing). The same trees in the same LODs: the picture does not change.
 TreeHurt& Scenery::hurt(const Tree& t) {
   for (TreeHurt& h : hurts_) if (std::fabs(h.tree.x - t.x) < 0.02f && std::fabs(h.tree.z - t.z) < 0.02f) return h;
-  if (hurts_.size() >= 160) hurts_.erase(hurts_.begin());
+  if (hurts_.size() >= 160) {   // (one that was only brushed goes before one that is broken)
+    auto it = std::find_if(hurts_.begin(), hurts_.end(), [](const TreeHurt& h) { return h.cut[0].w <= 0 && h.cut[1].w <= 0 && h.touch > 5 && h.lean <= 0; });
+    hurts_.erase(it == hurts_.end() ? hurts_.begin() : it);
+  }
   TreeHurt h;
   h.tree = t; h.seed = float(hash2(int(t.x * 7), int(t.z * 7), 5));
   h.freq = std::clamp(5.0f / std::sqrt(std::max(1.f, t.s)), 1.1f, 2.6f);
@@ -618,8 +646,28 @@ TreeHurt& Scenery::hurt(const Tree& t) {
   return hurts_.back();
 }
 
-bool Scenery::felled(const Tree& t) const {
-  for (const TreeHurt& h : hurts_) if (h.breakH > 0 && std::fabs(h.tree.x - t.x) < 0.02f && std::fabs(h.tree.z - t.z) < 0.02f) return true;
+void Scenery::pressBoughs(const Tree& t, const dvec3& at, const dvec3& v, bool wide) {
+  TreeHurt& h = hurt(t);
+  const vec2 b(float(at.x - t.x), float(at.z - t.z));
+  const double sp = std::hypot(v.x, v.z), r = std::max(0.05f, glm::length(b));
+  // (hardly moving they are only pushed in towards the stem)
+  const double to = sp > 0.6 ? std::atan2(v.x, v.z) : std::atan2(-double(b.x) / r, -double(b.y) / r);
+  if (h.touch > 0.3f && std::fabs(h.press) < 0.1f) h.pushDir = float(to);
+  else h.pushDir = float(double(h.pushDir) + wrapPi(to - double(h.pushDir)) * 0.25);
+  h.body = b; h.touch = 0; h.wide = wide;
+}
+
+bool Scenery::openAt(const Tree& t, double x, double z) const {
+  for (const TreeHurt& h : hurts_) {
+    if (std::fabs(h.tree.x - t.x) > 0.02f || std::fabs(h.tree.z - t.z) > 0.02f) continue;
+    const double qx = x - t.x, qz = z - t.z;
+    for (const vec4& c : h.cut) {
+      if (c.w <= 0) continue;
+      const double dx = std::sin(double(c.x)), dz = std::cos(double(c.x)), dn = qx * dx + qz * dz, dl = std::fabs(qx * dz - qz * dx);
+      if (dn > double(c.y) - 0.1 && (c.z > 10 || dl < dn * double(c.z) + 0.3)) return true;
+    }
+    return false;
+  }
   return false;
 }
 
@@ -627,11 +675,14 @@ void Scenery::updateHurt(double dt) {
   for (TreeHurt& h : hurts_) {
     h.bendT = std::min(99.f, h.bendT + float(dt));
     for (int k = 0; k < 2; k++) if (h.front[k] < 90) { h.front[k] += h.frontV[k] * float(dt); if (h.front[k] > float(boughReach(h.tree)) + 1.5f) h.front[k] = 99; }
-    if (h.breakH > 0 && (h.fall < h.fallTo || std::fabs(h.fallV) > 0.02f)) {
-      // (the top tips over like a felled stem, held a little by its fibres, and settles into the snow)
-      h.fallV += float(dt) * (1.2f + 9.f * std::sin(std::min(1.5f, h.fall + 0.12f)) - 0.9f * h.fallV);
-      h.fall += h.fallV * float(dt);
-      if (h.fall > h.fallTo) { h.fall = h.fallTo; h.fallV = h.fallV > 0.8f ? -0.16f * h.fallV : 0.f; }
+    // (the boughs somebody is in: they give way at once and spring back when let go, past their place and back again)
+    const bool in = h.touch < 0.04f;
+    h.touch = std::min(99.f, h.touch + float(dt));
+    if (in || h.press != 0 || h.pressV != 0) {
+      const float w = 6.2832f * (in ? 4.5f : 1.25f * h.freq), z = in ? 0.95f : 0.13f;
+      const int n = std::max(1, int(std::ceil(dt / 0.008)));
+      for (int i = 0; i < n; i++) { const float s = float(dt) / float(n); h.pressV += s * (w * w * ((in ? 1.f : 0.f) - h.press) - 2 * z * w * h.pressV); h.press += s * h.pressV; }
+      if (!in && std::fabs(h.press) < 0.004f && std::fabs(h.pressV) < 0.05f) h.press = h.pressV = 0;
     }
   }
 }
@@ -653,8 +704,8 @@ void Scenery::submitForest(Renderer& r) {
       m[0] = h.cut[0]; m[1] = h.cut[1];
       // (all of a side: 200 + how far along it is open, the sign the way it is opening)
       for (int k = 0; k < 2; k++) if (m[k].z > 10) m[k].z = h.frontS[k] * (200.f + std::clamp(h.front[k], -60.f, 60.f));
-      m[2] = vec4(h.bendDir, swing, h.breakH, h.fall);
-      m[3] = vec4(h.fallDir, h.seed, h.strip, h.shaken);
+      m[2] = vec4(h.bendDir, swing, h.body.x, h.body.y);
+      m[3] = vec4(h.press, h.seed, float(wrapPi(double(h.pushDir))) + (h.wide ? 20.f : 0.f), h.shaken);
       H.push_back(m);
     }
     if (!H.empty()) r.setHurt(H);
@@ -665,16 +716,18 @@ void Scenery::submitForest(Renderer& r) {
     return -1;
   };
   const int nc = std::min(std::clamp(vs_.treeCascades, 1, 4), r.shadowCascades());
-  static std::vector<InstanceBatch::Inst> vis, fade, sh[4];
+  // (what casts: by its distance the boughs' cards, the closed skirts, a few skirts: a shadow from a tree far up the
+  // slope is soft in real life too. Each into the maps whose part of the picture it can fall on, once)
+  static std::vector<InstanceBatch::Inst> vis, fade, sh[TREE_LODS][4];
+  const float cast1 = std::max(vs_.nearR, vs_.midR * 0.46f), cast2 = std::max(cast1 * 1.6f, vs_.nearR * 2.f);
   // (dev: SKI_LEGACY_GFX=nocull: the old way, every tree of the lists to the main pass and both cascades: A/B timings)
   static const bool noCull = [] { const char* g = std::getenv("SKI_LEGACY_GFX"); return g && std::strstr(g, "nocull"); }();
   for (int t = 0; t < TREE_KINDS; t++) {
     if (!treeModel_[t]) continue;
+    for (auto& w : sh) for (auto& v : w) v.clear();
     for (int l = 0; l < TREE_LODS; l++) {
-      const bool cast = l < vs_.shadowLods;
-      if (noCull) { batches_[t][l].upload(dev_, treeList_[t][l]); r.submitInstances(batches_[t][l], treeFit_[t], l, cast); continue; }
+      if (noCull) { batches_[t][l].upload(dev_, treeList_[t][l]); r.submitInstances(batches_[t][l], treeFit_[t], l, l < vs_.shadowLods); continue; }
       vis.clear(); fade.clear(); hv.clear();
-      for (auto& v : sh) v.clear();
       for (auto& v : hs) v.clear();
       const bool anyHurt = !hurtNear_.empty();
       for (const InstanceBatch::Inst& i : treeList_[t][l]) {
@@ -685,32 +738,35 @@ void Scenery::submitForest(Renderer& r) {
         // out altogether, every pixel thrown away: on the lowest setting that was as many full trees again as you saw)
         const float d = std::sqrt(c.x * c.x + (c.y - s * 0.5f) * (c.y - s * 0.5f) + c.z * c.z);
         if (i.rot.z > 0 && d < i.rot.z - 0.05f) continue;
+        const float in = i.rot.z > 0 ? i.rot.z + std::max(i.rot.z * 0.16f, 4.f) : 0.f;   // (come in altogether from here)
         const bool over = i.rot.w > 0 && d > i.rot.w + std::max(i.rot.w * 0.16f, 4.f) + 0.05f;
-        if (over && l + 1 < vs_.shadowLods) continue;   // (the next one casts its shadow as well)
+        if (over) continue;   // (the next list has it)
+        const bool cast = d < vs_.castR && d >= in;   // (in a band: by the list it fades out of)
         if (anyHurt && c.x * c.x + c.z * c.z < 175.f * 175.f) {
           if (const int k = slot(i); k >= 0) {
             InstanceBatch::Inst q = i;
             q.rot.y = float(k + 1);
-            if (!over && r.sphereVisible(c, rad * 1.3f)) hv.push_back(q);
-            if (cast) for (int w = 0; w < nc; w++) if (r.sphereInCascade(c, rad * 1.3f, w)) hs[w].push_back(q);
+            if (r.sphereVisible(c, rad * 1.3f)) hv.push_back(q);
+            if (cast) for (int w = 0; w < nc; w++) if (r.shadeInCascade(c, rad * 1.3f, s, w)) hs[w].push_back(q);
             continue;
           }
         }
-        if (!over && r.sphereVisible(c, rad)) {
+        if (r.sphereVisible(c, rad)) {
           // (in a fade band, as the vertex shader's vLodFade: with the dither's discard; past them: solid)
-          const bool fading = (i.rot.z > 0 && d < i.rot.z + std::max(i.rot.z * 0.16f, 4.f) + 0.5f) || (i.rot.w > 0 && d > i.rot.w - 0.5f);
+          const bool fading = (i.rot.z > 0 && d < in + 0.5f) || (i.rot.w > 0 && d > i.rot.w - 0.5f);
           (fading ? fade : vis).push_back(i);
         }
-        if (cast) for (int k = 0; k < nc; k++) if (r.sphereInCascade(c, rad, k)) sh[k].push_back(i);
+        if (cast) {
+          const int q = d < cast1 ? 1 : d < cast2 ? 2 : 3;
+          InstanceBatch::Inst p = i;
+          p.rot.z = p.rot.w = 0;   // (a shadow does not fade)
+          for (int k = 0; k < nc; k++) if (r.shadeInCascade(c, rad, s, k)) sh[q][k].push_back(p);
+        }
       }
       batches_[t][l].upload(dev_, vis);
       r.submitInstances(batches_[t][l], treeFit_[t], l, false, true, -1, true);
       fadeBatch_[t][l].upload(dev_, fade);
       r.submitInstances(fadeBatch_[t][l], treeFit_[t], l, false, true);
-      if (cast) for (int k = 0; k < nc; k++) {
-        shadowBatch_[t][l][k].upload(dev_, sh[k]);
-        r.submitInstances(shadowBatch_[t][l][k], treeFit_[t], l, true, false, k);
-      }
       if (!hv.empty()) {
         if (!hurtBatch_[t][l].model()) hurtBatch_[t][l].init(dev_, *treeModel_[t], 24);
         hurtBatch_[t][l].upload(dev_, hv);
@@ -722,6 +778,11 @@ void Scenery::submitForest(Renderer& r) {
         r.submitHurt(hurtShadow_[t][l][k], treeFit_[t], l, true, false, k);
       }
     }
+    if (!noCull)
+      for (int q = 1; q < TREE_LODS; q++) for (int k = 0; k < nc; k++) {
+        shadowBatch_[t][q][k].upload(dev_, sh[q][k]);
+        r.submitInstances(shadowBatch_[t][q][k], treeFit_[t], q - 1, true, false, k);   // (a level casts as the next one)
+      }
   }
 }
 
@@ -757,7 +818,7 @@ void Scenery::submitRocks(Renderer& r) {
 void Scenery::submit(Renderer& r, bool trees, bool buildings, bool view) {
   if (trees && view) submitView(r);
   if (trees && !view) submitForest(r);
-  if (trees) r.submitImpostors(impostors_, false);
+  if (trees) for (int k = 0; k < FAR_PARTS; k++) if (impostors_[k].count() && r.visible(impLo_[k], impHi_[k])) r.submitImpostors(impostors_[k], false);
   if (trees && !view) submitRocks(r);
   const dvec3 cam = r.camera().pos;
   if (buildings) for (const Placed& p : placed_) {

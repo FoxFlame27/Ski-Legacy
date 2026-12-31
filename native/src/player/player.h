@@ -146,8 +146,8 @@ public:
   int fallSide = 1;
   double distance = 0, topSpeed = 0;
   enum class View : uint8_t { Third, First } view = View::Third;
-  struct TreeHit { Tree tree; dvec3 at, v; bool trunk; };
-  std::vector<TreeHit> treeHits;     // trees skied into (game/treefx breaks their branches), drained each frame too
+  struct TreeHit { Tree tree; dvec3 at, v; bool trunk; bool bend = false; };   // (bend: too slow to break its boughs)
+  std::vector<TreeHit> treeHits;     // trees skied into (game/treefx breaks or bends their boughs), drained each frame too
   std::vector<Tree> boughs_;        // (whose boughs you are in, this step)
   std::vector<PlayerEvent> events;   // drained by the game each frame (audio, rumble, HUD)
   // freestyle tricks (player/tricks: spins, flips, grabs after a deliberate jump; judged and scored on landing)
@@ -215,8 +215,11 @@ private:
   // walking
   void walkTick(double h, const PlayerControls& c);
   // collisions
-  void collide(double speed, double feetY, double above = 0);
-  void bounce(double nx, double nz, double speed, bool soft);
+  void collide(double speed, double feetY, double above, double h);
+  void throughBoughs(double above, double h);   // (h: the step, s)
+  struct Brush { float x, z; bool breaks; };
+  std::vector<Brush> brush_, brushed_;          // the trees whose boughs you are in and were in a step ago: do they break or bend
+  void bounce(double nx, double nz, double speed, bool soft, bool stem = false);
   void wallsOnFoot(const dvec3& was);
   double stepY_ = 0; bool stepInit_ = false;
   // camera

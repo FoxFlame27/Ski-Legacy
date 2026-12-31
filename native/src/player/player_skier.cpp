@@ -147,9 +147,12 @@ std::shared_ptr<RigGear> rigGear(AssetManager& assets, const std::string& skiMod
   o.maxTextureSize = 512;
   if (cache.empty()) o.colorTextureSize = 2048;   // (the first skis loaded are yours, under the camera: +21 MB)
   o.keepCpu = true;
+  o.lodRatios = {0.22f, 0.045f};   // (a pair is 30,000 triangles: for the ones at your feet; fifteen racers' at the start were half a million)
   std::shared_ptr<Model> ski = skiModel.empty() ? nullptr : assets.loadFile(assets.modelPath(skiModel), skiModel + "#rig", o);
   if (!ski && !skiModel.empty()) ski = assets.loadFile(assets.modelPath("ski_rental"), "ski_rental#rig", o);
-  std::shared_ptr<Model> pole = poles ? assets.model("ski_pole", ModelLoadOptions{}) : nullptr;
+  ModelLoadOptions po;
+  po.lodRatios = {0.25f, 0.06f};
+  std::shared_ptr<Model> pole = poles ? assets.model("ski_pole", po) : nullptr;
   auto g = std::make_shared<RigGear>();
   g->build(ski, pole);
   cache[key] = g;

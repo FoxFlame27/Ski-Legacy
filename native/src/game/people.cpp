@@ -35,15 +35,25 @@ void drawRig(Renderer& r, const RigInst& R, const PeopleKind& K, const RigGear* 
   const dvec3 o(g.rootPos);
   const V3 carried = g.rootPos - R.posedRoot;   // (the body has moved on since the pose: the gear with it)
   const mat4 S = glm::scale(mat4(1), vec3(float(scale)));
-  const Model& body = dist > 18 && K.step ? *K.step : *K.draw;
-  if (g.bodyVisible) r.submitModel(body, o, S * mat4(three::compose(V3(0), g.rootQuat(), V3(1))), &R.pose, shadow);
+  // (the body in full from close by; its shadow always from the light copy: a shadow's edge shows none of the difference,
+  // and the full one went into every shadow map again)
+  const bool light = dist > 14 && K.step;
+  if (g.bodyVisible) {
+    const mat4 B = S * mat4(three::compose(V3(0), g.rootQuat(), V3(1)));
+    if (light) r.submitModel(*K.step, o, B, &R.pose, shadow);
+    else {
+      r.submitModel(*K.draw, o, B, &R.pose, shadow && !K.step);
+      if (shadow && K.step) r.submitModel(*K.step, o, B, &R.pose, true, 0, false);
+    }
+  }
+  const int gl = dist < 5 ? 0 : dist < 18 ? 1 : 2;
   if (!gear || !g.gearVisible) return;
   if (g.hasSkis() && gear->ski)
     for (int s = 0; s < 2; s++)
-      if (g.skis[s].visible) r.submitModel(*gear->ski, o, S * mat4(three::compose(g.skis[s].p + carried - V3(o), g.skis[s].q, V3(1)) * gear->skiFit), nullptr, shadow);
+      if (g.skis[s].visible) r.submitModel(*gear->ski, o, S * mat4(three::compose(g.skis[s].p + carried - V3(o), g.skis[s].q, V3(1)) * gear->skiFit), nullptr, shadow, gl);
   if (g.hasPoles() && gear->pole)
     for (int s = 0; s < 2; s++)
-      if (g.poles[s].visible) r.submitModel(*gear->pole, o, S * mat4(three::compose(g.poles[s].p + carried - V3(o), g.poles[s].q, V3(1)) * gear->poleFit), nullptr, shadow);
+      if (g.poles[s].visible) r.submitModel(*gear->pole, o, S * mat4(three::compose(g.poles[s].p + carried - V3(o), g.poles[s].q, V3(1)) * gear->poleFit), nullptr, shadow, gl);
 }
 
 // ---------------------------------------------------------------- People

@@ -297,7 +297,7 @@ void RailSweep::submitNear(Renderer& r, const dvec3& cam) {
   if (frame_ % 120 == 0) for (auto it = near_.begin(); it != near_.end();) it = frame_ - it->second.used > 600 && !(it->second.work.valid() && it->second.work.wait_for(std::chrono::seconds(0)) != std::future_status::ready) ? near_.erase(it) : std::next(it);
 
   // ---- the sleepers, in four rings of detail
-  static const double RING[5] = {0, 9.5, 28, 90, SLEEPER_R};
+  static const double RING[5] = {0, 4.5, 13, 42, SLEEPER_R};   // (5,000 triangles each only where you stand at the track: sixty of them were 300,000)
   const double moved = glm::length(cam - tieCam_);
   if (moved > 2.5) {
     const bool far = glm::length(cam - tieFar_) > 24;

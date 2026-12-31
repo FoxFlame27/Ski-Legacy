@@ -136,7 +136,7 @@ public:
     ctx_ = SDL_GL_CreateContext(win_);
     if (!ctx_) { SL_ERROR("OpenGL 4.1 core context: %s", SDL_GetError()); return false; }
     SDL_GL_MakeCurrent(win_, ctx_);
-    SDL_GL_SetSwapInterval(d.vsync ? 1 : 0);
+    rhythm(d.vsync);
     SDL_StopTextInput();   // (window creation can start it again on some backends)
     return true;
   }
@@ -238,7 +238,21 @@ public:
   bool keyDown(Key k) const override { return keys_[size_t(k)]; }
   void setFullscreen(bool on) override { if (win_) SDL_SetWindowFullscreen(win_, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0); }
   bool fullscreen() const override { return win_ && (SDL_GetWindowFlags(win_) & SDL_WINDOW_FULLSCREEN_DESKTOP) != 0; }
-  void setVsync(bool on) override { SDL_GL_SetSwapInterval(on ? 1 : 0); }
+  void setVsync(bool on) override { rhythm(on); }
+  /// (on a Mac SDL's plain "with the screen" waits for the NEXT refresh whatever the frame took: one a millisecond late
+  /// waited for another whole one, and 58 pictures a second became 30, back and forth. "Adaptive" shows a late picture at
+  /// once; the system's compositor keeps it from tearing. Elsewhere the drivers do it right by themselves)
+  static void rhythm(bool on) {
+#if defined(__APPLE__)
+    if (on && SDL_GL_SetSwapInterval(-1) == 0) return;
+#endif
+    SDL_GL_SetSwapInterval(on ? 1 : 0);
+  }
+  double refreshRate() const override {
+    SDL_DisplayMode m{};
+    const int i = win_ ? SDL_GetWindowDisplayIndex(win_) : 0;
+    return SDL_GetCurrentDisplayMode(std::max(0, i), &m) == 0 ? double(m.refresh_rate) : 0.0;
+  }
 
   void setTextInput(bool on) override {
     if (on == bool(SDL_IsTextInputActive())) return;

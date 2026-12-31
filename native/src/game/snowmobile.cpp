@@ -206,22 +206,20 @@ bool Snowmobiles::update(double dt, const In& in) {
     };
     for (double k : {0.95, -0.85}) {
       const double cx = np.x + fx * k, cz = np.z + fz * k, PR = 0.72;
-      if (std::hypot(vx, vz) > 1.5) {   // (every bough it brushes breaks, not only the thick of the crown)
+      if (std::hypot(vx, vz) > 0.3) {   // (every bough it brushes breaks or bends, not only the thick of the crown)
         static thread_local std::vector<Tree> near;
         c_.scenery->boughsAt(cx, cz, PR, near);
-        for (const Tree& t : near) if (treeHits.size() < 8 && !c_.scenery->felled(t) && std::hypot(cx - t.x, cz - t.z) > PR + double(t.crown)) treeHits.push_back({t, dvec3(cx, np.y, cz), dvec3(vx, 0, vz), false});
+        for (const Tree& t : near) if (treeHits.size() < 8 && std::hypot(cx - t.x, cz - t.z) > PR + double(t.crown)) treeHits.push_back({t, dvec3(cx, np.y, cz), dvec3(vx, 0, vz), false, std::hypot(vx, vz) < BOUGH_BREAK_V});
       }
       if (const Tree* t = c_.scenery->treeAt(cx, cz, PR, true)) {   // (the whole tree: its branches too)
         double dx = cx - t->x, dz = cz - t->z, l = std::hypot(dx, dz);
         if (l < 1e-6) { dx = 1; dz = 0; l = 1; }
         // (its boughs break and slow you a little, its stem stops you; a young one goes over)
         const double o = PR * 0.8 + double(t->trunk) - l, vh = std::hypot(vx, vz);
-        if (!c_.scenery->felled(*t)) {
-          const bool young = t->type == 4 && vh > 4.5;
-          if (vh > 1.5 && treeHits.size() < 8) treeHits.push_back({*t, dvec3(cx, np.y, cz), dvec3(vx, 0, vz), o > 0 && (young || -(vx * dx + vz * dz) / l > 1)});
-          if (o > 0 && !young) hit(dx / l, dz / l, o, false);
-          else s.v *= o > 0 ? 0.94 : 0.9960;
-        }
+        const bool young = t->type == 4 && vh > 4.5;
+        if (vh > 0.3 && treeHits.size() < 8) treeHits.push_back({*t, dvec3(cx, np.y, cz), dvec3(vx, 0, vz), o > 0 && (young || -(vx * dx + vz * dz) / l > 1), vh < BOUGH_BREAK_V});
+        if (o > 0 && !young) hit(dx / l, dz / l, o, false);
+        else s.v *= o > 0 ? 0.94 : vh < BOUGH_BREAK_V ? 0.985 : 0.9960;
       }
       if (const Rock* q = c_.scenery->rockAt(cx, cz, PR, 0)) {
         double dx = cx - q->x, dz = cz - q->z, l = std::hypot(dx, dz);

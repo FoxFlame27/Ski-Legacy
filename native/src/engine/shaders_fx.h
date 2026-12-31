@@ -234,8 +234,7 @@ void main() {
   float hgt = sqrt(max(1.0 - r * r, 0.0));
   if (vMisc.y > 3.5) {
     // an ice crystal: turning over as it falls, it flashes when a face throws the sun at the eye; a small star
-    vec2 suv1 = gl_FragCoord.xy * uRes.zw;
-    float d1 = texture(uDepth, suv1).x, n1 = uNearFar.x, f1 = uNearFar.y;
+    float d1 = texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).x, n1 = uNearFar.x, f1 = uNearFar.y;
     if (2.0 * n1 * f1 / (f1 + n1 - (d1 * 2.0 - 1.0) * (f1 - n1)) < dot(vRel, uCamFwd.xyz)) discard;
     float tw = pow(abs(sin(uCamPos.w * (5.0 + 9.0 * vMisc.z) + vMisc.z * 61.0)), 14.0);
     float star = max(1.0 - r * 1.6, 0.0) + 0.55 * max(0.0, 1.0 - 9.0 * min(abs(vUV.x), abs(vUV.y))) * (1.0 - r);
@@ -258,8 +257,7 @@ void main() {
   if (vMisc.y > 2.5) {
     // a lamp's glow (carlights.js's halo sprites): a hot core and a soft halo, added to the image; it sinks into the
     // bodywork it touches and never shows as a quad
-    vec2 suv0 = gl_FragCoord.xy * uRes.zw;
-    float d0 = texture(uDepth, suv0).x;
+    float d0 = texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).x;
     float nn = uNearFar.x, ff = uNearFar.y;
     float sz0 = 2.0 * nn * ff / (ff + nn - (d0 * 2.0 - 1.0) * (ff - nn));
     float pz0 = dot(vRel, uCamFwd.xyz);
@@ -300,8 +298,7 @@ void main() {
   }
   a *= vCol.a;
   // soft against the scene depth, and no hard slab in front of the lens
-  vec2 suv = gl_FragCoord.xy * uRes.zw;
-  float d = texture(uDepth, suv).x;
+  float d = texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).x;
   float n0 = uNearFar.x, f0 = uNearFar.y;
   float sz = 2.0 * n0 * f0 / (f0 + n0 - (d * 2.0 - 1.0) * (f0 - n0));
   float pz = dot(vRel, uCamFwd.xyz);
@@ -523,7 +520,7 @@ void main() {
   vec2 uv = vNdc * 0.5 + 0.5;
   vec4 w = uInvViewProj * vec4(vNdc, 1.0, 1.0);
   vec3 rd = normalize(w.xyz / w.w);
-  float z = texture(uDepth, uv).x;
+  float z = texelFetch(uDepth, ivec2(gl_FragCoord.xy) * 2, 0).x;   // (drawn at half the size)
   float tMax = 6500.0;
   if (z < 0.99999) {
     float n = uNearFar.x, f = uNearFar.y;
@@ -661,7 +658,7 @@ void main() {
   vec3 rd = normalize(wp.xyz / wp.w);
   vec3 inv = 1.0 / (rd + vec3(1e-6)), t0 = uPlA.xyz * inv, t1 = uPlB.xyz * inv, lo = min(t0, t1), hi = max(t0, t1);
   float tA = max(max(lo.x, lo.y), max(lo.z, 0.05)), tB = min(hi.x, min(hi.y, hi.z));
-  float z = texture(uDepth, uv).x, nn = uNearFar.x, ff = uNearFar.y;
+  float z = texelFetch(uDepth, ivec2(gl_FragCoord.xy) * 2, 0).x, nn = uNearFar.x, ff = uNearFar.y;
   float vz = 2.0 * nn * ff / (ff + nn - (z * 2.0 - 1.0) * (ff - nn));
   tB = min(tB, vz / max(dot(rd, uCamFwd.xyz), 1e-3));
   {
@@ -736,15 +733,16 @@ out vec4 oColor;
 uniform sampler2D uSrc;
 uniform sampler2D uDepth;
 uniform vec2 uNearFar;
+uniform vec2 uUsed;   // (the mist's size: it may fill only a part of its buffer)
 float lin(float z) { float n = uNearFar.x, f = uNearFar.y; return 2.0 * n * f / (f + n - (z * 2.0 - 1.0) * (f - n)); }
 void main() {
-  ivec2 c = ivec2(gl_FragCoord.xy), hs = textureSize(uSrc, 0);
-  float z = lin(texture(uDepth, (vec2(c) + 0.5) / vec2(hs)).x);
+  ivec2 c = ivec2(gl_FragCoord.xy), hs = ivec2(uUsed + 0.5);
+  float z = lin(texelFetch(uDepth, c * 2, 0).x);
   vec4 acc = vec4(0.0);
   float ws = 0.0;
   for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
     ivec2 q = clamp(c + ivec2(i, j), ivec2(0), hs - 1);
-    float zc = lin(texture(uDepth, (vec2(q) + 0.5) / vec2(hs)).x);
+    float zc = lin(texelFetch(uDepth, q * 2, 0).x);
     float wgt = (3.0 - abs(float(i))) * (3.0 - abs(float(j))) / (0.02 + abs(zc - z) / max(min(zc, z), 0.5));
     acc += texelFetch(uSrc, q, 0) * wgt;
     ws += wgt;
@@ -760,11 +758,12 @@ out vec4 oColor;
 uniform sampler2D uSrc;
 uniform sampler2D uDepth;
 uniform vec2 uNearFar;
+uniform vec2 uUsed;
 float lin(float z) { float n = uNearFar.x, f = uNearFar.y; return 2.0 * n * f / (f + n - (z * 2.0 - 1.0) * (f - n)); }
 void main() {
   vec2 uv = vNdc * 0.5 + 0.5;
-  float z = lin(texture(uDepth, uv).x);
-  ivec2 hs = textureSize(uSrc, 0);
+  float z = lin(texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).x);
+  ivec2 hs = ivec2(uUsed + 0.5);
   vec2 hp = uv * vec2(hs) - 0.5;
   ivec2 b = ivec2(floor(hp));
   vec2 f = hp - vec2(b);
@@ -772,7 +771,7 @@ void main() {
   float ws = 0.0;
   for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) {
     ivec2 c = clamp(b + ivec2(i, j), ivec2(0), hs - 1);
-    float zc = lin(texture(uDepth, (vec2(c) + 0.5) / vec2(hs)).x);
+    float zc = lin(texelFetch(uDepth, c * 2, 0).x);
     float wgt = (i == 0 ? 1.0 - f.x : f.x) * (j == 0 ? 1.0 - f.y : f.y) + 1e-3;
     wgt /= 0.02 + abs(zc - z) / max(min(zc, z), 0.5);
     acc += texelFetch(uSrc, c, 0) * wgt;
@@ -812,7 +811,7 @@ void main() {
   vI = vec2(seed, H);
   float d = length(base);
   vFade = saturate((d - aInst1.z) / max(aInst1.w, 1.0));
-  gl_Position = uViewProj * vec4(p, 1.0);
+  gl_Position = vFade > 0.0 ? uViewProj * vec4(p, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);   // (not come in yet: nowhere)
 }
 )GLSL";
 inline const char* kImpostorFS = R"GLSL(
@@ -874,7 +873,7 @@ void main() {
   vec2 suv = sun * 0.5 + 0.5;
   for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
     vec2 q = suv + vec2(float(x) / aspect, float(y)) * 0.0045;
-    v += (q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0 && textureLod(uDepth, q, 0.0).x > 0.99999) ? 1.0 : 0.0;
+    v += (q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0 && texelFetch(uDepth, ivec2(q * uRes.xy), 0).x > 0.99999) ? 1.0 : 0.0;
   }
   vVis = v / 25.0;
   gl_Position = vec4(sun.x + off.x / aspect, sun.y + off.y, 0.0, 1.0);

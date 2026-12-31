@@ -65,9 +65,9 @@ const std::vector<SetRow>& setRows() {
 }
 // (Phase 7) "switch": the Nintendo Switch budget (engine/quality.h), first in the row
 // (the console's own preset is not offered on a computer: picked by accident it drew a small, soft picture)
-const char* QUALITY_ORDER[] = {"super", "performance", "balanced", "high", "ultra", "superultra"};
-const char* QUALITY_LABELS[] = {"Super Performance", "Performance", "Balanced", "High", "Ultra", "Super Ultra"};
-constexpr int kQualityCount = 6;
+const char* QUALITY_ORDER[] = {"super", "performance", "balanced", "high", "ultra"};
+const char* QUALITY_LABELS[] = {"Super Performance", "Performance", "Balanced", "High", "Ultra"};
+constexpr int kQualityCount = 5;
 const char* HUD_KEYS[] = {"showSpeedo", "showInfo", "showMoney", "showForecast"};
 /// the settings' pages: a header row starts one; PLAYER is the last
 std::vector<std::string> setPages() {

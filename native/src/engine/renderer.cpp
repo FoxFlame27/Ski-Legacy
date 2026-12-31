@@ -52,7 +52,7 @@ std::vector<gfx::VertexAttrib> vertexLayout(const Primitive& p) {
 void InstanceBatch::init(gfx::Device& d, const Model& m, uint32_t capacity) {
   model_ = &m;
   capacity_ = capacity;
-  buf_ = d.createBuffer(gfx::BufferUsage::Vertex, nullptr, sizeof(Inst) * capacity, true);
+  buf_ = d.createBuffer(gfx::BufferUsage::Vertex, nullptr, sizeof(Inst) * std::min(capacity, 8u), true);   // (upload makes it as big as what comes)
   for (auto& mesh : m.meshes)
     for (auto& p : mesh.primitives) {
       const uint32_t is = sizeof(Inst);
@@ -65,7 +65,7 @@ void InstanceBatch::init(gfx::Device& d, const Model& m, uint32_t capacity) {
 void MatrixInstanceBatch::init(gfx::Device& d, const Model& m, uint32_t capacity) {
   model_ = &m;
   capacity_ = std::max(1u, capacity);
-  buf_ = d.createBuffer(gfx::BufferUsage::Vertex, nullptr, sizeof(Inst) * capacity_, true);
+  buf_ = d.createBuffer(gfx::BufferUsage::Vertex, nullptr, sizeof(Inst) * std::min(capacity_, 8u), true);
   // (one vertex input per primitive in NODE order, as submitInstances walks them)
   size_t n = 0;
   for (auto& node : m.nodes) if (node.mesh >= 0) n += m.meshes[size_t(node.mesh)].primitives.size();
@@ -135,7 +135,7 @@ void ImpostorBatch::init(gfx::Device& d, uint32_t capacity) {
   const uint16_t ix[6] = {0, 1, 2, 0, 2, 3};
   quad_ = d.createBuffer(gfx::BufferUsage::Vertex, q, sizeof q);
   idx_ = d.createBuffer(gfx::BufferUsage::Index, ix, sizeof ix);
-  buf_ = d.createBuffer(gfx::BufferUsage::Vertex, nullptr, sizeof(Inst) * capacity_, true);
+  buf_ = d.createBuffer(gfx::BufferUsage::Vertex, nullptr, sizeof(Inst) * std::min(capacity_, 8u), true);
   vi_ = d.createVertexInput({{0, 0, 2, gfx::AttribType::Float, false, 0, 8}, {1, 1, 4, gfx::AttribType::Float, false, 0, 32, true},
                              {2, 1, 4, gfx::AttribType::Float, false, 16, 32, true}}, {quad_, buf_}, idx_);
 }
@@ -678,57 +678,82 @@ bool Renderer::init(gfx::Device& dev, const RenderSettings& s) {
   return true;
 }
 
+// The 3D's buffers are made once, for the largest size it may take here (topScale); a smaller picture is drawn into a
+// part of them. (Until Dec 31 2026 every change of the 3D's resolution threw all of them away and made new ones, the
+// multisampled one of over a hundred megabytes among them: the picture stood still each time.)
 void Renderer::resize(int w, int h) {
-  w_ = std::max(1, w); h_ = std::max(1, h);
-  int rw = std::max(1, int(w_ * set_.renderScale)), rh = std::max(1, int(h_ * set_.renderScale));
-  if (dbgW_ > 0 && dbgH_ > 0) { rw = int(float(dbgW_) * set_.renderScale); rh = int(float(dbgH_) * set_.renderScale); }
-  if (hdr_ && rw == rw_ && rh == rh_ && ldr_) return;
-  frameDrawn_ = false;
-  if (hdr_) dev_->destroy(hdr_);
-  if (msaa_) dev_->destroy(msaa_);
-  if (depthCopy_) dev_->destroy(depthCopy_);
-  if (ldr_) dev_->destroy(ldr_);
-  if (small_) dev_->destroy(small_);
-  small_ = {};
-  rw_ = rw; rh_ = rh;
-  hdr_ = dev_->createRenderTarget(rw_, rh_, true, gfx::TexFormat::RGBA16F, true, gfx::TexFormat::Depth24);
-  depthCopy_ = dev_->createRenderTarget(rw_, rh_, false, gfx::TexFormat::RGBA8, true, gfx::TexFormat::Depth24);
-  dev_->setSampling(dev_->renderTargetDepth(depthCopy_), gfx::Filter::Nearest, gfx::Wrap::Clamp, 1);
-  // (post.js msaaFor: the 8x presets fall back to 4x past ~6 MP: the extra samples cost a lot there for little)
-  int samples = set_.msaa > 4 && double(rw_) * rh_ > 6.2e6 ? 4 : set_.msaa;
-  msaa_ = samples > 1 ? dev_->createRenderTargetMS(rw_, rh_, samples, gfx::TexFormat::RGBA16F, gfx::TexFormat::Depth24) : gfx::RenderTarget{};
-  ldr_ = dev_->createRenderTarget(w_, h_, true, gfx::TexFormat::RGBA8, false, gfx::TexFormat::Depth24);
-  if (rw_ < w_ || rh_ < h_) small_ = dev_->createRenderTarget(rw_, rh_, true, gfx::TexFormat::RGBA8, false, gfx::TexFormat::Depth24);   // (tone-mapped at the 3D's own size, before it is brought up to the screen's)
-  // the bloom chain from half resolution down to ~8 px
-  for (auto& b : bloom_) dev_->destroy(b);
-  bloom_.clear(); bloomSize_.clear();
-  int bw = std::max(1, rw_ / 2), bh = std::max(1, rh_ / 2);
-  for (int i = 0; i < 7 && bw >= 8 && bh >= 8; i++) {
-    bloom_.push_back(dev_->createRenderTarget(bw, bh, true, gfx::TexFormat::RGBA16F, false, gfx::TexFormat::Depth24));
-    bloomSize_.push_back({bw, bh});
-    bw /= 2; bh /= 2;
+  w = std::max(1, w); h = std::max(1, h);
+  const float top = std::clamp(std::max(set_.renderScale, topScale_), 0.1f, 2.f);
+  int tw = std::max(1, int(std::ceil(double(w) * top - 1e-3))), th = std::max(1, int(std::ceil(double(h) * top - 1e-3)));
+  if (dbgW_ > 0 && dbgH_ > 0) { tw = int(std::ceil(float(dbgW_) * top)); th = int(std::ceil(float(dbgH_) * top)); }
+  const bool screen = !ldr_ || w != w_ || h != h_;
+  w_ = w; h_ = h;
+  if (!hdr_ || tw != tw_ || th != th_ || screen) {
+    frameDrawn_ = false;
+    for (gfx::RenderTarget* t : {&hdr_, &msaa_, &depthCopy_, &small_, &mistRT_, &mistRT2_, &aoRaw_, &aoTex_}) if (*t) { dev_->destroy(*t); *t = {}; }
+    for (auto& t : bloom_) dev_->destroy(t);
+    bloom_.clear(); bloomFull_.clear();
+    tw_ = tw; th_ = th;
+    hdr_ = dev_->createRenderTarget(tw_, th_, true, gfx::TexFormat::RGBA16F, true, gfx::TexFormat::Depth24);
+    depthCopy_ = dev_->createRenderTarget(tw_, th_, false, gfx::TexFormat::RGBA8, true, gfx::TexFormat::Depth24);
+    dev_->setSampling(dev_->renderTargetDepth(depthCopy_), gfx::Filter::Nearest, gfx::Wrap::Clamp, 1);
+    // (post.js msaaFor: the 8x presets fall back to 4x past ~6 MP: the extra samples cost a lot there for little)
+    const int samples = set_.msaa > 4 && double(tw_) * th_ > 6.2e6 ? 4 : set_.msaa;
+    if (samples > 1) msaa_ = dev_->createRenderTargetMS(tw_, th_, samples, gfx::TexFormat::RGBA16F, gfx::TexFormat::Depth24);
+    if (screen) {
+      if (ldr_) dev_->destroy(ldr_);
+      ldr_ = dev_->createRenderTarget(w_, h_, true, gfx::TexFormat::RGBA8, false, gfx::TexFormat::Depth24);
+    }
+    // the bloom chain from half resolution down to ~8 px
+    int bw = std::max(1, tw_ / 2), bh = std::max(1, th_ / 2);
+    for (int i = 0; i < 7 && bw >= 8 && bh >= 8; i++) {
+      bloom_.push_back(dev_->createRenderTarget(bw, bh, true, gfx::TexFormat::RGBA16F, false, gfx::TexFormat::Depth24));
+      bloomFull_.push_back({bw, bh});
+      bw /= 2; bh /= 2;
+    }
+    if (mist_ || plume_) {
+      mtw_ = std::max(1, tw_ / 2); mth_ = std::max(1, th_ / 2);
+      mistRT_ = dev_->createRenderTarget(mtw_, mth_, true, gfx::TexFormat::RGBA16F, false, gfx::TexFormat::Depth24);
+      mistRT2_ = dev_->createRenderTarget(mtw_, mth_, true, gfx::TexFormat::RGBA16F, false, gfx::TexFormat::Depth24);
+      dev_->setSampling(dev_->renderTargetColor(mistRT_), gfx::Filter::Nearest, gfx::Wrap::Clamp, 1);
+      dev_->setSampling(dev_->renderTargetColor(mistRT2_), gfx::Filter::Nearest, gfx::Wrap::Clamp, 1);
+    }
   }
-  if (mistRT_) { dev_->destroy(mistRT_); dev_->destroy(mistRT2_); mistRT_ = mistRT2_ = {}; }
-  if (mist_ || plume_) {
-    mw_ = std::max(1, rw_ / 2); mh_ = std::max(1, rh_ / 2);
-    mistRT_ = dev_->createRenderTarget(mw_, mh_, true, gfx::TexFormat::RGBA16F, false, gfx::TexFormat::Depth24);
-    mistRT2_ = dev_->createRenderTarget(mw_, mh_, true, gfx::TexFormat::RGBA16F, false, gfx::TexFormat::Depth24);
-    dev_->setSampling(dev_->renderTargetColor(mistRT_), gfx::Filter::Nearest, gfx::Wrap::Clamp, 1);
-    dev_->setSampling(dev_->renderTargetColor(mistRT2_), gfx::Filter::Nearest, gfx::Wrap::Clamp, 1);
-  }
-  if (aoRaw_) { dev_->destroy(aoRaw_); dev_->destroy(aoTex_); aoRaw_ = aoTex_ = {}; }
+  fitPart();
   ensureAo();
+}
+
+// the part of the buffers this frame's 3D fills
+void Renderer::fitPart() {
+  int rw = std::max(1, int(float(w_) * set_.renderScale)), rh = std::max(1, int(float(h_) * set_.renderScale));
+  if (dbgW_ > 0 && dbgH_ > 0) { rw = int(float(dbgW_) * set_.renderScale); rh = int(float(dbgH_) * set_.renderScale); }
+  rw = std::min(rw, tw_); rh = std::min(rh, th_);
+  if (rw != rw_ || rh != rh_) frameDrawn_ = false;   // (a held picture was of the other size)
+  rw_ = rw; rh_ = rh;
+  // (tone-mapped at the 3D's own size, before it is brought up to the screen's; made the first time it is needed)
+  if ((rw_ < w_ || rh_ < h_) && !small_) small_ = dev_->createRenderTarget(tw_, th_, true, gfx::TexFormat::RGBA8, false, gfx::TexFormat::Depth24);
+  mw_ = std::max(1, rw_ / 2); mh_ = std::max(1, rh_ / 2);
+  bloomSize_.clear();
+  int bw = std::max(1, rw_ / 2), bh = std::max(1, rh_ / 2);
+  for (size_t i = 0; i < bloom_.size(); i++) { bloomSize_.push_back({bw, bh}); bw = std::max(1, bw / 2); bh = std::max(1, bh / 2); }
+  const float k = set_.ao >= 2 ? 1.f : 0.5f;
+  aw_ = std::max(1, int(float(rw_) * k)); ah_ = std::max(1, int(float(rh_) * k));
 }
 
 void Renderer::ensureAo() {
   if (aoRaw_ || !hdr_) return;
   if (set_.ao > 0 || set_.shafts || aoLevel() > 0) {
-    float k = set_.ao >= 2 ? 1.f : 0.5f;
-    aw_ = std::max(1, int(rw_ * k)); ah_ = std::max(1, int(rh_ * k));
-    aoRaw_ = dev_->createRenderTarget(aw_, ah_, true, gfx::TexFormat::RGBA16F, false, gfx::TexFormat::Depth24);
-    aoTex_ = dev_->createRenderTarget(aw_, ah_, true, gfx::TexFormat::RGBA16F, false, gfx::TexFormat::Depth24);
+    const float k = set_.ao >= 2 ? 1.f : 0.5f;
+    atw_ = std::max(1, int(float(tw_) * k)); ath_ = std::max(1, int(float(th_) * k));
+    aoRaw_ = dev_->createRenderTarget(atw_, ath_, true, gfx::TexFormat::RGBA16F, false, gfx::TexFormat::Depth24);
+    aoTex_ = dev_->createRenderTarget(atw_, ath_, true, gfx::TexFormat::RGBA16F, false, gfx::TexFormat::Depth24);
     dev_->setSampling(dev_->renderTargetColor(aoRaw_), gfx::Filter::Nearest, gfx::Wrap::Clamp, 1);
   }
+}
+
+// (a buffer of W x H of which w x h are in use: xy what a place 0..1 in the picture is multiplied by, zw its last texel)
+static vec4 partOf(int w, int h, int W, int H) {
+  return vec4(float(w) / float(W), float(h) / float(H), (float(w) - 0.5f) / float(W), (float(h) - 0.5f) / float(H));
 }
 
 // the frame's lights: up to 128 of those in view, the strongest near the camera first, and the grid that says which of them
@@ -948,6 +973,8 @@ void Renderer::fitCascades(const dvec3& focus) {
   vec3 ld = glm::normalize(light_.sunDir);
   vec3 upv = std::fabs(ld.y) > 0.99f ? vec3(0, 0, 1) : vec3(0, 1, 0);
   vec3 lx = glm::normalize(glm::cross(upv, ld)), ly = glm::cross(ld, lx);
+  shadeDir_ = -ld; shadeFwd_ = cam_.forward();
+  shadeK_ = 1.f / std::max(0.08f, ld.y - 0.35f * std::sqrt(std::max(0.f, 1.f - ld.y * ld.y)));   // (the ground may fall away under the shadow: a 35 % slope)
   int S = set_.shadowSize;
   // night: the moon's shadows only matter close by (sky.js halves the frustum)
   float range = set_.shadowRange * (1.f - 0.4f * light_.night);
@@ -1012,6 +1039,9 @@ bool Renderer::inCascade(const Item& it, int c) const {
 void Renderer::swapPortalTargets() {
   std::swap(hdr_, portal_); std::swap(depthCopy_, pDepth_); std::swap(mistRT_, pMist_); std::swap(mistRT2_, pMist2_);
   std::swap(rw_, pw_); std::swap(rh_, ph_); std::swap(mw_, pmw_); std::swap(mh_, pmh_);
+  // (a window's buffers are always filled)
+  std::swap(tw_, ptw_); std::swap(th_, pth_);
+  if (!inPortal_) { tw_ = rw_; th_ = rh_; }
 }
 
 void Renderer::swapMirrorSet() {
@@ -1037,9 +1067,10 @@ void Renderer::freePortal() {
 void Renderer::beginFrame(const Camera& cam, const Lighting& L, const dvec3& focus) {
   if (portalNext_ && !inPortal_) {
     portalNext_ = false;
-    if (!portal_ || pBaseW_ != rw_ || pBaseH_ != rh_) {
+    // (made anew only when the 3D's size has moved a good way from what they were made for: it changes while you ride)
+    if (!portal_ || pScreenW_ != w_ || pScreenH_ != h_ || rw_ * 10 < pBaseW_ * 8 || rw_ * 10 > pBaseW_ * 13) {
       freePortal();
-      pBaseW_ = rw_; pBaseH_ = rh_;
+      pBaseW_ = rw_; pBaseH_ = rh_; pScreenW_ = w_; pScreenH_ = h_;
       const float k = std::clamp(portalScale, 0.25f, 1.6f);
       pw_ = std::max(16, int(std::lround(float(rw_) * k))); ph_ = std::max(16, int(std::lround(float(rh_) * k)));
       portal_ = dev_->createRenderTarget(pw_, ph_, true, gfx::TexFormat::RGBA16F, true, gfx::TexFormat::Depth24);
@@ -1191,20 +1222,45 @@ bool Renderer::visible(const dvec3& bmin, const dvec3& bmax) const {
   return true;
 }
 
-bool Renderer::castsShadow(const dvec3& bmin, const dvec3& bmax) const {
-  vec3 mn = vec3(bmin - cam_.pos), mx = vec3(bmax - cam_.pos);
-  // (a window's view draws the nearest cascade only: what shades only the further ones is not submitted for it)
-  for (int c = 0; c < (inPortal_ ? std::min(nCasc_, 1) : nCasc_); c++) {
-    vec2 lo(1e30f), hi(-1e30f);
-    for (int k = 0; k < 8; k++) {
-      vec3 p((k & 1) ? mx.x : mn.x, (k & 2) ? mx.y : mn.y, (k & 4) ? mx.z : mn.z);
-      vec3 l = vec3(casc_[c].view * vec4(p, 1));
-      lo = glm::min(lo, vec2(l)); hi = glm::max(hi, vec2(l));
-    }
-    float R = casc_[c].radius;
-    if (hi.x > -R && lo.x < R && hi.y > -R && lo.y < R) return true;
+bool Renderer::boxInCascade(const vec3& mn, const vec3& mx, int k) const {
+  vec2 lo(1e30f), hi(-1e30f);
+  for (int q = 0; q < 8; q++) {
+    const vec3 p((q & 1) ? mx.x : mn.x, (q & 2) ? mx.y : mn.y, (q & 4) ? mx.z : mn.z);
+    const vec3 l = vec3(casc_[k].view * vec4(p, 1));
+    lo = glm::min(lo, vec2(l)); hi = glm::max(hi, vec2(l));
   }
+  const float R = casc_[k].radius;
+  return hi.x > -R && lo.x < R && hi.y > -R && lo.y < R;
+}
+
+// the box swept `len` along the light: does it meet the view, nearer than `end`
+bool Renderer::boxShades(const vec3& mn, const vec3& mx, float len, float end) const {
+  const vec3 e = shadeDir_ * len;
+  for (int p = 0; p < 4; p++) {
+    const vec4& q = planes_[p];
+    const vec3 v(q.x > 0 ? mx.x : mn.x, q.y > 0 ? mx.y : mn.y, q.z > 0 ? mx.z : mn.z);
+    if (glm::dot(vec3(q), v) + q.w + std::max(0.f, glm::dot(vec3(q), e)) < 0) return false;
+  }
+  const vec3& f = shadeFwd_;
+  const vec3 a(f.x > 0 ? mn.x : mx.x, f.y > 0 ? mn.y : mx.y, f.z > 0 ? mn.z : mx.z), b(f.x > 0 ? mx.x : mn.x, f.y > 0 ? mx.y : mn.y, f.z > 0 ? mx.z : mn.z);
+  const float dz = glm::dot(f, e);
+  return glm::dot(f, a) + std::min(0.f, dz) <= end * 1.03f && glm::dot(f, b) + std::max(0.f, dz) >= 0;
+}
+
+bool Renderer::castsShadow(const dvec3& bmin, const dvec3& bmax) const {
+  const vec3 mn = vec3(bmin - cam_.pos), mx = vec3(bmax - cam_.pos);
+  // (a window's view draws the nearest cascade only: what shades only the further ones is not submitted for it)
+  const int n = inPortal_ ? std::min(nCasc_, 1) : nCasc_;
+  // (what hangs high above the snow, a cabin on its rope, shades it further down: 60 m)
+  if (n < 1 || !boxShades(mn, mx, std::min(500.f, (mx.y - mn.y + 60.f) * shadeK_), casc_[n - 1].end)) return false;
+  for (int c = 0; c < n; c++) if (boxInCascade(mn, mx, c)) return true;
   return false;
+}
+
+bool Renderer::groundInCascade(const dvec3& bmin, const dvec3& bmax, int k) const {
+  if (k >= (inPortal_ ? std::min(nCasc_, 1) : nCasc_)) return false;
+  const vec3 mn = vec3(bmin - cam_.pos), mx = vec3(bmax - cam_.pos);
+  return boxInCascade(mn, mx, k) && boxShades(mn, mx, std::clamp((mx.y + 800.f) * shadeK_, 0.f, 4000.f), casc_[k].end);
 }
 
 static vec4 boundsSphere(const mat4& M, const vec3& bmin, const vec3& bmax) {
@@ -1411,12 +1467,12 @@ void Renderer::submitTerrain(gfx::VertexInput vi, uint32_t indexCount, const dve
   items_.push_back(it);
 }
 
-void Renderer::submitLand(gfx::VertexInput vi, const gfx::Device::MultiDraw* d, uint32_t n, const dvec3& hi, int cascade) {
+void Renderer::submitLand(gfx::VertexInput vi, const gfx::Device::MultiDraw* d, uint32_t n, const dvec3& hi, int cascade, float push) {
   if (!n) return;
   Item it{};
   it.kind = Item::Kind::Terrain;
   it.vi = vi;
-  it.origin = vec3(hi - cam_.pos); it.hi = vec3(hi);
+  it.origin = vec3(hi - cam_.pos) + shadeDir_ * push; it.hi = vec3(hi);
   it.shadow = cascade >= 0; it.main = cascade < 0;
   it.cascade = int8_t(cascade);
   it.multi = uint32_t(multi_.size()); it.multiN = n;
@@ -2162,6 +2218,7 @@ void Renderer::mistPass() {
   dev_->useProgram(mistBlur_);
   dev_->bindTexture(0, dev_->renderTargetColor(mistRT_));
   dev_->setVec2("uNearFar", glm::value_ptr(nf));
+  { const vec2 used{float(mw_), float(mh_)}; dev_->setVec2("uUsed", glm::value_ptr(used)); }
   dev_->draw(emptyVi_, 3);
   dev_->bindRenderTarget(hdr_, rw_, rh_);
   ps.blend = gfx::Blend::Premul;
@@ -2169,6 +2226,7 @@ void Renderer::mistPass() {
   dev_->useProgram(mistUp_);
   dev_->bindTexture(0, dev_->renderTargetColor(mistRT2_));
   dev_->setVec2("uNearFar", glm::value_ptr(nf));
+  { const vec2 used{float(mw_), float(mh_)}; dev_->setVec2("uUsed", glm::value_ptr(used)); }
   dev_->draw(emptyVi_, 3);
 }
 
@@ -2267,6 +2325,7 @@ void Renderer::plumePass() {
   dev_->useProgram(mistBlur_);
   dev_->bindTexture(0, dev_->renderTargetColor(mistRT_));
   dev_->setVec2("uNearFar", glm::value_ptr(nf));
+  { const vec2 used{float(mw_), float(mh_)}; dev_->setVec2("uUsed", glm::value_ptr(used)); }
   dev_->draw(emptyVi_, 3);
   dev_->bindRenderTarget(hdr_, rw_, rh_);
   const int x0 = X0 * rw_ / mw_, y0 = Y0 * rh_ / mh_, x1 = X1 * rw_ / mw_, y1 = Y1 * rh_ / mh_;
@@ -2276,6 +2335,7 @@ void Renderer::plumePass() {
   dev_->useProgram(mistUp_);
   dev_->bindTexture(0, dev_->renderTargetColor(mistRT2_));
   dev_->setVec2("uNearFar", glm::value_ptr(nf));
+  { const vec2 used{float(mw_), float(mh_)}; dev_->setVec2("uUsed", glm::value_ptr(used)); }
   dev_->draw(emptyVi_, 3);
   dev_->setScissor(0, 0, 0, 0);
 }
@@ -2311,6 +2371,8 @@ void Renderer::aoPass() {
   dev_->setVec2("uNearFar", glm::value_ptr(nf));
   dev_->setVec2("uInvProj", glm::value_ptr(ip));
   dev_->setVec2("uFullTexel", glm::value_ptr(ft));
+  const vec4 part = partOf(rw_, rh_, tw_, th_);
+  dev_->setVec4("uPart", glm::value_ptr(part));
   // (a room: a tighter radius for its corners and shelves, a little deeper)
   // (Ultra and up outdoors: a wider reach, the sky hidden from the snow round a trunk, a hut's foot, a rock's base,
   // the gully under a cornice: what grounds a thing in the snow)
@@ -2346,6 +2408,8 @@ void Renderer::bloomPass() {
     dev_->bindTexture(0, src);
     dev_->setVec2("uTexel", glm::value_ptr(texel));
     dev_->setFloat("uFirst", i == 0 ? 1.f : 0.f);
+    const vec4 part = i == 0 ? partOf(rw_, rh_, tw_, th_) : partOf(bloomSize_[i - 1].first, bloomSize_[i - 1].second, bloomFull_[i - 1].first, bloomFull_[i - 1].second);
+    dev_->setVec4("uPart", glm::value_ptr(part));
     dev_->draw(emptyVi_, 3);
     src = dev_->renderTargetColor(bloom_[i]);
     texel = vec2(1.f / float(bloomSize_[i].first), 1.f / float(bloomSize_[i].second));
@@ -2359,6 +2423,8 @@ void Renderer::bloomPass() {
     dev_->bindTexture(0, dev_->renderTargetColor(bloom_[size_t(i)]));
     vec2 t(1.f / float(bloomSize_[size_t(i)].first), 1.f / float(bloomSize_[size_t(i)].second));
     dev_->setVec2("uTexel", glm::value_ptr(t));
+    const vec4 part = partOf(bloomSize_[size_t(i)].first, bloomSize_[size_t(i)].second, bloomFull_[size_t(i)].first, bloomFull_[size_t(i)].second);
+    dev_->setVec4("uPart", glm::value_ptr(part));
     dev_->draw(emptyVi_, 3);
   }
 }
@@ -2532,7 +2598,7 @@ void Renderer::endFrame() {
   if (bloom && !held) bloomPass();
   dev_->gpuPass("tone map + sharpen + HUD");
   // final: tone map + grade (into the LDR target when FXAA / sharpening follow)
-  const bool up = small_ && !oldUp_;   // (the 3D is smaller than the screen: tone-mapped at its size, then brought up and sharpened)
+  const bool up = small_ && (rw_ < w_ || rh_ < h_) && !oldUp_;   // (the 3D is smaller than the screen: tone-mapped at its size, then brought up and sharpened)
   bool aa = !up && (set_.fxaa || set_.sharpen > 0);
   if (up) dev_->bindRenderTarget(small_, rw_, rh_); else if (aa) dev_->bindRenderTarget(ldr_, w_, h_); else dev_->bindRenderTarget({}, w_, h_);
   {
@@ -2552,6 +2618,8 @@ void Renderer::endFrame() {
     dev_->setVec4("uPost2", glm::value_ptr(p2));
     dev_->setVec4("uPost3", glm::value_ptr(p3));
     dev_->setVec3("uSunCol", glm::value_ptr(sunCol_));
+    const vec4 pH = partOf(rw_, rh_, tw_, th_), pB = bloom_.empty() ? vec4(1) : partOf(bloomSize_[0].first, bloomSize_[0].second, bloomFull_[0].first, bloomFull_[0].second), pA = ao ? partOf(aw_, ah_, atw_, ath_) : vec4(1);
+    dev_->setVec4("uPart", glm::value_ptr(pH)); dev_->setVec4("uPartBloom", glm::value_ptr(pB)); dev_->setVec4("uPartAO", glm::value_ptr(pA));
     dev_->setFloat("uUpscale", !up && (rw_ < w_ || rh_ < h_) ? 1.f : 0.f);
     dev_->draw(emptyVi_, 3);
     if (up) {
@@ -2561,6 +2629,8 @@ void Renderer::endFrame() {
       dev_->bindTexture(0, dev_->renderTargetColor(small_));
       vec2 ratio(float(rw_) / float(w_), float(rh_) / float(h_));
       dev_->setVec2("uRatio", glm::value_ptr(ratio));
+      const vec2 used{float(rw_), float(rh_)};
+      dev_->setVec2("uUsed", glm::value_ptr(used));
       dev_->draw(emptyVi_, 3);
       dev_->bindRenderTarget({}, w_, h_);
       dev_->setPipeline(ps);

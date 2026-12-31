@@ -185,6 +185,10 @@ public:
   /// (debug, the hitch hunt) GPU time per pass: gpuPass("shadow") ends the pass before and starts this one (nullptr:
   /// ends); the times come back a few frames later (timer queries). Off (and free) unless gpuTiming(true).
   virtual void gpuTiming(bool on) { (void)on; }
+  /// a mark behind the orders given so far (0: this driver has none)
+  virtual uint64_t mark() { return 0; }
+  /// is the chip past it? seconds > 0: waits that long at most. (true: the mark is gone)
+  virtual bool passed(uint64_t mark, double seconds) { (void)mark; (void)seconds; return true; }
   virtual void gpuPass(const char* name) { (void)name; }
   /// occlusion queries (does anything of what is drawn between begin and end pass the depth test?), a small ring of
   /// slots: occlusionResult is non-blocking: -1 while the GPU has not got there yet, else 0 / 1

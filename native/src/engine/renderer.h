@@ -195,7 +195,10 @@ public:
   bool init(gfx::Device& dev, const RenderSettings& s);
   void resize(int w, int h);
   /// (SETTINGS) 3D resolution scale and the sun's shadows, live
+  /// the 3D's size (x the screen's); free to change every frame up to topScale (beyond it the buffers are made anew)
   void setRenderScale(float s) { set_.renderScale = s; resize(w_, h_); }
+  /// the largest it may take: its buffers are made for that
+  void setTopScale(float s) { topScale_ = s; if (hdr_) resize(w_, h_); }
   float renderScale() const { return set_.renderScale; }
   bool shadowsOn = true;
   // SETTINGS: bloom; the screen effects; lights for this frame (call between beginFrame and endFrame)
@@ -232,7 +235,8 @@ public:
   /// `in`: the eye is in the tunnel they belong to; `light`: what is left deep inside. For every frame until set anew.
   struct Cave { dvec3 p; vec3 out; float half; };   // (out: x, z out of the tunnel, y its rise)
   void setCaves(const std::vector<Cave>& c, bool in, const vec3& light) { caves_ = c; caveIn_ = in; caveLight_ = light; }
-  void submitLand(gfx::VertexInput vi, const gfx::Device::MultiDraw* d, uint32_t n, const dvec3& hi, int cascade);
+  /// push: (a shadow cascade's) moved this far (m) away from the light: a coarser grid than the one you see shades nothing beside it
+  void submitLand(gfx::VertexInput vi, const gfx::Device::MultiDraw* d, uint32_t n, const dvec3& hi, int cascade, float push = 0);
   void submitImpostors(const ImpostorBatch& b, bool castShadow);
   /// the snow trails (world/snowtrails): stamps drawn into the trail map this frame, the map's centre
   void trailStamp(const TrailStamp& s) { if (set_.trailSize > 0) stamps_.push_back(s); }
@@ -264,6 +268,23 @@ public:
     const float R = casc_[k].radius + r;
     return std::fabs(lx) <= R && std::fabs(ly) <= R;
   }
+  /// can the shadow of what stands r round c (camera-relative) and h high fall on what cascade k shows? Its shape swept
+  /// along the light, against the part of the view the cascade is for (its box reaches far beyond: under a low sun most
+  /// of the forest behind it stood in there, and none of it threw a shadow you could see)
+  bool shadeInCascade(const vec3& c, float r, float h, int k) const {
+    if (!sphereInCascade(c, r, k)) return false;
+    const vec3 e = shadeDir_ * std::min(400.f, h * shadeK_);
+    for (int p = 0; p < 4; p++) {
+      const vec4& q = planes_[p];
+      if (q.x * c.x + q.y * c.y + q.z * c.z + q.w + std::max(0.f, q.x * e.x + q.y * e.y + q.z * e.z) < -r) return false;
+    }
+    const float z = glm::dot(shadeFwd_, c), dz = glm::dot(shadeFwd_, e);
+    return z + std::min(0.f, dz) - r <= casc_[k].end * 1.03f && z + std::max(0.f, dz) + r >= 0;
+  }
+  /// (the same for a tile of the ground: a ridge may shade a valley far below it)
+  bool groundInCascade(const dvec3& bmin, const dvec3& bmax, int k) const;
+  /// the size of a shadow cascade's texel (m)
+  float cascadeTexel(int k) const { return casc_[std::clamp(k, 0, 3)].texel; }
   int shadowCascades() const { return inPortal_ ? std::min(nCasc_, 1) : nCasc_; }
 
   // HUD (pixels, origin top-left)
@@ -346,6 +367,10 @@ private:
   void askPictures();
   float pxPerRad_ = 1000;     // (the screen's pixels a metre covers, a metre away)
   struct Cascade { mat4 viewProj{1}, view{1}; float radius = 1, end = 1, texel = 1; vec4 rect{0, 0, 1, 1}; };
+  vec3 shadeDir_{0, -1, 0}, shadeFwd_{0, 0, -1};   // (fitCascades) which way the shadows fall, where the view looks
+  float shadeK_ = 1;                               // metres along the light a shadow may run for every metre of height
+  bool boxInCascade(const vec3& mn, const vec3& mx, int k) const;
+  bool boxShades(const vec3& mn, const vec3& mx, float len, float end) const;
   void drawItems(bool shadowPass, int cascade);
   /// one item, or `n` of the same part and material (Kind::Mesh, run[0] == &it) in one draw
   void drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps, gfx::Program& cur, const Item* const* run = nullptr, int n = 1);
@@ -419,12 +444,15 @@ private:
   gfx::Device* dev_ = nullptr;
   RenderSettings set_;
   int w_ = 1, h_ = 1, rw_ = 1, rh_ = 1;
+  int tw_ = 1, th_ = 1, mtw_ = 1, mth_ = 1, atw_ = 1, ath_ = 1;   // the sizes of the 3D's buffers (rw_, mw_, aw_: the part in use)
+  float topScale_ = 0;
+  void fitPart();
   bool frameDrawn_ = false;   // the targets hold a finished frame (holdFrame)
   gfx::RenderTarget hdr_, msaa_, depthCopy_, shadow_, ldr_, small_, env_, envRoom_, aoRaw_, aoTex_, trail_, portal_;
   int pw_ = 0, ph_ = 0, portalIdle_ = 0;
   // (the portal's own small targets, swapped in for hdr_ / depthCopy_ / the mist's while its view is drawn)
   gfx::RenderTarget pDepth_, pMist_, pMist2_;
-  int pBaseW_ = 0, pBaseH_ = 0, pmw_ = 0, pmh_ = 0;
+  int pBaseW_ = 0, pBaseH_ = 0, pmw_ = 0, pmh_ = 0, pScreenW_ = 0, pScreenH_ = 0, ptw_ = 1, pth_ = 1;
   bool portalNext_ = false, inPortal_ = false;
   // (the windows' occlusion queries: a ring of 4 frames; state 0 none drawn, 1 waiting for the GPU)
   int occFrame_ = 0, occSeen_ = -1, occState_[4] = {0, 0, 0, 0};
@@ -443,7 +471,7 @@ private:
   dvec3 clipC_{0}; vec3 clipH_{0}; double clipYaw_ = 0;
   void scenePasses(bool portal);
   std::vector<gfx::RenderTarget> bloom_;
-  std::vector<std::pair<int, int>> bloomSize_;
+  std::vector<std::pair<int, int>> bloomSize_, bloomFull_;   // (in use; of the buffers)
   int aw_ = 1, ah_ = 1, atlasW_ = 1, atlasH_ = 1;
   std::vector<Cave> caves_;
   bool caveIn_ = false;

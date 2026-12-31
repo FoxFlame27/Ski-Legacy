@@ -802,6 +802,18 @@ public:
   size_t textureBytes() const override { return texBytes_; }
   size_t bufferBytes() const override { return bufBytes_; }
   void gpuTiming(bool on) override { timing_ = on; }
+  uint64_t mark() override {
+    if (!glFenceSync || !glClientWaitSync || !glDeleteSync) return 0;
+    return uint64_t(uintptr_t(glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0)));
+  }
+  bool passed(uint64_t m, double seconds) override {
+    if (!m) return true;
+    GLsync s = reinterpret_cast<GLsync>(uintptr_t(m));
+    const GLenum r = glClientWaitSync(s, seconds > 0 ? GL_SYNC_FLUSH_COMMANDS_BIT : 0, GLuint64(std::max(0.0, seconds) * 1e9));
+    if (r == GL_TIMEOUT_EXPIRED) return false;
+    glDeleteSync(s);
+    return true;
+  }
   void gpuPass(const char* name) override {
     if (!timing_) return;
     if (inPass_) { glEndQuery(GL_TIME_ELAPSED); inPass_ = false; }

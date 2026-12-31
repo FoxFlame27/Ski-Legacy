@@ -21,6 +21,7 @@
 #include "engine/tex_stream.h"
 #include "engine/audio.h"
 #include "engine/dynres.h"
+#include "engine/frame_pace.h"
 #include "engine/quality.h"
 #include "engine/renderer.h"
 #include "gfx/gfx.h"
@@ -622,8 +623,13 @@ int runGame(const GameOptions& opt) {
   Terrain terrain(*dev, world, jobs, q.terrainLodK);
   terrain.keepHeights = opt.autotest;   // (standcheck)
   memAt("terrain");
-  VegetationSettings vs{q.treeNear, q.treeMid, q.treeFar, q.impostorR, q.maxImpostors, q.fx >= 3 ? 3 : q.fx >= 1 ? 2 : 1, q.rockR, q.treeLod3, q.fx >= 4 ? 4 : q.fx >= 3 ? 3 : 2};   // (Ultra and up: the trees out to the far LOD cast too (as its coarse copy), into three / four cascades)
+  VegetationSettings vs;   // (by name: a new field once shifted all that came after it, and the far trees lost their light copies)
+  vs.nearR = q.treeNear; vs.midR = q.treeMid; vs.farR = q.treeFar; vs.lod3R = q.treeLod3; vs.castR = q.treeCast;
+  vs.impostorR = q.impostorR; vs.maxImpostors = q.maxImpostors; vs.rockR = q.rockR;
+  vs.shadowLods = q.fx >= 3 ? 3 : q.fx >= 1 ? 2 : 1;
+  vs.treeCascades = q.fx >= 4 ? 4 : q.fx >= 3 ? 3 : 2;
   if (const char* g = std::getenv("SKI_LEGACY_GFX"); g && std::strstr(g, "lod3=")) vs.lod3R = float(std::atof(std::strstr(g, "lod3=") + 5));   // (dev: A/B)
+  if (const char* g = std::getenv("SKI_LEGACY_TREES")) std::sscanf(g, "%f,%f,%f,%f,%d", &vs.nearR, &vs.midR, &vs.farR, &vs.lod3R, &vs.maxImpostors);   // (dev: near, mid, far, lod3, far trees)
   SnowTrails trails;   // (ski grooves, footprints, tracks, spray: world/snowtrails)
   trails.init(q.sprayScale);
   Scenery scenery(*dev, world, jobs, assets, vs);
@@ -1261,6 +1267,10 @@ int runGame(const GameOptions& opt) {
   // the 3D's resolution (engine/dynres.h): from what was right here the last time, or a guess by the graphics chip and the
   // screen, then by what the frames really take. (The tests draw at the full size, or at SKI_LEGACY_DYN=0.7.)
   DynRes dyn;
+  GpuPace pace;          // (never more than one picture ahead of the chip, and how long it takes: engine/frame_pace.h)
+  FrameClock steady;
+  double dynTop = 1;     // (the largest it may get for now: the buffers are made for that)
+  auto wall = [&] { return plat->timeSeconds(); };
   static const double dynTest = [] { const char* e = std::getenv("SKI_LEGACY_DYN"); return e ? std::clamp(std::atof(e), 0.3, 1.0) : 0.0; }();
   const bool dynOn = !opt.autotest && !mptest;
   auto dynScaleOf = [&]() {
@@ -1271,13 +1281,18 @@ int runGame(const GameOptions& opt) {
     const double px = double(std::max(1, renderer.width())) * double(std::max(1, renderer.height()));
     const double last = save.setting("dynRes", 0);
     const double guess = q.firstScale(gpu, px);
-    dyn.begin(last > 0 ? std::clamp(last, guess * 0.85, 1.0) : guess, q.leastScale(), 1.0);
+    const double start = last > 0 ? std::clamp(last, guess * 0.85, 1.0) : guess;
+    dynTop = std::min(1.0, start * 1.2);
+    dyn.begin(start, q.leastScale(), dynTop);
     SL_INFO("3D resolution: starts at %.0f %% of %d x %d (%s graphics chip, %d MB of memory)", dyn.scale() * 100, renderer.width(), renderer.height(), gpuClassName(gpu), plat->systemMemoryMB());
   };
   if (dynOn) dynBegin();
   auto applySetting = [&](const std::string& k) {
     bool all = k.empty();
-    if (all || k == "renderScale") renderer.setRenderScale(dynScaleOf());
+    if (all || k == "renderScale") {
+      renderer.setTopScale(float(std::clamp(save.setting("renderScale", 1), 0.5, 1.0) * (dynOn ? dynTop : 1.0)));
+      renderer.setRenderScale(dynScaleOf());
+    }
     if (all || k == "shadows") renderer.shadowsOn = save.settingOn("shadows");
     if (all || k == "bloom") renderer.bloomOn = save.settingOn("bloom");
     if (all || k == "brightness") dayLight.exposure = float(0.72 * std::clamp(save.setting("brightness", 1), 0.7, 1.3));
@@ -3031,6 +3046,7 @@ int runGame(const GameOptions& opt) {
       setenv("SKI_LEGACY_QRESTARTED", "1", 1);
 #endif
       save.quality = "high"; applySetting("quality"); }
+    pace.keepUp(*dev, wall);
     platform::Events ev;
     plat->pollEvents(ev);
     if (ev.quit) running = false;
@@ -3048,7 +3064,8 @@ int runGame(const GameOptions& opt) {
     static int fxOwed = 0, fxFrames = 1;   // (frames gone by since the last drawn one)
     static const bool uneven = off("uneven");   // (debug: frames as uneven as on a busy computer)
     static const double UNEVEN[10] = {1, 1, 2, 1, 3, 1, 1.5, 2, 1, 2.5};
-    double frameDt = opt.autotest && !(hitchTest && at != AT::Menu) ? (at == AT::Ski ? testStep * (uneven ? UNEVEN[frame % 10] : 1) : at == AT::Race ? 0.05 : at == AT::Heli ? 1.0 / 30.0 : 0.1) : std::min(0.25, now - last);
+    double frameDt = opt.autotest && !(hitchTest && at != AT::Menu) ? (at == AT::Ski ? testStep * (uneven ? UNEVEN[frame % 10] : 1) : at == AT::Race ? 0.05 : at == AT::Heli ? 1.0 / 30.0 : 0.1) : steady.step(std::min(0.25, now - last));
+    const double wallFrame = now - last;   // (what it really took)
     last = now;
     UiNav nav = navBuilder.build(ev, *plat, input, now);
     if ((opt.autotest && !atRealKeys) || mptest) { float wheel = nav.wheel; nav = UiNav{}; nav.mouse = vec2(-1); nav.wheel = wheel; }   // (the wheel stays real: pushWheel)
@@ -6892,10 +6909,20 @@ int runGame(const GameOptions& opt) {
       // screen's own
       if (dynOn && started) {
         const double own = plat->threadSeconds();
-        if (own0 >= 0 && dyn.frame(frameDt, own - own0)) {
+        double chipLo = 0, chipHi = 0;
+        const int chipN = pace.take(chipLo, chipHi);
+        dyn.chip(chipN, chipLo, chipHi);
+        if (own0 >= 0 && dyn.frame(wallFrame, own - own0)) {
           renderer.setRenderScale(dynScaleOf());
           save.set("dynRes", std::round(dyn.scale() * 1000) / 1000);
-          SL_INFO("3D resolution: %.0f %%", dyn.scale() * 100);
+          static double told = 0;
+          if (std::fabs(dyn.scale() - told) > 0.05) { told = dyn.scale(); SL_INFO("3D resolution: %.0f %% (the graphics chip: %.1f - %.1f ms)", told * 100, chipLo, chipHi); }
+        }
+        // (room for more than the buffers hold: larger ones, while a menu is open)
+        if (paused && dynTop < 1 && dyn.atTop() > 8) {
+          dynTop = std::min(1.0, dynTop * 1.2);
+          dyn.begin(dyn.scale(), q.leastScale(), dynTop);
+          renderer.setTopScale(float(std::clamp(save.setting("renderScale", 1), 0.5, 1.0) * dynTop));
         }
         own0 = own;
       } else own0 = -1;
@@ -7114,57 +7141,53 @@ int runGame(const GameOptions& opt) {
       if (bf >= 600) running = false;
     }
     if (opt.autotest && at == AT::Ski && off("treetest")) {
-      // (debug: on skis past a spruce at the Gratweg's edge, through its boughs, then into its trunk, at 50 km/h: the speed
-      // before and after, o_tree_<boughs|trunk>_<0..5>.png as the player sees it)
-      static int tf = 0, leg = 0; static const Tree* T = nullptr; static dvec2 dir(0); static double v0 = 0, minV = 0; static std::vector<Tree> keep;
-      static int warm = 0;   // (the woods there grown first)
-      if (warm == 0) { if (save.skis.empty()) save.skis = "rental"; player.hasSkis = true; player.view = Player::View::Third; player.setSkisOn(true); player.teleport(-1059, -297, 0); }
-      if (warm < 90) { warm++; player.release(0); }
-      else if (tf == 0 && leg == 0) {
-        double bd = 1e30;
-        for (double x = -1130; x < -960; x += 1.5) for (double z = -370; z < -230; z += 1.5)
-          if (const Tree* t = scenery.treeAt(x, z, 0.2, true)) {
-            const double d = std::hypot(t->x + 1059, t->z + 297);
-            if (t->type != 4 && t->crown > 1.6 && d > 6 && d < bd) { bd = d; keep.assign(1, *t); }
-          }
-        if (!keep.empty()) {
-          T = &keep[0];
-          const double e = 6, gx = world.height(T->x + e, T->z) - world.height(T->x - e, T->z), gz = world.height(T->x, T->z + e) - world.height(T->x, T->z - e);
-          dir = -dvec2(gx, gz) / std::max(1e-6, std::hypot(gx, gz));
-          SL_INFO("[treetest] a spruce at (%.1f, %.1f), type %d, trunk %.2f m, crown %.2f m", T->x, T->z, T->type, T->trunk, T->crown);
-        } else { SL_INFO("[treetest] no tree FAILED"); running = false; }
+      // (debug: on skis past spruces at the Gratweg's edge, at different speeds: under 50 km/h the boughs bend and hold, above
+      // it they break, a stem is a crash. The speed before and after, o_tree_<leg>_<0..7>.png: what the player sees, or from
+      // the side (SKI_LEGACY_TREESIDE). SKI_LEGACY_TREELEGS: "kmh:where,…", where = boughs or trunk)
+      struct Leg { double v; bool trunk; };
+      static std::vector<Leg> legs; static std::vector<Tree> trees;
+      static int tf = 0, leg = 0, warm = 0, shot = 0; static double after = 0; static bool said = false;
+      if (legs.empty()) {
+        const char* e = std::getenv("SKI_LEGACY_TREELEGS"); std::stringstream ss(e ? e : "30:boughs,45:boughs,60:boughs,95:boughs,70:trunk"); std::string q;
+        while (std::getline(ss, q, ',')) legs.push_back({std::atof(q.c_str()) / 3.6, q.find("trunk") != std::string::npos});
+        if (save.skis.empty()) save.skis = "rental";
+        player.hasSkis = true; player.view = Player::View::Third; player.setSkisOn(true); player.teleport(-1059, -297, 0);
       }
-      if (T) {
-        const double side = leg == 0 ? T->trunk + 0.35 + 0.55 * std::max(0.2, T->crown - T->trunk - 0.35) : 0.0;
-        if (tf == 0) {
-          const dvec2 s = dvec2(T->x, T->z) - dir * 13.0 + dvec2(-dir.y, dir.x) * side;
-          player.setSkisOn(true); player.teleport(s.x, s.y, std::atan2(dir.x, dir.y)); player.release(14); v0 = 14; minV = 99;
-        }
-        const double along = glm::dot(dvec2(player.pos.x, player.pos.z) - dvec2(T->x, T->z), dir), v = std::hypot(player.vel.x, player.vel.z);
-        if (along < -T->crown - 0.3) { player.heading = std::atan2(dir.x, dir.y); player.release(14); v0 = 14; }   // (held on its line until it touches the tree)
-        if (along > T->crown + 0.6 && minV > 90) { minV = v; SL_INFO("[treetest] %s: %.1f km/h before, %.1f km/h after (%.0f %% lost), %s", leg ? "trunk" : "boughs", v0 * 3.6, v * 3.6, (1 - v / std::max(0.1, v0)) * 100, player.mode == PlayerMode::Ski ? "on skis" : "down"); }
-        static int shot = 0;
-        const double at0[8] = {-3, -1.2, 0, 1.2, 2.6, 4.2, 6.5, 10};
-        if (tf == 0) shot = 0;
-        if (shot == 8 && leg == 0 && along > 11) { player.release(0); player.debugCamYaw(std::atan2(dir.x, dir.y)); }   // (then back at the tree)
-        if (shot == 8 && leg == 0 && tf > 84 && !opt.png.empty() && pendingPng.empty()) { pendingPng = pngVariant(opt.png, "tree_boughs_after"); shot++; }
-        if (shot < 8 && (along > at0[shot] || (leg == 1 && shot > 1 && tf > 60 + shot * 14)) && !opt.png.empty() && pendingPng.empty())
-        {
-          pendingPng = pngVariant(opt.png, (std::string("tree_") + (leg ? "trunk_" : "boughs_") + char('0' + shot++)).c_str());
-          std::vector<Tree> near; scenery.boughsAt(player.pos.x, player.pos.z, 4.0, near);
-          for (const Tree& q : near) {   // (what stands round you there, and what of it is broken)
-            const dvec2 e(q.x - player.pos.x, q.z - player.pos.z); const TreeHurt* h = nullptr;
-            for (const TreeHurt& k : scenery.hurts()) if (std::fabs(k.tree.x - q.x) < 0.02f && std::fabs(k.tree.z - q.z) < 0.02f) h = &k;
-            SL_INFO("[treetest]   photo %d: type %d, %.1f m tall, stem %.1f m ahead, %.1f m aside, boughs reach %.1f m%s", shot - 1, int(q.type), double(q.s), glm::dot(e, dir), e.x * dir.y - e.y * dir.x, Scenery::boughReach(q), h ? "" : ", whole");
-            if (h) SL_INFO("[treetest]     cut %.2f %.2f %.1f %.1f front %.1f | %.2f %.2f %.1f %.1f front %.1f, strip %.2f, broken at %.2f", h->cut[0].x, h->cut[0].y, h->cut[0].z, h->cut[0].w, h->front[0], h->cut[1].x, h->cut[1].y, h->cut[1].z, h->cut[1].w, h->front[1], h->strip, h->breakH);
+      auto downhill = [&](const Tree& t) { const double e = 6, gx = world.height(t.x + e, t.z) - world.height(t.x - e, t.z), gz = world.height(t.x, t.z + e) - world.height(t.x, t.z - e); return -dvec2(gx, gz) / std::max(1e-6, std::hypot(gx, gz)); };
+      auto line = [&](const Tree& t, bool trunk) { const dvec2 d = downhill(t); return dvec2(-d.y, d.x) * (trunk ? 0.0 : t.trunk + 0.35 + 0.45 * std::max(0.2, double(t.crown))); };   // (how far beside the stem)
+      if (warm < 90) { warm++; player.release(0); }
+      else if (trees.empty()) {
+        std::vector<std::pair<double, Tree>> c;
+        for (double x = -1150; x < -940; x += 1.5) for (double z = -390; z < -210; z += 1.5)
+          if (const Tree* t = scenery.treeAt(x, z, 0.2, true); t && t->type != 4 && t->crown > 0.9 && std::none_of(c.begin(), c.end(), [&](const auto& q) { return std::fabs(q.second.x - t->x) < 0.1f; })) {
+            const dvec2 d = downhill(*t); double open = 0;   // (nothing else on the way to it)
+            for (double s = 6; s < 15; s += 0.8) for (double k : {0.0, 1.0}) { std::vector<Tree> n; const dvec2 p = dvec2(t->x, t->z) - d * s + line(*t, false) * k; scenery.boughsAt(p.x, p.y, 0.4, n); for (const Tree& q : n) if (std::fabs(q.x - t->x) > 0.1f) open += 1; }
+            c.push_back({open * 40 + std::hypot(t->x + 1059, t->z + 297), *t});
           }
+        std::sort(c.begin(), c.end(), [](const auto& p, const auto& q) { return p.first < q.first; });
+        for (const auto& q : c) trees.push_back(q.second);
+        if (trees.size() < legs.size()) { SL_INFO("[treetest] %zu trees only FAILED", trees.size()); running = false; trees.clear(); warm = 1 << 30; }
+      }
+      if (!trees.empty() && running) {
+        const Tree& T = trees[size_t(leg)]; const Leg& g = legs[size_t(leg)];
+        const dvec2 dir = downhill(T), side = line(T, g.trunk);
+        if (tf == 0) {
+          const dvec2 s = dvec2(T.x, T.z) - dir * 14.0 + side;
+          player.setSkisOn(true); player.teleport(s.x, s.y, std::atan2(dir.x, dir.y)); player.release(g.v); shot = 0; said = false; after = 0;
+          SL_INFO("[treetest] leg %d: %.0f km/h into the %s of a %.1f m tree (type %d) at (%.1f, %.1f), stem %.2f, boughs reach %.1f m", leg, g.v * 3.6, g.trunk ? "stem" : "boughs", double(T.s), int(T.type), double(T.x), double(T.z), double(T.trunk), Scenery::boughReach(T));
         }
-        if (std::getenv("SKI_LEGACY_TREESIDE") && player.mode == PlayerMode::Ski) { const dvec3 sd(-dir.y, 0, dir.x), c(T->x, world.height(T->x, T->z), T->z); cam.lookAt(c + sd * (T->crown + 4.6) + dvec3(dir.x, 0, dir.y) * 3.4 + dvec3(0, 2.0, 0), dvec3(player.pos) + dvec3(0, 1.1, 0)); cam.fovY = 52; }
-        if (tf % 6 == 0) SL_INFO("[treetest] %3d along %.1f m, %.1f km/h, %s, %d pieces", tf, along, v * 3.6, player.mode == PlayerMode::Ski ? "ski" : "down", treeFx.pieces()); if (tf % 3 == 0) SL_INFO("[treetest] %d flying", treeFx.flying());
-        if (++tf > 90) {
-          if (minV > 90) SL_INFO("[treetest] %s: %.1f km/h before, not past it: %s", leg ? "trunk" : "boughs", v0 * 3.6, player.mode == PlayerMode::Ski ? "on skis" : "down");
-          tf = 0; if (++leg > 1 || std::getenv("SKI_LEGACY_TREEONE")) running = false;
+        const double along = glm::dot(dvec2(player.pos.x, player.pos.z) - dvec2(T.x, T.z), dir), v = std::hypot(player.vel.x, player.vel.z), reach = Scenery::boughReach(T);
+        if (along < -reach - 0.5 && !said) { player.heading = std::atan2(dir.x, dir.y); player.release(g.v); }   // (held on its line until it touches the tree)
+        if (!said && (along > reach + 0.5 || (tf > 20 && v < 0.6))) { said = true; SL_INFO("[treetest] leg %d: %.0f km/h before, %.0f km/h at %.1f m %s the stem, %s", leg, g.v * 3.6, v * 3.6, std::fabs(along), along < 0 ? "before" : "behind", player.mode == PlayerMode::Ski ? "on skis" : "down"); }
+        after = said ? after + 1 : 0;
+        const double at0[8] = {-reach - 0.6, -reach * 0.6, -reach * 0.25, reach * 0.15, reach * 0.6, reach + 0.6, reach + 3, reach + 6};
+        if (shot < 8 && (along > at0[shot] || (after > 4 && int(after) % 6 == 5)) && !opt.png.empty() && pendingPng.empty()) {
+          pendingPng = pngVariant(opt.png, ("tree_" + std::to_string(leg) + "_" + char('0' + shot++)).c_str());
+          for (const TreeHurt& h : scenery.hurts()) if (std::fabs(h.tree.x - T.x) < 0.02f && std::fabs(h.tree.z - T.z) < 0.02f) SL_INFO("[treetest]   photo %d: along %.1f m, %.0f km/h, press %.2f, cut %.2f %.2f %.0f %.1f | %.2f %.2f %.0f %.1f, %d pieces, %d flying", shot - 1, along, v * 3.6, double(h.press), h.cut[0].x, h.cut[0].y, h.cut[0].z, h.cut[0].w, h.cut[1].x, h.cut[1].y, h.cut[1].z, h.cut[1].w, treeFx.pieces(), treeFx.flying());
         }
+        if (std::getenv("SKI_LEGACY_TREESIDE")) { const dvec2 o = glm::normalize(dvec2(-dir.y, dir.x)); const dvec3 c(T.x, world.height(T.x, T.z), T.z); cam.lookAt(c + dvec3(o.x, 0, o.y) * (reach + 4.2) - dvec3(dir.x, 0, dir.y) * 2.2 + dvec3(0, 1.9, 0), glm::mix(c + dvec3(0, 1.1, 0), dvec3(player.pos) + dvec3(0, 1.0, 0), 0.6)); cam.fovY = 50; }
+        if (tf % 5 == 0) SL_INFO("[treetest] %3d along %.1f m, %.1f km/h, %s", tf, along, v * 3.6, player.mode == PlayerMode::Ski ? "ski" : "down");
+        if (++tf > 130 || (shot == 8 && after > 40)) { tf = 0; if (++leg >= int(legs.size())) running = false; }
       }
     }
     if (opt.autotest && at == AT::Ski && off("brkdrive")) {
@@ -7581,6 +7604,7 @@ int runGame(const GameOptions& opt) {
     if (pass == 1 && mirrorOn && !mirrorDone) { mirrorNow = true; renderer.beginMirror(mirrorRect, q.name == "switch" ? 0.8f : 1.f); cam = mirrorCam; }
     if (pass == 1 && windows.live() && rooms.inside()) windows.bindView(renderer, cam);
     if (pass == 0) { renderer.setPortalRect(viewRect); cam = viewCam; windows.gain = outLight.exposure / std::max(1e-3f, frameLight.exposure); windows.beginOutdoors(renderer); }
+    pace.look(*dev, wall());
     renderer.beginFrame(cam, pass == 0 ? outLight : frameLight, pass == 0 ? cam.pos : summit ? summitAt : player.renderPos);
     if ((rideKind == Ride::Rail || rideKind == Ride::Express) && seatView) {
       // (train.js: the cabin lit by its own strips, every surface in its own colour x (1, 0.86, 0.68) x 0.55 x uCabin:
@@ -7807,15 +7831,15 @@ int runGame(const GameOptions& opt) {
     if (drawVillage && !indoor) { paving.submit(renderer, viewCam.pos); drifts.submit(renderer, viewCam.pos); banks.submit(renderer, viewCam.pos); }
     vmodels.setBusGlassInside(rideKind == Ride::Bus && seatView && !trainStep.outside());   // (bus.js busGlass: you see out from inside)
     breakFx.update(paused ? 0 : frameDt, simTime, cam);
-    for (const Player::TreeHit& h : player.treeHits) treeFx.hit(h.tree, h.at, h.v, h.trunk, simTime, trails, &audio);
+    for (const Player::TreeHit& h : player.treeHits) treeFx.hit(h.tree, h.at, h.v, h.trunk, h.bend, simTime, trails, &audio);
     if (!player.treeHits.empty() && player.rattle() > 0.2) {   // (you feel it: the view jolts, the controller buzzes)
       static double buzzed = -9;
       shakeAmt = std::max(shakeAmt, 0.25 + 0.65 * player.rattle());
       if (simTime - buzzed > 0.12 || simTime < buzzed) { buzzed = simTime; input.rumble(*plat, float(0.75 * player.rattle()), float(0.9 * player.rattle()), 160); }
     }
     player.treeHits.clear();
-    for (const TreeBump& h : drive.treeHits) treeFx.hit(h.tree, h.at, h.v, h.trunk, simTime, trails, &audio, true);
-    for (const TreeBump& h : sleds.treeHits) treeFx.hit(h.tree, h.at, h.v, h.trunk, simTime, trails, &audio, true);
+    for (const TreeBump& h : drive.treeHits) treeFx.hit(h.tree, h.at, h.v, h.trunk, h.bend, simTime, trails, &audio, true);
+    for (const TreeBump& h : sleds.treeHits) treeFx.hit(h.tree, h.at, h.v, h.trunk, h.bend, simTime, trails, &audio, true);
     drive.treeHits.clear(); sleds.treeHits.clear();
     for (const Player::DollHit& h : player.dollHits) {   // (a body striking the snow: it goes up in a puff)
       const float k = float(std::clamp((h.v - 1.5) / 9, 0.05, 1.0));   // (it hides the body only for the blink of a hard blow)
@@ -8299,7 +8323,16 @@ int runGame(const GameOptions& opt) {
     }
     const bool settling = rendered && settle > 0 && ((pictures.on() && pictures.blurred()) || renderer.warming());
     if (rendered && settle > 0) { settle = renderer.warming() ? settle : settling ? settle - 1 : 0; if (settle > 0) pictures.hurry(1); }
-    if (rendered && !settling) plat->swapBuffers();
+    if (rendered && !settling) {
+      const double t = wall();
+      pace.look(*dev, t);
+      pace.given(*dev, t);
+      static double hz = 0, hzAt = -10;
+      if (t - hzAt > 3) { hzAt = t; hz = plat->refreshRate(); steady.screen(fpsCap > 0 ? 0 : hz); }
+      // (the rest of the time to the screen's next picture is waited for anyway: with an eye on the chip)
+      if (dynOn && hz >= 30) pace.watch(*dev, 1 / hz - (wall() - now) - 0.002, wall);
+      plat->swapBuffers();
+    }
     if (streamLog && rendered && plat->timeSeconds() - streamLogAt > 2) {
       streamLogAt = plat->timeSeconds();
       const TexStream::Stats s = pictures.stats();

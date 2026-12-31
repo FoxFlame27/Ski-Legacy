@@ -231,25 +231,53 @@ def write(name, L, img):
     j = json.dumps(g, separators=(',', ':')).encode(); j += b' ' * (-len(j) % 4); os.makedirs(OUT, exist_ok=True)
     f = os.path.join(OUT, name + '.glb'); open(f, 'wb').write(struct.pack('<4sII', b'glTF', 2, 28 + len(j) + len(B)) + struct.pack('<I4s', len(j), b'JSON') + j + struct.pack('<I4s', len(B), b'BIN\0') + B)
     print(name, 'triangles', [c // 3 for c in cnt], os.path.getsize(f) // 1024, 'KB')
+def pieces():
+    """the broken pieces' own picture: four single shoots (make_sprays.py shoots), one over the other, a strip of bark between"""
+    n = 1024; D = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sprays'); A = Image.open(os.path.join(D, 'shoots.webp')).convert('RGBA'); al = np.asarray(A)[..., 3:].astype(np.float32) / 255
+    v = np.asarray(Image.open(os.path.join(D, 'shoots_n.webp')).convert('RGB')).astype(np.float32) / 127.5 - 1; v = v * [1, -1, 1]; v[..., 2] = np.abs(v[..., 2]) + .35; v = v * al + np.array([0, 0, 1.]) * (1 - al); v /= np.linalg.norm(v, axis=-1, keepdims=True) + 1e-6
+    NM = Image.fromarray(((v + 1) * 127.5).clip(0, 255).astype(np.uint8)); bk = bark(np.random.default_rng(23), n)
+    for p, q in ((A, bk[0]), (NM, bk[1])): p.paste(q.crop((0, 0, n, 240)).resize((n, 52), Image.LANCZOS), (0, 201))
+    b, c = io.BytesIO(), io.BytesIO(); Image.fromarray(bleed(A)).save(b, 'WEBP', quality=88, method=6, exact=True); NM.resize((512, 512), Image.LANCZOS).save(c, 'WEBP', quality=86, method=6); return b.getvalue(), c.getvalue()
 def broken(name):
-    """what breaks off when somebody skis into a tree: a bough (1 long, along +z, its middle at the origin) and a twig"""
-    m = Mesh(); rng = np.random.default_rng(71 if name == 'bough' else 72)
-    b = dict(y=0, a=math.pi / 2, L=1.0, rise=.10, droop=.22, snow=.4 if name == 'bough' else .1, t=.3, r=np.array([.7, .5, .2, .3]))
-    if name == 'bough':
-        card(m, b, .80, 4, True)
-        for k, (at, da, l) in enumerate(((.18, .75, .52), (.30, -.7, .50), (.52, .6, .38), (.60, -.65, .34))):
-            q = path(b, at); n = len(m.P); card(m, dict(b, L=l, a=math.pi / 2 + da, y=0, snow=(.6, .1)[k % 2], r=np.array([.7, .3 + .15 * k, .2, .3])), .9, 2, k % 2 == 0)
-            for i in range(n, len(m.P)): m.P[i] = [m.P[i][0] + q[0], m.P[i][1] + q[1], m.P[i][2] + q[2]]
-        load(m, dict(b, snow=.9), 4.0, 2, wide=.80, on=4)
-        # the torn stem
-        r = .016; a = np.linspace(0, 2 * math.pi, 6); R = []; N = []; U = []
-        for z, k in ((-.10, 1.25), (.35, .8), (.75, .35)):
-            q = path(b, max(0, z)); c = np.stack([np.cos(a), np.sin(a), a * 0], -1); R.append(c * r * k + np.array([0, q[1], z])); N.append(c); U.append([buv(j / 5, .5 + z * .4) for j in range(6)])
+    """what breaks off when somebody skis into a tree: a branch (1 long, along +z, its middle at the origin) and a twig.
+    (Dec 31 2026, the user: "they break too weird": it was the whole photographed spray on one card, and flew about like a big
+    dark leaf. Now a bent stem of wood and every shoot by itself, air between them)"""
+    m = Mesh(); big = name == 'bough'; rng = np.random.default_rng(171 if big else 172); X, Z = np.array([1., 0, 0]), np.array([0, 0, 1.])
+    bend = rng.uniform(-.05, .05, 2); stem = lambda z: np.array([bend[0] * math.sin(z * 4.2), .10 * z - .17 * z * z + bend[1] * math.sin(z * 5), z])
+    def tube(at, r0, r1, L, n, seg):
+        a = np.linspace(0, 2 * math.pi, n + 1); R, N, U = [], [], []
+        for i in range(seg + 1):
+            t = i / seg; q, d = at(t), nrm(at(min(1, t + .05)) - at(max(0, t - .05))); e = nrm(np.cross(UP + X * .01, d)); g = np.cross(d, e); c = np.cos(a)[:, None] * e + np.sin(a)[:, None] * g
+            R.append(q + c * (r0 + (r1 - r0) * t)); N.append(c); U.append([(.02 + .94 * t * min(1, L), .204 + .036 * j / n) for j in range(n + 1)])
         m.grid(np.array(R), np.array(N), np.array(U))
-    else: card(m, b, .7, 2, True)
+    def shoot(o, d, L, row, droop, planes=1, roll=0.):
+        """one shoot from o along d, L long: a bent strip (planes 2: a second one across it, so it is there from every side)"""
+        d = nrm(d); e = nrm(np.cross(UP, d) + X * 1e-6); g = np.cross(d, e); S = (0, .5, 1) if L > .12 else (0, 1); vh = .062 if row == 0 else .118   # (the plain shoot is half as wide)
+        for k in range(planes):
+            r = roll + k * math.pi / 2; w = e * math.cos(r) + g * math.sin(r); nn = nrm(np.cross(d, w)); nn = nn if nn[1] > 0 else -nn; hw = L * vh * 1.42 * (1 if k == 0 else .8); P, U = [], []
+            for t in S: c = o + d * L * t - UP * droop * L * t * t; P.append([c - w * hw, c + w * hw]); U.append([(.0125 + .955 * t, .125 + .25 * row + v * vh * (1 if k == 0 else .8)) for v in (-1, 1)])
+            m.grid(np.array(P), np.array([[nrm(nn * .8 + UP * .35 + w * v * .4) for v in (-1, 1)] for t in S]), np.array(U))
+    def along(at, L, n, first, k, rows, planes=1):
+        for i in range(n):
+            t = first + (.97 - first) * (i + rng.uniform(0, .5)) / n; hand = 1 if i % 2 else -1; q = at(t); ax = nrm(at(min(1, t + .06)) - at(max(0, t - .06))); e = nrm(np.cross(UP, ax)) * hand; roll = rng.normal() * .5 + .12; g = np.cross(ax, e) * hand
+            shoot(q, (e * math.cos(roll) + g * math.sin(roll)) * (1 - .30 * t) + ax * rng.uniform(.62, .95), L * k * (1 - .60 * t) * rng.uniform(.72, 1.15), int(rng.choice(rows)), rng.uniform(.05, .30), planes, rng.normal() * .5)
+    if big:
+        tube(lambda t: stem(-.02 + .84 * t), .0150, .0045, 1.0, 6, 6); shoot(stem(.74), stem(.9) - stem(.7), .30, 3, .05, 2); along(stem, 1.0, 17, .22, .30, (0, 1, 2))
+        for i, z in enumerate((.15, .24, .34, .45, .55, .65)):   # (its side branches, each with shoots of its own)
+            hand = 1 if i % 2 else -1; q = stem(z); d = nrm(X * hand * (1 - .25 * z) + Z * rng.uniform(.60, .90) + UP * rng.uniform(-.25, .15)); l = (.56 - .42 * z) * rng.uniform(.88, 1.15)
+            at = lambda t, q=q, d=d, l=l: q + d * l * t - UP * .18 * l * t * t; tube(at, .0055, .0022, l, 4, 2); shoot(at(.40), at(1.) - at(.45), l * .72, 1 + i % 3, .06, 2, rng.normal() * .4); along(at, l, 9 if z < .5 else 6, .12, .56, (0, 1, 2))
+    else:
+        shoot(stem(0), stem(1) - stem(0), 1.0, 3, .10, 2, .3)
+        for i, z in enumerate((.10, .20, .33, .47)): shoot(stem(z), X * (1 if i % 2 else -1) + Z * rng.uniform(.7, 1.0) + UP * rng.uniform(-.3, .4), (.58 - .5 * z) * rng.uniform(.9, 1.1), i % 3, .12, 1, rng.normal() * .5)
+        tube(lambda t: stem(-.05 + .30 * t), .012, .008, .4, 5, 1)
     for p in m.P: p[2] -= .5
     return [m] * 4
 if __name__ == '__main__':
-    img, A = atlas()
-    if os.environ.get('ATLAS'): A.save(os.environ['ATLAS'])
-    for n in (sys.argv[1:] or [*KINDS, 'bough', 'twig']): write(n, tree(n) if n in KINDS else broken(n), img)
+    todo = sys.argv[1:] or [*KINDS, 'bough', 'twig']; img = pc = None
+    for n in todo:
+        if n in KINDS:
+            if img is None:
+                img, A = atlas()
+                if os.environ.get('ATLAS'): A.save(os.environ['ATLAS'])
+            write(n, tree(n), img)
+        else: pc = pc or pieces(); write(n, broken(n), pc)

@@ -53,26 +53,28 @@ bool HeliBody::load(AssetManager& assets, std::shared_ptr<Model> disc, std::shar
 void HeliBody::draw(Renderer& r, const dvec3& pos, const glm::dquat& q, double rotor, double tail, double rpm, double dist, bool inside) {
   if (!ok_) return;
   const mat4 G = mat4(glm::mat4_cast(glm::quat(q))) * T(ORIGIN);
-  r.submitModel(*body_, pos, G, nullptr, true, 0, !inside);
-  if (inside_ && !inside && dist < 130) r.submitModel(*inside_, pos, G, nullptr, false);
+  // (parked or in the air over a race it was drawn in full from any distance)
+  const int lod = dist < 16 ? 0 : dist < 55 ? 1 : 2;
+  r.submitModel(*body_, pos, G, nullptr, true, inside ? 1 : lod, !inside);
+  if (inside_ && !inside && dist < 130) r.submitModel(*inside_, pos, G, nullptr, false, std::min(lod, 1));
   // the main rotor: three blades, clockwise from above; they fade into the disc as it runs up
   const double blur = smooth(0.28, 0.9, rpm);
   const float droop = float(-0.045 + 0.07 * smooth(0.2, 1, rpm));
   const mat4 spin = G * T(HUB) * R(rotor, {0, 1, 0});
-  r.submitModel(*hub_, pos, spin, nullptr, true);
+  r.submitModel(*hub_, pos, spin, nullptr, true, lod);
   for (Material& m : blade_->materials) m.baseColor.w = float(1 - 0.72 * blur);
-  for (int i = 0; i < 3; i++) r.submitModel(*blade_, pos, spin * R(i * TAU / 3, {0, 1, 0}) * R(droop, {0, 0, 1}), nullptr, rpm < 0.45);   // (a spinning rotor casts no crisp shadows)
+  for (int i = 0; i < 3; i++) r.submitModel(*blade_, pos, spin * R(i * TAU / 3, {0, 1, 0}) * R(droop, {0, 0, 1}), nullptr, rpm < 0.45, std::min(lod, 1));   // (a spinning rotor casts no crisp shadows)
   if (disc_ && blur > 0.01) {
     for (Material& m : disc_->materials) { m.baseColor.w = float(0.78 * blur); m.doubleSided = true; }
     r.submitModel(*disc_, pos, spin * T({0, 0.02f, 0}) * glm::scale(mat4(1), vec3(float(discScale_))), nullptr, false);
   }
   // the tail rotor
   const mat4 tspin = G * T(TAIL) * R(tail, {1, 0, 0});
-  r.submitModel(*tailHub_, pos, tspin, nullptr, true);
+  r.submitModel(*tailHub_, pos, tspin, nullptr, true, std::min(lod, 1));
   const double tOp = 1 - smooth(0.2, 0.6, rpm);
   if (tOp > 0.02) {
     for (Material& m : tailBlades_->materials) m.baseColor.w = float(tOp);
-    r.submitModel(*tailBlades_, pos, tspin, nullptr, rpm < 0.45);
+    r.submitModel(*tailBlades_, pos, tspin, nullptr, rpm < 0.45, std::min(lod, 1));
   }
   if (tailDisc_ && rpm > 0.12) {
     for (Material& m : tailDisc_->materials) { m.baseColor.w = float(0.7 * smooth(0.15, 0.55, rpm)); m.doubleSided = true; }

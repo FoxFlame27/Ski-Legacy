@@ -97,6 +97,8 @@ public:
   virtual void setFullscreen(bool on) = 0;
   virtual bool fullscreen() const = 0;
   virtual void setVsync(bool on) = 0;
+  /// how often the screen the window is on shows a picture (Hz; 0: not known)
+  virtual double refreshRate() const { return 0; }
 
   // input
   virtual void pollEvents(Events& out) = 0;

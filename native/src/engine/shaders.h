@@ -47,7 +47,7 @@ layout(std140) uniform Frame {
   vec4 uMisc;           // x night (lamps / windows), y fresh snow cover, z quality fx tier, w icy pistes
   vec4 uMisc2;          // x sparkle, y wind phase, z snowfall, w trail map on
   vec4 uTrail;          // xy trail map origin (world xz, toroidal), z 1 / size (m), w texel (m)
-  vec4 uRes;            // xy render size, zw 1 / size
+  vec4 uRes;            // xy render size (its buffer may be bigger: read those by whole texels), zw 1 / size
   vec4 uEnvGround;      // env: ground colour (sunlit snow bounce), w mist
   vec4 uCloud;          // x layer bottom (world y), y top, z wind x, w wind z
   vec4 uClipA;          // (a room's window view) the house left out: xyz its box's centre (camera-relative), w cos(heading)
@@ -471,19 +471,25 @@ out float vRkHG;                       // (rocks, shading 4) height over the ter
 #endif
 #ifdef SL_HURT
 // (a tree somebody went through: game/treefx, world/scenery TreeHurt) per tree: two cuts through the crown (the angle of
-// the way out of it, metres from the stem, half its width per metre out, its top), the stem bent (angle, metres at the tip) or broken
-// (height, how far over; to which side), a seed, the snow left on it and up to where it was shaken off
+// the way out of it, metres from the stem, half its width per metre out, its top; that under 0: only its snow gone), the
+// stem bent (angle, metres at the tip), who is in its boughs (from its foot), how far they push them (under 0: whipping
+// back), a seed, which way (+ 20: a vehicle, wider), up to where its snow was shaken off
 uniform mat4 uHurt[24];
 out vec4 vHq;                          // from the tree's foot, world axes, metres; w its height
 flat out int vHi;
 void slHurtBend(mat4 H, float S, inout vec3 q, inout vec3 n) {
   float up = clamp(q.y / S, 0.0, 1.2);
-  if (H[2].z > 0.0 && q.y > H[2].z) {
-    vec2 d = vec2(sin(H[3].x), cos(H[3].x));
-    float a = H[2].w, ca = cos(a), sa = sin(a), al = dot(q.xz, d), h = q.y - H[2].z, nl = dot(n.xz, d);
-    vec2 la = q.xz - d * al, nn = n.xz - d * nl;
-    q = vec3(la + d * (al * ca + h * sa), H[2].z + h * ca - al * sa).xzy;
-    n = vec3(nn + d * (nl * ca + n.y * sa), n.y * ca - nl * sa).xzy;
+  // (Dec 31 2026, the user: below 50 "they kinda bend": the boughs round your body give way, aside and along with you,
+  // hinged at the stem, not stretched; let go they whip back)
+  if (abs(H[3].x) > 0.003) {
+    float wide = step(10.0, H[3].z), dir = H[3].z - 20.0 * wide, r0 = length(q.xz);
+    vec2 e = q.xz - H[2].zw, f = vec2(sin(dir), cos(dir));
+    float l = length(e), w = clamp(1.0 - l / mix(1.5, 2.4, wide), 0.0, 1.0);
+    w *= w * (3.0 - 2.0 * w);
+    w *= smoothstep(0.08, 0.80, r0 - S * 0.02) * (1.0 - smoothstep(1.9, 3.0, q.y)) * H[3].x;
+    vec2 m = q.xz + (e / max(l, 0.35) * 0.50 + f * 0.55) * w * mix(1.0, 1.6, wide);
+    q.xz = m * mix(1.0, r0 / max(length(m), 0.05), 0.75);
+    q.y -= 0.18 * w;
   }
   vec2 b = vec2(sin(H[2].x), cos(H[2].x)) * H[2].y * up * up;
   q.y -= dot(b, b) * 0.6 / max(S, 1.0);
@@ -611,8 +617,11 @@ bool slHurtGone() {
   vec3 q = vHq.xyz;
   if (length(q.xz) < max(0.06, vHq.w * 0.022) + 0.10 * exp(-q.y * 2.2)) return false;   // (the stem)
   float az = atan(q.z, q.x);
-  if (H[3].z > 0.0 && slTuft(q.xz * 3.3 + vec2(q.y * 2.1, H[3].y * 9.0)) * 0.6 + slTuft(q.zx * 29.0 + q.y * 17.0) * 0.4 < H[3].z) return true;   // (torn to pieces as it snapped)
   float n1 = slTuft(vec2(az * 3.4 + H[3].y * 13.0, q.y * 3.3)), n2 = slTuft(vec2(az * 15.0, q.y * 14.0) + 5.0), n3 = slTuft(q.xz * 34.0 + q.y * 21.0);
+  // (Dec 31 2026, the user: they break "too much": a whole side of the tree was gone at once. Bough by bough now: some only
+  // bend out of your way and are still there behind you)
+  float kept = slTuft(vec2(az * 1.7 + H[3].y * 29.0, q.y * 2.5 + H[3].y * 7.0)) + (n3 - 0.5) * 0.10;
+  if (kept > 0.56) return false;
   for (int k = 0; k < 2; k++) {
     vec4 s = H[k];
     if (s.w <= 0.0) continue;
@@ -624,11 +633,11 @@ bool slHurtGone() {
     }
     // (each bough broken where it was weakest; its needles fray out over the last hand's breadth)
     float cut = s.y + (n1 - 0.42) * 0.55 + (n2 - 0.5) * 0.16 + (n3 - 0.5) * 0.12;
-    float n4 = slTuft(q.xz * 4.1 + q.y * 2.7), over = q.y - s.w - (n1 - 0.5) * 1.0 - (n2 - 0.5) * 0.3;
+    float n4 = slTuft(q.xz * 4.1 + q.y * 2.7), over = q.y - s.w - (n1 - 0.5) * 0.7 - (n2 - 0.5) * 0.3;
     // (its sides torn too: one noise by the angle alone left them dead straight)
     if (dn > cut && dl < dn * (s.z + (n1 - 0.5) * 0.30) + (n4 - 0.5) * 0.9 + (n3 - 0.5) * 0.25 && over < 0.0) return true;
     // (the boughs left beside the gap: stripped, light between their twigs; under their snow they were solid boards)
-    if (dn > cut - 1.3 && over < 0.7 && dl < dn * s.z + 0.8 && n3 * 0.55 + slTuft(q.zx * 57.0 - q.y * 39.0) * 0.45 < 0.40 - 0.16 * smoothstep(0.4, 1.3, cut - dn)) return true;
+    if (dn > cut - 0.7 && over < 0.4 && dl < dn * s.z + 0.5 && n3 * 0.55 + slTuft(q.zx * 57.0 - q.y * 39.0) * 0.45 < 0.34 - 0.14 * smoothstep(0.2, 0.7, cut - dn)) return true;
   }
   return false;
 }
@@ -1270,12 +1279,12 @@ void main() {
     {   // (its snow shaken off: bare needles, a rest of it here and there)
       mat4 H = uHurt[vHi];
       float nh = slTuft(vHq.xz * 2.3 + vHq.y * 1.7 + H[3].y) * 0.6 + slTuft(vHq.xz * 7.1 - vHq.y * 5.3) * 0.4;
-      float left = mix(1.0, smoothstep(0.62, 0.74, nh + H[3].z * 0.5), 1.0 - smoothstep(H[3].w - 0.8, H[3].w + 0.6, vHq.y + (nh - 0.5) * 1.6));
+      float left = mix(1.0, smoothstep(0.62, 0.74, nh), 1.0 - smoothstep(H[3].w - 0.8, H[3].w + 0.6, vHq.y + (nh - 0.5) * 1.6));
       // (only where you went through: brushing its tips does not empty the whole crown)
       float open = 0.0;
       for (int k = 0; k < 2; k++) {
         vec4 s = H[k];
-        if (s.w <= 0.0) continue;
+        if (s.w == 0.0) continue;
         if (abs(s.z) <= 100.0) { open = 1.0; continue; }
         vec2 d = vec2(sin(s.x), cos(s.x));
         float ahead = (vHq.x * d.y - vHq.z * d.x) * sign(s.z) - (abs(s.z) - 200.0);

@@ -2999,6 +2999,48 @@ def triangle_report(objects):
     return counts
 
 
+def glasses_lod(H):
+    """Glasses: two rims, the bridge, the arms back to the ears (glasses_shape 0 round, 1 square)"""
+    M = Mesh(H, "hat_glasses_" + H.tag, "Shell")
+    col = arr(H.F.get("glasses_colour", (0.020, 0.017, 0.015)))
+    sq = float(H.F.get("glasses_shape", 0.))
+    thick = float(H.F.get("glasses_thick", 1.25))
+    wide = float(H.F.get("glasses_wide", 1.))
+    front = float(H.F.get("glasses_front", 103.))
+    n = 48 if H.high else 14
+    sides = 8 if H.high else 4
+    rx, rz = mix(20.5, 23.5, sq), mix(18.5, 15.5, sq)
+    ex = 31.5 * wide
+
+    def rim(side, t):
+        c, s = cos(t), sin(t)
+        e = mix(1., 0.62, sq)
+        x = rx * (1. if c >= 0. else -1.) * abs(c)**e
+        z = rz * (1. if s >= 0. else -1.) * abs(s)**e - 2.0
+        px = ex + x
+        return arr([side * px, front - 0.0052 * px * px, H.ez + z])
+
+    for side in (-1., 1.):
+        cord(M, [rim(side, TAU * i / n) for i in range(n)], thick, col,
+             "Shell", 0.30, sides=sides, cyclic=True)
+        a = rim(side, 0.35)
+        ear = arr([side * 75.5 * float(H.F.get("glasses_head", 1.)), 8., H.ez + 9.])
+        low = arr([side * 76.5 * float(H.F.get("glasses_head", 1.)), -4., H.ez - 4.])
+        m = 12 if H.high else 5
+        pts = [mix(a, ear, i / m) + arr([side * 5.5 * sin(PI * i / m), 0., 0.])
+               for i in range(m + 1)] + [low]
+        cord(M, pts, thick * 0.95, col, "Shell", 0.30, sides=sides)
+    b0, b1 = rim(-1., 2.75), rim(1., 2.75)
+    m = 8 if H.high else 3
+    cord(M, [mix(b0, b1, i / m) + arr([0., 2.0 * sin(PI * i / m), 2.6 * sin(PI * i / m)])
+             for i in range(m + 1)], thick, col, "Shell", 0.30, sides=sides)
+    return M.finish()
+
+
+def build_glasses(J, F):
+    return paired(J, F, glasses_lod)
+
+
 def build_demo():
     scene = bpy.context.scene
     all_objects = []

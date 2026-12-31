@@ -2,7 +2,7 @@
 twigs and hanging twiglets, tens of thousands of single needles, and snow lying on it as one settled, lumpy sheet.
 Seen from straight above under an even white sky, so the picture is the colour with the light that gets down between the
 needles; a second picture has the surface's direction (the normal map).
-  python make_sprays.py <outdir> [pixels]     green.png snowy.png sparse.png + *_n.png  (make_trees.py puts them together)"""
+  python make_sprays.py <outdir> [pixels] [name ...]    green.png snowy.png sparse.png shoots.png + *_n.png  (make_trees.py puts them together)"""
 import bpy, sys, math, os
 import numpy as np
 from scipy import ndimage as nd
@@ -112,14 +112,25 @@ def rime(V, K, load, rng, amount):
     m, t = a(P[:, 3]), a(P[:, 5]); k = np.stack([m * .45, m * .45, m * .70, m, m * .70, t], 1).reshape(-1, 1) * .96
     print('frosted', float((m > .5).mean())); return K * (1 - k) + WHITE * k
 
+def single(rng, y, L, twigs, age):
+    """one shoot by itself along x (in the branch's own measure: 0.3 is a hand's length), with a few twiglets of its own"""
+    x = np.linspace(0, 1, 16); w = np.cumsum(rng.normal(0, .0007, 16)); w -= np.linspace(0, w[-1], 16); ax = np.c_[.004 + x * L, y + w, .004 * np.sin(x * 4)]; T = [(ax, .0030, age)]
+    for i in range(twigs):
+        t = .14 + .66 * (i + rng.uniform(0, .5)) / twigs; sd = 1 if i % 2 else -1; l = min(.034, L * (.20 * (1 - t) + .05)) * rng.uniform(.75, 1.1); a = sd * math.radians(rng.uniform(38, 52)); q = np.linspace(0, 1, 6)
+        b = np.array([np.interp(t, x, ax[:, k]) for k in range(3)]); T.append((np.c_[b[0] + np.cos(a * (1 - .3 * q)) * l * q, b[1] + np.sin(a * (1 - .3 * q)) * l * q, b[2] - .15 * l * q], .0018, min(1, age + .25)))
+    return T
+def shoots(rng):
+    """the picture of what breaks off (make_trees.py broken): four single shoots, one over the other"""
+    return sum((single(rng, .1125 - .075 * k, L, n, a) for k, (L, n, a) in enumerate(((.278, 0, .55), (.278, 9, .45), (.270, 7, .60), (.262, 11, .35)))), [])
+
 def shoot(name, seed, dense, amount):
-    bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene; rng = np.random.default_rng(seed); T = branch(rng, dense)
+    bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene; rng = np.random.default_rng(seed); one = name == 'shoots'; T = shoots(rng) if one else branch(rng, dense)
     M = [material('bark', col=srgb('#4a3a2c')), material('needle', 'col', rough=.6), material('snow', col=(.93, .94, .955))]
     mesh('bark', *sticks(T), M[0], smooth=True); V, F, K = needles(T, rng)
     if amount > 0: a, b, load = snow(T, rng, amount); mesh('snow', a, b, M[2], smooth=True); K = rime(V, K, load, rng, amount)
     mesh('needles', V, F, M[1], K)
     w = bpy.data.worlds.new('w'); sc.world = w; w.use_nodes = True; w.node_tree.nodes['Background'].inputs[0].default_value = (1, 1, 1, 1); w.node_tree.nodes['Background'].inputs[1].default_value = 1.0
-    c = bpy.data.cameras.new('c'); c.type = 'ORTHO'; c.ortho_scale = 1.0; o = bpy.data.objects.new('c', c); o.location = (.5, 0, 2); sc.collection.objects.link(o); sc.camera = o
+    c = bpy.data.cameras.new('c'); c.type = 'ORTHO'; c.ortho_scale = .3 if one else 1.; o = bpy.data.objects.new('c', c); o.location = (.15 if one else .5, 0, 2); sc.collection.objects.link(o); sc.camera = o
     sc.render.engine = 'CYCLES'; sc.cycles.samples = 56; sc.cycles.use_denoising = False; sc.cycles.filter_width = 1.1; sc.render.film_transparent = True; sc.render.resolution_x = sc.render.resolution_y = N; sc.view_settings.view_transform = 'Standard'
     sc.render.image_settings.file_format = 'PNG'; sc.render.image_settings.color_mode = 'RGBA'; sc.render.filepath = os.path.join(out, name + '.png'); bpy.ops.render.render(write_still=True)
     # the direction of the surface: x right, y up, z towards the eye, 0..1
@@ -128,4 +139,5 @@ def shoot(name, seed, dense, amount):
         t.links.new(g.outputs['Normal'], v.inputs[0]); t.links.new(v.outputs[0], e.inputs[0]); t.links.new(e.outputs[0], t.nodes['Material Output'].inputs['Surface'])
     sc.view_settings.view_transform = 'Raw'; sc.cycles.samples = 24; sc.render.filepath = os.path.join(out, name + '_n.png'); bpy.ops.render.render(write_still=True)
 if __name__ == '__main__':
-  for a in (('green', 11, True, .10), ('snowy', 12, True, .66), ('sparse', 13, False, .34)): shoot(*a)
+  for a in (('green', 11, True, .10), ('snowy', 12, True, .66), ('sparse', 13, False, .34), ('shoots', 14, True, 0)):
+    if len(sys.argv) < 4 or a[0] in sys.argv[3:]: shoot(*a)

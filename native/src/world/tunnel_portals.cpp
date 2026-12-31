@@ -47,8 +47,9 @@ void RailSweep::buildPortals(const Transport& t, AssetManager& assets) {
 
 void RailSweep::submitPortals(Renderer& r, const dvec3& cam) {
   for (const Portal& p : portals_) {
-    if (glm::length(glm::clamp(cam, p.bmin, p.bmax) - cam) > 2600 || !r.visible(p.bmin, p.bmax)) continue;
-    r.submitModel(*p.model, p.at, p.turn, nullptr, true, 0, true);
+    const double d = glm::length(glm::clamp(cam, p.bmin, p.bmax) - cam);
+    if (d > 2600 || !r.visible(p.bmin, p.bmax)) continue;
+    r.submitModel(*p.model, p.at, p.turn, nullptr, true, d < 40 ? 0 : d < 160 ? 1 : 2, true);
   }
 }
 

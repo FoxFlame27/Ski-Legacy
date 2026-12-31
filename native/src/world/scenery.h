@@ -44,18 +44,22 @@ struct Tree { float x, y, z, s, rot, trunk, crown; uint8_t type; };
 /// headings (atan2(x, z)); heights and distances from its foot.
 struct TreeHurt {
   Tree tree{};
-  vec4 cut[2] = {vec4(0), vec4(0)};   // boughs broken out: which way out of the stem, how far out it begins, half its width (at 1 m out; 50: all of that side), its top (0: none)
+  vec4 cut[2] = {vec4(0), vec4(0)};   // boughs broken out: which way out of the stem, how far out it begins, half its width (at 1 m out; 50: all of that side), its top (0: none; under 0: nothing broken, only their snow knocked off, up to there)
   // a way through the crown opens as you come: along it (left to right of the cut's way out, or right to left) up to front
   float front[2] = {99, 99}, frontV[2] = {0, 0}, frontS[2] = {1, 1};
   float bendDir = 0, bend = 0, bendT = 99, freq = 1.5f;   // shaken: a swing in metres at the tip, dying away
   float lean = 0;                     // ... and what stays of it
-  float breakH = 0, fallDir = 0, fall = 0, fallV = 0, fallTo = 0;   // the stem broken there, its top tipping over
   float shaken = 0, seed = 0;         // the snow gone up to here
-  float strip = 0;                    // how much of what is left of the crown is torn off too (a snapped young tree)
+  // (Dec 31 2026) who is in its boughs: from the stem, m; which way they push them; how far these have given way (they
+  // whip back past their place when let go: under 0), since when nobody has touched them; a vehicle pushes them wider
+  vec2 body{0}; float pushDir = 0, press = 0, pressV = 0, touch = 99; bool wide = false;
   std::vector<vec4> stubs;            // (the broken ends: heading, height, length, thickness)
 };
 /// A vehicle into a tree this frame (game/treefx breaks it): where, how fast, against its stem or through its boughs
-struct TreeBump { Tree tree; dvec3 at, v; bool trunk; };
+struct TreeBump { Tree tree; dvec3 at, v; bool trunk; bool bend = false; };   // (bend: too slow to break them, they give way)
+/// m/s: boughs break from here on, below it they bend, hold you and spring back (Dec 31 2026, the user: "always break only
+/// if you're going like above 50 otherwise they kinda bend and stop you")
+constexpr double BOUGH_BREAK_V = 50 / 3.6;
 /// One rock (vegetation.js placeRock): its collider (x, z, r; s the collision size: under 2.6 it is skied over; y + 0.75 s
 /// its top) and, for v >= 0, the model and its world matrix (rotation x scale `m`, column-major 3x3, at (x, base, z)) with
 /// the terrain plane under it (gx, gz: gradient, gh: height at x, z) for the snow banked at its foot. v = -1: an
@@ -73,7 +77,8 @@ struct VegetationSettings {
   float nearR = 70, midR = 220, farR = 650;
   float impostorR = 0;      // far forest impostors (vegetation.js's billboard forests) out to this (m), 0: none
   int maxImpostors = 30000;
-  int shadowLods = 1;       // tree LODs that cast into the shadow map
+  int shadowLods = 1;       // (a window's view, the rocks:) LODs that cast into the shadow map
+  float castR = 150;        // the trees within this (m) cast into the shadow maps
   float rockR = 230;        // rocks drawn within this (m; crags and outcrops to twice it), quality.js veg.rockR
   float lod3R = 0;          // past this (m) the far trees are drawn with a coarser clustering (0: none)
   int treeCascades = 2;     // shadow cascades the trees cast into (Ultra and up: all four, the far forests' shadows)
@@ -96,8 +101,10 @@ public:
   TreeHurt& hurt(const Tree& t);
   const std::vector<TreeHurt>& hurts() const { return hurts_; }
   void updateHurt(double dt);
-  /// ... its stem snapped: nothing stands there any more to run into
-  bool felled(const Tree& t) const;
+  /// somebody at `at`, moving with v, is in this tree's boughs without breaking them: they give way, for as long as this is called
+  void pressBoughs(const Tree& t, const dvec3& at, const dvec3& v, bool wide);
+  /// ... the boughs at (x, z) are broken out already: nothing there to hold you
+  bool openAt(const Tree& t, double x, double z) const;
   const Tree* treeAt(double x, double z, double r, bool crown) const;
   /// how far out a tree's boughs are drawn at a skier's height, metres from its stem (`Tree::crown`, where they hold you
   /// off, is not half of it), and every tree whose boughs reach into the circle
@@ -138,12 +145,17 @@ private:
   struct FarCell { std::vector<FarTree> trees; };
   void updateFar(const dvec3& cam);
   void rebuildImpostors(const dvec3& cam, bool now = false);
-  static std::vector<ImpostorBatch::Inst> layImpostors(const std::vector<std::shared_ptr<const FarCell>>& cells, const dvec3& cam, double farR, double impostorR, int most);
   std::unordered_map<int64_t, std::shared_ptr<const FarCell>> far_;   // (shared: the far forest is laid out again beside the game)
-  std::future<std::vector<ImpostorBatch::Inst>> farWork_;
+  // (the far trees in twelve slices round you, each in a near and a far piece, nearest first: only those in view are drawn)
+  static constexpr int FAR_PARTS = 24;
+  struct FarLaid { std::vector<ImpostorBatch::Inst> inst[FAR_PARTS]; vec3 lo[FAR_PARTS], hi[FAR_PARTS]; dvec3 at{0}; };
+  std::future<std::unique_ptr<FarLaid>> farWork_;
+  static std::unique_ptr<FarLaid> layImpostors(const std::vector<std::shared_ptr<const FarCell>>& cells, const dvec3& cam, double farR, double impostorR, int most);
+  void takeFar(FarLaid& f);
   std::unordered_set<int64_t> farQueued_;
   std::vector<std::pair<int64_t, std::unique_ptr<FarCell>>> farDone_;
-  ImpostorBatch impostors_;
+  ImpostorBatch impostors_[FAR_PARTS];
+  dvec3 impLo_[FAR_PARTS], impHi_[FAR_PARTS];
   dvec3 lastImp_{1e18};
   bool farDirty_ = false;
   // (the cells round you are gone through only when you enter another one or some are still to be planted; the lists are

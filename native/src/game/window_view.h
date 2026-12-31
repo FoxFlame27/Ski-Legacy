@@ -1,13 +1,13 @@
 // The view through a walk-in room's windows, live, as the web game's (game/liveportal.js; interior.js renderPortal,
-// chaletroom.js, carrentalroom.js, prison.js, hospitalroom.js): the room is a scene of its own, standing at a quiet
+// chaletroom.js, carrentalroom.js, hospitalroom.js): the room is a scene of its own, standing at a quiet
 // spot far from the resort; every frame your camera is carried to where the room stands outdoors (the same eye, the
 // same direction, the same field of view), the world is drawn from there first (Renderer::endPortal: the house you
 // are in left out), and the window planes show that picture by their place on the screen: a hole in the wall onto the
 // world, parallax and all, with the traffic, the people, the lifts, the snowfall and the hour as they are out there.
 // While you are inside, the world is streamed and simulated round the house (focus()), not round the quiet spot.
 // Drawn only while a window is in view and some of its glass was on the screen a few frames ago (an occlusion query on
-// the glass: a window behind a wall costs nothing), at 0.75 of the frame's 3D resolution (the web game's chalets,
-// station and ward: 40 % every third frame), with a lighter world than outdoors: only the trees, rocks and props in
+// the glass: a window behind a wall costs nothing), at 0.75 of the frame's 3D resolution (the web game's chalets
+// and ward: 40 % every third frame), with a lighter world than outdoors: only the trees, rocks and props in
 // the windows' part of the view, the firs past ~150 m as impostors, the coarse terrain grid (the forest round a chalet,
 // tens of millions of triangles uncut, made this pass cost 60-100 ms of GPU time). That is the High, Ultra and Super
 // Ultra presets; below them
@@ -32,7 +32,7 @@ public:
   /// where the room stands outdoors: the room's frame in the world (rigid), how near the view out starts, and the box
   /// (the room's frame: centre, half extents; none: half.x = 0) the house fills, left out of the view
   struct Place { glm::dmat4 frame{1}; float nearZ = 0.1f; dvec3 boxC{0}; vec3 boxH{0}; };
-  /// the place for eyes at `eye` (the room's frame): the police station's two wings stand in different spots
+  /// the place for eyes at `eye` (the room's frame): in the ski shop the view out starts 45 % of the way to the glass
   using Where = std::function<Place(const dvec3& eye)>;
 
   explicit WindowView(PlayCtx& c) : c_(c) {}
@@ -72,7 +72,7 @@ public:
   /// the glass, in the room at `origin`; mirror: once more under the floor (the Autohaus's polished tiles), a plain
   /// pale sky as in the web game: the picture is not drawn for the eye under the floor
   void draw(Renderer& r, const dvec3& origin, bool mirror = false);
-  /// the world's pass every `rate`-th frame (begin: 3, as the web game's chalets, station and ward; the shop and the
+  /// the world's pass every `rate`-th frame (begin: 3, as the web game's chalets and ward; the shop and the
   /// Autohaus, all glass at the front, 2); more while it is slow
   int rate = 3;
   /// the world's exposure against the room's (the picture is shown in the room's frame); misty: 1 / the room's

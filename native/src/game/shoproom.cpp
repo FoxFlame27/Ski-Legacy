@@ -86,6 +86,9 @@ void ShopRoom::drawOutside(Renderer& r, const dvec3& cam) {
   const dvec3 f = glm::normalize(dvec3(d.frontX, 0, d.frontZ));
   const dvec3 mid = dvec3(d.doorX, 0, d.doorZ) - f * (1.4 + d.D / 2);
   const dvec3 at(mid.x, c_.world->height(d.doorX, d.doorZ) + 0.02, mid.z);
+  if (glm::dot(cam - at, f) < -(d.D / 2 + 0.6)) return;   // (from behind: its back has no windows)
+  const dvec3 half(std::max(d.W, d.D) * 0.75, 5, std::max(d.W, d.D) * 0.75);
+  if (!r.visible(at - half, at + half + dvec3(0, 4, 0))) return;
   const mat4 M = glm::rotate(mat4(1), float(std::atan2(f.x, f.z)), vec3(0, 1, 0));
   for (const auto& m : litRoom_) if (m) r.submitModel(*m, at, M, nullptr, false);
 }

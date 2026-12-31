@@ -2,7 +2,7 @@
 // (player/skier_rig.h, skier.js) on each character's own rigged Meshy model, one rig per person (its own skeleton,
 // skinning and smoothing state; no shared poses):
 //  - People: whatever the game systems put there each frame (the race field, the job people, the taxi's passengers,
-//    the police officers, the doctors, the other players): a Person says what it does (standing, walking, running,
+//    the doctors, the other players): a Person says what it does (standing, walking, running,
 //    skiing, the tuck, seated, lying), the rig poses it. A person keeps its rig from frame to frame (matched by
 //    character and position), so the walk cycles, blends and springs run on as in the JS.
 //  - Npcs (game/npcs.js): the resort's skiers carving down the pistes near you (S-turns along the piste lines, speed
@@ -83,7 +83,7 @@ void drawRig(Renderer& r, const RigInst& R, const PeopleKind& K, const RigGear* 
 class People {
 public:
   bool load(AssetManager& assets, World& world);
-  int kind(const std::string& name) const;     // skier_red ... fan_man ... police_officer (-1 if missing)
+  int kind(const std::string& name) const;     // skier_red ... fan_man ... nurse (-1 if missing)
   /// the body of a player's own man or woman (skier_red, skier_blue), as they see themselves: the skiers on the slopes go
   /// by the same names, but are somebody else
   int own(const std::string& character);
@@ -96,7 +96,6 @@ public:
   void fetchRacers(class Beside& beside);
   /// a racer with a start number on the bib (its cloth: material "number")
   static std::shared_ptr<PeopleKind> numbered(const PeopleKind& racer, const gfx::Texture& number);
-  int officer = -1;
   /// the townsfolk's characters as fans.js bakes them (player/fans_rig: PeopleSim draws them), FAN_MODELS order
   std::vector<std::shared_ptr<FanKit>> fanKits;
   void begin(double dt = 1.0 / 60) { list_.clear(); dt_ = dt; }
@@ -163,7 +162,11 @@ private:
     struct Doll { Ragdoll d; BodySolids b; double acc = 0; };
     std::unique_ptr<Doll> doll;
     dvec3 thrown{0}; bool fresh = false; double upT = 0;
+    int hurt = 0; bool hung = false;                // (badly hurt: its number, lying there until the helicopter comes; in the harness on its rope. fall 5: helped up, standing)
   };
+  bool hitByYou(Skier& s, const dvec3& player);
+  Skier* hurtOne(int id) { for (Skier& s : skiers_) if (s.hurt == id) return &s; return nullptr; }
+  int hurts_ = 0;
   void startDoll(Skier& s, const dvec3& player);
   void moveDoll(Skier& s, double dt);
   struct Walker {
@@ -190,6 +193,16 @@ public:
   bool playerSkis = false;
   struct Bump { bool on = false; dvec3 push{0}; double speed = 0; } bump;   // this frame: somebody and you ran into each other
   int fallen = 0, bumps = 0, hitTree = 0, hitSkier = 0; double worstLat = 0;   // (autotest)
+  /// (Dec 31 2026, the user: "if you crash into someone above 100 km/h the other person should be taken by the helicopter")
+  /// whom you hit that fast stays down, onHurt says who; game/bot_rescue flies in, helps them up and takes them along
+  std::function<void(int id)> onHurt;
+  bool lies(int id, dvec3& at, bool& down) { const Skier* s = hurtOne(id); if (!s) return false; at = s->pos; down = s->fall >= 2; return true; }
+  void helpUp(int id);
+  bool stands(int id) { const Skier* s = hurtOne(id); return s && s->fall == 5; }
+  void hang(int id, const dvec3& seat, double yaw);
+  void taken(int id);
+  /// (debug: hurttest) skier i hit at v
+  void debugHurt(size_t i, const dvec3& v) { if (i < skiers_.size()) { Skier& s = skiers_[i]; s.knock(v * 0.55, 3); s.hurt = ++hurts_; if (onHurt) onHurt(s.hurt); } }
   /// (debug shots) the walker ("gear": the skis on the back, "plain": none) or skier ("ski") nearest `ref`
   bool debugFind(const std::string& what, const dvec3& ref, double within, dvec3& pos, double& yaw) const {
     double bd = within; bool ok = false;
@@ -248,7 +261,7 @@ private:
 /// the village's people come out of the hotels' doors, the ski shop and the gondola with something to do: skiers carry
 /// their skis over the shoulder to the gondola (and back from it), others browse the market stalls, warm their hands at
 /// the fire pit, stop at the Christmas tree for a photo (a phone), read the trail map and point out a run, look in the
-/// shop's window, queue at the ticket booth, wait for the bus; a third come in twos and stop together, people standing
+/// shop's window, wait for the bus; a third come in twos and stop together, people standing
 /// at the same place chat (turned to each other, the hands going); they walk the plaza's path ring at their own pace
 /// (turning smoothly, slowing for the last metres, stepping round the people in front, the lamps, stalls and walls,
 /// and you), fade in at a door and out where they go in. Fewer out at night. Simulated while the camera is within
@@ -274,8 +287,8 @@ public:
   /// walking people step round the player (peoplesim.js PeopleSim.player)
   void setPlayer(const dvec3& p) { player_ = dvec2(p.x, p.z); hasPlayer_ = true; }
   /// what drives about in the village (the game fills it each frame): people step out of its way, and wait at the side
-  /// until it is past (late: how soon they see it coming, 1 the traffic, less for you; siren: from far off, standing too)
-  struct Vehicle { double x, z, yaw, hw, hl, v, late = 1; bool siren = false; };
+  /// until it is past (late: how soon they see it coming, 1 the traffic, less for you)
+  struct Vehicle { double x, z, yaw, hw, hl, v, late = 1; };
   std::vector<Vehicle> vehicles;
   /// people near a point (peoplehits.js: knocked down by your car): index list
   void near(const dvec3& p, double r, std::vector<int>& out) const;

@@ -494,7 +494,7 @@ void Menus::scrSettings() {
     it.label = key;
     if (r.kind == 'q') {
       std::string q = save_.quality.empty() ? "balanced" : save_.quality;
-      if (q == "low") q = "performance"; else if (q == "medium") q = "balanced";
+      if (q == "low") q = "performance"; else if (q == "medium") q = "balanced"; else if (q == "superultra") q = "ultra";
       int qi = 2;
       for (int i = 0; i < kQualityCount; i++) if (q == QUALITY_ORDER[i]) qi = i;
       const std::vector<std::string> labels(QUALITY_LABELS, QUALITY_LABELS + kQualityCount);
@@ -784,7 +784,7 @@ void Menus::scrControls() {
     struct Group { const char* title; std::vector<Row> rows; };
     const std::vector<Group> groups = page_ == 5 ? std::vector<Group>{
       {"On the snow", {{{"Mouse"}, {"R stick"}, "Look around"}, {steerK, steerP, "Steer"}, {{K(Action::Forward)}, {P(Action::Forward)}, "Pole on, then tuck"}, {{K(Action::Back)}, {P(Action::Brake)}, "Brake"},
-                       {{K(Action::Back), "+", K(Action::Left), K(Action::Right)}, {P(Action::Brake), "+", "L stick"}, "Skid turn"}, {{K(Action::Jump)}, {P(Action::Jump)}, "Hold, let go: jump"}}},
+                       {{K(Action::Back), "+", K(Action::Left), K(Action::Right)}, {P(Action::Brake), "+", "L stick"}, "Skid turn"}, {{K(Action::Jump)}, {P(Action::Jump)}, "Hold, let go: jump"}, {{K(Action::Lights)}, {P(Action::Lights)}, "Helmet lamp, at night"}}},
       {"In the air", {{steerK, steerP, "Spin"}, {{K(Action::Forward)}, {P(Action::Forward)}, "Front flip"}, {{K(Action::Back)}, {P(Action::Back)}, "Back flip"}, {{K(Action::Sprint)}, {P(Action::Sprint)}, "Grab"}}}}
       : std::vector<Group>{
       {"", {{{K(Action::Forward)}, {P(Action::Forward)}, "Accelerate"}, {{K(Action::Back)}, {P(Action::Back), P(Action::Brake)}, "Brake, then reverse"}, {steerK, steerP, "Steer"}, {{K(Action::Jump)}, {P(Action::Jump)}, "Handbrake"},

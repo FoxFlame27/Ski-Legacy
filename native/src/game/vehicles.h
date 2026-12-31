@@ -54,7 +54,9 @@ struct VehicleModel {
   // the body for where a car is small in the picture (from about 14 m), only on a preset with a triangle budget: near by
   // a car is always whole, never thinned to a budget (that made shards of its chrome and its cabin)
   std::shared_ptr<Model> bodyMid;
-  struct Wheel { std::shared_ptr<Model> model; vec3 c{0}; float r = 0.33f; bool front = false; };
+  // (hub: its brake caliper, up and down and steered with the wheel, but it doesn't turn; null where the model has none)
+  struct Wheel { std::shared_ptr<Model> model, hub; vec3 c{0}; float r = 0.33f; bool front = false;
+    int at() const { return (front ? 0 : 2) + (c.x < 0 ? 1 : 0); } };   // (front left, front right, rear left, rear right)
   std::vector<Wheel> wheels;
   bool split() const { return body && wheels.size() == 4; }
   // (cars.js t.steering) the steering wheel as its own piece round its centre (it turns about the column's axis in the
@@ -152,6 +154,8 @@ private:
   std::vector<CoachLamp> coachLamps_;   // (head and tail lamps, the ones at the doors: brighter at night and in a tunnel)
   std::vector<CabinMat> busInMats_;   // (the ski bus's inside: its walls, seats and fittings)
   void loadBusInside();
+  std::shared_ptr<struct CopyJobs> copies_;   // (the cars' lighter copies while they are worked out)
+  void takeCopies();
   float cabinK_ = -1;
   int busGlassIn_ = -1;
   std::vector<int> busGlassMats_;
@@ -180,8 +184,9 @@ public:
   /// (Phase 7) a car: M its pose (without the model's fit); near (lod 0) with its wheels turning (spin: the roll angle,
   /// steer: the front wheels' angle; wheelTurn: the steering wheel's angle about its column), else the whole model;
   /// tint: its paint (a = 0: the model's own); rim: the configurator's rim colour (rimColor; a = 0: the factory alloys)
+  /// up: how far each wheel stands from its place in the body (m, by Wheel::at(); game/car_springs.h)
   void addCar(const VehicleModel& vm, const glm::dmat4& M, int lod, const vec4& tint, double spin = 0, double steer = 0, double wheelTurn = 0,
-              const vec4& rim = vec4(1, 1, 1, 0));
+              const vec4& rim = vec4(1, 1, 1, 0), const double* up = nullptr);
   void submit(Renderer& r, gfx::Device& dev, const dvec3& cam);
 private:
   struct Batch { std::vector<std::pair<glm::dmat4, vec4>> inst[3]; MatrixInstanceBatch gpu[3]; uint32_t cap[3] = {0, 0, 0}; uint64_t id = 0; int idle = 0; };

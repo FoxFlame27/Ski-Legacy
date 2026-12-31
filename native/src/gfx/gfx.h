@@ -73,6 +73,8 @@ public:
   virtual Buffer createBuffer(BufferUsage usage, const void* data, size_t bytes, bool dynamic = false) = 0;
   /// an index buffer: kept in 16 bits where the indices fit (draw it as U32 all the same: the device knows)
   virtual Buffer createIndices(const uint32_t* idx, size_t n) = 0;
+  /// other indices into the same vertices, in the same buffer (the vertex inputs made with it go on): as wide as it was made
+  virtual void replaceIndices(Buffer b, const uint32_t* idx, size_t n) = 0;
   virtual void updateBuffer(Buffer b, const void* data, size_t bytes, size_t offset = 0) = 0;
   /// the same for a stretch no picture still in the making reads (its last one is some frames old): without waiting for them
   virtual void writeFresh(Buffer b, const void* data, size_t bytes, size_t offset) { updateBuffer(b, data, bytes, offset); }

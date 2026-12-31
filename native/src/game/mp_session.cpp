@@ -195,7 +195,6 @@ void Multiplayer::enter(const Json& d) {
   chaletOwners.clear();
   if (d.contains("chalets") && d["chalets"].is_object())
     for (auto& [k, v] : d["chalets"].items()) if (v.is_string()) chaletOwners[std::atoi(k.c_str())] = v.get<std::string>();
-  jailBoard = d.value("jailBoard", Json::array());
   guests.clear();
   if (d.contains("guests") && d["guests"].is_array()) for (auto& g : d["guests"]) if (g.is_string()) guests.push_back(g.get<std::string>());
   byeReason_.clear();
@@ -376,23 +375,21 @@ void Multiplayer::bind() {
     if (jstr(d, "k") == "car" && ride.on) { ride = CarRide{}; mySeat.clear(); }
     if (host.onSeatLost) host.onSeatLost(d);
   });
-  on("jailBoard", [this](const Json& d) { jailBoard = d.value("top", Json::array()); });
-  on("arrested", [this](const Json& d) {
-    if (ride.on) { ride = CarRide{}; mySeat.clear(); }
-    if (d.contains("jailUntil")) profile["jailUntil"] = d["jailUntil"];
-    if (host.onArrested) host.onArrested(d);
+  // (an older version's driver caught by the police: the server has taken your seat in their car, and tells you only this)
+  on("arrested", [this](const Json&) {
+    if (!ride.on) return;
+    const Json lost{{"k", "car"}, {"v", ride.owner}};
+    ride = CarRide{}; mySeat.clear();
+    if (host.onSeatLost) host.onSeatLost(lost);
   });
   for (const char* t : {"adminMsg", "adminNote", "adminRelease"}) {
     std::string tt = t;
     on(t, [this, tt](const Json& d) {
       if (tt == "adminMsg") { banner = jstr(d, "text"); bannerFrom = jstr(d, "from"); bannerUntil = clockSeconds() + 8; }
       else if (tt == "adminNote") flash(jstr(d, "text"), 2);   // (adminnew.js onServer: a gold note)
-      else {   // (adminnew.js releaseLocal: the server cleared its records; here too)
-        const std::string what = jstr(d, "what");
-        if (what == "jail") { profile.erase("jailUntil"); profile.erase("jailReason"); }
-        else if (what == "chase") profile.erase("wanted");
-        else if (what == "impound" && profile.contains("cars") && profile["cars"].is_array()) for (auto& c : profile["cars"]) if (c.is_object()) c.erase("impound");
-        if (host.adminRelease) host.adminRelease(what);
+      else if (jstr(d, "what") == "impound") {   // (adminnew.js releaseLocal: the server cleared its records; here too)
+        if (profile.contains("cars") && profile["cars"].is_array()) for (auto& c : profile["cars"]) if (c.is_object()) c.erase("impound");
+        if (host.adminRelease) host.adminRelease();
       }
     });
   }
@@ -475,7 +472,7 @@ void Multiplayer::leave() {
   raceQueues.clear(); raceQueued.clear(); raceStart_ = Json(); raceDone.clear(); raceResult = Json();
   ride = CarRide{}; mySeat.clear(); skipKey_.clear();
   carSentAny_ = false; keptSig_.clear();
-  heli = Json(); heliRented_ = heliReturning_ = false; heliWasReady_ = -1; heliV_ = "none"; policeSent_ = false;
+  heli = Json(); heliRented_ = heliReturning_ = false; heliWasReady_ = -1; heliV_ = "none";
   banner.clear(); chat.clear();
   host.save->mpWrite = nullptr;
   restoreSave();
@@ -530,11 +527,6 @@ void Multiplayer::applyProfile(const Json& p) {
   s.dayPass = int(jnum(p, "dayPass", -1));
   s.tickets = int(jnum(p, "tickets"));
   s.data("pos") = p.contains("pos") && p["pos"].is_object() ? p["pos"] : Json::object();
-  s.data("jail") = Json::object();
-  if (p.contains("jailUntil") && p["jailUntil"].is_number()) {
-    double left = (p["jailUntil"].get<double>() - net.serverNow()) / 1000;
-    if (left > 1) s.data("jail") = {{"left", left}, {"reason", jstr(p, "jailReason", "Arrested")}};
-  }
   if (p.contains("character") && p["character"].is_string()) {
     std::string ch = p["character"].get<std::string>();
     if (ch == "skier_red" || ch == "skier_blue") s.character = ch;   // (the character picked in the menu otherwise)
@@ -582,11 +574,9 @@ void Multiplayer::push(bool force, bool last) {
   send("secrets", s.data("secrets", Json::array()));
   send("dayPass", s.dayPass);
   send("tickets", std::clamp(s.tickets, 0, 999));
-  // (session.js push) where you were (back there at your next login), a chase under way (it carries on), a rescue
-  // (not carried on online here: none)
+  // (session.js push) where you were (back there at your next login), a rescue (not carried on online here: none)
   const Json& pos = s.data("pos");
   if (pos.is_object() && pos.contains("x") && pos.contains("z") && pos.contains("y") && pos.contains("h")) send("pos", pos);
-  send("wanted", host.wantedNow ? host.wantedNow() : Json());
   send("rescue", Json());
 }
 
@@ -798,21 +788,6 @@ bool Multiplayer::heliFrame(bool onPad, bool flying, bool parkedAway, const dvec
   return !onPad || ready;
 }
 
-void Multiplayer::policeFrame(double dt, const std::vector<std::array<double, 5>>& cars) {
-  if (!active_ || !net.isOpen()) { policeSent_ = false; return; }
-  if (cars.empty()) {
-    if (policeSent_) { policeSent_ = false; net.request("veh", Json{{"k", "police"}, {"off", true}}, [](const net::NetResult&) {}); }
-    return;
-  }
-  if ((policeT_ += dt) < 1.0 / 6 && policeSent_) return;
-  policeT_ = 0;
-  policeSent_ = true;
-  auto r2 = [](double v) { return std::round(v * 100) / 100; };
-  Json list = Json::array();
-  for (const auto& c : cars) list.push_back({r2(c[0]), r2(c[1]), r2(c[2]), r2(c[3]), r2(c[4])});
-  net.send("veh", Json{{"k", "police"}, {"cars", list}});
-}
-
 void Multiplayer::sledFrame(double dt, bool driving, bool hasLast, const dvec3& at, double yaw) {
   if (!active_ || !net.isOpen()) { sledSent_.clear(); return; }
   if (driving) { if (sledSent_ != "drive") { sledSent_ = "drive"; net.request("veh", Json{{"k", "sled"}}, [](const net::NetResult&) {}); } return; }
@@ -830,20 +805,6 @@ void Multiplayer::sledFrame(double dt, bool driving, bool hasLast, const dvec3& 
 void Multiplayer::sledGone() { sledSent_.clear(); if (active_ && net.isOpen()) net.request("veh", Json{{"k", "sled"}, {"off", true}}, [](const net::NetResult&) {}); }
 
 void Multiplayer::towDone() { net.request("towDone", Json::object(), [](const net::NetResult&) {}); }
-void Multiplayer::jail(double seconds, const std::string& reason) {
-  net.request("jail", Json{{"seconds", std::clamp(seconds, 1.0, 300.0)}, {"reason", reason.substr(0, 80)}}, [this](const net::NetResult& r) {
-    if (r.ok && r.d.contains("jailUntil")) profile["jailUntil"] = r.d["jailUntil"];
-  });
-}
-void Multiplayer::policeArrest(bool onFoot) {
-  net.request("policeArrest", Json{{"foot", onFoot}}, [this](const net::NetResult& r) {
-    if (r.ok && r.d.contains("passengers") && r.d["passengers"].is_array() && !r.d["passengers"].empty()) {
-      std::string list;
-      for (auto& n : r.d["passengers"]) if (n.is_string()) list += (list.empty() ? "" : ", ") + n.get<std::string>();
-      flash(list + " arrested with you", 1);
-    }
-  });
-}
 void Multiplayer::chaletFurniture(int id, std::function<void(bool, const Json&)> done) {
   net.request("chaletFurniture", Json{{"id", id}}, [done](const net::NetResult& r) {
     done(r.ok, r.ok && r.d.contains("chalet") && r.d["chalet"].is_object() ? r.d["chalet"].value("furniture", Json::array()) : Json::array());
@@ -1094,7 +1055,7 @@ void Multiplayer::update(double dt, bool paused) {
   if (auto day = dayNow(); day && host.save->day != *day) host.save->day = *day;
   guardMoney();
   if (pushT_ >= 0 && (pushT_ -= dt) <= 0) { pushT_ = -1; push(); }
-  if ((spotT_ -= dt) <= 0) { spotT_ = 5; push(); }   // (your spot and the chase change without a save write: every 5 s, only what changed)
+  if ((spotT_ -= dt) <= 0) { spotT_ = 5; push(); }   // (your spot changes without a save write: every 5 s, only what changed)
   // (session.js sendLook: your character / outfit / skis changed: everyone's avatar of you follows)
   if ((lookT_ -= dt) <= 0 && net.isOpen()) {
     lookT_ = 0.25;

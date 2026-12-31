@@ -84,7 +84,12 @@ gfx::VertexInput MatrixInstanceBatch::input(gfx::Device& d, size_t k, const Prim
   }
   return v;
 }
-static bool anyStreamed(const Model& m) { for (const Material& q : m.materials) if (q.streamed) return true; return false; }
+// (does it matter how near its nearest one stands: for its pictures or for its lighter copies)
+static bool byDistance(const Model& m) {
+  for (const Material& q : m.materials) if (q.streamed) return true;
+  for (const Mesh& e : m.meshes) for (const Primitive& p : e.primitives) if (p.light) return true;
+  return false;
+}
 float MatrixInstanceBatch::nearness(const vec3& o) const {
   if (at_.empty()) return -1;
   float best = 0;
@@ -110,7 +115,7 @@ void MatrixInstanceBatch::upload(gfx::Device& d, const std::vector<Inst>& inst) 
   count_ = uint32_t(std::min<size_t>(inst.size(), capacity_));
   if (count_) d.replaceBuffer(buf_, inst.data(), count_ * sizeof(Inst));
   at_.clear();
-  if (model_ && anyStreamed(*model_)) {
+  if (model_ && byDistance(*model_)) {
     reach_ = glm::length(glm::max(glm::abs(model_->bmin), glm::abs(model_->bmax)));
     at_.reserve(count_);
     for (uint32_t i = 0; i < count_; i++) {
@@ -1091,6 +1096,7 @@ void Renderer::beginFrame(const Camera& cam, const Lighting& L, const dvec3& foc
   cam_ = cam;
   cam_.aspect = float(w_) / float(h_);
   pxPerRad_ = 0.5f * float(h_) / std::tan(glm::radians(std::clamp(cam.fovY, 1.f, 170.f)) * 0.5f);
+  lodTol_ = lodPixels * 2.f * std::tan(glm::radians(std::clamp(cam.fovY, 1.f, 170.f)) * 0.5f) / float(std::max(1, rh_));
   light_ = L;
   items_.clear(); multi_.clear();
   lights_.clear();
@@ -1295,6 +1301,18 @@ void Renderer::askPictures() {
   if (stream->waits()) stream->frame(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());   // (tests: there in this very picture)
 }
 
+// the lightest of a part's levels from `lod` on that strays no more than `tol` (the part's own space)
+static size_t levelFor(const std::vector<Primitive::Lod>& L, int lod, float tol) {
+  size_t l = size_t(std::clamp<int>(lod, 0, int(L.size()) - 1));
+  while (l + 1 < L.size() && L[l + 1].err > 0 && L[l + 1].err <= tol) l++;
+  return l;
+}
+// (and for its shadow: three times as far, the maps are coarser than the picture; where nothing is known, the next one)
+static size_t shadeLevel(const std::vector<Primitive::Lod>& L, size_t lit, float tol, bool next) {
+  if (L.size() > 1 && L.back().err > 0) return levelFor(L, int(lit), tol * 3);
+  return next ? std::min(lit + 1, L.size() - 1) : lit;
+}
+
 void Renderer::submitModel(const Model& m, const dvec3& origin, const mat4& local, const Pose* pose, bool castShadow, int lod, bool visible) {
   mat4 rel = glm::translate(mat4(1), vec3(origin - cam_.pos)) * local;
   // (its shadow as one piece, once that is made: the parts in it then cast nothing by themselves)
@@ -1306,16 +1324,13 @@ void Renderer::submitModel(const Model& m, const dvec3& origin, const mat4& loca
     for (const Primitive& p : m.meshes[size_t(n.mesh)].primitives) {
       const bool inShell = sh && k0 < sh->has.size() && sh->has[k0];
       k0++;
-      if (inShell && !visible && !m.materialFor(p.material, std::min<int>(lod, int(p.lods.size()) - 1)).streamed) continue;
+      const auto& LV = p.levels();
+      if (inShell && !visible && !m.materialFor(p.material, std::min<int>(lod, int(LV.size()) - 1)).streamed) continue;
       Item it{};
       it.kind = Item::Kind::Mesh;
       it.src = &m;
       it.vi = p.input;
-      const auto& L = p.lods[size_t(std::min<int>(lod, int(p.lods.size()) - 1))];
-      it.first = L.first; it.count = L.count;
-      const auto& SL = p.lods[size_t(std::min<int>(lod + 1, int(p.lods.size()) - 1))];
-      it.sFirst = SL.first; it.sCount = SL.count;
-      it.mat = &m.materialFor(p.material, std::min<int>(lod, int(p.lods.size()) - 1));
+      it.mat = &m.materialFor(p.material, std::min<int>(lod, int(LV.size()) - 1));
       it.skinned = p.skinned && pose && !pose->joints.empty();
       it.joints = it.skinned ? &pose->joints : nullptr;
       it.model = it.skinned ? rel : rel * (pose && pose->global.size() == m.nodes.size() ? pose->global[i] : mat4(1));
@@ -1328,8 +1343,12 @@ void Renderer::submitModel(const Model& m, const dvec3& origin, const mat4& loca
         it.model = rel * g;
       }
       it.sphere = it.skinned ? vec4(vec3(rel[3]), 2.5f) : boundsSphere(it.model, p.bmin, p.bmax);
-      const float far = std::max(0.f, glm::length(vec3(it.sphere)) - it.sphere.w);
-      if (it.mat->streamed && p.uvSpan > 0) it.span = p.uvSpan * sizeOf(it.model) / std::max(0.5f, far);
+      const float far = std::max(0.f, glm::length(vec3(it.sphere)) - it.sphere.w), size = sizeOf(it.model);
+      const float tol = it.sphere.w < 0 ? 0.f : far * lodTol_ / std::max(1e-9f, size);
+      const size_t l = levelFor(LV, lod, tol), sl = shadeLevel(LV, l, tol, true);
+      it.first = LV[l].first; it.count = LV[l].count;
+      it.sFirst = LV[sl].first; it.sCount = LV[sl].count;
+      if (it.mat->streamed && p.uvSpan > 0) it.span = p.uvSpan * size / std::max(0.5f, far);
       it.dist = far;
       it.shadow = castShadow && !inShell;
       it.main = visible;
@@ -1343,11 +1362,12 @@ void Renderer::submitModel(const Model& m, const dvec3& origin, const mat4& loca
     it.kind = Item::Kind::Mesh;
     it.src = &m;
     it.vi = sh->input;
-    const auto& L = sh->lods[size_t(std::min<int>(lod + 1, int(sh->lods.size()) - 1))];
-    it.first = it.sFirst = L.first; it.count = it.sCount = L.count;
     it.mat = &solidMat_;
     it.model = rel;
     it.sphere = boundsSphere(rel, m.bmin, m.bmax);
+    const float tol = it.sphere.w < 0 ? 0.f : std::max(0.f, glm::length(vec3(it.sphere)) - it.sphere.w) * lodTol_ / std::max(1e-9f, sizeOf(rel));
+    const auto& L = sh->lods[shadeLevel(sh->lods, size_t(std::clamp<int>(lod, 0, int(sh->lods.size()) - 1)), tol, true)];
+    it.first = it.sFirst = L.first; it.count = it.sCount = L.count;
     it.shadow = true;
     it.main = false;
     if (L.count) items_.push_back(it);
@@ -1379,12 +1399,13 @@ void Renderer::submitInstances(const InstanceBatch& b, const mat4& fit, int lod,
       it.kind = Item::Kind::Instanced;
       it.src = &m;
       it.vi = b.inputs()[k++];
-      const auto& L = p.lods[size_t(std::min<int>(lod, int(p.lods.size()) - 1))];
+      const auto& LV = p.levels();
+      const auto& L = LV[size_t(std::min<int>(lod, int(LV.size()) - 1))];
       it.first = L.first; it.count = L.count; it.instances = b.count();
       // (the shadow pass draws the next lighter LOD, as submitModel: a 20k-triangle spruce casts as its 8k copy)
-      const auto& SL = p.lods[size_t(std::min<int>(lod + 1, int(p.lods.size()) - 1))];
+      const auto& SL = LV[size_t(std::min<int>(lod + 1, int(LV.size()) - 1))];
       it.sFirst = SL.first; it.sCount = SL.count;
-      it.mat = &m.materialFor(p.material, std::min<int>(lod, int(p.lods.size()) - 1));
+      it.mat = &m.materialFor(p.material, std::min<int>(lod, int(LV.size()) - 1));
       it.model = fit * g;
       it.shadow = castShadow;
       it.main = visible;
@@ -1401,8 +1422,9 @@ void Renderer::submitInstances(const MatrixInstanceBatch& b, const dvec3& origin
   const Model& m = *b.model();
   size_t k = 0;
   vec3 o = vec3(origin - cam_.pos);
-  const float near = (visible || castShadow) && stream ? b.nearness(o) : -1.f;
+  const float near = visible || castShadow ? b.nearness(o) : -1.f;
   const ShadowShell* sh = castShadow && !matOverride ? m.castShell() : nullptr;
+  auto tolOf = [&](const mat4& g) { return near > 0 ? lodTol_ / (near * std::max(1e-9f, sizeOf(g))) : 0.f; };
   size_t k0 = 0;
   for (size_t i = 0; i < m.nodes.size(); i++) {
     if (m.nodes[i].mesh < 0) continue;
@@ -1415,18 +1437,19 @@ void Renderer::submitInstances(const MatrixInstanceBatch& b, const dvec3& origin
       if (k >= b.parts()) break;
       const bool inShell = sh && k0 < sh->has.size() && sh->has[k0];
       k0++;
-      if (inShell && !visible && !(near >= 0 && p.uvSpan > 0)) { k++; continue; }
+      if (inShell && !visible && !(stream && near >= 0 && p.uvSpan > 0)) { k++; continue; }
       Item it{};
       it.kind = Item::Kind::InstMat;
       it.src = &m;
       it.vi = b.input(*dev_, k++, p);
-      const auto& L = p.lods[size_t(std::min<int>(lod, int(p.lods.size()) - 1))];
-      it.first = L.first; it.count = L.count; it.instances = b.count();
-      const auto& SL = p.lods[size_t(std::min<int>(cascade == -2 ? lod + 1 : lod, int(p.lods.size()) - 1))];   // (buildings: the light copy casts, as submitModel)
-      it.sFirst = SL.first; it.sCount = SL.count;
-      it.mat = matOverride ? matOverride : &m.materialFor(p.material, std::min<int>(lod, int(p.lods.size()) - 1));
+      const auto& LV = p.levels();
+      const float tol = tolOf(g);
+      const size_t l = levelFor(LV, lod, tol), sl = shadeLevel(LV, l, tol, cascade == -2);   // (buildings: the light copy casts, as submitModel)
+      it.first = LV[l].first; it.count = LV[l].count; it.instances = b.count();
+      it.sFirst = LV[sl].first; it.sCount = LV[sl].count;
+      it.mat = matOverride ? matOverride : &m.materialFor(p.material, std::min<int>(lod, int(LV.size()) - 1));
       it.model = g;
-      if (near >= 0 && p.uvSpan > 0) it.span = p.uvSpan * sizeOf(g) * near;
+      if (stream && near >= 0 && p.uvSpan > 0) it.span = p.uvSpan * sizeOf(g) * near;
       it.origin = o;
       it.shadow = castShadow && !inShell && it.mat->alpha != Material::Alpha::Blend;
       it.main = visible;
@@ -1441,7 +1464,7 @@ void Renderer::submitInstances(const MatrixInstanceBatch& b, const dvec3& origin
     it.kind = Item::Kind::InstMat;
     it.src = &m;
     it.vi = b.shellInput(*dev_, *sh);
-    const auto& L = sh->lods[size_t(std::min<int>(cascade == -2 ? lod + 1 : lod, int(sh->lods.size()) - 1))];
+    const auto& L = sh->lods[shadeLevel(sh->lods, size_t(std::clamp<int>(lod, 0, int(sh->lods.size()) - 1)), tolOf(mat4(1)), cascade == -2)];
     it.first = it.sFirst = L.first; it.count = it.sCount = L.count; it.instances = b.count();
     it.mat = &solidMat_;
     it.origin = o;
@@ -1502,7 +1525,7 @@ void Renderer::setMaterial(const Material& m, bool pine, float height) {
   vec3 em = m.emissive * (m.emissiveNight.x + m.emissiveNight.y * light_.night);
   dev_->setVec3("uEmissive", glm::value_ptr(em));
   dev_->bindTexture(U_EMISSIVE, m.shading == 14 && !m.emissiveTex && m.detailTex ? m.detailTex : m.emissiveTex ? m.emissiveTex : white_);
-  vec4 f2(m.vertexColor ? 1.f : 0.f, m.emissiveTex ? 1.f : 0.f, m.glow, m.colorSqrt ? 1.f : 0.f);
+  vec4 f2(m.ownShade ? 2.f : m.vertexColor ? 1.f : 0.f, m.emissiveTex ? 1.f : 0.f, m.glow, m.colorSqrt ? 1.f : 0.f);
   dev_->setVec4("uFlags2", glm::value_ptr(f2));
   // shading kind: pine (vegetation.js), Meshy detail (meshylook.js), glass
   int kind = 0;
@@ -1535,7 +1558,7 @@ void Renderer::setMaterial(const Material& m, bool pine, float height) {
   static const float STR[5] = {0, 0.35f, 0.45f, 0.5f, 0.5f}, FAR[5] = {1, 16, 22, 28, 34};
   vec4 f3(float(m.paint), float(kind), height, m.lumNorm);
   dev_->setVec4("uFlags3", glm::value_ptr(f3));
-  vec4 f4(m.paint == 1 && set_.fx >= 1 ? 1.f : m.clearcoat, kind == 2 && !dbgNoGrain_ ? STR[set_.fx] : 0.f, FAR[set_.fx], kind == 2 ? (dbgNoPlank_ ? 0.f : m.bump) : float(m.roadSnow));
+  vec4 f4(m.clearcoat < 0 ? 0.f : m.paint == 1 && set_.fx >= 1 ? 1.f : m.clearcoat, kind == 2 && !dbgNoGrain_ ? STR[set_.fx] : 0.f, FAR[set_.fx], kind == 2 ? (dbgNoPlank_ ? 0.f : m.bump) : float(m.roadSnow));
   dev_->setVec4("uFlags4", glm::value_ptr(f4));
   dev_->setVec4("uFanBase", glm::value_ptr(m.fanBase));   // (fans.js crowd people: recolour, screen-door fade)
   dev_->setVec4("uFanCol", glm::value_ptr(m.fanCol));
@@ -1545,8 +1568,9 @@ void Renderer::setMaterial(const Material& m, bool pine, float height) {
 static const bool TRILOG = std::getenv("SKI_LEGACY_TRILOG") != nullptr;
 static std::map<std::string, std::array<uint64_t, 3>> triLog, drawLog;
 static uint64_t progLog = 0, matLog = 0;
-static void triCount(const Model* m, const char* kind, int pass, uint64_t n) {
-  const std::string k = m && !m->name.empty() ? m->name : std::string(kind);
+static void triCount(const Model* m, const char* kind, int pass, uint64_t n, const Material* q = nullptr) {
+  std::string k = m && !m->name.empty() ? m->name : std::string(kind);
+  if (q && !(m && !m->name.empty())) k += "(" + (q->name.empty() ? "sh" + std::to_string(q->shading) + (q->baseTex ? " tex" : "") : q->name) + " " + std::to_string(m ? int((m->bmax.x - m->bmin.x) + (m->bmax.z - m->bmin.z)) / 2 : 0) + "m)";
   triLog[k][size_t(pass)] += n / 3; drawLog[k][size_t(pass)]++;
 }
 static void triReport() {
@@ -1557,7 +1581,7 @@ static void triReport() {
   for (auto& e : v) all += sum(e.second);
   std::string o;
   char b[200];
-  for (size_t i = 0; i < v.size() && i < 24; i++) { std::snprintf(b, sizeof b, "  %s %llu+%llu+%llu", v[i].first.c_str(), (unsigned long long)v[i].second[0] / 1000, (unsigned long long)v[i].second[1] / 1000, (unsigned long long)v[i].second[2] / 1000); o += b; }
+  for (size_t i = 0; i < v.size() && i < 110; i++) { std::snprintf(b, sizeof b, "  %s %llu+%llu+%llu", v[i].first.c_str(), (unsigned long long)v[i].second[0] / 1000, (unsigned long long)v[i].second[1] / 1000, (unsigned long long)v[i].second[2] / 1000); o += b; }
   SL_INFO("[tris] %lluk (model main+shadows+depth, thousands):%s", (unsigned long long)all / 1000, o.c_str());
   triLog.clear();
   v.assign(drawLog.begin(), drawLog.end());
@@ -1565,7 +1589,7 @@ static void triReport() {
   std::array<uint64_t, 3> t{};
   for (auto& e : v) for (size_t k = 0; k < 3; k++) t[k] += e.second[k];
   o.clear();
-  for (size_t i = 0; i < v.size() && i < 60; i++) { std::snprintf(b, sizeof b, "  %s %llu+%llu+%llu", v[i].first.c_str(), (unsigned long long)v[i].second[0], (unsigned long long)v[i].second[1], (unsigned long long)v[i].second[2]); o += b; }
+  for (size_t i = 0; i < v.size() && i < 140; i++) { std::snprintf(b, sizeof b, "  %s %llu+%llu+%llu", v[i].first.c_str(), (unsigned long long)v[i].second[0], (unsigned long long)v[i].second[1], (unsigned long long)v[i].second[2]); o += b; }
   SL_INFO("[draws] %llu main + %llu shadows + %llu depth, %zu models, %llu changes of program, %llu of material:%s", (unsigned long long)t[0], (unsigned long long)t[1], (unsigned long long)t[2], v.size(),
           (unsigned long long)progLog, (unsigned long long)matLog, o.c_str());
   drawLog.clear(); progLog = matLog = 0;
@@ -1673,7 +1697,7 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
   const uint32_t inst = it.instances * uint32_t(std::max(1, n));
   if (it.kind == Item::Kind::InstMat) dev_->setVec3("uInstOrigin", glm::value_ptr(it.origin));
   if (it.skinned && it.joints) dev_->setMat4("uJoints[0]", glm::value_ptr((*it.joints)[0]), int(std::min<size_t>(64, it.joints->size())));
-  if (TRILOG) triCount(it.src, "mesh", shadowPass ? 1 : 0, uint64_t(shadowPass && it.sCount ? it.sCount : it.count) * inst);
+  if (TRILOG) triCount(it.src, "mesh", shadowPass ? 1 : 0, uint64_t(shadowPass && it.sCount ? it.sCount : it.count) * inst, it.mat);
   if (shadowPass && it.sCount) dev_->drawIndexed(it.vi, gfx::IndexType::U32, it.sCount, it.sFirst, inst);
   else dev_->drawIndexed(it.vi, gfx::IndexType::U32, it.count, it.first, inst);
 }
@@ -1705,7 +1729,7 @@ void Renderer::drawPrepass(const Item& it, gfx::PipelineState& ps, gfx::Program&
   p.alphaToCoverage = set_.msaa > 1 && it.mat->alpha == Material::Alpha::Mask;
   dev_->setPipeline(p);
   dev_->setMat4("uModel", glm::value_ptr(it.model));
-  if (TRILOG) triCount(it.src, "mesh", 2, uint64_t(it.count) * it.instances);
+  if (TRILOG) triCount(it.src, "mesh", 2, uint64_t(it.count) * it.instances, it.mat);
   dev_->drawIndexed(it.vi, gfx::IndexType::U32, it.count, it.first, it.instances);
 }
 
@@ -2010,6 +2034,12 @@ void Renderer::snowPass() {
   dev_->setVec4("uSnowOff", glm::value_ptr(off));
   dev_->setVec4("uSnowP", glm::value_ptr(p));
   dev_->setVec4("uSnowVel", glm::value_ptr(v));
+  {   // (from the camera to the cabin's own box, -1 .. 1; all outside where there is none)
+    const dvec3 mid = dvec3(dryLo_ + dryHi_) * 0.5, half = glm::max(dvec3(dryHi_ - dryLo_) * 0.5, dvec3(1e-3));
+    const glm::dmat4 M = glm::scale(glm::dmat4(1), 1.0 / half) * glm::translate(glm::dmat4(1), -mid) * glm::inverse(dryM_) * glm::translate(glm::dmat4(1), cam_.pos);
+    const mat4 D = dryOn_ ? mat4(M) : mat4(0.f);
+    dev_->setMat4("uSnowDry", glm::value_ptr(D));
+  }
   // (the flakes are ranked: a snowfall of s draws the first s of the preset's flakes, atmosphere.js aRank < uSnow)
   uint32_t n = uint32_t(std::clamp(int(std::ceil(float(snowN_) * std::min(1.f, snowfall_.amount))), 1, snowN_));
   dev_->drawIndexed(snowVi_, gfx::IndexType::U16, 6, 0, n);

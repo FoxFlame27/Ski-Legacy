@@ -30,13 +30,13 @@ const char* BOT_NAMES[16] = {
 };
 
 const Difficulty DIFFS[4] = {
-  {"easy", "Easy", {1.16, 1.18, 1.21, 1.24, 1.27, 1.3, 1.33, 1.36, 1.39, 1.42, 1.45, 1.48, 1.51, 1.55}, 13.5, {0.3, 0.6}, 5.5, 15,
+  {"easy", "Easy", {0.985, 1.005, 1.03, 1.055, 1.08, 1.105, 1.13, 1.155, 1.185, 1.215, 1.245, 1.28, 1.315, 1.36}, 13.5, {0.3, 0.6}, 5.5, 15,
    {0.32, 0.62}, {2.3, 2.8}, 5, 1.0 / 30, 1, 0, 1.07},
-  {"medium", "Medium", {1.04, 1.06, 1.08, 1.1, 1.12, 1.14, 1.16, 1.18, 1.2, 1.22, 1.24, 1.26, 1.28, 1.3}, 17.5, {0.6, 0.85}, 9, 13,
+  {"medium", "Medium", {0.955, 0.972, 0.99, 1.008, 1.026, 1.045, 1.065, 1.085, 1.107, 1.13, 1.155, 1.18, 1.21, 1.245}, 17.5, {0.6, 0.85}, 9, 13,
    {0.18, 0.4}, {2.7, 3.2}, 6, 1.0 / 55, 0.75, 0, 1.07},
-  {"hard", "Hard", {0.99, 1.0, 1.01, 1.02, 1.03, 1.04, 1.05, 1.06, 1.07, 1.08, 1.09, 1.1, 1.11, 1.13}, 21, {0.82, 1.0}, 12, 11,
+  {"hard", "Hard", {0.925, 0.94, 0.955, 0.97, 0.985, 1.0, 1.015, 1.03, 1.047, 1.065, 1.083, 1.103, 1.125, 1.15}, 21, {0.82, 1.0}, 12, 11,
    {0.08, 0.22}, {3.1, 3.6}, 7, 1.0 / 110, 0.55, 0, 1.07},
-  {"superhard", "Superhard", {0.958, 0.964, 0.97, 0.975, 0.98, 0.985, 0.99, 0.995, 1.0, 1.005, 1.01, 1.017, 1.025, 1.035}, 23, {0.94, 1.0}, 13.5, 10,
+  {"superhard", "Superhard", {0.89, 0.9, 0.912, 0.924, 0.936, 0.948, 0.96, 0.973, 0.986, 1.0, 1.015, 1.03, 1.047, 1.065}, 23, {0.94, 1.0}, 13.5, 10,
    {0.05, 0.12}, {3.4, 3.9}, 7.5, 1.0 / 260, 0.4, 0.6, 1.1},
 };
 
@@ -502,14 +502,17 @@ void paramsAt(const Track& tr, const Difficulty& D, const Spec& sp, double corne
 } // namespace
 
 // The AI field for a race: names, abilities, racing lines and physics, calibrated so each bot's clean run lands on its
-// difficulty target relative to the reference (ideal player) run. The reference skier rides a ski between the
+// difficulty target. (The user, Dec 31: "why are the bots way faster": the targets were shares of the reference, an ideal
+// player at the limit all the way down, which nobody at the keys comes within a fifth of. They are shares of an everyday
+// run now, times how you ski; never better than the snow allows: the reference.) That skier rides a ski between the
 // player's and the 'sport' ski (calibrationSki), so better skis keep GEAR_SHARE of their raw advantage.
-Field createField(const Track& tr, int ai, int count, uint32_t seed, double playerSkiSpeed, double playerSkiGrip) {
+Field createField(const Track& tr, int ai, int count, uint32_t seed, double playerSkiSpeed, double playerSkiGrip, double form) {
   const Difficulty& D = difficulty(ai);
   Mulberry32 rnd(seed);
   Field F;
   const double sp = std::isfinite(playerSkiSpeed) && playerSkiSpeed > 0 ? playerSkiSpeed : 1, gr = std::isfinite(playerSkiGrip) && playerSkiGrip > 0 ? playerSkiGrip : 1;
   F.refTime = referenceTime(tr, lerp(REF_SKI_SPEED, sp, GEAR_SHARE), lerp(REF_SKI_GRIP, gr, GEAR_SHARE));
+  F.parTime = F.refTime * EVERYDAY * clampd(form, 0.75, 1.5);
   std::vector<std::string> names(BOT_NAMES, BOT_NAMES + 16);
   for (int i = int(names.size()) - 1; i > 0; i--) { const int j = int(std::floor(rnd.next() * (i + 1))); std::swap(names[size_t(i)], names[size_t(j)]); }
   // `count` target paces spread over the difficulty's range (fieldPaces), fastest first, then shuffled
@@ -544,7 +547,7 @@ Field createField(const Track& tr, int ai, int count, uint32_t seed, double play
     const double cornerK = lerp(0.88, 1.12, spc.ab.cornering), dragK = lerp(1.06, 0.94, spc.ab.gliding), muK = lerp(1.04, 0.96, spc.ab.gliding);
     const double reaction = lerp(D.reaction[1], D.reaction[0], spc.ab.start), push = lerp(D.push[0], D.push[1], spc.ab.start);
     // calibrate the pace so the clean run hits the target time (12 halvings: ~0.02% of the pace)
-    const double target = F.refTime * spc.targetPace;
+    const double target = std::max(F.refTime * (0.985 + 0.004 * spc.index), F.parTime * spc.targetPace);
     double lo = 0.3, hi = D.paceMax;   // (an Easy field rides well below its full potential)
     Params P;
     for (int it = 0; it < 12; it++) {
@@ -907,8 +910,8 @@ void BotRacer::decide(double dt, const std::vector<Racer>& racers) {
     const double k = tr.sample(spec.path.k, s + 8);
     mistakeOff = -(k != 0 ? sgn(k) : 1.0) * mistake.mag * env;   // drift to the outside of the turn
   }
-  // mild rubber band (set by the session): +-3% so races stay close
-  rb += (clampd(rbTarget, 0.97, 1.03) - rb) * std::min(1.0, dt / 2);
+  // mild rubber band (set by the session) so races stay close
+  rb += (clampd(rbTarget, 0.95, 1.03) - rb) * std::min(1.0, dt / 2);
 }
 
 // After the line: no racing, but keep clear of everyone in the finish area (incl. the player). Racers ahead in my

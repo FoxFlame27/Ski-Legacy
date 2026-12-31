@@ -17,9 +17,18 @@ static std::string fmtMoney(int64_t v) {
 
 void Hud::flash(const std::string& text, Flash kind, double now, double ms) {
   if (text.empty()) return;
-  flashText_ = text; flashKind_ = kind; flashAt_ = now;
+  if (flashLive_ || text != flashText_ || now > flashUntil_) flashAt_ = now;   // (the same words again: they stay, they don't run in anew)
+  flashText_ = text; flashKind_ = kind; flashLive_ = false;
   // (the user: "make all notifications stay longer": at least 5.5 s, the longer ones 2.25x)
   flashUntil_ = now + std::max(5.5, ms * 2.25 / 1000.0);
+}
+void Hud::status(const std::string& text, Flash kind, double now) {
+  if (text.empty()) return;
+  const bool there = now < flashUntil_ + 0.2;
+  if (there && !flashLive_ && now < flashAt_ + 2.4) return;   // (a message just come: read that first)
+  if (!there || !flashLive_) flashAt_ = now;
+  flashText_ = text; flashKind_ = kind; flashLive_ = true;
+  flashUntil_ = now + 0.55;
 }
 
 void Hud::controlsHint(double now, double secs) { hintAt_ = now; hintUntil_ = now + secs; }
@@ -196,7 +205,9 @@ void Hud::draw(Ui& ui, const HudFrame& f, Save& save, const Input& in, double no
     std::vector<std::string> ls = wrap(ui, flashText_, fs, UiFont::Cond, std::min(W * 0.6f, 620 * q));
     float tw = 0;
     for (auto& l : ls) tw = std::max(tw, keyedWidth(ui, l, fs, UiFont::Cond));
-    const float h = 10 * q + lh * float(ls.size()), lead = 12 * q, w = lead + LEAN * h + tw + 26 * q, x = W / 2 - (w + LEAN * h) / 2;
+    const float h = 10 * q + lh * float(ls.size()), lead = 12 * q, wantW = lead + LEAN * h + tw + 26 * q;
+    flashW_ = now - flashAt_ < 0.05 || flashW_ <= 0 ? wantW : flashW_ + (wantW - flashW_) * float(1 - std::exp(-dt * 16));
+    const float w = std::max(flashW_, wantW - 14 * q), x = W / 2 - (w + LEAN * h) / 2;
     // (clear of what is above it: a sign, the compass, a race's gate; it glides when that comes or goes)
     const float top = f.inRace ? 58 * s : guided ? 88 * s : f.waypoint && !aside ? 70 * s : 24 * s;
     if (flashY_ < 0 || now - flashAt_ < 0.05) flashY_ = top;

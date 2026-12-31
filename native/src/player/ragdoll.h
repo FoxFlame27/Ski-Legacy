@@ -34,11 +34,11 @@ public:
   void step(double dt);
   void stop() { on_ = false; rest_ = false; lost[0] = lost[1] = false; }
   /// the body gets up: only the loose skis go on (nothing left to do: stopped)
-  void letGo() { rest_ = true; if (!lost[0] && !lost[1]) on_ = false; }
+  void letGo() { rest_ = true; lay_ = com_; if (!lost[0] && !lost[1]) on_ = false; }
   bool body() const { return on_ && !rest_; }
   /// carried along by dv (m/s) as a whole, the loose skis not: a body whose way is known from elsewhere (another player's)
   void carry(const V3& dv);
-  void follow(const V3& c) { com_ = c; }   // (where the body is now: a loose ski above it comes down to it)
+  void follow(const V3& c) { com_ = c; }   // (where the body is now)
   V3 skiAt(int s) const { return (x_[TipL + s] + x_[TaiL + s]) * 0.5; }
   bool on() const { return on_; }
   DollPose pose(double alpha) const;      // between the last two steps
@@ -52,6 +52,7 @@ public:
   /// a binding that let go: the ski slides on alone (stepped here as long as the ragdoll is)
   bool lost[2]{false, false};
   bool bindings = true;                   // (off: they never open)
+  void open(int s) { if (ski_[s]) { ski_[s] = false; lost[s] = true; lostAt[s] = t_; } }
   double lostAt[2]{0, 0};
 
   enum P { Pel, Che, Hea, HipL, HipR, KneL, KneR, AnkL, AnkR, ToeL, ToeR, ShoL, ShoR, ElbL, ElbR, HanL, HanR, TipL, TipR, TaiL, TaiR, N };
@@ -61,6 +62,7 @@ private:
   void sub(double h);
   void loose(double h);
   double looseMu(int s) const;
+  void tether(int s, double h);
   void link(int a, int b, double len, double k = 1);
   void range(int a, int b, double lo, double hi);
   /// two parts turned against each other about an axis by `angle` in all, each about its own middle, the lighter one more:
@@ -72,7 +74,7 @@ private:
   V3 gn_[N]; double gy_[N]{}, gx_[N]{}, gz_[N]{};   // (the snow's plane under each point, this step)
   struct Len { double pc, ch, hh, ss, ph, cs, thigh[2], shin[2], foot[2], kt[2], upper[2], fore[2], hs[2], hx[2], hh2, tipA[2], taiA[2], tipK[2], taiK[2], len[2], tipT[2]; } L_{};
   V3 skiUp_[2], lastUp_[2];
-  V3 com_{0}, vcom_{0};
+  V3 com_{0}, vcom_{0}, lay_{0};     // (lay: where the body came to lie; its loose skis come to rest round there)
   double w_ = 0, t_ = 0, quiet_ = 0, load_[2]{0, 0}, grip_[2]{1, 1};
   bool on_ = false, rest_ = false, ski_[2]{false, false};
   unsigned rnd_ = 1;

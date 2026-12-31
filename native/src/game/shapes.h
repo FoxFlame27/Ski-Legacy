@@ -1,5 +1,5 @@
 // Small procedural 3D pieces the Phase 5 systems draw at run time (the job parcel, gate flags of the guide, the race
-// guide's glowing pillar and pennants, the police helicopter's searchlight cone, ring markers, the snowflakes, the
+// guide's glowing pillar and pennants, the helicopter's landing light beam, ring markers, the snowflakes, the
 // chalet's walls and the build mode's blueprint ghost): unit shapes (box, cylinder, cone, quad, sphere) built once per
 // colour / emissive / opacity and drawn at any transform. Plus an instanced batch helper for many copies (snowfall).
 #pragma once

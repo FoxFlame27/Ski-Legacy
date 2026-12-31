@@ -5,6 +5,7 @@
 #include "core/assets_path.h"
 #include "core/log.h"
 #include "engine/asset_manager.h"
+#include "engine/shadow_shell.h"
 #include "engine/mesh_kit.h"
 #include "engine/texcompress.h"
 #include "gfx/gfx.h"
@@ -261,6 +262,30 @@ std::vector<glm::dmat4> instList(const nlohmann::json& e, const std::vector<uint
   return out;
 }
 
+// (a packed mesh whole, as engine/lighten takes it: place, normal, picture, colour)
+ShellPart wholePart(const uint8_t* bin, const nlohmann::json& m, Primitive& p, const Material& mat, const std::vector<float>& errs) {
+  ShellPart s;
+  const size_t verts = m["verts"], tris = m["tris"], vOff = m["vOff"], iOff = m["iOff"];
+  s.stride = 11; s.col = 8; s.uv = mat.baseTex || mat.normalTex || mat.mrTex || mat.emissiveTex ? 6 : -1;
+  s.verts.resize(verts * 11);
+  for (size_t i = 0; i < verts; i++) {
+    const uint8_t* q = bin + vOff + i * 28;
+    float* o = &s.verts[i * 11];
+    std::memcpy(o, q, 12);
+    for (int k = 0; k < 3; k++) o[3 + k] = float(int8_t(q[12 + k])) / 127.f;
+    std::memcpy(o + 6, q + 16, 8);
+    for (int k = 0; k < 3; k++) { const float c = float(q[24 + k]) / 255.f; o[8 + k] = c * c; }
+  }
+  std::vector<uint32_t> idx(tris * 3);
+  if (m.value("i16", false)) { const uint16_t* s16 = reinterpret_cast<const uint16_t*>(bin + iOff); for (size_t i = 0; i < idx.size(); i++) idx[i] = s16[i]; }
+  else std::memcpy(idx.data(), bin + iOff, idx.size() * 4);
+  s.lods.push_back(std::move(idx));
+  s.errs = errs;
+  s.ibo = p.ibo;
+  s.light = p.light = std::make_shared<std::vector<Primitive::Lod>>();
+  return s;
+}
+
 std::shared_ptr<Model> modelFromBin(gfx::Device& dev, const uint8_t* bin, size_t binSize, const nlohmann::json& m, const Material& mat,
                                     dvec3* bmin = nullptr, dvec3* bmax = nullptr, bool solid = false) {
   size_t verts = m["verts"], tris = m["tris"], vOff = m["vOff"], iOff = m["iOff"];
@@ -341,9 +366,10 @@ std::shared_ptr<Model> Resort::roomModel(const std::string& id) const {
 
 std::shared_ptr<Model> Resort::transportModel(const nlohmann::json& parts) { return partsModel(parts, tbin_, tmats_); }
 
-std::shared_ptr<Model> Resort::partsModel(const nlohmann::json& parts, const std::vector<uint8_t>& bin, const std::vector<Material>& mats) {
+std::shared_ptr<Model> Resort::partsModel(const nlohmann::json& parts, const std::vector<uint8_t>& bin, const std::vector<Material>& mats, bool light) {
   auto model = std::make_shared<Model>();
   Mesh mesh;
+  std::vector<const nlohmann::json*> of;
   for (auto& p : parts) {
     int mi = p["mat"];
     auto m = modelFromBin(dev_, bin.data(), bin.size(), p, mi >= 0 && size_t(mi) < mats.size() ? mats[size_t(mi)] : Material{});
@@ -353,12 +379,21 @@ std::shared_ptr<Model> Resort::partsModel(const nlohmann::json& parts, const std
     model->materials.push_back(m->materials[0]);
     model->bmin = glm::min(model->bmin, pr.bmin); model->bmax = glm::max(model->bmax, pr.bmax);
     mesh.primitives.push_back(std::move(pr));
+    of.push_back(&p);
   }
   if (mesh.primitives.empty()) return nullptr;
   model->meshes.push_back(std::move(mesh));
   Node n; n.mesh = 0;
   model->nodes.push_back(n);
   model->roots.push_back(0);
+  if (light) {
+    const vec3 e = model->bmax - model->bmin;
+    std::vector<float> errs = STRAYS;
+    for (float& q : errs) q *= std::max({e.x, e.y, e.z});
+    std::vector<ShellPart> sp;
+    for (size_t i = 0; i < of.size(); i++) { Primitive& p = model->meshes[0].primitives[i]; sp.push_back(wholePart(bin.data(), *of[i], p, model->materials[size_t(p.material)], errs)); }
+    shells::want(model, std::move(sp), 0, errs);
+  }
   return model;
 }
 
@@ -453,13 +488,13 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
 
   ModelLoadOptions mo;
   mo.maxTextureSize = 1024;
-  mo.lodRatios = {0.3f, 0.08f};   // lighter copies for props seen from some way off / from afar
+  mo.lodErrs = STRAYS;   // lighter copies for props seen from some way off / from afar
   // (the buildings you walk up to on the plaza keep their 2048 px colour maps: +17 MB each over the 1024 px copies,
   // four of them; everything else stays in the 1024 px budget)
   auto optFor = [mo, this](const std::string& name) {
     ModelLoadOptions o = mo;
     o.solid = true;
-    if (name == "rental_shop" || name == "hotel_chalet" || name == "ticket_booth" || name == "market_stall") o.colorTextureSize = 2048;
+    if (name == "rental_shop" || name == "hotel_chalet" || name == "market_stall") o.colorTextureSize = 2048;
     // (Nov 17, the user: "all buildings glitch and overlap when you're far away") the native village's Meshy houses:
     // their far copy at 8% fell to the sloppy simplifier (the UV seams stop the clean one) and melted into shards;
     // a gentler copy by the clean simplifier only
@@ -468,30 +503,30 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
       ModelLoadOptions t = mo;
       const int cap = textureCap < 2048 ? 2048 : 4096;
       const bool house = name.rfind("rail/station_", 0) == 0;
-      t.solid = true; t.keepShape = true; t.lodSloppy = false; t.lodRatios = {0.4f, 0.12f, 0.03f};
+      t.solid = true; t.keepShape = true; t.lodSloppy = false;
       if (house && name.find("_lit") == std::string::npos) { t.colorTextureSize = 4096; t.capFloor = cap; }
       else if (name == "rail/platform_roof") { t.colorTextureSize = 4096; t.capFloor = 2048; }
       else if (name == "rail/shelter") t.colorTextureSize = 2048;
       return t;
     }
-    if (name == "village/clinic" || name == "village/autohaus_out" || name.rfind("village/skishop_", 0) == 0) { o.lodSloppy = false; o.lodRatios = {0.3f, 0.08f, 0.025f}; o.colorTextureSize = 4096; }   // (modelled, baked at 4096)
+    if (name == "village/clinic" || name == "village/autohaus_out" || name.rfind("village/skishop_", 0) == 0) { o.lodSloppy = false; o.colorTextureSize = 4096; }   // (modelled, baked at 4096)
     // (Dec 26, the user: the hotel's front "smeared into stripes") no house is thinned past what moves its shape or its
     // texture by a few cm, whatever the preset's triangle budget, and the baked sheets keep enough pixels to be sharp:
     // 4096 px (75 a metre on the big hotel; it was cut to 2048 by the preset's cap), 2048 on the small presets (it was 512)
     if (name.rfind("village/", 0) == 0) o.keepShape = true;
     if (const WindowPlan* w = windowPlan(name)) o.part = [w](const std::string& mat, std::vector<float>& vb, int stride, std::vector<uint32_t>& ix) { return windowPart(*w, mat, vb, stride, ix); };
     const int sheet = textureCap < 2048 ? 2048 : 4096;
-    if (name == "village/clinic" || name == "village/autohaus_out" || name == "village/police_station" || name == "village/skishop_out") o.capFloor = sheet;
+    if (name == "village/clinic" || name == "village/autohaus_out" || name == "village/skishop_out") o.capFloor = sheet;
     if (name == "huts/rescue_hut") { o.colorTextureSize = 4096; o.capFloor = sheet; }   // (it brings its own far copies)
     if (name == "village/sports_shop") o.ignoreEmissive = false;   // (its display windows are lit)
-    if (name == "decor/tub_spruce") { o.lodSloppy = false; o.lodRatios = {0.45f, 0.18f, 0.07f}; o.colorTextureSize = 2048; }
+    if (name == "decor/tub_spruce") { o.lodSloppy = false; o.colorTextureSize = 2048; }
     for (const VillageBuilding& b : world_.village().buildings())
       if ("village/" + b.id == name) {   // (it compared without the folder: no house ever got these, all stood in 1024 px with a melted far copy)
-        o.lodRatios = {0.4f, 0.12f, 0.03f}; o.lodSloppy = false;
+        o.lodSloppy = false;
         // (Nov 19, the user: "big models from Meshy look not HD") their 2048 px maps were cut to 1024 px: a 20 m
         // house got 50 px a metre; full size now (under the preset's own cap)
         o.colorTextureSize = 2048;
-        if (name == "village/sports_shop" || name == "village/chalet_classic" || name == "village/skischool" || name == "village/fire_station" || name == "village/schirmbar" || name == "village/hotel_tyrol" || name == "village/chalet_small" || name == "village/chalet_stone" || name == "village/shop_timber") { o.lodRatios = {0.3f, 0.08f, 0.025f}; o.colorTextureSize = 4096; o.capFloor = sheet; }   // (modelled, baked at 4096)
+        if (name == "village/sports_shop" || name == "village/chalet_classic" || name == "village/skischool" || name == "village/fire_station" || name == "village/schirmbar" || name == "village/hotel_tyrol" || name == "village/chalet_small" || name == "village/chalet_stone" || name == "village/shop_timber") { o.colorTextureSize = 4096; o.capFloor = sheet; }   // (modelled, baked at 4096)
         break;
       }
     return o;
@@ -656,6 +691,21 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
 
   if (std::getenv("SKI_LEGACY_GROUNDCHECK")) checkPacks_.push_back({name, j, bin, optFor});
 
+  // (two rooms of the web game this one has no use for: not built, nor the materials and pictures only they are made of)
+  std::set<int> idle;
+  if (name == "play" && j.contains("play") && j["play"].contains("rooms")) {
+    nlohmann::json& rooms = j["play"]["rooms"];
+    for (const char* id : {"prison", "prison_outside"}) if (rooms.contains(id)) {
+      for (const auto& p : rooms[id]["parts"]) idle.insert(p.value("mat", -1));
+      rooms.erase(id);
+    }
+    std::function<void(const nlohmann::json&)> used = [&](const nlohmann::json& o) {
+      if (o.is_object() && o.contains("mat") && o["mat"].is_number_integer()) idle.erase(o["mat"].get<int>());
+      if (o.is_structured()) for (const auto& e : o) used(e);
+    };
+    for (const char* key : {"meshes", "instanced", "play"}) used(j[key]);
+  }
+
   // ---- canvas textures (on demand) and materials
   std::map<int, gfx::Texture> canvasTex;
   auto canvas = [&](const nlohmann::json& ref) -> gfx::Texture {
@@ -672,6 +722,7 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
   std::vector<Material> mats;
   std::vector<std::string> matWhat;   // (sweepClearance's log: the material as the pack describes it)
   for (auto& m : j["materials"]) {
+    if (idle.count(int(mats.size()))) { mats.emplace_back(); matWhat.emplace_back(); continue; }
     Material M;
     matWhat.push_back(m["glb"].is_object() ? "glb " + m["glb"]["model"].get<std::string>() : m.contains("color") ? "colour " + m["color"].dump() + (m["map"].is_null() || !m.contains("map") ? "" : " map " + m["map"].dump()) : std::string());
     if (m["glb"].is_object()) {
@@ -690,10 +741,12 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
     auto& e = m["emissive"];
     // (a GLB material with its own emissive map keeps it: three multiplies the map by the factor the pack carries; the
     // pack's factor alone, without the map, would light the whole piece)
-    const gfx::Texture glbEm = m["glb"].is_object() ? M.emissiveTex : gfx::Texture{};
+    // (Dec 31 2026, the user: "why is this pole completely white": that map was looked for where the loader no longer puts it)
+    const gfx::Texture glbEm = !m["glb"].is_object() ? gfx::Texture{} : M.emissiveTex ? M.emissiveTex : M.glbEmissiveTex;
     M.emissive = vec3(e[0].get<float>(), e[1].get<float>(), e[2].get<float>());
     M.emissiveTex = canvas(m["emissiveMap"]);
     if (glbEm && !M.emissiveTex) M.emissiveTex = glbEm;
+    if (m["glb"].is_object() && !M.emissiveTex && M.baseTex && M.emissive.x > 0.99f && M.emissive.y > 0.99f && M.emissive.z > 0.99f) M.emissiveTex = M.baseTex;   // (lit at night in its own colours, not white)
     if (m["night"].is_array()) { float d = m["night"][0], n = m["night"][1]; M.emissiveNight = vec2(d, n - d); }
     float ne = m.value("nightEmissive", 0.f);
     if (ne > 0) { M.emissive = vec3(1); M.emissiveNight = vec2(0, ne); }
@@ -1221,6 +1274,7 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
     SampledSurface S;
     if (!ends.empty() && atEnd(s["x0"].get<double>() + s["step"].get<double>() * s["nx"].get<double>() / 2, s["z0"].get<double>() + s["step"].get<double>() * s["nz"].get<double>() / 2, 6, -9, 5)) continue;   // (the old hall's floor)
     S.x0 = s["x0"]; S.z0 = s["z0"]; S.step = s["step"]; S.nx = s["nx"]; S.nz = s["nz"]; S.base = s["base"];
+    if (name == "transport" && std::hypot(double(S.nx), double(S.nz)) * S.step > 200) continue;   // (the Express's platforms, 240 m and all at one height: Transport::platformHeight, as they are drawn)
     size_t off = s["off"], n = size_t(S.nx) * size_t(S.nz);
     if (off + n * 2 > bin.size()) continue;
     S.h.resize(n);
@@ -1239,39 +1293,11 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
           // (the parts that cast no shadow in the web room, the shop's walls, floor and ceiling: a model of their own,
           // "<room>:noshadow", drawn without casting; the daylight comes in over the walls as there)
           nlohmann::json cast = nlohmann::json::array(), lit = nlohmann::json::array();
-          // (Dec 26, the user: "a cash register made of boxes") the police station's front office has furniture of its own
-          // (game/shop_models policeOffice): the counter, signs, folders, desk and benches the web game made of boxes go
-          if (it.key() == "prison") {
-            static const std::set<int> gone = {102, 108, 112, 113, 219, 220, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 296, 297, 305, 306, 307, 308, 309, 310};
-            static const double box[][6] = {{9.13, 16.94, 0, 2.2, -1.05, -0.05}, {12.2, 14.0, 2.4, 3.62, -0.62, -0.2}, {9.4, 15.6, 0.02, 2.95, -3.955, -3.2},   // x0 x1 y0 y1 z0 z1: the counter, the sign over it, the back wall's shelf
-                                            {9.7, 12.75, 0, 1.0, 5.0, 5.575}, {13.3, 16.0, 0, 1.0, 5.0, 5.575}, {16.2, 16.94, 0, 1.95, 4.8, 5.575}};   // the benches, the coat stand
-            nlohmann::json kept = nlohmann::json::array();
-            for (auto& p : it.value()["parts"]) {
-              if (gone.count(p.value("mat", -1))) continue;
-              const size_t nv = p["verts"], nt = p["tris"], vo = p["vOff"], io = p["iOff"];
-              const bool i16 = p.value("i16", false);
-              auto idx = [&](size_t k) { uint32_t v = 0; if (i16) { uint16_t q; std::memcpy(&q, bin.data() + io + k * 2, 2); v = q; } else std::memcpy(&v, bin.data() + io + k * 4, 4); return std::min<size_t>(v, nv - 1); };
-              if (nv && nt < 3000 && p.value("mat", -1) != 299)   // (not the plants)
-                for (size_t t = 0; t < nt; t++) {
-                  vec3 c(0), lo(1e9f), hi(-1e9f);
-                  for (size_t k = 0; k < 3; k++) { vec3 q; std::memcpy(&q, bin.data() + vo + idx(t * 3 + k) * 28, 12); c += q / 3.f; lo = glm::min(lo, q); hi = glm::max(hi, q); }
-                  for (const auto& b : box)
-                    if (c.x > b[0] && c.x < b[1] && c.y > b[2] && c.y < b[3] && c.z > b[4] && c.z < b[5] &&
-                        lo.x > b[0] - 0.5 && hi.x < b[1] + 0.5 && lo.z > b[4] - 0.5 && hi.z < b[5] + 0.5) {   // (folded to nothing; never the floor or a wall that only has its middle here: half the office's tiles were gone)
-                      const size_t w = i16 ? 2 : 4;
-                      for (size_t k = 1; k < 3; k++) std::memcpy(bin.data() + io + (t * 3 + k) * w, bin.data() + io + t * 3 * w, w);
-                      break;
-                    }
-                }
-              kept.push_back(p);
-            }
-            it.value()["parts"] = std::move(kept);
-          }
           for (auto& p : it.value()["parts"]) (p.value("noShadow", 0) ? lit : cast).push_back(p);
           for (int pass = 0; pass < 2; pass++) {
             const nlohmann::json& parts = pass ? lit : cast;
             if (parts.empty()) continue;
-            auto rm = partsModel(parts, bin, mats);
+            auto rm = partsModel(parts, bin, mats, it.key() == "towtruck" || it.key() == "shop_skis" || it.key() == "chalet_village");   // (seen from outside, from far too)
             if (!rm) continue;
             // (three.js draws a Meshy prop's emissive map x its factor 1: the GLB's own map. Not always a copy of the
             // albedo: the jacket rail's is black but for a few labels; lit by their own colours the jackets went pale)
@@ -1310,8 +1336,44 @@ void Resort::releaseLoadData() {
 
 void Resort::rebuild(const dvec3& cam) {
   lastBuild_ = cam;
+  strayBuilt_ = stray_;
+  buildIn_ = 60;
   for (PropSet& ps : props_) {
     const double R = double(ps.radius), farD = std::max(900.0, R * 120) * lodScale;
+    if (!ps.known && ps.model) {
+      const std::vector<float> e = ps.model->strays();
+      if (!e.empty()) {
+        ps.known = true;
+        ps.levels = std::min(int(e.size()), LEVELS);
+        ps.parts = 0;
+        for (int l = 0; l < ps.levels; l++) { ps.err[l] = e[size_t(l)]; ps.tris[l] = 0; }
+        for (const Node& n : ps.model->nodes) if (n.mesh >= 0) for (const Primitive& p : ps.model->meshes[size_t(n.mesh)].primitives) {
+          const auto& L = p.levels();
+          for (int l = 0; l < ps.levels; l++) ps.tris[l] += L[std::min(size_t(l), L.size() - 1)].count / 3;
+          ps.parts++;
+        }
+      }
+    }
+    if (ps.known) {
+      // (each as light as it can be without the difference being seen: engine/lighten. Measured from the nearest point of it
+      // four metres on, by then this is worked out again)
+      for (Cell& c : ps.cells) {
+        if (c.band.size() != c.inst.size()) c.band.assign(c.inst.size(), 255);
+        if (c.size.size() != c.inst.size()) {
+          c.size.clear();
+          for (const glm::dmat4& M : c.inst) c.size.push_back(float(std::max({glm::length(dvec3(M[0])), glm::length(dvec3(M[1])), glm::length(dvec3(M[2]))})));
+        }
+        for (size_t i = 0; i < c.inst.size(); i++) {
+          if (c.band[i] == DOWN) continue;
+          const double d = glm::length(dvec3(c.inst[i][3]) - cam), can = (d - double(ps.reach) - 4) * double(stray_);
+          uint8_t b = 0;
+          if (d > farD) b = OFF;
+          else while (b + 1 < ps.levels && double(ps.err[b + 1] * c.size[i]) <= can) b++;
+          c.band[i] = b;
+        }
+      }
+      continue;
+    }
     double D[3] = {std::max(150.0, R * 12) * lodScale, farD, farD};   // (up to where each level is drawn)
     // (the detailed ones - a house of a hundred thousand triangles, a street lamp of twenty-five thousand: full detail
     // while you stand before them, then their lighter copies step by step, each where what it leaves out is a pixel or
@@ -1407,7 +1469,11 @@ void Resort::standProp(int64_t h) {
 
 void Resort::update(double dt, const dvec3& cam) {
   (void)dt;   // (the lifts are moved by the game before the rider is seated: Lifts::update)
-  if (glm::length(cam - lastBuild_) > 8) rebuild(cam);
+  if (--buildIn_ <= 0) {   // (the lighter copies come one by one from the workers)
+    buildIn_ = 60;
+    for (const PropSet& ps : props_) if (!ps.known && ps.model && !ps.model->strays().empty()) { lastBuild_ = dvec3(1e18); break; }
+  }
+  if (glm::length(cam - lastBuild_) > 4 || std::fabs(stray_ - strayBuilt_) > strayBuilt_ * 0.12f) rebuild(cam);
   streamChunks(cam, false);
 }
 
@@ -1431,6 +1497,7 @@ void Resort::streamChunks(const dvec3& cam, bool all) {
     nlohmann::json m = {{"verts", c.verts}, {"tris", c.tris}, {"vOff", 0}, {"iOff", c.verts * 28}, {"i16", c.i16}};
     c.model = modelFromBin(dev_, raw.data(), raw.size(), m, c.mat);
     if (!c.model) return false;
+    c.model->name = c.what;
     stream_.loaded++; stream_.gpuBytes += c.verts * 28 + c.tris * 12; stream_.uploads++;
     return true;
   };
@@ -1532,7 +1599,7 @@ void Resort::submitPropsView(Renderer& r) {
   const dvec3 cam = r.camera().pos, o = glm::floor(cam);
   const vec3 L = r.lighting().sunDir;
   const vec3 sh = L.y > 0.05f ? -L / std::max(0.25f, L.y) : vec3(0);
-  static std::vector<MatrixInstanceBatch::Inst> l[4];
+  static std::vector<MatrixInstanceBatch::Inst> l[LEVELS];
   for (size_t si = 0; si < props_.size(); si++) {
     const PropSet& ps = props_[si];
     if (!ps.model) continue;
@@ -1544,7 +1611,7 @@ void Resort::submitPropsView(Renderer& r) {
       const bool cellVis = r.visible(mn, mx), cellCast = ps.shadow && r.castsShadow(mn, mx);
       if (!cellVis && !cellCast) continue;
       for (size_t i = 0; i < c.inst.size(); i++) {
-        if (c.band[i] >= 4) continue;
+        if (c.band[i] >= LEVELS) continue;
         const dvec3 p(c.inst[i][3]);
         bool in = cellVis && r.visible(p - e, p + e);
         if (!in && cellCast && sh != vec3(0)) {
@@ -1556,14 +1623,15 @@ void Resort::submitPropsView(Renderer& r) {
       }
     }
     ViewProps& v = viewProps_[si];
-    const size_t need = std::max({l[0].size(), l[1].size(), l[2].size(), l[3].size()});
+    size_t need = 0;
+    for (const auto& q : l) need = std::max(need, q.size());
     if (need > v.cap) {   // (grown in steps; the old batches' buffers freed)
       for (MatrixInstanceBatch& b : v.lod) b.release(dev_);
       v.cap = uint32_t(std::max<size_t>(64, need * 2));
       for (MatrixInstanceBatch& b : v.lod) b.init(dev_, *ps.model, v.cap);
     }
     if (!v.cap) continue;
-    for (int k = 0; k < 4; k++) {
+    for (int k = 0; k < LEVELS; k++) {
       v.lod[k].upload(dev_, l[k]);
       if (!l[k].empty()) r.submitInstances(v.lod[k], o, k, ps.shadow);
     }
@@ -1595,17 +1663,18 @@ void Resort::submitProps(Renderer& r) {
   if (propDraw_.size() != props_.size()) { propDraw_.clear(); propDraw_.resize(props_.size()); }
   const dvec3 cam = r.camera().pos, o = glm::floor(cam / 64.0) * 64.0;
   const int nC = std::min(4, r.shadowCascades());
-  static std::vector<uint32_t> see[4], cast[4][4];
+  stray_ = r.strayPerMetre();
+  static std::vector<uint32_t> see[LEVELS], cast[LEVELS][4];
   for (size_t si = 0; si < props_.size(); si++) {
     const PropSet& ps = props_[si];
     if (!ps.model) continue;
-    for (int l = 0; l < 4; l++) { see[l].clear(); for (int c = 0; c < 4; c++) cast[l][c].clear(); }
+    for (int l = 0; l < LEVELS; l++) { see[l].clear(); for (int c = 0; c < 4; c++) cast[l][c].clear(); }
     // (Dec 23) buildings cast into every cascade, near and far copies alike: small props stop at the near cascades, and
     // with Balanced's two that left the houses unshadowed beyond ~17 m, with a half-lit weave of pixels where the near
     // cascade hands over
     const bool big = ps.radius > 4;
     const int nK = big ? nC : std::min(nC, nC >= 3 ? 2 : 1);
-    const float R = std::max(ps.radius, ps.reach);
+    const float R = std::max(ps.radius, ps.reach), castR = std::max(150.f, ps.radius * 12) * lodScale;
     bool any = false;
     for (size_t ci = 0; ci < ps.cells.size(); ci++) {
       const Cell& c = ps.cells[ci];
@@ -1614,21 +1683,36 @@ void Resort::submitProps(Renderer& r) {
       const bool vis = r.visible(mn, mx), sh = ps.shadow && r.castsShadow(mn, mx);
       if (!vis && !sh) continue;
       for (size_t i = 0; i < c.inst.size(); i++) {
-        if (c.band[i] >= 4) continue;
+        if (c.band[i] >= LEVELS) continue;
         const int b = std::min(int(c.band[i]), ps.levels - 1);
         const vec3 p = vec3(dvec3(c.inst[i][3]) - cam);
         const uint32_t id = uint32_t(ci << 20 | i);
         if (vis && r.sphereVisible(p, R)) { see[b].push_back(id); any = true; }
         // (a small prop's second level still stands within the near cascades: it casts as the full one does)
-        if (sh && (big || c.band[i] <= 1)) for (int k = 0; k < nK; k++) if (r.sphereInCascade(p, R, k)) { cast[b][k].push_back(id); any = true; }
+        if (sh && (big || (ps.known ? glm::dot(p, p) < castR * castR : c.band[i] <= 1))) for (int k = 0; k < nK; k++) if (r.sphereInCascade(p, R, k)) { cast[b][k].push_back(id); any = true; }
       }
     }
     if (!any) continue;
     if (!propDraw_[si]) propDraw_[si] = std::make_unique<PropDraw>();
     PropDraw& D = *propDraw_[si];
-    for (int l = 0; l < 4; l++) {
+    if (ps.known) {
+      // (each level is an order for each of the parts: only where it saves two thousand triangles an order; else they go along with the finer one)
+      auto fewer = [&](auto&& list, int parts) {
+        for (int b = ps.levels - 1; b > 0; b--) {
+          std::vector<uint32_t>& q = list(b);
+          int a = b - 1;
+          while (a > 0 && list(a).empty()) a--;
+          if (q.empty() || list(a).empty() || double(q.size()) * double(ps.tris[a] - ps.tris[b]) > 2000.0 * parts) continue;
+          list(a).insert(list(a).end(), q.begin(), q.end());
+          q.clear();
+        }
+      };
+      fewer([&](int l) -> std::vector<uint32_t>& { return see[l]; }, ps.parts);
+      for (int k = 0; k < nK; k++) fewer([&](int l) -> std::vector<uint32_t>& { return cast[l][k]; }, 1);
+    }
+    for (int l = 0; l < LEVELS; l++) {
       drawGather(r, ps, D.see[l], see[l], o, l, -1);
-      for (int k = 0; k < nK; k++) drawGather(r, ps, D.cast[l][k], cast[l][k], o, big ? l + 1 : l, k);   // (a building's lighter copy casts, as submitModel)
+      for (int k = 0; k < nK; k++) drawGather(r, ps, D.cast[l][k], cast[l][k], o, big && !ps.known ? l + 1 : l, k);   // (a building's lighter copy casts, as submitModel)
     }
   }
 }

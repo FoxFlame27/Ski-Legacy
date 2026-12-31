@@ -1,5 +1,5 @@
 // The pieces the game's screens share: the front-end menus' paper panels and brush buttons (style.css), and the live
-// family of everything in the game itself (HUD, races, police, boards, shops): the graphics of a ski race on television
+// family of everything in the game itself (HUD, races, boards, shops): the graphics of a ski race on television
 // and the signs of an Austrian resort. Flat blocks with sharp edges that lean like the lettering, tight on the picture's
 // edges; dark bars for what is glanced at, white boards for what is read; no cards, shadows, pills or gradients. The
 // trail map and the travel screen keep their softer panels (SoftStyle). Also medals, wrapped text, the key hint rows.
@@ -90,6 +90,8 @@ void wipeName(Ui& ui, float cx, float cy, float size, const std::string& s, doub
 /// what goes on round you, flush with the picture's left edge over the money: a coloured lead, the title and a large
 /// value on a dark bar (frac 0..1: how far it is, as a scale; -1 none), a line on white under it
 void statusBar(Ui& ui, float u, const vec4& lead, const std::string& title, const std::string& value, const std::string& sub, float frac = -1);
+/// what somebody says: a subtitle on the foot line, the speaker's name at its head; age s of dur
+void said(Ui& ui, const std::string& who, const std::string& text, double age, double dur);
 /// a white board to read from: the full height of the picture's side (x 0, or up to its right edge), a dark head with a
 /// red lead block, the title and what stands at its right; returns the y under the head. Everything on it starts BOARD_IN
 /// from its edge (x u)
@@ -113,7 +115,7 @@ inline const vec4 dark{0.078f, 0.137f, 0.227f, 1};     // lettering on white
 }
 /// the in-game display's unit: grows with the window, slower than the menus' u (0.93 at 1280 x 720, 1.24 at 1080p, 1.84 at 4K)
 float hudU(const Ui& ui);
-/// that unit times SETTINGS - HUD size (the HUD tells it every frame): the bars of races, police, skiing and driving
+/// that unit times SETTINGS - HUD size (the HUD tells it every frame): the bars of races, skiing and driving
 float liveU(const Ui& ui);
 void setHudSize(float k);
 /// what the prompt and the ride hint take up at the bottom this frame (px over the foot line): what is said stands on it

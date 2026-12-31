@@ -28,6 +28,7 @@ struct Material {
   bool doubleSided = false;
   bool vertexColor = false;        // multiply the base colour by the vertex colour (procedural meshes)
   bool colorSqrt = false;          // the vertex colour is stored as sqrt (8-bit packed meshes): squared in the shader
+  bool ownShade = false;           // the vertex colour is no colour but how open the place stands (the cars: the gaps between their panels, the arches, under the sills)
   float glow = 0;                  // village.js addNightGlow: warm bright texels glow at night x this
   vec2 emissiveNight{1, 0};        // emissive x (x + y * night) (lights dim by day, signs lit at night)
   enum class Alpha : uint8_t { Opaque, Mask, Blend } alpha = Alpha::Opaque;
@@ -41,7 +42,7 @@ struct Material {
                                    // 8 the snow on a road / car park (bus.js snowCover; roadSnow: 1 road, 2 car park / junction mouth)
   uint8_t roadSnow = 0;
   float lumNorm = 1;               // (pines) 1 / mean needle luminance of the texture (vegetation.js uLumNorm)
-  float clearcoat = 0;             // a clear coat over the base (car paint gets one on fx >= 1)
+  float clearcoat = 0;             // a clear coat over the base (car paint gets one on fx >= 1; -1: none, a matt finish)
   float bump = 0;                  // relief from the colour map's own shading (a room's planks: the gaps and the grain), its depth in texels
   bool additive = false;           // shading 5 (a lamp's lit graphics): only its emission, added to the image; an
                                    // instance's tint (a > 0) is the emission's colour x intensity
@@ -61,8 +62,12 @@ struct SolidTris { std::vector<vec3> p; std::vector<uint32_t> i; };
 struct Primitive {
   gfx::VertexInput input;
   gfx::Buffer vbo, ibo;
-  struct Lod { uint32_t first = 0, count = 0; };
+  struct Lod { uint32_t first = 0, count = 0; float err = 0; };   // err: how far it strays from the full mesh (metres of the mesh's own space; 0: not known)
   std::vector<Lod> lods;
+  // (engine/lighten) the lighter copies whose stray is known, the full mesh first: made on a worker once the model is there
+  // (engine/shadow_shell), for all copies of the model at once; until then, and where nobody asked for them: lods
+  std::shared_ptr<std::vector<Lod>> light;
+  const std::vector<Lod>& levels() const { return light && !light->empty() ? *light : lods; }
   int material = -1;
   bool skinned = false;
   uint32_t tail = 0;                // (extras.tail) the last so many of LOD 0's indices: a ponytail, left out when you look out of this body
@@ -178,6 +183,9 @@ struct Model {
   /// world.js / assets.js fitModel(): scale so the bounds' `axis` extent (0 x, 1 y, 2 z, 3 max(x, z)) is `size`,
   /// centred on x/z with the bottom on y = 0 (or centred on y too).
   mat4 fitTransform(float size, int axis, bool centerY = false) const;
+  /// (engine/lighten) how far each of its levels strays from the full model (its own space, the most of its parts); empty:
+  /// not known, or not made yet
+  std::vector<float> strays() const;
 };
 
 /// Samples `clip` at time `t` (looping) into the pose, blended over what is there with weight `w`.

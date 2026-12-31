@@ -24,6 +24,25 @@ void Model::finishPose(Pose& p) const {
   }
 }
 
+std::vector<float> Model::strays() const {
+  std::vector<float> e;
+  Pose rest;
+  restPose(rest);
+  finishPose(rest);
+  for (size_t i = 0; i < nodes.size(); i++) {
+    if (nodes[i].mesh < 0) continue;
+    const mat4& g = rest.global[i];
+    const float s = std::max({glm::length(vec3(g[0])), glm::length(vec3(g[1])), glm::length(vec3(g[2]))});
+    for (const Primitive& p : meshes[size_t(nodes[i].mesh)].primitives) {
+      if (!p.light) continue;
+      if (p.light->empty()) return {};
+      if (e.size() < p.light->size()) e.resize(p.light->size(), 0.f);
+      for (size_t l = 0; l < p.light->size(); l++) e[l] = std::max(e[l], (*p.light)[l].err * s);
+    }
+  }
+  return e;
+}
+
 mat4 Model::fitTransform(float size, int axis, bool centerY) const {
   vec3 dim = bmax - bmin;
   float ext = axis == 3 ? std::max(dim.x, dim.z) : dim[axis];

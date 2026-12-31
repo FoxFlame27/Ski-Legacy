@@ -978,7 +978,34 @@ void SkierRig::poseFootClassic(double dt, const RigState& st, const V3& fwd, con
   // (a person's stride for the speed: 1.4 m a cycle at a stroll of 1.35 m/s, longer legs longer, running 0.7 s a cycle)
   const double tall = clamp(R.legLen / 0.86, 0.6, 1.2);
   const double stride = std::max(0.5, lerp(1.2 * std::sqrt(std::max(0.12, v)), std::min(3.5, 0.7 * v), run)) * tall;
-  if (move > 0.01) g.phase = std::fmod(g.phase + (v * dt) / stride, 1.0);
+  // (through your own eyes you walk sideways and backwards too, and turn on the spot: the feet go where you go, the hips half
+  // turned after them; standing they stay put until you have turned too far, then they step round)
+  if (st.faces) {
+    auto wrap = [](double a) { a = std::fmod(a + PI, 2 * PI); return a < 0 ? a + PI : a - PI; };
+    if (!g.own) { g.own = true; g.legs = st.heading; g.back = g.round = false; }
+    const double off = wrap(st.heading - g.legs);
+    if (move > 0.15 && v > 0.3) {
+      g.back = std::fabs(st.drift) > (g.back ? 1.65 : 1.95);
+      const double a = clamp(g.back ? wrap(st.drift + PI) : st.drift, -1.45, 1.45);
+      g.legs += clamp(wrap(st.heading - a - g.legs) * (1 - std::exp(-dt * 11)), -dt * 14, dt * 14);
+      g.round = false;
+    } else {
+      g.back = false;
+      if (std::fabs(off) > 0.8) g.round = true;
+      if (g.round) {
+        const double d = clamp(off, -dt * 4.2, dt * 4.2);
+        g.legs += d; g.turn += std::fabs(d);
+        if (std::fabs(off) < 0.04) g.round = false;
+      }
+      if (std::fabs(off) > 1.25) g.legs = st.heading - (off > 0 ? 1.25 : -1.25);   // (spun round: they have to come along)
+    }
+    g.legs = wrap(g.legs);
+  } else { g.own = false; g.back = false; g.legs = st.heading; }
+  g.stepUp += ((g.round ? 1.0 : 0.0) - g.stepUp) * (1 - std::exp(-dt * 10));
+  double twist = std::fmod(st.heading - g.legs + PI, 2 * PI);                 // (+: the legs turned to the right of where you look)
+  twist = twist < 0 ? twist + PI : twist - PI;
+  const V3 lf = fwd * std::cos(twist) + right * std::sin(twist), lr = right * std::cos(twist) - fwd * std::sin(twist);
+  if (move > 0.01) g.phase = std::fmod(g.phase + (g.back ? -1 : 1) * (v * dt) / stride + 1, 1.0);
   const double phase = g.phase;
   const double stanceFrac = lerp(0.62, 0.36, run);
   const V3 root = rootPos;
@@ -1020,7 +1047,8 @@ void SkierRig::poseFootClassic(double dt, const RigState& st, const V3& fwd, con
     along += 0.07 * fr; pitch -= 0.06 * fr;
     if (lv && ges_.type == Stamp) up += 0.055 * ges_.w * std::max(0.0, std::sin(ges_.t * 9 + i * PI));   // (stamping the cold out)
     const double lateral = side * lerp(0.085, 0.045, run) * lerp(1.18, 1.0, move) + side * (0.015 + 0.02 * fr) * (1 - move);
-    V3 fp = root + fwd * along + right * lateral;
+    if (g.stepUp > 0.001) up += 0.045 * g.stepUp * std::max(0.0, std::sin(g.turn * 5.2 + i * PI));   // (stepping round on the spot)
+    V3 fp = root + lf * along + lr * lateral;
     const double gr = ground(fp.x, fp.z, root.y - st.airY + 0.4) + st.airY;
     fp.y = gr + up;
     footPos[i] = {fp, pitch, gr, along, up, load};
@@ -1052,23 +1080,23 @@ void SkierRig::poseFootClassic(double dt, const RigState& st, const V3& fwd, con
   const double lead = std::cos(cyc);                                         // (+: the left leg in front)
   const double pelvisYaw = -lead * lerp(0.085, 0.13, run) * amp * move;
   const double list = over * lerp(0.045, 0.055, run) * amp * move;           // (down on the side in the air)
-  rotateWorld(b[RigModel::hips], UP, pelvisYaw);
+  rotateWorld(b[RigModel::hips], UP, pelvisYaw - 0.62 * twist);
   rotateWorld(b[RigModel::hips], fwd, list - 0.05 * w);
   rotateWorld(b[RigModel::hips], UP, 0.04 * w);
   rotateWorld(b[RigModel::hips], right, -lerp(0.035, 0.13, run) * move);
   fixPosture(right);
-  rotateWorld(b[RigModel::spine1], UP, -pelvisYaw * 1.0 - 0.03 * w);
-  rotateWorld(b[RigModel::spine2], UP, -pelvisYaw * lerp(0.9, 1.1, run));
+  rotateWorld(b[RigModel::spine1], UP, -pelvisYaw * 1.0 - 0.03 * w + 0.34 * twist);
+  rotateWorld(b[RigModel::spine2], UP, -pelvisYaw * lerp(0.9, 1.1, run) + 0.28 * twist);
   rotateWorld(b[RigModel::spine2], right, std::sin(g.t * 1.6) * 0.012 * stand);
   rotateWorld(b[RigModel::spine1], fwd, -list * 1.25 + 0.035 * w);
   for (int i = 0; i < 2; i++) {
     int up = b[i == 0 ? RigModel::lUp : RigModel::rUp], leg = b[i == 0 ? RigModel::lLeg : RigModel::rLeg], foot = b[i == 0 ? RigModel::lFoot : RigModel::rFoot];
     double side = i == 0 ? -1 : 1;
-    V3 ankle = footPos[i].fp + UP * R.ankleH + fwd * R.footFwd;
-    solveTwoBone(up, leg, foot, ankle, normalize(fwd + right * (side * 0.08)));
-    Q fq = mul(axisAngle(UP, st.heading - side * lerp(0.10, 0.05, move)), axisAngle(X_AXIS, -footPos[i].pitch));
+    V3 ankle = footPos[i].fp + UP * R.ankleH + lf * R.footFwd;
+    solveTwoBone(up, leg, foot, ankle, normalize(lf + lr * (side * 0.08)));
+    Q fq = mul(axisAngle(UP, g.legs - side * lerp(0.10, 0.05, move)), axisAngle(X_AXIS, -footPos[i].pitch));
     setWorldQuat(foot, mul(fq, R.footRest[i]));
-    if (R.toe[i] >= 0 && footPos[i].pitch < -0.02) rotateWorld(R.toe[i], -right, footPos[i].pitch * 0.85);   // (the toes stay flat on the ground)
+    if (R.toe[i] >= 0 && footPos[i].pitch < -0.02) rotateWorld(R.toe[i], -lr, footPos[i].pitch * 0.85);   // (the toes stay flat on the ground)
   }
   relaxShoulders(1 + 0.25 * stand);
   V3 hc = wpos(b[RigModel::hips]);

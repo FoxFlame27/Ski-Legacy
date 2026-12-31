@@ -173,7 +173,7 @@ void MpView::addPeople(const Multiplayer& mp, People& people, const dvec3& cam, 
       tags_.push_back(t);
     }
   }
-  updateChasers(mp, cam, interior.empty(), dt);
+  updateTows(mp, cam, interior.empty(), dt);
   // (a rescue whose player is out of sight / inside still runs its clock; gone with the player)
   for (const auto& [id, r] : mp.players) if (!visible(r, interior, cam) && rescues_.count(id)) { int s; dvec3 q; double y; updateRescue(r, dt, cam, interior.empty(), s, q, y); }
   for (auto it = avs_.begin(); it != avs_.end();) { if (!mp.players.count(it->first)) { freeAv(it->second); it = avs_.erase(it); } else ++it; }
@@ -249,9 +249,9 @@ bool MpView::updateRescue(const RemotePlayer& r, double dt, const dvec3& cam, bo
   return false;
 }
 
-// net/vehicles.js updateTow / updatePolice: a fresh pose (a new 'veh' row) is the target; the last one runs on at its
+// net/vehicles.js updateTow: a fresh pose (a new 'veh' row) is the target; the last one runs on at its
 // speed for a third of a second at most, eased into (a jump over 25 m: snapped); beyond VEH_FAR or indoors not shown
-void MpView::updateChasers(const Multiplayer& mp, const dvec3& cam, bool outdoors, double dt) {
+void MpView::updateTows(const Multiplayer& mp, const dvec3& cam, bool outdoors, double dt) {
   constexpr double VEH_FAR = 1800;
   auto wrapPi = [](double a) { return std::atan2(std::sin(a), std::cos(a)); };
   auto run = [&](Eased& w, bool fresh, double tx, double ty, double tz, double tyaw, double tv) {
@@ -277,24 +277,8 @@ void MpView::updateChasers(const Multiplayer& mp, const dvec3& cam, bool outdoor
       const Json& a = (*vt)["at"];
       run(T.w, fresh, a[0].get<double>(), a[1].get<double>(), a[2].get<double>(), a[3].get<double>(), vt->value("v", 0.0));
     } else if (auto it = tows_.find(id); it != tows_.end()) { it->second.w.show = false; it->second.w.posed = false; }
-    // the patrol cars chasing them
-    auto vp = r.vehs.find("police");
-    if (vp != r.vehs.end() && vp->is_object() && vp->contains("cars") && (*vp)["cars"].is_array() && !(*vp)["cars"].empty()) {
-      Cops& C = police_[id];
-      const std::string ref = vp->dump();
-      const bool fresh = ref != C.ref;
-      C.ref = ref;
-      const Json& cars = (*vp)["cars"];
-      if (C.cars.size() < cars.size()) C.cars.resize(cars.size());
-      for (size_t k = 0; k < C.cars.size(); k++) {
-        if (k >= cars.size() || !cars[k].is_array() || cars[k].size() < 5) { C.cars[k].show = false; continue; }
-        const Json& a = cars[k];
-        run(C.cars[k], fresh, a[0].get<double>(), a[1].get<double>(), a[2].get<double>(), a[3].get<double>(), a[4].get<double>());
-      }
-    } else if (auto it = police_.find(id); it != police_.end()) for (Eased& w : it->second.cars) w.show = false;
   }
   for (auto it = tows_.begin(); it != tows_.end();) { if (!mp.players.count(it->first)) it = tows_.erase(it); else ++it; }
-  for (auto it = police_.begin(); it != police_.end();) { if (!mp.players.count(it->first)) it = police_.erase(it); else ++it; }
 }
 
 MpView::~MpView() { for (auto& [pid, a] : avs_) freeAv(a); }
@@ -416,9 +400,11 @@ void MpView::poseRig(const RemotePlayer& r, People& people, int kind, const dvec
   if (aboard && (rideK == "train" || rideK == "express")) st.ease = true;
   if (aboard && (rideK == "train" || rideK == "express" || rideK == "bus")) {   // (a proper seat: the back against its backrest, the feet on the floor)
     st.hasBench = true; st.bench.back = -0.20; st.bench.front = 0.25; st.bench.floorY = pos.y - (rideK == "bus" ? 0.46 : TRAIN_SEAT); st.bench.recline = 0;
-    if (rideK != "bus" && trainWall) st.bench.wall = trainWall(rideN);
+    if (rideK == "bus") st.bench.wall = busWall ? busWall(rideN) : 0;
+    else if (trainWall) st.bench.wall = trainWall(rideN);
   }
   const bool onChair = lift && rideK == "chair" && (r.flags & net::F::hasSkis);
+  a.lamp = !inside && !patient && d < 240 && (!seated || (lift && rideK == "chair"));   // (out in the dark: the lamp on their helmet)
   bool racked = false;
   if (lift) { st.ease = true; st.dangle = onChair; }
   if (lift && rideK == "gondola") st.cabinBench(pos.y - (LiftLine::CABIN_FLOOR - LiftLine::CABIN_SEAT));
@@ -427,6 +413,11 @@ void MpView::poseRig(const RemotePlayer& r, People& people, int kind, const dvec
     if (cabinRack(rideV, rideN, at, up, out)) { racked = true; st.rack = 1; st.rackAt = three::V3(at); st.rackUp = three::V3(up); st.rackOut = three::V3(out); }
   }
   st.speed = seated ? 0 : speed;
+  if (st.mode == RigMode::Walk || st.mode == RigMode::Idle) {   // (they may look one way and go another, in first person)
+    st.faces = true;
+    const double s = std::sin(st.heading), c = std::cos(st.heading);
+    if (speed > 0.3) st.drift = std::atan2(r.vel.z * s - r.vel.x * c, r.vel.x * s + r.vel.z * c);
+  }
   st.crouch = seated || fall ? 0 : r.crouch; st.lean = seated || fall ? 0 : r.lean;
   st.hasEdge = true; st.edge = st.lean * 0.6;
   st.air = !seated && !fall && (r.flags & net::F::air); st.tuck = !seated && !fall && (r.flags & net::F::tuck);
@@ -509,7 +500,7 @@ void MpView::poseRig(const RemotePlayer& r, People& people, int kind, const dvec
     a.animAcc = 0;
     a.snap = true;
   } else if (d < 60 || a.animAcc > (d < 180 ? 0.06 : 0.15) || !a.R.posed) {
-    // inside (a chalet's stairs, the Autohaus mezzanine, the ski shop, the prison): the floor is the row's own height
+    // inside (a chalet's stairs, the Autohaus mezzanine, the ski shop): the floor is the row's own height
     // (their feet), not the world's terrain under the interior's coordinates (remote.js onFloor)
     if (inside) { const double fy = seated ? pos.y - 0.45 : pos.y; rig.setGround([fy](double, double, double) { return fy; }); }
     else if (!seated && (!r.veh.empty() || (a.stands && !fall && S != net::St::Ski))) { const double fy = pos.y; rig.setGround([fy](double, double, double) { return fy; }); }   // (in the train's aisle: its floor)
@@ -530,12 +521,17 @@ void MpView::poseRig(const RemotePlayer& r, People& people, int kind, const dvec
 
 void MpView::drawWorld(Renderer& r, People& people) {
   rigsDrawn = rescuesDrawn = 0;
+  headLamps.clear();
   for (auto& [pid, a] : avs_) {
     if (a.frame != frame_ || !a.R.posed) { if (a.frame != frame_) { a.mHas = false; a.snap = true; } continue; }   // (out of sight this frame: a fresh pose when back)
     const PeopleKind& K = people.kindOf(a.kind);
     if (a.dressed) { PeopleKind D; D.rig = K.rig; D.draw = a.dressed; drawRig(r, a.R, D, a.gear.get(), 1, a.dist < 40); }
     else drawRig(r, a.R, K, a.gear.get(), 1, a.dist < 40);
     rigsDrawn++;
+    if (a.lamp) {
+      three::V3 at, f, up;
+      if (a.R.rig.headLamp(at, f, up)) { HeadLamp::Shine s; s.at = dvec3(at); s.dir = vec3(f); s.up = vec3(up); s.v = a.st.speed; headLamps.push_back(s); }
+    }
   }
   frame_++;
   if (drawRescue) for (auto& [pid, w] : rescues_) if (w.show) { drawRescue(r, w.out); rescuesDrawn++; }
@@ -575,8 +571,6 @@ std::vector<SledSeen> MpView::sleds(const Multiplayer& mp) const {
 void MpView::addDraw(const Multiplayer& mp, VehicleDraw& vd, const VehicleModels& vm, const Model* sled, const glm::mat4& sledFit,
                      const dvec3& cam, const std::string& interior) const {
   if (!interior.empty()) return;   // (cars and sleds are outdoors)
-  policeDrawn = 0;
-  if (drawPolice) for (const auto& [pid, C] : police_) for (const Eased& w : C.cars) if (w.show) { drawPolice(vd, dvec3(w.x, w.y, w.z), w.yaw, glm::length(dvec3(w.x, w.y, w.z) - cam)); policeDrawn++; }
   auto car = [&](const Json& cfg, const dvec3& p, double yaw, double roll, bool wreck, uint64_t key) {
     const VehicleModel* m = vm.car(str(cfg, "id"));
     if (!m || !m->ok()) return;
@@ -628,55 +622,44 @@ void MpView::addDraw(const Multiplayer& mp, VehicleDraw& vd, const VehicleModels
   }
 }
 
-namespace {
-/// a wanted star (the fonts have none)
-void star(Ui& ui, float cx, float cy, float r, const vec4& c) {
-  vec2 p[10];
-  for (int i = 0; i < 10; i++) { const float t = float(i) * 0.62831853f, q = i % 2 ? r * 0.45f : r; p[i] = vec2(cx + std::sin(t) * q, cy - std::cos(t) * q); }
-  for (int i = 0; i < 10; i++) ui.tri(vec2(cx, cy), p[i], p[(i + 1) % 10], c);
-}
-} // namespace
-
 void MpView::hud(Ui& ui, const Multiplayer& mp, const Camera& cam, int W, int H, float u, bool nameTags, const std::string& interior,
                  const std::string& allowKey, const std::string& denyKey) const {
   using namespace uiw;
   // (the HUD's own unit with SETTINGS - HUD size, which u holds)
   const float s = hudU(ui) * u / std::clamp(std::min(float(H) / 800.f, float(W) / 1280.f), 0.55f, 2.2f);
-  // ---- the names over the heads: small dark straps, a little smaller far away, gone beyond 150 m; wanted stars in red;
-  // in the pause menu two bars before the name, which is grey
+  // ---- the names over the heads: small dark straps, a little smaller far away, gone beyond 150 m; in the pause menu two
+  // bars before the name, which is grey
   if (nameTags) {
     Camera c = cam;
     c.aspect = float(W) / float(std::max(1, H));
     const mat4 VP = c.proj() * c.view();
-    auto tag = [&](const dvec3& at, double dist, const std::string& name, bool paused, int stars) {
+    auto tag = [&](const dvec3& at, double dist, const std::string& name, bool paused) {
       const vec4 cl = VP * vec4(vec3(at - cam.pos), 1);
       if (cl.w <= 0.1f) return;
       const float sx = (cl.x / cl.w * 0.5f + 0.5f) * float(W), sy = (1 - (cl.y / cl.w * 0.5f + 0.5f)) * float(H);
       if (sx < -200 * s || sx > float(W) + 200 * s || sy < -40 * s || sy > float(H) + 40 * s) return;
       const float k = float(std::clamp(1.12 - dist / 260, 0.72, 1.08)), fs = 18 * s * k, h = 23 * s * k;
       const std::string t = ellipsis(ui, name, fs, UiFont::CondBold, 210 * s * k);
-      const float tw = ui.textWidth(t, fs, UiFont::CondBold), pw = paused ? 13 * s * k : 0, sw = stars > 0 ? (4 + 11 * float(stars)) * s * k : 0;
-      const float w = 11 * s * k + pw + tw + sw + 11 * s * k, x = sx - w / 2, y = sy - h;
+      const float tw = ui.textWidth(t, fs, UiFont::CondBold), pw = paused ? 13 * s * k : 0;
+      const float w = 11 * s * k + pw + tw + 11 * s * k, x = sx - w / 2, y = sy - h;
       const float al = float(std::clamp((TAG_FAR - dist) / 30.0, 0.0, 1.0));
       slab(ui, x - LEAN * h / 2, y, w, h, a(live::ink, al));
-      if (stars > 0) slab(ui, x - LEAN * h / 2 - 5 * s * k, y, 5 * s * k, h, a(live::red, al));
       float tx = x + 11 * s * k;
       if (paused) { const float bh = 9 * s * k; for (int i = 0; i < 2; i++) ui.rect(tx + float(i) * 4.5f * s * k, y + (h - bh) / 2, 2.4f * s * k, bh, a(live::onInk, al)); tx += pw; }
-      tx += ui.textLH(tx, y, h, fs, UiFont::CondBold, a(paused ? live::onInk : white, al), t);
-      for (int i = 0; i < stars; i++) star(ui, tx + (9.5f + 11 * float(i)) * s * k, y + h / 2, 5 * s * k, a(live::yellow, al));
+      ui.textLH(tx, y, h, fs, UiFont::CondBold, a(paused ? live::onInk : white, al), t);
     };
     // (the cards are drawn before this frame's people: on a lift or a train the name goes with the seat as it is now)
     for (Tag t : tags_) {
       if (dvec3 p; t.n >= 0 && transitSeat) { double y; if (transitSeat(t.k, t.v, t.n, p, y)) t.at = p; }
       auto it = mp.players.find(t.pid);
       if (it == mp.players.end() || t.d >= TAG_FAR) continue;
-      tag(t.at + dvec3(0, 2.2, 0), t.d, it->second.name, t.paused, int((it->second.flags & net::F::wanted) >> net::F::W_SHIFT));   // (a wanted passenger, in the car or out)
+      tag(t.at + dvec3(0, 2.2, 0), t.d, it->second.name, t.paused);
     }
     for (const auto& kv : mp.players) {   // (driving: over their car; everyone else above)
       const auto& r = kv.second;
       if (!r.ok || r.interior != interior || !(r.flags & net::F::car)) continue;
       const double dist = glm::length(r.sm - cam.pos);
-      if (dist < TAG_FAR) tag(r.sm + dvec3(0, 2.1, 0), dist, r.name, (r.flags & net::F::paused) != 0, int((r.flags & net::F::wanted) >> net::F::W_SHIFT));
+      if (dist < TAG_FAR) tag(r.sm + dvec3(0, 2.1, 0), dist, r.name, (r.flags & net::F::paused) != 0);
     }
   }
   // ---- the connection and what goes on with the others: quiet lines over the speed, bottom right (in a race: the status

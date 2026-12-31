@@ -97,12 +97,31 @@ void Ragdoll::turn(const int* A, int na, const int* B, int nb, const V3& axis, d
   }
 }
 
-// a loose ski: its brake holds it, unless it lies far above the body: then it comes sliding after it (nobody wants to climb
-// eighty metres for a ski)
+// a loose ski. (Dec 31 2026, the user: "make it so your skis dont go to far away always just like 15m": its brake bit where it
+// came off, and the body slid on, fifty metres and more at speed) While you slide it slides along with you, and its brake
+// bites as it gets ahead; once you lie there it comes down to you if it is above, and stops where it is below.
 double Ragdoll::looseMu(int s) const {
-  const V3 d = (x_[TipL + s] + x_[TaiL + s]) * 0.5 - com_;
-  const double off = std::hypot(d.x, d.z);
-  return d.y > 0 ? lerp(1.3, 0.02, smoothT(off, 4, 11)) : 1.3;
+  const V3 d = (x_[TipL + s] + x_[TaiL + s]) * 0.5 - (rest_ ? lay_ : com_);
+  const double off = std::hypot(d.x, d.z), sp = rest_ ? 0.0 : std::hypot(vcom_.x, vcom_.z);
+  if (sp > 1.5) {
+    const double ahead = (d.x * vcom_.x + d.z * vcom_.z) / sp;
+    return lerp(0.02, 1.3, smoothT(ahead, 1, 7)) + 2.0 * smoothT(ahead, 7, 11);
+  }
+  // (a cliff above you counts as far as well)
+  return d.y > -0.6 - 0.05 * off ? lerp(1.3, 0.02, smoothT(std::hypot(off, 1.5 * std::max(0.0, d.y - 0.7 * off)), 4, 11)) : 1.3;
+}
+// further off than nine metres nothing takes it any further, and from above or on the flat it comes back that far
+void Ragdoll::tether(int s, double h) {
+  const V3 c = rest_ ? lay_ : com_, m = (x_[TipL + s] + x_[TaiL + s]) * 0.5;
+  V3 to(c.x - m.x, 0, c.z - m.z);
+  const double off = len(to);
+  if (off < 9) return;
+  to /= off;
+  const V3 v = (v_[TipL + s] + v_[TaiL + s]) * 0.5 - (rest_ ? V3(0) : vcom_);
+  const bool below = m.y - c.y < -0.6 - 0.05 * off;
+  const double want = below && off < 14 ? 0.0 : std::min(9.0, (off - 8) * 1.2);
+  const double a = std::clamp((want - glm::dot(v, to)) * 4.0, 0.0, 16.0);
+  for (int i : {TipL + s, TaiL + s}) v_[i] += to * (a * h);
 }
 
 void Ragdoll::loose(double h) {
@@ -110,6 +129,7 @@ void Ragdoll::loose(double h) {
     if (!lost[s]) continue;
     const int id[2] = {TipL + s, TaiL + s};
     bool down = false;
+    tether(s, h);
     for (int i : id) { v_[i].y -= GRAV * h; prev_[i] = x_[i]; x_[i] += v_[i] * h; }
     for (int it = 0; it < 3; it++) {
       link(id[0], id[1], L_.len[s]);
@@ -138,6 +158,7 @@ void Ragdoll::sub(double h) {
     for (int i = 0; i < N; i++) if (w8_[i] > 0) e += KG[i] * (0.5 * glm::dot(v_[i], v_[i]) + GRAV * x_[i].y);
     return e;
   };
+  for (int s = 0; s < 2; s++) if (lost[s]) tether(s, h);
   const double had = energy();
   for (int i = 0; i < N; i++) {
     if (w8_[i] <= 0) continue;

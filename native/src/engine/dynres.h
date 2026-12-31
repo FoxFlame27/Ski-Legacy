@@ -42,6 +42,7 @@ public:
     if (sum_ < 0.7 || n_ < 16) return false;
     cn_ = 0; clo_ = chi_ = 0;
     const double t = sum_, share = double(late_) / n_, mine = own_ / n_;
+    if (blind_ >= 4 && (blind_ += t) > 64) blind_ = 0;                                 // (after a minute the marks get another chance)
     n_ = late_ = 0; sum_ = own_ = 0;
     ownLate_ = mine > TARGET ? ownLate_ + t : std::max(0.0, ownLate_ - t);
     const double goal = TARGET * std::clamp(std::ceil(mine * 1.04 / TARGET), 1.0, 4.0);
@@ -83,7 +84,7 @@ private:
   }
   bool go(double s, double settle = 0.5) {
     s = std::clamp(s, least_, most_);
-    if (std::fabs(s - most_) < 0.02) s = most_;
+    if (s > scale_ && most_ - s < 0.02) s = most_;                                     // (only on the way up: a small step down stays one)
     if (std::fabs(s - scale_) < 1e-6) return false;
     scale_ = s; settle_ = settle;
     return true;

@@ -29,6 +29,7 @@
 #include "world/world.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <sstream>
 
 namespace sl {
 
@@ -432,9 +433,9 @@ bool Races::start(const Course& co, int ai, bool forMoney, bool practice, bool t
     racebots::Track& tr = trackOf(co);
     s->track = &tr;
     const double tField = c_.plat ? c_.plat->timeSeconds() : 0;
-    s->field = racebots::createField(tr, s->ai, FIELD_BOTS, hashStr(co.id + ":" + AI_KEY[s->ai]), c_.player->skiSpeed, c_.player->skiGrip);
-    SL_INFO("race: the %s field of %d on %s: reference run %.2f s, %d line samples, finish at %.0f m, %zu take-offs, calibrated in %.2f s", AI_KEY[s->ai], FIELD_BOTS, co.name.c_str(),
-            s->field.refTime, tr.n, tr.finishS, tr.jumps.size(), (c_.plat ? c_.plat->timeSeconds() : 0) - tField);
+    s->field = racebots::createField(tr, s->ai, FIELD_BOTS, hashStr(co.id + ":" + AI_KEY[s->ai]), c_.player->skiSpeed, c_.player->skiGrip, form(co.id));
+    SL_INFO("race: the %s field of %d on %s: reference run %.2f s, everyday run %.2f s (your form %.2f), %d line samples, finish at %.0f m, %zu take-offs, calibrated in %.2f s", AI_KEY[s->ai], FIELD_BOTS, co.name.c_str(),
+            s->field.refTime, s->field.parTime, form(co.id), tr.n, tr.finishS, tr.jumps.size(), (c_.plat ? c_.plat->timeSeconds() : 0) - tField);
     // (the start hall's places behind its wands, in rows; on a bus race's narrower start as many abreast as fit)
     struct Slot { double s, lat; };
     std::vector<Slot> slots;
@@ -648,10 +649,45 @@ void Races::finishPlayer() {
 }
 
 /// your place into the records (records.js submitPlace)
+int Races::timesTable(const std::vector<Course>& courses, World& w) {
+  using namespace racebots;
+  for (const Course& c : courses) {
+    Track tr(c, w);
+    const double sp = 1.0 + 0.03 * 0.5, gr = 1.0 + 0.08 * 0.5, ref = referenceTime(tr, sp, gr);
+    std::printf("%-12s ref %7.2f  everyday %7.2f\n", c.id.c_str(), ref, ref * EVERYDAY);
+    for (const double form : {0.85, 1.0, 1.12, 1.4}) {
+      const Field f = createField(tr, aiIndex(c.ai), 14, 1, 1, 1, form);
+      std::vector<double> t;
+      for (const auto& q : f.specs) t.push_back(q->cleanTime);
+      std::sort(t.begin(), t.end());
+      std::printf("      %-6s form %.2f: you about %7.2f, the field %7.2f %7.2f %7.2f .. %7.2f .. %7.2f\n", c.ai.c_str(), form, f.parTime, t[0], t[1], t[2], t[7], t[13]);
+    }
+  }
+  return 0;
+}
+
+double Races::form(const std::string& course) const {
+  const nlohmann::json& f = c_.save->data("raceForm", nlohmann::json::object());
+  auto of = [&](const std::string& k) { return f.is_object() && f.contains(k) && f[k].is_number() ? clamp(f[k].get<double>(), 0.75, 1.5) : 0.0; };
+  if (const double own = of(course); own > 0) return own;
+  const double all = of("all");
+  return all > 0 ? all : 1.12;
+}
+
 void Races::recordPlace() {
   Session& s = *s_;
   if (s.recorded || s.practice) return;
   s.recorded = true;
+  if (!s.mp && s.field.parTime > 0 && s.finalTime > 0) {   // (a run with a fall counts, but not for all of it)
+    const double was = form(s.c->id), run = s.finalTime / (s.field.refTime * racebots::EVERYDAY);
+    const double now = clamp(was + (clamp(run, was - 0.2, was + 0.2) - was) * 0.5, 0.75, 1.5);
+    nlohmann::json& f = c_.save->data("raceForm", nlohmann::json::object());
+    if (!f.is_object()) f = nlohmann::json::object();
+    f[s.c->id] = now;
+    const double all = f.contains("all") && f["all"].is_number() ? f["all"].get<double>() : 1.12;
+    f["all"] = clamp(all + (clamp(run, all - 0.2, all + 0.2) - all) * 0.4, 0.75, 1.5);
+    SL_INFO("race: that run was %.2f of an everyday one: your form %.3f -> %.3f", run, was, now);
+  }
   {
     nlohmann::json& r = c_.save->data("records")[s.c->id];
     if (r.is_object()) {
@@ -1318,12 +1354,12 @@ void Races::updateBots(double dt) {
   s.racers.clear();
   for (auto& b : s.bots) s.racers.push_back({b.get(), b->s, b->lat, b->v});
   s.racers.push_back({&s, s.prevS, s.platL, s.pSpeed});
-  // mild rubber band so races stay close: +-3%, after the start, until you are home
+  // mild rubber band so races stay close, after the start, until you are home: who is far ahead does not go on pulling away
   for (auto& b : s.bots) {
     double rb = 1;
     if (s.st == Session::St::Race && s.clock > 8 && !b->finished) {
       const double gapT = (b->s - s.prevS) / std::max(12.0, (b->v + s.pSpeed) * 0.5);
-      if (gapT > 1.5) rb = 1 - 0.03 * smoothstep(1.5, 7, gapT);
+      if (gapT > 1.5) rb = 1 - 0.05 * smoothstep(1.5, 10, gapT);
       else if (gapT < -1.5) rb = 1 + 0.025 * smoothstep(1.5, 7, -gapT);
     }
     b->rbTarget = rb;

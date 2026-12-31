@@ -115,11 +115,10 @@ bool People::load(AssetManager& assets, World& world) {
     const double t1 = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
     SL_INFO("people: %zu crowd characters baked (fans.js: keyframes, LODs, arm weights) in %.0f ms", fanKits.size(), t1 - t0);
   }
-  officer = addKind("police_officer", "police_officer_rigged", "police_officer_anims", true);
   // (the medical centre's staff, the car dealer in indoor clothes)
   for (const char* n : {"nurse", "doctor", "seller"}) if (std::ifstream(assets.modelPath(std::string("fan_") + n)).good()) addKind(n, std::string("fan_") + n, "", false);
   if (fanKinds.empty()) fanKinds = skierKinds;
-  SL_INFO("people: %zu characters (%zu skiers, %zu townsfolk%s), one skier rig each", kinds_.size(), skierKinds.size(), fanKinds.size(), officer >= 0 ? ", the police officer" : "");
+  SL_INFO("people: %zu characters (%zu skiers, %zu townsfolk), one skier rig each", kinds_.size(), skierKinds.size(), fanKinds.size());
   return !kinds_.empty();
 }
 
@@ -394,7 +393,7 @@ void Npcs::Skier::knock(const dvec3& dv, double spin) {
 void Npcs::startDoll(Skier& s, const dvec3& player) {
   int busy = 0;
   for (const Skier& o : skiers_) busy += o.doll ? 1 : 0;
-  if (!s.R || busy >= 5 || glm::length(s.pos - player) > 90) return;
+  if (!s.R || (busy >= 5 && !s.hurt) || glm::length(s.pos - player) > 90) return;
   DollPose p;
   s.R->rig.readDoll(p);
   if (glm::length(p.pelvis - V3(s.pos)) > 2.5) return;   // (not posed yet)
@@ -405,6 +404,7 @@ void Npcs::startDoll(Skier& s, const dvec3& player) {
   const V3 d = sp > 0.3 ? V3(s.thrown / sp) : V3(std::sin(s.heading), 0, std::cos(s.heading)), up(0, 1, 0), right = glm::cross(d, up);
   const V3 spin = glm::cross(up, right * side) * clampd(1.2 + sp * 0.2, 1.2, 4.5) + glm::cross(up, d) * clampd(sp * 0.15, 0, 3);
   s.doll->d.start(p, V3(s.thrown), spin, 0.7, unsigned(rnd() * 1e6) + 1);
+  if (s.hurt) for (int i = 0; i < 2; i++) s.doll->d.open(i);   // (that hard, no binding holds)
   s.doll->b.look(s.doll->d.centre());
 }
 
@@ -423,7 +423,7 @@ void Npcs::moveDoll(Skier& s, double dt) {
     s.pos = dvec3(c.x, std::max(world_->pisteHeight(c.x, c.z), c.y - 0.95), c.z);
     s.vel = dvec3(d.velocity()); s.v = glm::length(s.vel);
     if (s.fall == 1) { if (d.quiet() > 0.2 || s.ft > 13) { s.fall = 2; s.ft = 0; } return; }
-    if (s.ft < 0.8 + s.face * 1.5) return;
+    if (s.hurt ? !s.hung : s.ft < 0.8 + s.face * 1.5) return;   // (hung, still lying: the rescuer is there to help)
     // up: the pose of getting up lies on one side, the head to `fside`
     const DollPose p = d.pose(1);
     V3 h = p.chest - p.pelvis; const V3 U = three::normalize(h), R = (p.hip[1] - p.hip[0]) + (p.sh[1] - p.sh[0]);
@@ -433,14 +433,15 @@ void Npcs::moveDoll(Skier& s, double dt) {
       s.fside = glm::dot(f, glm::cross(U, R)) >= 0 ? 1 : -1;
       s.heading = std::atan2(f.x * s.fside, f.z * s.fside);
     }
-    s.fall = 3; s.ft = 0; s.v = 0; s.vel = dvec3(0);
+    s.fall = 3; s.ft = 0; s.v = 0; s.vel = dvec3(0); s.hung = false;
     d.letGo();
     return;
   }
+  if (s.fall == 5) return;
   s.pos.y = world_->pisteHeight(s.pos.x, s.pos.z);
   if (s.fall == 3) {
     s.v = 0;
-    if (s.ft > 1.55) { s.ft = 0; if (d.lost[0] || d.lost[1]) s.fall = 4; else { s.fall = 0; s.lean = 0; s.doll.reset(); s.R ? s.R->rig.setCarry(false) : void(); } }
+    if (s.ft > 1.55) { s.ft = 0; if (s.hurt) s.fall = 5; else if (d.lost[0] || d.lost[1]) s.fall = 4; else { s.fall = 0; s.lean = 0; s.doll.reset(); s.R ? s.R->rig.setCarry(false) : void(); } }
     return;
   }
   // on foot to the ski, pick it up, the next one, then on again
@@ -454,6 +455,35 @@ void Npcs::moveDoll(Skier& s, double dt) {
   s.pos.x += std::sin(s.heading) * s.v * dt; s.pos.z += std::cos(s.heading) * s.v * dt;
   s.pos.y = world_->pisteHeight(s.pos.x, s.pos.z);
   s.vel = dvec3(std::sin(s.heading) * s.v, 0, std::cos(s.heading) * s.v);
+}
+
+/// The rescuer is with skier `id`: up again. Then in the harness on the rope, the seat there. Then in the cabin: gone.
+void Npcs::helpUp(int id) { if (Skier* s = hurtOne(id)) { if (s->doll) s->hung = true; else { s->fall = 3; s->ft = 0; } } }
+void Npcs::hang(int id, const dvec3& seat, double yaw) { if (Skier* s = hurtOne(id)) { s->fall = 5; s->hung = true; s->pos = seat; s->heading = yaw; s->v = 0; s->vel = dvec3(0); } }
+void Npcs::taken(int id) {
+  for (size_t i = 0; i < skiers_.size(); i++) if (skiers_[i].hurt == id) {
+    if (skiers_[i].R) skiers_[i].R->rig.setSkisVisible(true);
+    releaseRig(std::move(skiers_[i].R));
+    skiers_.erase(skiers_.begin() + long(i));
+    return;
+  }
+}
+
+/// You run into skier s: a brush pushes you both, a real hit puts them down, and one at over 100 km/h so badly that they
+/// stay there until the rescue helicopter comes. true: they fell.
+bool Npcs::hitByYou(Skier& s, const dvec3& player) {
+  const dvec2 d(player.x - s.pos.x, player.z - s.pos.z);
+  if (!playerSkis || s.hurt || glm::length(d) >= 0.85 || std::fabs(player.y - s.pos.y) >= 2) return false;
+  const double c = glm::length(dvec2(s.vel.x - playerVel.x, s.vel.z - playerVel.z));
+  if (s.rest && c < 1.5) return false;   // (you stand beside them)
+  if (!bump.on) bumps++;
+  bump = {true, (s.vel - playerVel) * 0.4, c};
+  if (c <= 3) return false;
+  const bool bad = onHurt && glm::length(playerVel) > 100 / 3.6 && c > 40 / 3.6;
+  s.knock((playerVel - s.vel) * 0.55, rnd() < 0.5 ? 3 : -3);
+  fallen++;
+  if (bad) { s.hurt = ++hurts_; SL_INFO("npcs: you hit skier %d at %.0f km/h (%.0f between you): the rescue helicopter comes for them", s.hurt, glm::length(playerVel) * 3.6, c * 3.6); onHurt(s.hurt); }
+  return true;
 }
 
 void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
@@ -479,8 +509,9 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
       s.heading += s.fspin * std::exp(-s.ft * 1.6) * dt * std::min(1.0, s.v / 4);
       s.pos.x += hx * s.v * dt; s.pos.z += hz * s.v * dt;
       if (s.v < 0.25 && s.ft > 0.7) { s.fall = 2; s.ft = 0; s.v = 0; }
-    } else if (s.fall == 2) { if (s.ft > 1.6 + s.face * 2) { s.fall = 3; s.ft = 0; } }
-    else if (s.ft > 1.7) { s.fall = 0; s.ft = 0; s.v = 0; s.lean = 0; }
+    } else if (s.fall == 2) { if (!s.hurt && s.ft > 1.6 + s.face * 2) { s.fall = 3; s.ft = 0; } }
+    else if (s.fall == 5) return;
+    else if (s.ft > 1.7) { s.fall = s.hurt ? 5 : 0; s.ft = 0; s.v = 0; s.lean = 0; }
     s.pos.y = world_->pisteHeight(s.pos.x, s.pos.z);
     s.vel = dvec3(std::sin(s.heading) * s.v, 0, std::cos(s.heading) * s.v);
     return;
@@ -570,18 +601,14 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
   auto meet = [&](const dvec3& q, const dvec3& qv, double r) { const dvec3 d(q.x - s.pos.x, 0, q.z - s.pos.z); return glm::length(d) < r && std::fabs(q.y - s.pos.y) < 2 ? glm::length(dvec2(s.vel.x - qv.x, s.vel.z - qv.z)) : -1.0; };
   if (s.cool <= 0) {
     for (Skier& o : skiers_) {
-      if (&o == &s) continue;
+      if (&o == &s || o.hurt) continue;
       const double c = meet(o.pos, o.vel, 0.75);
       if (c < 0) continue;
       const dvec3 dv = (o.vel - s.vel) * 0.5;
       if (c > 5) { o.knock(-dv, -2.5); s.knock(dv, 2.5); fallen += 2; hitSkier++; if (std::getenv("SKI_LEGACY_NPCFALL")) SL_INFO("[npcfall] two skiers: %.1f m/s, u %.0f / %.0f of path %d / %d, rest %d / %d", c, s.u, o.u, s.path, o.path, int(s.rest), int(o.rest)); return; }
       s.v *= std::exp(-dt * 5);
     }
-    if (const double c = meet(player, playerVel, 0.85); c >= 0 && playerSkis) {
-      if (!bump.on) bumps++;
-      bump = {true, (s.vel - playerVel) * 0.4, c};
-      if (c > 3) { s.knock((playerVel - s.vel) * 0.55, rnd() < 0.5 ? 3 : -3); fallen++; return; }
-    }
+    if (hitByYou(s, player)) return;
     if (scenery && s.v > 3) if (scenery->treeAt(s.pos.x, s.pos.z, 0.35, false)) { if (std::getenv("SKI_LEGACY_NPCFALL")) SL_INFO("[npcfall] a tree: %.1f m/s at (%.0f, %.0f), half width %.1f, u %.0f of path %d", s.v, s.pos.x, s.pos.z, rw, s.u, s.path); s.knock(-s.vel * 0.9, 2); fallen++; hitTree++; }
   }
 }
@@ -816,19 +843,20 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
     const auto& P = paths_[size_t(s.path)];
     size_t iu = size_t(std::floor(s.u));
     double dP = glm::length(s.pos - playerPos);
-    if (s.drag < 0 && !s.rest && iu + 3 >= P.size() && dP <= 520) if (const int dl = dragOf(s.path); dl >= 0) {   // (down: round to the lift again)
+    if (s.drag < 0 && !s.rest && !s.hurt && iu + 3 >= P.size() && dP <= 520) if (const int dl = dragOf(s.path); dl >= 0) {   // (down: round to the lift again)
       int q = 0;
       for (const Skier& o : skiers_) q += o.drag == dl && o.plate < 0;
       if (q < 6) { s.drag = dl; s.plate = -1; s.fall = 0; }
     }
     // (whoever has come down to the lift stands there a while, and is gone when you look away: never before your eyes)
     const bool unseen = dP > 60 || (glm::length(playerPos - cam_) > 1.5 && glm::dot(s.pos - cam_, playerPos - cam_) < 0);
-    if ((s.drag < 0 && iu + 3 >= P.size()) || (s.stay > 5 && unseen) || s.stay > 120 || dP > 520 || (int(skiers_.size()) > want + 4 && dP > 200)) {
+    if ((!s.hurt && ((s.drag < 0 && iu + 3 >= P.size()) || (s.stay > 5 && unseen) || s.stay > 120 || (int(skiers_.size()) > want + 4 && dP > 200))) || dP > 520) {
       if (s.drag >= 0 && s.plate >= 0) drags->release(size_t(s.drag), s.plate);
       releaseRig(std::move(s.R));
       skiers_.erase(skiers_.begin() + i);
       continue;
     }
+    if (s.rest && s.cool <= 0) hitByYou(s, playerPos);   // (you went right through whoever stood there)
     if (s.rest) {   // (standing at the edge of the run, turned to the others, looking down it now and then)
       const dvec2 c0 = P[iu], c1 = P[iu + 1];
       double tx = c1.x - c0.x, tz = c1.y - c0.y, tl = std::hypot(tx, tz);
@@ -875,7 +903,8 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
       if (s.doll) {
         const DollPose dp = s.doll->d.pose(clampd(s.doll->acc * 120, 0, 1));
         s.R->rig.setCarry(s.fall == 4);
-        if (s.fall == 4) { st = RigState{}; st.mode = s.v > 0.1 ? RigMode::Walk : RigMode::Idle; st.heading = s.heading; st.speed = s.v; st.carry = true; }
+        if (s.fall == 5) { st = RigState{}; st.mode = s.hung ? RigMode::Sit : RigMode::Idle; st.heading = s.heading; }
+        else if (s.fall == 4) { st = RigState{}; st.mode = s.v > 0.1 ? RigMode::Walk : RigMode::Idle; st.heading = s.heading; st.speed = s.v; st.carry = true; }
         else {
           st.mode = RigMode::Fall; st.hasFall = true; st.fallSide = s.fside > 0 ? 1 : -1; st.fallT = 3;
           st.fall.getUp = s.fall == 3 ? clampd(s.ft / 1.5, 0, 1) : 0;
@@ -886,6 +915,9 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
         for (int i = 0; i < 2; i++) if (s.doll->d.lost[i]) {
           st.skiLies[i] = true; st.skiLiesP[i] = (dp.tip[i] + dp.tail[i]) * 0.5; st.skiLiesF[i] = dp.tip[i] - dp.tail[i]; st.skiLiesU[i] = dp.skiUp[i];
         }
+      } else if (s.fall == 5) {
+        s.R->rig.setSkisVisible(false);
+        st = RigState{}; st.mode = s.hung ? RigMode::Sit : RigMode::Idle; st.heading = s.heading;
       } else if (s.fall) {
         const double u = s.fall == 3 ? clampd(s.ft / 1.6, 0, 1) : 0;
         st.mode = RigMode::Fall; st.hasFall = true; st.fallSide = s.fside > 0 ? 1 : -1; st.fallT = s.fall == 1 ? s.ft : 3;

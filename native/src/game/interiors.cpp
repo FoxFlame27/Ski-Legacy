@@ -15,7 +15,7 @@
 namespace sl {
 
 namespace {
-const vec4 PLASTER(0.78f, 0.74f, 0.66f, 1), LARCH(0.42f, 0.24f, 0.11f, 1), STONE(0.33f, 0.32f, 0.30f, 1), STEEL(0.30f, 0.32f, 0.35f, 1);
+const vec4 PLASTER(0.78f, 0.74f, 0.66f, 1), LARCH(0.42f, 0.24f, 0.11f, 1);
 // an exported room's lights (three.js units) in the renderer's: the key light, the hemisphere light, the lamps
 constexpr float ROOM_SUN = 1.0f, ROOM_SKY = 1.4f, ROOM_LAMP = 2.6f;
 // (the ski shop, matched to the web game's shots from the same spots: its lanterns, its hemisphere light, its
@@ -23,7 +23,7 @@ constexpr float ROOM_SUN = 1.0f, ROOM_SKY = 1.4f, ROOM_LAMP = 2.6f;
 constexpr float HALL_LAMP = 0.55f;
 // (Dec 26 2026: brighter than those: its brown walls swallowed the light)
 constexpr float SHOP_LAMP = 1.35f, SHOP_SKY = 1.05f, SHOP_ENV = 5.0f;
-const vec4 BLOCK(0.55f, 0.56f, 0.55f, 1), OAK(0.50f, 0.33f, 0.17f, 1), LINO(0.62f, 0.66f, 0.63f, 1), WHITE(0.86f, 0.87f, 0.86f, 1), CEIL(0.80f, 0.78f, 0.72f, 1);
+const vec4 OAK(0.50f, 0.33f, 0.17f, 1), LINO(0.62f, 0.66f, 0.63f, 1), WHITE(0.86f, 0.87f, 0.86f, 1);
 } // namespace
 
 Interiors::Interiors(PlayCtx& c) : c_(c) { RoomKit::prepare(); }
@@ -80,50 +80,6 @@ void Interiors::wallSeg(double ax, double az, double bx, double bz, double t, do
   b.yaw = float(std::atan2(bx - ax, bz - az));
   b.col = col; b.solid = true; b.emissive = false;
   boxes.push_back(b);
-}
-
-void Interiors::buildPrison() {
-  // prison.js ROOM / FRONT: the cell block (x -5.4 .. 9: three cells behind the bars at z -0.4) and the front office
-  // (x 9 .. 17, to z 5.6), the barred gate between them, the front door at its far end (EXIT)
-  halfX = vec2(11.3f); halfZ = vec2(4.8f);
-  const double ox = 5.8, oz = 0.8;   // (local frame centred on the whole: the JS frame shifted)
-  auto W = [&](double ax, double az, double bx, double bz, double t, double y1, const vec4& c) { wallSeg(ax - ox, az - oz, bx - ox, bz - oz, t, 0, y1, c); };
-  ceiling = 3.4;
-  W(-5.4, -4.0, 17.0, -4.0, 0.3, 3.6, BLOCK);
-  W(-5.4, 3.6, 9.0, 3.6, 0.3, 3.3, BLOCK);
-  W(9.0, 5.6, 17.0, 5.6, 0.3, 3.6, PLASTER);
-  W(-5.4, -4.0, -5.4, 3.6, 0.3, 3.3, BLOCK);
-  W(17.0, -4.0, 17.0, 1.9, 0.3, 3.6, PLASTER);
-  W(17.0, 3.3, 17.0, 5.6, 0.3, 3.6, PLASTER);
-  W(9.0, 3.6, 9.0, 5.6, 0.3, 3.6, PLASTER);
-  W(9.0, -4.0, 9.0, 0.4, 0.3, 3.6, BLOCK);       // the cell block's end wall, the gate at z 0.4 .. 2.6
-  for (double x : {-1.8, 1.8, 5.4}) W(x, -4.0, x, -0.4, 0.2, 3.3, BLOCK);
-  // the bars: steel rods every 0.12 m along z -0.4 (the cell doors shut)
-  for (double x = -5.3; x < 5.35; x += 0.12) {
-    Box b; b.c = vec3(float(x - ox), 1.65f, float(-0.4 - oz)); b.h = vec3(0.012f, 1.65f, 0.012f); b.yaw = 0; b.col = STEEL; b.solid = false; b.emissive = false;
-    boxes.push_back(b);
-  }
-  W(-5.4, -0.4, 5.4, -0.4, 0.06, 3.3, vec4(0, 0, 0, 0));   // (their collider: invisible)
-  boxes.back().col = vec4(0);
-  for (double z = 0.45; z < 2.6; z += 0.14) { Box b; b.c = vec3(float(9.0 - ox), 1.1f, float(z - oz)); b.h = vec3(0.012f, 1.1f, 0.012f); b.yaw = 0; b.col = STEEL; b.solid = false; b.emissive = false; boxes.push_back(b); }
-  // the reception counter of stone and oak, benches, the fluorescent tubes
-  { Box b; b.c = vec3(float(13 - ox), 0.55f, float(-0.55 - oz)); b.h = vec3(3.2f, 0.55f, 0.35f); b.yaw = 0; b.col = OAK; b.solid = true; b.emissive = false; boxes.push_back(b); }
-  { Box b; b.c = vec3(float(13 - ox), 0.25f, float(4.9 - oz)); b.h = vec3(1.5f, 0.25f, 0.3f); b.yaw = 0; b.col = LARCH; b.solid = true; b.emissive = false; boxes.push_back(b); }
-  for (double x : {-3.6, 0.0, 3.6, 13.0}) { Box b; b.c = vec3(float(x - ox), 3.15f, float(-2.0 - oz)); b.h = vec3(0.6f, 0.03f, 0.08f); b.yaw = 0; b.col = vec4(1, 1, 0.95f, 1); b.solid = false; b.emissive = true; boxes.push_back(b); }
-  // floor and ceiling
-  { Box b; b.c = vec3(float(5.8 - ox), -0.05f, float(0.8 - oz)); b.h = vec3(11.4f, 0.05f, 4.9f); b.yaw = 0; b.col = STONE; b.solid = false; b.emissive = false; boxes.push_back(b); }
-  { Box b; b.c = vec3(float(5.8 - ox), 3.45f, float(0.8 - oz)); b.h = vec3(11.4f, 0.05f, 4.9f); b.yaw = 0; b.col = CEIL; b.solid = false; b.emissive = false; boxes.push_back(b); }
-  // the cells' furniture: a bunk, a steel toilet (prisoncell.js), the guard's desk, the visiting desk
-  for (double x : {-3.6, 0.0, 3.6}) {
-    if (auto m = model("prison/bunk_bed", 0, 0)) props.push_back({m, m->fitTransform(2.0f, 3), dvec3(x - 0.9 - ox, 0, -3.3 - oz), PI / 2, true, vec2(1.0f, 0.45f)});
-    if (auto m = model("prison/cell_toilet", 0, 0)) props.push_back({m, m->fitTransform(0.7f, 1), dvec3(x + 1.2 - ox, 0, -3.5 - oz), 0, true, vec2(0.3f)});
-  }
-  if (auto m = model("prison/guard_desk", 0, 0)) props.push_back({m, m->fitTransform(1.6f, 3), dvec3(7.4 - ox, 0, 2.8 - oz), PI, true, vec2(0.8f, 0.4f)});
-  if (auto m = model("prison/visit_desk", 0, 0)) props.push_back({m, m->fitTransform(1.6f, 3), dvec3(-3.6 - ox, 0, 1.2 - oz), 0, true, vec2(0.8f, 0.35f)});
-  exitLocal = dvec3(16.6 - ox, 0, 2.6 - oz);
-  spawnLocal = dvec3(15.6 - ox, 0, 2.6 - oz);
-  spawnYaw = -PI / 2;
-  lightTint = vec3(0.92f, 0.96f, 1.0f);
 }
 
 void Interiors::buildHospital() {
@@ -322,23 +278,16 @@ void Interiors::enter(Room r, std::function<void()> onLeave) {
   onLeave_ = std::move(onLeave);
   boxes.clear(); props.clear(); walls_.clear();
   dbg_ = false;
-  def_ = nullptr; made_.reset(); mesh_.reset(); meshLit_.reset(); ch_ = nullptr; pr_ = nullptr; chDoors_.clear(); furnitureLamps.clear();
+  def_ = nullptr; made_.reset(); mesh_.reset(); meshLit_.reset(); ch_ = nullptr; chDoors_.clear(); furnitureLamps.clear();
   clerkYaw = std::nan(""); decor.reset(); level_ = 0;
-  origin_ = dvec3(r == Room::Prison ? -21000 : r == Room::Hospital ? -21100 : r == Room::Shop ? -21300 : r == Room::Autohaus ? -21400 : -21200, 0, -21000);
+  origin_ = dvec3(r == Room::Hospital ? -21100 : r == Room::Shop ? -21300 : r == Room::Autohaus ? -21400 : -21200, 0, -21000);
   floorY_ = c_.world->height(origin_.x, origin_.z) + 80;
-  look_ = nullptr; shell_.reset();
-  if (r == Room::Prison && c_.data && c_.data->prisonDef.ok && c_.data->prisonRoom.ok && c_.roomModel && c_.roomModel("prison")) buildPrisonExported();   // (prison.js's room, walked as it is there)
-  else if (r == Room::Prison) {
-    buildPrison();
-    // (the police station as prison.js builds it, exported: drawn in place of the boxes, which stay as the walls)
-    if (c_.data && c_.data->prisonRoom.ok && c_.data->prisonRoom.hasShell && c_.roomModel) { shell_ = c_.roomModel("prison"); if (shell_) look_ = &c_.data->prisonRoom; }
-  }
-  else if (r == Room::Hospital) buildHospital();
+  if (r == Room::Hospital) buildHospital();
   else if (r == Room::Shop && c_.data && c_.data->shop.ok) buildExported(c_.data->shop, "shop");
   else if (r == Room::Autohaus && c_.data && c_.data->autohaus.ok) buildExported(c_.data->autohaus, "autohaus");
   else if (c_.data && c_.data->chaletRoom.ok && c_.roomModel && c_.roomModel("chalet")) buildChaletExported();   // (chaletroom.js's house)
   else buildChalet();
-  if (!ch_ && !pr_) rebuild();
+  if (!ch_) rebuild();
   if (c_.dev && (def_ || ch_)) {
     std::shared_ptr<RoomDecor>& d = decors_[ch_ ? 2 : r == Room::Shop ? 0 : 1];
     if (!d && beside_) beside_->finish(ch_ ? "chalet decor" : r == Room::Shop ? "shop decor" : "showroom decor");
@@ -360,7 +309,7 @@ void Interiors::enter(Room r, std::function<void()> onLeave) {
 void Interiors::leave() {
   if (room_ == Room::None) return;
   room_ = Room::None;
-  def_ = nullptr; look_ = nullptr; shell_.reset(); walls_.clear(); ch_ = nullptr; pr_ = nullptr; chDoors_.clear();
+  def_ = nullptr; walls_.clear(); ch_ = nullptr; chDoors_.clear();
   c_.scenery->noTrees = false;
   c_.player->view = Player::View(prevView_);
   made_.reset(); mesh_.reset(); meshLit_.reset(); decor.reset();
@@ -377,7 +326,6 @@ bool Interiors::atExit(const dvec3& p) const {
 
 void Interiors::fillColliders(std::vector<Collider>& out) const {
   if (room_ == Room::None) return;
-  if (pr_) { prisonColliders(out); return; }
   if (ch_) {
     chaletColliders(out);
     if (chLevel_ == 1) return;
@@ -462,18 +410,6 @@ void Interiors::draw(Renderer& r) {
   if (room_ == Room::None) return;
   if (ch_) { chaletDraw(r); return; }
   dvec3 o = toWorld(0, 0, 0);
-  if (shell_ && look_) {
-    r.submitModel(*shell_, toWorld(look_->shell.x, look_->shell.y, look_->shell.z), mat4(1), nullptr, true);
-    if (pr_) for (const auto& m : office_) r.submitModel(*m, toWorld(0, 0, 0), mat4(1), nullptr, true);
-    for (const RoomDef::Light& l : look_->lights) {
-      if (l.type != 0 && l.type != 1) continue;
-      const float reach = l.type == 1 ? float(std::max(1.0, l.p.y * l.p.y / 4.0)) : 1.f;
-      PointLight q;
-      q.pos = toWorld(l.p.x + look_->shell.x, l.p.y + look_->shell.y, l.p.z + look_->shell.z); q.color = l.color * std::min(6.f, l.intensity / reach) * ROOM_LAMP; q.range = l.distance > 0 ? l.distance : 12;
-      r.addLight(q);
-    }
-    return;
-  }
   if (made_) for (size_t i = 0; i < made_->parts.size(); i++) r.submitModel(*made_->parts[i], o, mat4(1), nullptr, i >= made_->house);   // (the house itself casts none: the lamps stand under its ceiling)
   if (mesh_) r.submitModel(*mesh_, o, mat4(1), nullptr, true);
   if (meshLit_) r.submitModel(*meshLit_, o, mat4(1), nullptr, false);
@@ -538,30 +474,29 @@ void Interiors::draw(Renderer& r) {
 }
 
 void Interiors::camera(Camera& cam) const {
-  if (!ch_ && !pr_) return;
+  if (!ch_) return;
   const dvec3& p = c_.player->renderPos;
-  // (prison.js update: 1.62 m, a bob with your steps)
-  cam.pos = ch_ ? dvec3(p.x, chEye_, p.z) : dvec3(p.x, floorY_ + pr_->eye + std::sin(prT_ * 9) * std::min(1.0, c_.player->speed() / 2.2) * 0.025, p.z);
+  cam.pos = dvec3(p.x, chEye_, p.z);
   cam.fovY = 70; cam.nearZ = 0.05f;
   if (dbg_) cam.lookAt(cam.pos, cam.pos + dvec3(std::sin(dbgYaw_) * std::cos(dbgPitch_), std::sin(dbgPitch_), std::cos(dbgYaw_) * std::cos(dbgPitch_)));
 }
 
 void Interiors::debugLook(double x, double z, double yaw, double pitch, int level) {
-  if (!ch_ && !pr_) return;
+  if (!ch_) return;
   dbg_ = true; dbgYaw_ = yaw; dbgPitch_ = pitch;
-  if (ch_ && level >= 0) chLevel_ = level;
+  if (level >= 0) chLevel_ = level;
   chPrev_ = dvec3(x, 0, z);
   Player& pl = *c_.player;
   const dvec3 w = toWorld(x, 0, z);
   pl.teleport(w.x, w.z, yaw);
   pl.pos.y = deck(w.x, w.z); pl.prevPos = pl.renderPos = pl.pos;
-  if (ch_) chEye_ = pl.pos.y + ch_->eye;
+  chEye_ = pl.pos.y + ch_->eye;
 }
 
 Lighting Interiors::lighting(const Lighting& outside) const {
   if (ch_) return chaletLighting(outside);
   Lighting L = outside;
-  if (const RoomDef* D = def_ ? def_ : look_) {
+  if (const RoomDef* D = def_) {
     // an exported room: the web game's own lights: its hemisphere light as the sky / ground, its directional light (the
     // daylight through the windows) as the key light; the lanterns and spots are point lights (draw())
     L.sunDir = glm::normalize(vec3(0.3f, 0.9f, 0.2f));

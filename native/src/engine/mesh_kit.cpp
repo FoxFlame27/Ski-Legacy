@@ -1,5 +1,6 @@
 #include "engine/shadow_shell.h"
 #include "engine/mesh_kit.h"
+#include "engine/vertex_pack.h"
 #include <cstring>
 #include "gfx/gfx.h"
 #include <algorithm>
@@ -292,18 +293,17 @@ Geo MeshKit::merge(int kind, bool mirror) const {
 
 // ---------------------------------------------------------------- upload
 thread_local bool keepSolid = false;
-std::shared_ptr<Model> buildModel(gfx::Device& dev, const std::vector<std::pair<Geo, Material>>& parts, const std::string& name, bool cast) {
+std::shared_ptr<Model> buildModel(gfx::Device& dev, const std::vector<std::pair<Geo, Material>>& parts, const std::string& name, bool cast, const std::vector<float>& errs) {
   auto m = std::make_shared<Model>();
   m->name = name;
   Mesh mesh;
   for (auto& [g, mat] : parts) {
     if (g.empty()) continue;
-    // (Phase 7) the packed 28-byte layout (was 44 bytes of floats): position f32 x3, normal i8 x3, uv f32 x2, colour u8 x3
+    // (Phase 7) the packed 28-byte layout (was 44 bytes of floats): position f32 x3, normal 10 bits x3, uv f32 x2, colour u8 x3
     // stored as sqrt (the shader squares it: colorSqrt) -- the procedural meshes (track, guardrails, stations) 36 % smaller
     constexpr uint32_t st = 28;
     std::vector<uint8_t> vb(g.pos.size() * st, 0);
     Primitive p;
-    auto i8 = [](float v) { return int8_t(std::lround(std::clamp(v, -1.f, 1.f) * 127.f)); };
     auto u8 = [](float v) { return uint8_t(std::lround(std::sqrt(std::clamp(v, 0.f, 1.f)) * 255.f)); };
     for (size_t i = 0; i < g.pos.size(); i++) {
       uint8_t* o = &vb[i * st];
@@ -311,8 +311,8 @@ std::shared_ptr<Model> buildModel(gfx::Device& dev, const std::vector<std::pair<
       vec2 t = i < g.uv.size() ? g.uv[i] : vec2(0);
       vec3 c = i < g.col.size() ? g.col[i] : vec3(1);
       std::memcpy(o, &g.pos[i], 12);
-      int8_t nn[3] = {i8(n.x), i8(n.y), i8(n.z)};
-      std::memcpy(o + 12, nn, 3);
+      const uint32_t nn = packNormal(n);
+      std::memcpy(o + 12, &nn, 4);
       std::memcpy(o + 16, &t, 8);
       o[24] = u8(c.x); o[25] = u8(c.y); o[26] = u8(c.z);
       p.bmin = glm::min(p.bmin, g.pos[i]); p.bmax = glm::max(p.bmax, g.pos[i]);
@@ -322,15 +322,16 @@ std::shared_ptr<Model> buildModel(gfx::Device& dev, const std::vector<std::pair<
     p.ibo = dev.createIndices(g.idx.data(), g.idx.size());
     if (g.lods.empty()) p.lods.push_back({0, uint32_t(g.idx.size())});
     else { uint32_t at = 0; for (uint32_t c : g.lods) { p.lods.push_back({at, c}); at += c; } }
-    p.input = dev.createVertexInput({{0, 0, 3, gfx::AttribType::Float, false, 0, st}, {1, 0, 3, gfx::AttribType::Byte, true, 12, st},
-                                     {2, 0, 2, gfx::AttribType::Float, false, 16, st}, {7, 0, 3, gfx::AttribType::UByte, true, 24, st}},
-                                    {p.vbo}, p.ibo);
+    p.layout = {{0, 0, 3, gfx::AttribType::Float, false, 0, st}, {1, 0, 4, gfx::AttribType::Int1010102, true, 12, st},
+                {2, 0, 2, gfx::AttribType::Float, false, 16, st}, {7, 0, 3, gfx::AttribType::UByte, true, 24, st}};
+    p.input = dev.createVertexInput(p.layout, {p.vbo}, p.ibo);
     if (keepSolid) {
       auto so = std::make_shared<SolidTris>();
       so->p = g.pos;
       so->i.assign(g.idx.begin(), g.idx.begin() + (g.lods.empty() ? g.idx.size() : size_t(g.lods[0])));
       p.solid = std::move(so);
     }
+    if (!errs.empty() && g.lods.empty()) p.light = std::make_shared<std::vector<Primitive::Lod>>();
     if (mat.streamed && !g.uv.empty())
       p.uvSpan = uvSpanOf(g.idx.data(), g.lods.empty() ? g.idx.size() : size_t(g.lods[0]), [&g = g](uint32_t i) { return g.pos[i]; }, [&g = g](uint32_t i) { return i < g.uv.size() ? g.uv[i] : vec2(0); });
     p.material = int(m->materials.size());
@@ -348,19 +349,33 @@ std::shared_ptr<Model> buildModel(gfx::Device& dev, const std::vector<std::pair<
   // (its shadow as one piece: engine/shadow_shell. The parts' places are metres here: within a centimetre)
   size_t solid = 0, tris = 0;
   for (auto& [g, mat] : parts) if (!g.empty() && mat.alpha == Material::Alpha::Opaque) { solid++; tris += (g.lods.empty() ? g.idx.size() : size_t(g.lods[0])) / 3; }
-  if (cast && (solid >= 2 || tris >= 3000)) {
+  cast = cast && (solid >= 2 || tris >= 3000);
+  if (cast || !errs.empty()) {
     std::vector<ShellPart> shell;
+    size_t k = 0;
     for (auto& [g, mat] : parts) {
       if (g.empty()) continue;
+      const Primitive& p = m->meshes[0].primitives[k++];
       ShellPart sp;
-      if (mat.alpha == Material::Alpha::Opaque) {
+      sp.cast = cast;
+      if (p.light) {
+        sp.light = p.light; sp.ibo = p.ibo; sp.errs = errs;
+        sp.stride = 11; sp.col = 8; sp.uv = mat.baseTex || mat.normalTex || mat.mrTex || mat.emissiveTex ? 6 : -1;
+        sp.verts.reserve(g.pos.size() * 11);
+        for (size_t i = 0; i < g.pos.size(); i++) {
+          const vec3 n = i < g.nor.size() ? g.nor[i] : vec3(0, 1, 0), c = i < g.col.size() ? g.col[i] : vec3(1);
+          const vec2 t = i < g.uv.size() ? g.uv[i] : vec2(0);
+          sp.verts.insert(sp.verts.end(), {g.pos[i].x, g.pos[i].y, g.pos[i].z, n.x, n.y, n.z, t.x, t.y, c.x, c.y, c.z});
+        }
+        sp.lods.emplace_back(g.idx.begin(), g.idx.end());
+      } else if (mat.alpha == Material::Alpha::Opaque) {
         sp.pos = g.pos;
         if (g.lods.empty()) sp.lods.emplace_back(g.idx.begin(), g.idx.end());
         else { size_t at = 0; for (uint32_t c : g.lods) { sp.lods.emplace_back(g.idx.begin() + long(at), g.idx.begin() + long(at + c)); at += c; } }
       }
       shell.push_back(std::move(sp));
     }
-    shells::want(m, std::move(shell), 0.01f);
+    shells::want(m, std::move(shell), 0.01f, errs);
   }
   return m;
 }

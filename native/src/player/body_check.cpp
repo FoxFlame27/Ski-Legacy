@@ -209,7 +209,6 @@ int verifyBodies(AssetManager& assets) {
   struct Who { std::string id, file, anims; };
   std::vector<Who> who = {{"skier_drip", "skier_drip_rigged", "skier_drip_anims"}, {"skier_blue", "skier_blue_rigged", "skier_blue_anims"}};
   for (const char* n : {"blue", "red", "green", "orange", "black", "purple"}) who.push_back({std::string("own_") + n, std::string("skier_own_") + n, ""});
-  who.push_back({"police_officer", "police_officer_rigged", "police_officer_anims"});
   for (const char* n : {"man", "woman", "elder", "girl", "kid", "lady", "teen", "skier", "nurse", "doctor"}) who.push_back({std::string("fan_") + n, std::string("fan_") + n, ""});
   const char* only = std::getenv("SKI_LEGACY_WHO");
   const bool list = std::getenv("SKI_LEGACY_BODYLIST") != nullptr;

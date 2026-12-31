@@ -36,6 +36,7 @@ public:
     std::vector<std::shared_ptr<Model>> place;   // (the boarding place: its gate, nets, boards, laid on this hill's snow)
     bool near = false;
     double pace = 1;         // (slowed while you take your stick, as the lift attendant does it)
+    double rush = 1;         // (up to 2: the key held)
     double loop() const { return 2 * L + 2 * PI * R; }
     double ropeY(double u) const;
     /// where on the snow the skier stands who hangs on a drum at loop place s, and where one waits for the next plate
@@ -76,6 +77,13 @@ public:
   /// (0 once you hang on it as every rider does)
   dvec3 stickHand(dvec3& down) const;
   double holding() const;
+  /// (Dec 31 2026, the user: "make sure you can go 2x speed on the button lift or skip it and make it so you automatically go on
+  /// the button lift when close by") the key held: the line you wait at or hang on runs twice as fast
+  bool fast = false;
+  /// straight up to where you let go
+  void skip(Player& p);
+  /// near enough to line l's lane to be taken along into it, and whichever part of it you look at most (way: from you to there)
+  bool closeBy(size_t l, const dvec3& p, double heading, bool onFoot, dvec2& way) const;
   bool waiting() const { return mine_ >= 0 && hang_ >= 0; }   // (your stick is on its way, or you hang on it)
   /// the short scene of getting on: seen from beside the track, the machine and the stick coming behind you
   bool scene(dvec3& eye, dvec3& at, double dt);
@@ -83,7 +91,7 @@ public:
   bool atQueue(size_t l, const dvec3& p) const;
   double myWait() const { return mine_ >= 0 && hang_ < 0 ? wait(size_t(mine_)) : 0; }
   void letGo(Player& p);
-  void stop();                                                 // (knocked over, arrested, teleported)
+  void stop();                                                 // (knocked over, teleported)
   const std::vector<glm::dvec4>& poles() const { return poles_; }   // (x, z, r, top): the towers and huts as obstacles
 
 private:
@@ -94,6 +102,11 @@ private:
   std::vector<Line> lines_;
   std::shared_ptr<Model> tower_, drive_, return_, box_, plate_, string_;
   std::vector<glm::dvec4> poles_;
+  // the way to the loading place, round everything that stands there: points a hand's breadth apart, how far along each is, and you
+  void findWay(const Line& l, const dvec3& from, const dvec3& vel);
+  std::vector<dvec2> way_;
+  std::vector<double> wayS_;
+  double wayAt_ = 0;
   int mine_ = -1, hang_ = -1;
   double speed_ = 0, joined_ = 0, reach_ = 0, pull_ = 0, sceneT_ = 9;
   dvec3 from_{0}, me_{0};

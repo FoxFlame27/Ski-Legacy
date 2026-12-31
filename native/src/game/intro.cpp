@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -26,14 +27,15 @@ namespace {
 constexpr float PI_F = 3.14159265358979f;
 constexpr double PI_D = 3.14159265358979323846;
 
-// ---------------------------------------------------------------- the timeline (intro.js, studioident.js, style.css)
+// ---------------------------------------------------------------- the timeline (intro.js, style.css)
 constexpr double CLIP_S = 4.25;          // introclip.js CLIP_MS: the hold ends, the scene fades out
 constexpr double CLIP_OUT_S = 0.5;       // .scene-clip.timed: introOut 0.5 s ease
 constexpr double STUDIO_AT = CLIP_S + 0.5;   // the ident's first frame (--in, --sd-at)
 constexpr double STUDIO_IN_S = 0.35;     // .scene-studio.timed: introIn 0.35 s ease
-constexpr double STUDIO_S = 2.35;        // studioident.js STUDIO_MS
-constexpr double STUDIO_LEAVE_S = 0.55;  // STUDIO_LEAVE_MS
-constexpr float STUDIO_HIT_S = 0.95f;    // STUDIO_HIT_S: the freeze hit (the sound's)
+constexpr double STUDIO_S = 3.2;         // the ident: the gust until about 1.7, then the name lies there
+constexpr double STUDIO_LEAVE_S = 0.55;
+constexpr float STUDIO_HIT_S = 0.95f;    // the gust is over the middle of the name (the sound's loudest)
+constexpr double STUDIO_PREPARE_S = 0.9; // so long before its end the clip hardly moves any more (0.05 px a frame): time for the ident's pictures and programs
 constexpr double DONE_S = 0.5;           // #intro.done: opacity 0.5 s (cut after 0.25 s when skipped)
 
 double clamp01(double v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
@@ -55,8 +57,6 @@ double bezier(double x1, double y1, double x2, double y2, double x) {
   return B(y1, y2, t);
 }
 double ease(double x) { return bezier(0.25, 0.1, 0.25, 1, x); }
-double easeOut(double x) { return bezier(0, 0, 0.58, 1, x); }
-double easeInOut(double x) { return bezier(0.42, 0, 0.58, 1, x); }
 
 // The letter-spacing that makes the Ui's run of `s` as wide as the browser lays it out (em, the trailing space
 // included): Inter's advances differ by a few hundredths of an em from Chrome's at these sizes and weights.
@@ -642,320 +642,232 @@ private:
   std::vector<Dust> dust_;
 };
 
-// ================================================================= the Icecold Studio ident (studioident.js, .sd-*)
+// ================================================================= the Icecold Studio ident: the name stamped into snow
+// Filmed close and low in cold side light: loose snow lies over it, a gust blows that off from left to right. The light
+// was worked out beforehand (tools/intro/studio: the stamped ground and its crumbs, path traced), the sun's and the
+// sky's apart, with the name lying open and with the loose snow over it. The shot puts them together for its moment:
+// how low the gust has blown the loose snow at each place, the trees' shade, the snow in the air, the crystals.
+const char* const kStudioVS = R"GLSL(#version 410 core
+uniform float uT;                       // seconds since the ident's first picture
+flat out vec3 vCam, vWhich;             // where the camera is; how much of each of the veil's three moments
+flat out vec2 vShake, vSway;            // the hand that holds it; the trees
+flat out float vThin, vSun;             // the thin drift before and after the gust; the sun, coming out as the gust comes
+void main() {
+  gl_Position = vec4(vec2((gl_VertexID << 1) & 2, gl_VertexID & 2) * 2.0 - 1.0, 0.0, 1.0);
+  float go = clamp(uT / 4.2, 0.0, 1.0), blow = smoothstep(0.25, 0.75, uT) * (1.0 - smoothstep(1.25, 2.4, uT)), s = clamp(uT / 1.7, 0.0, 1.0) * 2.0;
+  vCam = vec3(mix(-0.014, 0.010, go), -0.004, 0.0) - vec3(0.0, 0.58104, -0.81388) * mix(2.93, 2.73, go);
+  vShake = 0.0014 * vec2(sin(uT * 1.9 + 0.4) + 0.5 * sin(uT * 4.3), sin(uT * 2.3 + 2.0) + 0.5 * sin(uT * 3.7)) + 0.0010 * blow * vec2(sin(uT * 43.0) + sin(uT * 29.0), sin(uT * 51.0) + sin(uT * 37.0));
+  vWhich = vec3(max(0.0, 1.0 - s), 1.0 - abs(s - 1.0), max(0.0, s - 1.0));
+  vSway = 0.012 * vec2(sin(uT * 1.1), sin(uT * 1.7 + 1.0));
+  vThin = smoothstep(0.10, 0.45, uT) * (1.0 - smoothstep(1.35, 2.7, uT));
+  vSun = mix(0.20, 1.0, smoothstep(0.15, 1.45, uT));
+}
+)GLSL";
+const char* const kStudioCommon = R"GLSL(#version 410 core
+out vec4 oColor;
+uniform vec2 uRes;
+uniform float uT;
+float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+)GLSL";
+const char* const kStudioShotFS = R"GLSL(
+uniform sampler2D uAfter;    // the name lying open: r the sun's light on it, g the sky's, b how high it lies, a how high the shade reaches there
+uniform sampler2D uBefore;   // the loose snow over it: r the sun's light, g the sky's
+uniform sampler2D uDrift;    // blown snow: rgb a veil at three moments, a single grains
+uniform sampler2D uTrees;    // the shade of the trees beside it
+uniform sampler2D uScan;     // scanned snow: its slopes
+const float SI = 0.58104, CO = 0.81388, FOC = 2.4, DIST = 2.83;   // the camera the light was taken with (tools/intro/studio): its tilt, its lens, how far off
+const vec2 HALF = vec2(1.25, 0.58), TOSUN = vec2(-0.829, 0.559), WIND = vec2(0.984, -0.178);
+const vec3 SUN = vec3(1.00, 0.845, 0.675), SKY = vec3(0.093, 0.162, 0.315);
+flat in vec3 vCam, vWhich;
+flat in vec2 vShake, vSway;
+flat in float vThin, vSun;
+void main() {
+  // the camera's ray to the ground
+  vec2 q = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y * max(1.0, 1.54 * uRes.y / uRes.x) + vShake;   // (narrow windows: from farther off)
+  vec3 cam = vCam, rd = vec3(q.x, SI * FOC + CO * q.y, SI * q.y - CO * FOC);
+  vec2 p = cam.xy - rd.xy * (cam.z / rd.z);
+  float px = cam.z / -rd.z / uRes.y;                                       // (a pixel's width on the ground)
+  // the same place in the pictures of the light
+  vec3 d = vec3(p.x, p.y - 0.012 + SI * DIST, -CO * DIST);
+  vec2 uv = 0.5 + vec2(0.5, -0.5) * vec2(d.x, CO * d.y + SI * d.z) * FOC / (SI * d.y - CO * d.z) / HALF; uv = 1.0 - abs(1.0 - abs(uv));
+  vec4 a = texture(uAfter, uv, -0.6); vec2 b = texture(uBefore, uv, -0.6).rg; float blur = smoothstep(0.10, 0.45, abs(p.y - 0.01));
+  float sunA = a.r * a.r * 1.1, skyA = a.g * 1.3, hi = a.b * 0.065 - 0.050, dark = a.a * 0.065 - 0.050, sunB = b.r * b.r * 1.1, skyB = b.g * 1.3;
+  // the gust: how long it has been past, and how low it has blown the loose snow here
+  float n = texture(uDrift, p * vec2(0.37, 0.95) + 0.21).r, n2 = texture(uDrift, p * vec2(1.3, 3.1) + 0.63).g;
+  float age = uT - (0.52 + (p.x + 0.66 + 0.18 * p.y) * 0.60 + 0.34 * (n - 0.5) + 0.12 * (n2 - 0.5));
+  float lies = mix(0.024, 0.006, smoothstep(-0.10, 0.03, age)) - 0.010 * smoothstep(0.0, 0.12, age) - 0.054 * smoothstep(0.03, 0.46, age);
+  float soft = 0.0030 + 0.8 * fwidth(hi), open = smoothstep(-soft, soft, hi - lies);   // (no steps where it lies against a steep wall)
+  float sunk = clamp(-lies / 0.045, 0.0, 1.0), lit = smoothstep(-0.005, 0.006, lies - dark);
+  float sun = mix(sunB * mix(0.36, 1.0, lit), sunA, open), sky = mix(skyB * (1.0 - 0.22 * sunk), skyA, open);
+  // its grain, finer than the pictures hold (shifted so that smooth parts of the scan lie in the small letters)
+  vec2 sl = (texture(uScan, p * vec2(2.3, -2.3) + vec2(0.89, 0.15), -0.5).rg - 0.5) * vec2(1.0, -1.0) + 0.8 * (texture(uScan, p.yx * 4.1 + vec2(0.81, 0.04), -0.5).rg - 0.5).yx;
+  float grain = dot(sl, TOSUN) * (1.0 - 0.75 * blur) * (hi < -0.02 && open > 0.5 ? 0.6 : 1.0);
+  sun *= clamp(1.0 + 1.25 * grain, 0.2, 2.2); sky *= 1.0 + 0.16 * grain;
+  // blown snow
+  float along = dot(p, WIND), across = dot(p, vec2(-WIND.y, WIND.x));
+  vec2 v1 = vec2(along * 0.42 - uT * 1.55, across * 1.15), v2 = vec2(along * 0.95 - uT * 4.1, across * 2.6 + 0.37);
+  float m1 = dot(texture(uDrift, v1).rgb, vWhich), m2 = dot(texture(uDrift, v2).rgb, vWhich.zxy), m0 = dot(texture(uDrift, v1 + vec2(-0.012, 0.030)).rgb, vWhich);
+  // (its front: tongues of it run ahead, then it comes thick, then it thins out again)
+  float m = 0.62 * m1 + 0.42 * m2, tip = age + 0.42 * (m1 - 0.5) + 0.16 * (m2 - 0.5), front = smoothstep(-0.36, 0.05, tip); front *= front * exp(-3.4 * max(0.0, age));
+  float veil = smoothstep(0.42 - 0.30 * front, 0.92 - 0.22 * front, m) * (0.95 * front + 0.26 * vThin);
+  float over = dot(texture(uDrift, v1 + vec2(dot(TOSUN, WIND) * 0.42, dot(TOSUN, vec2(-WIND.y, WIND.x)) * 1.15) * 0.13).rgb, vWhich);   // (what of it stands between here and the sun)
+  sun *= 1.0 - 0.50 * smoothstep(0.35, 0.85, over) * (0.9 * front + 0.35 * vThin);
+  float tree = vSun * texture(uTrees, vec2((p.x + vSway.x) / 4.6 + 0.5, 0.6 - (p.y + vSway.y) / 2.875)).r; sun *= tree;
+  float base = 0.285; vec3 c = SUN * base * pow(sun / base, 2.1) * 2.85 + SKY * sky * sky * vec3(sky, sqrt(sky), 1.0);
+  // crystals that catch the sun: each only from where the camera is just now
+  vec2 e = p * 330.0, id = floor(e); float r1 = hash(id), r2 = hash(id + 13.7), r3 = hash(id + 71.3); vec2 o = (fract(e) - 0.25 - 0.5 * vec2(r1, r2)) / (330.0 * px);
+  float turn = abs(fract(r3 + dot(cam.xy - p, vec2(r1 - 0.5, r2 - 0.5)) * 7.0) - 0.5), size = hash(id + 91.7); size *= size; size *= size * size;
+  c += SUN * (1.0 - smoothstep(0.0, 0.034, turn)) * exp(-dot(o, o) / (0.22 + 0.9 * size)) * smoothstep(0.55, 1.25, sun / base) * (0.35 + 7.0 * size) * (1.0 - 0.9 * blur);
+  // the drift itself, lit from behind, and its grains
+  float lift = clamp(0.62 + 2.6 * (m1 - m0), 0.25, 1.25); vec3 air = SUN * (0.82 * lift) * tree + SKY * (1.25 + 0.45 * lift);
+  c = mix(c, air, clamp(veil, 0.0, 0.90));
+  float g1 = texture(uDrift, vec2(along * 0.62 - uT * 3.7, across * 1.25)).a, g2 = texture(uDrift, vec2(along * 0.34 - uT * 2.5, across * 0.72 + 0.4), 1.6).a;
+  c += (SUN * 0.75 * tree + SKY * 0.7) * (g1 * (0.50 * front + 0.21 * vThin) + g2 * (0.60 * front + 0.16 * vThin));
+  // the lens, the film
+  vec2 off = gl_FragCoord.xy / uRes - 0.5; c *= 0.90 - 0.68 * dot(off, off);
+  c = c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14);
+  oColor = vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+}
+)GLSL";
+const char* const kStudioFilmFS = R"GLSL(
+uniform sampler2D uShot;
+uniform vec2 uFrom;    // its size
+void main() {
+  // up to the window's size: Catmull-Rom in five reads
+  vec2 uv = gl_FragCoord.xy / uRes, x = uv * uFrom, tc = floor(x - 0.5) + 0.5, f = x - tc;
+  vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f), w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f), w12 = w1 + w2;
+  vec2 t0 = (tc - 1.0) / uFrom, t12 = (tc + w2 / w12) / uFrom, t3 = (tc + 2.0) / uFrom;
+  vec4 s = vec4(texture(uShot, vec2(t12.x, t0.y)).rgb, 1.0) * (w12.x * w0.y) + vec4(texture(uShot, vec2(t0.x, t12.y)).rgb, 1.0) * (w0.x * w12.y) + vec4(texture(uShot, t12).rgb, 1.0) * (w12.x * w12.y)
+         + vec4(texture(uShot, vec2(t3.x, t12.y)).rgb, 1.0) * (w3.x * w12.y) + vec4(texture(uShot, vec2(t12.x, t3.y)).rgb, 1.0) * (w12.x * w3.y);
+  vec3 c = s.rgb / s.a;
+  float g = hash(floor(gl_FragCoord.xy / max(1.0, floor(uRes.y / 900.0))) + fract(uT * 7.13) * 311.0); g += fract(g * 57.31) - 1.0; c += g * 0.022 * (1.15 - c.g);   // (its grain)
+  oColor = vec4(c, 1.0);
+}
+)GLSL";
+
 class Studio {
 public:
-  Studio(gfx::Device& dev, Ui& ui) : dev_(dev), ui_(ui), pt_{ui} { buildWord(); }
-  ~Studio() { freeTex(); if (spark_.t) dev_.destroy(spark_.t); }
-
-  /// builds the logotype's pictures for this drawable (a few tens of ms: ahead of the first frame)
-  void prepare(int W, int H, float dpr) { if (W != W_ || H != H_ || dpr != dpr_) layout(W, H, dpr); }
-
-  /// the scene at ts seconds after its first frame (the Ui pass is open, the target cleared to black)
-  void render(double ts, int W, int H, float dpr) {
-    prepare(W, H, dpr);
-    const float D = dpr_;
-    ui_.setBlend(UiBlend::Premultiplied);
-    ui_.rect(0, 0, float(W_), float(H_), ui_color::hex(0x05080d));
-    // .sd-bloom: a breath of cold light behind the lockup on the hit
-    {
-      double u = (ts - 0.92) / 1.3;
-      if (u > 0 && u < 1) {
-        double op = u < 0.15 ? easeOut(u / 0.15) : 1 - easeOut((u - 0.15) / 0.85), sc = 0.6 + 0.8 * easeOut(u);
-        float side = 0.8f * float(std::min(vw_, vh_));
-        pt_.radial(vec2(float(vw_) * 0.5f, float(vh_) * 0.46f) * D, {{0, 0.32f}, {0.65f * 0.70710678f * side * float(sc) * D, 0}}, vec3(150 / 255.f, 210 / 255.f, 1), float(op));
-      }
-    }
-    // .sd-logo: the logotype (overflow: hidden), punched in on the hit
-    {
-      double uh = (ts - 0.95) / 0.55;
-      float hit = uh >= 0 && uh < 1 ? float(1.04 - 0.04 * bezier(0.2, 0.9, 0.2, 1, uh)) : 1.f;
-      float x0 = bx_, y0 = by_, bw = lw_ * D, bh = lh_ * D;
-      ui_.pushScale(x0 + bw / 2, y0 + bh / 2, hit, hit);
-      pt_.whole(ice_, float(tx_), float(ty_), float(ice_.w), float(ice_.h), M2{}, 1);
-      // .sd-flash: white, glowing, on the hit
-      double uf = (ts - 0.92) / 0.75;
-      float flash = uf <= 0 || uf >= 1 ? 0.f : float(uf < 0.1 ? easeOut(uf / 0.1) : 1 - easeOut((uf - 0.1) / 0.9));
-      pt_.whole(flash_, float(tx_), float(ty_), float(flash_.w), float(flash_.h), M2{}, flash);
-      // .sd-wipe: the cover sliding off to the right behind a bright frost edge
-      {
-        float shift = 0.48f * 2.4f * bw * float(bezier(0.45, 0.05, 0.35, 1, (ts - 0.05) / 0.9));
-        float wl = x0 - 0.08f * bw + shift, ww = 2.4f * bw;
-        struct Stop { float p; vec4 c; };   // premultiplied
-        const Stop S[5] = {{0, vec4(0)}, {0.016f, vec4(200 / 255.f, 235 / 255.f, 1, 1) * 0.95f}, {0.03f, vec4(120 / 255.f, 185 / 255.f, 235 / 255.f, 1) * 0.5f},
-                           {0.055f, vec4(5 / 255.f, 8 / 255.f, 13 / 255.f, 1)}, {1, vec4(5 / 255.f, 8 / 255.f, 13 / 255.f, 1)}};
-        auto colAt = [&](float p) {   // CSS gradients interpolate premultiplied; the mesh takes straight colours
-          vec4 c = S[4].c;
-          for (int i = 0; i < 4; i++) if (p <= S[i + 1].p) { float u = std::clamp((p - S[i].p) / (S[i + 1].p - S[i].p), 0.f, 1.f); c = S[i].c + (S[i + 1].c - S[i].c) * u; break; }
-          return c.w > 1e-5f ? vec4(c.x / c.w, c.y / c.w, c.z / c.w, c.w) : vec4(200 / 255.f, 235 / 255.f, 1, 0);
-        };
-        std::vector<float> ps;
-        for (int i = 0; i < 4; i++) { int n = i == 3 ? 1 : 10; for (int k = 0; k < n; k++) ps.push_back(S[i].p + (S[i + 1].p - S[i].p) * float(k) / float(n)); }
-        ps.push_back(1);
-        float xa = x0, xb = x0 + bw;
-        std::vector<UiVertex> v;
-        for (size_t i = 0; i + 1 < ps.size(); i++) {
-          float a = wl + ww * ps[i], b = wl + ww * ps[i + 1];
-          float ca = std::max(a, xa), cb = std::min(b, xb);
-          if (cb <= ca) continue;
-          vec4 c0 = colAt(ps[i] + (ps[i + 1] - ps[i]) * (ca - a) / (b - a)), c1 = colAt(ps[i] + (ps[i + 1] - ps[i]) * (cb - a) / (b - a));
-          UiVertex p00{vec2(ca, y0), vec2(0), c0}, p10{vec2(cb, y0), vec2(0), c1}, p11{vec2(cb, y0 + bh), vec2(0), c1}, p01{vec2(ca, y0 + bh), vec2(0), c0};
-          v.insert(v.end(), {p00, p10, p11, p00, p11, p01});
-        }
-        if (!v.empty()) ui_.mesh(gfx::Texture{}, v.data(), v.size());
-      }
-      // .sd-glint: a slanted band of light across the ice (soft-light on the letters, plain white beside them)
-      {
-        double ug = (ts - 1.3) / 0.85;
-        if (ug > 0 && ug < 1 && glint_.t) {
-          float gw = 0.18f * bw, gh = 1.5f * bh, gl = x0 - 0.30f * bw + 9 * gw * float(easeInOut(ug)), gt = y0 - 0.25f * bh;
-          const float th = 100 * PI_F / 180, dx = std::sin(th), dy = -std::cos(th), len = std::fabs(gw * dx) + std::fabs(gh * dy);
-          vec2 gc(gl + gw / 2, gt + gh / 2);
-          float xa = std::max(gl, x0), xb = std::min(gl + gw, x0 + bw);
-          if (xb > xa) {
-            const int NX = 48, NY = 8;
-            auto V = [&](int i, int j) {
-              vec2 p(xa + (xb - xa) * float(i) / NX, y0 + bh * float(j) / NY);
-              float u = 0.5f + ((p.x - gc.x) * dx + (p.y - gc.y) * dy) / len;
-              float a = u <= 0 || u >= 1 ? 0.f : 0.9f * (1 - std::fabs(2 * u - 1));
-              return UiVertex{p, vec2((p.x - float(tx_)) / float(glint_.w), (p.y - float(ty_)) / float(glint_.h)), vec4(1, 1, 1, a)};
-            };
-            std::vector<UiVertex> v;
-            for (int j = 0; j < NY; j++) for (int i = 0; i < NX; i++) v.insert(v.end(), {V(i, j), V(i + 1, j), V(i + 1, j + 1), V(i, j), V(i + 1, j + 1), V(i, j + 1)});
-            ui_.setBlend(UiBlend::Add);
-            ui_.mesh(glint_.t, v.data(), v.size());
-            ui_.setBlend(UiBlend::Premultiplied);
-          }
-        }
-      }
-      ui_.popTransform();
-    }
-    // .sd-sub: STUDIO tracks in under the wordmark
-    {
-      double us = (ts - 1.15) / 0.8;
-      if (us > 0) {
-        float e = float(bezier(0.2, 0.9, 0.2, 1, us));
-        const float tr = fitTracking(ui_, "STUDIO", UiFont::BodySemi, 0.36f, 5.9678f);   // (146.09 px at 24.48 px in Chrome)
-        float fs = fs_ * D, w = ui_.textWidth("STUDIO", fs, UiFont::BodySemi, tr);
-        // (- 0.025 em: the emboldened Inter sits that much to the right of the browser's 600)
-        float left = (lx_ + lw_ * 0.5f) * D - (w - 0.36f * fs) * 0.5f - 0.025f * fs, top = subTop_ * D, boxH = subH_ * D;   // (margin-right: -0.36em)
-        float base = top + std::round(ui_.ascent(UiFont::BodySemi) * fs_) * D;
-        float y = base - ui_.ascent(UiFont::BodySemi) * fs - (ui_.lineHeight(fs, UiFont::BodySemi) - (ui_.ascent(UiFont::BodySemi) - ui_.descent(UiFont::BodySemi)) * fs) * 0.5f;
-        ui_.pushTranslate(0, 0.35f * boxH * (1 - e));
-        ui_.pushScale(left + w / 2, top + boxH / 2, 1 + 0.18f * (1 - e), 1);
-        ui_.text(left, y, fs, UiFont::BodySemi, ui_color::hex(0x9fb3c4, e), "STUDIO", UiAlign::Left, tr);
-        ui_.popTransform();
-        ui_.popTransform();
-      }
-    }
-    // .sd-spark: ice crystals thrown off by the hit
-    for (int i = 0; i < 14; i++) {
-      double d = 0.95 + (i % 5) * 0.06, sMax = 0.6 + (i % 3) * 0.35, u = (ts - d) / 1.0;
-      if (u <= 0 || u >= 1) continue;
-      double op, sc, ty = 0;
-      if (u < 0.3) { double e = easeOut(u / 0.3); op = e; sc = sMax * e; }
-      else { double e = easeOut((u - 0.3) / 0.7); op = 1 - e; sc = sMax + (0.2 - sMax) * e; ty = -0.03 * vh_ * e; }
-      vec2 c(float(vw_ * (26 + (i * 37) % 48) / 100.0 + 3) * D, float(vh_ * (41 + (i * 23) % 14) / 100.0 + 3 + ty) * D);
-      float k = float(sc) * D;
-      ui_.pushRotate(c.x, c.y, PI_F / 4);
-      pt_.whole(spark_, c.x - 16 * k, c.y - 16 * k, 32 * k, 32 * k, M2{}, float(op));   // box-shadow: 0 0 8px #bfe6ff
-      ui_.roundRect(c.x - 3 * k, c.y - 3 * k, 6 * k, 6 * k, 0.01f, ui_color::hex(0xe8f6ff, float(op)));
-      ui_.popTransform();
-    }
-    ui_.setBlend(UiBlend::Normal);
+  Studio(gfx::Device& dev, const platform::Platform& plat, const AssetPaths& paths) : dev_(dev) {
+    loader_ = std::thread([this, &plat, root = paths.publicRoot] {
+      const double t0 = plat.timeSeconds();
+      ok_ = load(plat, root);
+      if (ok_) SL_INFO("intro: the ident's pictures decoded in %.2f s", plat.timeSeconds() - t0);
+      loaded_ = true;
+    });
   }
+  ~Studio() {
+    stop_ = true;
+    loader_.join();
+    for (gfx::Texture t : tex_) if (t) dev_.destroy(t);
+    for (gfx::Program p : {shot_, film_}) if (p) dev_.destroy(p);
+    if (rt_) dev_.destroy(rt_);
+    if (tri_) dev_.destroy(tri_);
+  }
+
+  /// One piece of what it needs on the graphics card (a picture, a program, a first drawing with them), for a frame of
+  /// the clip that covers it: 1 to 20 ms. now: whatever is left of it, at once
+  void prepare(int W, int H, bool now) {
+    while (step_ < STEPS && (now || loaded_)) {
+      while (!loaded_) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      if (!ok_) { SL_WARN("intro: the studio ident's pictures are missing (public/intro/studio)"); step_ = STEPS; return; }
+      if (step_ < PICS) upload(step_);
+      else if (step_ == PICS) shot_ = dev_.createProgram("studio_shot", kStudioVS, std::string(kStudioCommon) + kStudioShotFS);
+      else if (step_ == PICS + 1) film_ = dev_.createProgram("studio_film", kStudioVS, std::string(kStudioCommon) + kStudioFilmFS);
+      else draw(0, W, H);   // (a driver makes a program's machine code only when something is drawn with it)
+      step_++;
+      if (!now) return;
+    }
+  }
+
+  /// its pictures are not there: no ident
+  bool missing() const { return loaded_ && !ok_; }
+
+  /// the shot at ts seconds after its first frame, all over the window
+  void render(double ts, int W, int H) { prepare(W, H, true); draw(ts, W, H); }
 
 private:
-  using Poly = std::vector<dvec2>;
-  struct Glyph { double x = 0, w = 0; std::vector<Poly> polys; };
+  static constexpr int PICS = 5, STEPS = PICS + 3;
+  struct Pic { int w = 0, h = 0, n = 0; std::vector<uint8_t> px; };
 
-  // ---- the logotype (studioident.js identEngine; units: cap height = 1), the look 'a': flats on the crystal points
-  static constexpr double FLAT = 0.2, V = 0.235, HB = 0.19, DG = 0.222, HM = 0.18;
-  // inner contour of a convex polygon, each edge moved inward by its own stroke weight
-  static Poly inset(const Poly& P, const std::vector<double>& th) {
-    size_t n = P.size();
-    dvec2 ctr(0);
-    for (auto& p : P) ctr += p / double(n);
-    struct Ln { double x, y, dx, dy; };
-    std::vector<Ln> ln;
-    for (size_t i = 0; i < n; i++) {
-      dvec2 p = P[i], q = P[(i + 1) % n];
-      double l = glm::length(q - p), dx = (q.x - p.x) / l, dy = (q.y - p.y) / l, nx = -dy, ny = dx;
-      if ((ctr.x - (p.x + q.x) / 2) * nx + (ctr.y - (p.y + q.y) / 2) * ny < 0) { nx = -nx; ny = -ny; }
-      ln.push_back({p.x + nx * th[i], p.y + ny * th[i], dx, dy});
+  // grey pictures, up to four to a texture; the last one is the scanned snow the pistes are made of
+  bool load(const platform::Platform& plat, const std::string& root) {
+    static const std::vector<const char*> FILES[PICS - 1] = {{"sun", "sky", "high", "dark"}, {"sun0", "sky0"}, {"drift0", "drift1", "drift2", "drift3"}, {"trees"}};
+    std::vector<uint8_t> file, px;
+    int w = 0, h = 0;
+    for (int i = 0; i < PICS - 1; i++) {
+      Pic& p = pic_[i];
+      p.n = int(FILES[i].size());
+      for (size_t k = 0; k < FILES[i].size(); k++) {
+        if (stop_ || !plat.readFile(root + "/intro/studio/" + FILES[i][k] + ".webp", file) || !decodeImageRGBA(file, w, h, px)) return false;
+        if (k == 0) { p.w = w; p.h = h; p.px.resize(size_t(w) * size_t(h) * FILES[i].size()); }
+        if (w != p.w || h != p.h) return false;
+        for (size_t q = 0, e = size_t(w) * size_t(h); q < e; q++) p.px[q * FILES[i].size() + k] = px[q * 4 + 1];
+      }
     }
-    Poly out;
-    for (size_t i = 0; i < n; i++) {
-      const Ln& a = ln[(i + n - 1) % n], &b = ln[i];
-      double t = ((b.x - a.x) * b.dy - (b.y - a.y) * b.dx) / (a.dx * b.dy - a.dy * b.dx);
-      out.push_back(dvec2(a.x + a.dx * t, a.y + a.dy * t));
-    }
-    return out;
-  }
-  // flat-top hexagon of width W (60-degree sides), its points blunted by a flat
-  static void hexagon(double W, Poly& o, Poly& i, double& r) {
-    r = (0.5 - FLAT / 2) / std::sqrt(3.0);
-    double y0 = 0.5 - FLAT / 2, y1 = 0.5 + FLAT / 2;
-    o = {{r, 0}, {W - r, 0}, {W, y0}, {W, y1}, {W - r, 1}, {r, 1}, {0, y1}, {0, y0}};
-    i = inset(o, {HB, DG, V, DG, HB, DG, V, DG});
-  }
-  void buildWord() {
-    auto I = [] { return Glyph{0, V, {Poly{{0, 0}, {V, 0}, {V, 1}, {0, 1}}}}; };
-    auto C = [] {
-      const double Wc = 0.84;
-      Poly o, i; double r;
-      hexagon(1.0, o, i, r);
-      return Glyph{0, Wc, {Poly{{Wc, 0}, o[0], o[7], o[6], o[5], {Wc, 1}, {Wc, 1 - HB}, i[5], i[6], i[7], i[0], {Wc, HB}}}};
-    };
-    auto E = [] {
-      const double We = 0.74, Wm = 0.68;
-      return Glyph{0, We, {Poly{{0, 0}, {We, 0}, {We, HB}, {V, HB}, {V, 0.5 - HM / 2}, {Wm, 0.5 - HM / 2}, {Wm, 0.5 + HM / 2}, {V, 0.5 + HM / 2}, {V, 1 - HB}, {We, 1 - HB}, {We, 1}, {0, 1}}}};
-    };
-    auto O = [] {
-      Poly o, i; double r;
-      hexagon(1.04, o, i, r);
-      return Glyph{0, 1.04, {o, i}};
-    };
-    auto Lg = [] { const double W = 0.68; return Glyph{0, W, {Poly{{0, 0}, {V, 0}, {V, 1 - HB}, {W, 1 - HB}, {W, 1}, {0, 1}}}}; };
-    auto Dg = [] {
-      const double W = 0.96;
-      Poly hx, hi; double r;
-      hexagon(2 * W, hx, hi, r);   // the right half of a hexagon on a stem
-      Poly o{{0, 0}, {W - r, 0}, {W, hx[2].y}, {W, hx[3].y}, {W - r, 1}, {0, 1}};
-      return Glyph{0, W, {o, inset(o, {HB, DG, V, DG, HB, V})}};
-    };
-    const double gaps[7] = {0.105, 0.085, 0.07, 0.045, 0.085, 0.075, 0};   // optical spacing after each letter
-    Glyph g[7] = {I(), C(), E(), C(), O(), Lg(), Dg()};
-    wordW_ = 0;
-    for (int k = 0; k < 7; k++) { g[k].x = wordW_; wordW_ += g[k].w + gaps[k]; glyphs_.push_back(g[k]); }
+    Pic& s = pic_[PICS - 1];
+    s.n = 4;
+    return !stop_ && plat.readFile(root + "/textures/ground/snow.webp", file) && decodeImageRGBA(file, s.w, s.h, s.px);
   }
 
-  void freeTex() { for (Tex* t : {&ice_, &flash_, &glint_}) if (t->t) { dev_.destroy(t->t); *t = Tex{}; } }
-
-  void layout(int W, int H, float dpr) {
-    W_ = W; H_ = H; dpr_ = dpr;
-    pt_.W = W; pt_.H = H;
-    vw_ = W / double(dpr); vh_ = H / double(dpr);
-    // .sd-lockup: a centred column: the logo min(16vh, 10.5vw) tall, a gap min(6.7vh, 3.8vw), STUDIO min(3.4vh, 2.25vw)
-    lh_ = float(std::min(0.16 * vh_, 0.105 * vw_));
-    lw_ = lh_ * float((wordW_ + 0.04) / 1.04);
-    float gap = float(std::min(0.067 * vh_, 0.038 * vw_));
-    fs_ = float(std::min(0.034 * vh_, 0.0225 * vw_));
-    subH_ = std::round(ui_.ascent(UiFont::BodySemi) * fs_) + std::round(-ui_.descent(UiFont::BodySemi) * fs_);   // line-height: normal
-    // (the lockup sits on whole CSS pixels, STUDIO's line box on whole pixels under it: the page's own layers,
-    // measured off the web game's frames at three window sizes)
-    lx_ = std::round((float(vw_) - lw_) / 2); ly_ = std::round((float(vh_) - (lh_ + gap + subH_)) / 2);
-    subTop_ = std::round(ly_ + lh_ + gap);
-    buildTextures();
-    if (!spark_.t) {
-      // a 6 px square's box-shadow (blur 8 px: a Gaussian of sigma 4), #bfe6ff, on a 32 px tile at 4 texels a px
-      const int N = 128;
-      std::vector<uint8_t> px(size_t(N) * N * 4);
-      auto F = [](double x) { const double k = 4 * std::sqrt(2.0); return 0.5 * (std::erf((x + 3) / k) - std::erf((x - 3) / k)); };
-      for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
-        double a = F((x + 0.5) / 4 - 16) * F((y + 0.5) / 4 - 16);
-        uint8_t* p = &px[(size_t(y) * N + size_t(x)) * 4];
-        p[0] = uint8_t(std::lround(0xbf * a)); p[1] = uint8_t(std::lround(0xe6 * a)); p[2] = uint8_t(std::lround(255 * a)); p[3] = uint8_t(std::lround(255 * a));
-      }
-      spark_ = makeTexture(dev_, N, N, px);
-    }
+  void upload(int i) {
+    Pic& p = pic_[i];
+    gfx::TextureDesc d;
+    d.width = p.w; d.height = p.h;
+    d.format = p.n == 4 ? gfx::TexFormat::RGBA8 : p.n == 2 ? gfx::TexFormat::RG8 : gfx::TexFormat::R8;
+    d.wrap = i == 2 || i == 4 ? gfx::Wrap::Repeat : gfx::Wrap::Clamp;   // (the blown and the scanned snow repeat)
+    d.anisotropy = 1;
+    tex_[i] = dev_.createTexture(d, p.px.data());
+    p = Pic{};
   }
 
-  // the logotype at the drawable's resolution: anti-aliased coverage (even-odd), then the pictures made of it
-  void buildTextures() {
-    freeTex();
-    const double D = dpr_, k = lh_ * D / 1.04;   // px per cap height (the SVG viewBox is 1.04 tall, 0.02 around the word)
-    double bx = lx_ * D, by = ly_ * D;
-    bx_ = float(bx); by_ = float(by);
-    tx_ = int(std::floor(bx)); ty_ = int(std::floor(by));
-    const int TW = int(std::ceil(bx + lw_ * D)) - tx_ + 1, TH = int(std::ceil(by + lh_ * D)) - ty_ + 1;
-    const double ox = bx - tx_ + 0.02 * k, oy = by - ty_ + 0.02 * k;
-    std::vector<float> cov(size_t(TW) * size_t(TH), 0.f);
-    const int SUB = 8;
-    std::vector<double> xs;
-    for (const Glyph& g : glyphs_) {
-      for (int y = 0; y < TH; y++) {
-        for (int sb = 0; sb < SUB; sb++) {
-          double yy = (y + (sb + 0.5) / SUB - oy) / k;
-          if (yy <= 0 || yy >= 1) continue;
-          xs.clear();
-          for (const Poly& P : g.polys)
-            for (size_t i = 0, j = P.size() - 1; i < P.size(); j = i++) {
-              const dvec2& a = P[i], &b = P[j];
-              if ((a.y > yy) != (b.y > yy)) xs.push_back(((b.x - a.x) * (yy - a.y) / (b.y - a.y) + a.x + g.x) * k + ox);
-            }
-          std::sort(xs.begin(), xs.end());
-          for (size_t i = 0; i + 1 < xs.size(); i += 2) {
-            double x0 = std::max(0.0, xs[i]), x1 = std::min(double(TW), xs[i + 1]);
-            for (int x = int(x0); x < TW && double(x) < x1; x++) cov[size_t(y) * size_t(TW) + size_t(x)] += float((std::min(x1, x + 1.0) - std::max(x0, double(x))) / SUB);
-          }
-        }
-      }
+  void draw(double ts, int W, int H) {
+    if (!shot_ || !film_) return;
+    // at most 2.3 million pixels, whatever the window has: the second pass brings it up to size
+    const double k = std::min(1.0, std::sqrt(2.3e6 / (double(W) * H)));
+    const int w = std::max(1, int(std::lround(W * k))), h = std::max(1, int(std::lround(H * k)));
+    if (w != w_ || h != h_) {
+      if (rt_) dev_.destroy(rt_);
+      rt_ = dev_.createRenderTarget(w, h, true, gfx::TexFormat::RGBA8, false, gfx::TexFormat::Depth24);
+      w_ = w; h_ = h;
     }
-    // the box the page clips the logo to (.sd-logo overflow: hidden)
-    auto boxCov = [&](int x, int y) {
-      double cx = std::clamp(std::min(x + 1.0, bx - tx_ + lw_ * D) - std::max(double(x), bx - tx_), 0.0, 1.0);
-      double cy = std::clamp(std::min(y + 1.0, by - ty_ + lh_ * D) - std::max(double(y), by - ty_), 0.0, 1.0);
-      return float(cx * cy);
+    if (!tri_) tri_ = dev_.createVertexInput({}, {}, {});
+    auto pass = [&](gfx::RenderTarget to, gfx::Program p, int pw, int ph) {
+      const float res[2] = {float(pw), float(ph)};
+      dev_.bindRenderTarget(to, pw, ph);
+      dev_.useProgram(p);
+      dev_.setFloat("uT", float(ts));
+      dev_.setVec2("uRes", res);
     };
-    // the glow of .sd-flash: filter: drop-shadow(0 0 0.35em #bfe6ff) (em = 16 px; a filter's blur is the Gaussian's sigma)
-    std::vector<float> blur(cov.size()), row(cov.size());
-    {
-      const double sigma = 0.35 * 16 * D;
-      const int R = int(std::ceil(sigma * 3));
-      std::vector<float> kern(size_t(2 * R + 1));
-      float sum = 0;
-      for (int i = -R; i <= R; i++) sum += kern[size_t(i + R)] = float(std::exp(-0.5 * i * i / (sigma * sigma)));
-      for (float& v : kern) v /= sum;
-      for (int y = 0; y < TH; y++) for (int x = 0; x < TW; x++) {
-        float a = 0;
-        for (int i = std::max(-R, -x); i <= R && x + i < TW; i++) a += cov[size_t(y) * size_t(TW) + size_t(x + i)] * kern[size_t(i + R)];
-        row[size_t(y) * size_t(TW) + size_t(x)] = a;
-      }
-      for (int y = 0; y < TH; y++) for (int x = 0; x < TW; x++) {
-        float a = 0;
-        for (int i = std::max(-R, -y); i <= R && y + i < TH; i++) a += row[size_t(y + i) * size_t(TW) + size_t(x)] * kern[size_t(i + R)];
-        blur[size_t(y) * size_t(TW) + size_t(x)] = a;
-      }
-    }
-    std::vector<uint8_t> ice(cov.size() * 4), fl(cov.size() * 4), gl(cov.size() * 4);
-    const vec3 c0(1, 1, 1), c1(0xdc / 255.f, 0xec / 255.f, 0xf8 / 255.f), c2(0x9f / 255.f, 0xc4 / 255.f, 0xde / 255.f), bg(5 / 255.f, 8 / 255.f, 13 / 255.f), glowC(0xbf / 255.f, 0xe6 / 255.f, 1);
-    auto soft = [](float c) { return c <= 0.25f ? ((16 * c - 12) * c + 4) * c : std::sqrt(c); };   // soft-light under white
-    auto put = [](uint8_t* p, const vec3& rgb, float a) {
-      p[0] = uint8_t(std::lround(std::clamp(rgb.x, 0.f, 1.f) * 255)); p[1] = uint8_t(std::lround(std::clamp(rgb.y, 0.f, 1.f) * 255));
-      p[2] = uint8_t(std::lround(std::clamp(rgb.z, 0.f, 1.f) * 255)); p[3] = uint8_t(std::lround(std::clamp(a, 0.f, 1.f) * 255));
-    };
-    for (int y = 0; y < TH; y++) {
-      float t = float(std::clamp((y + 0.5 - oy) / k, 0.0, 1.0));   // the gradient runs over the path's box (top to bottom)
-      vec3 col = t < 0.55f ? c0 + (c1 - c0) * (t / 0.55f) : c1 + (c2 - c1) * ((t - 0.55f) / 0.45f);
-      for (int x = 0; x < TW; x++) {
-        size_t i = size_t(y) * size_t(TW) + size_t(x);
-        float box = boxCov(x, y), a = std::min(1.f, cov[i]) * box, g = std::min(1.f, blur[i]) * box;
-        put(&ice[i * 4], col * a, a);
-        put(&fl[i * 4], vec3(a) + glowC * (g * (1 - a)), a + g * (1 - a));
-        // the glint over this pixel adds (per unit of its alpha): white beside the letters, soft-light on them
-        vec3 d = (vec3(1) - bg) * (1 - a) + (vec3(soft(col.x), soft(col.y), soft(col.z)) - col) * a;
-        put(&gl[i * 4], d * box, 1);
-      }
-    }
-    ice_ = makeTexture(dev_, TW, TH, ice, false);
-    flash_ = makeTexture(dev_, TW, TH, fl, false);
-    glint_ = makeTexture(dev_, TW, TH, gl, false);
+    gfx::PipelineState st;
+    st.depth = gfx::DepthTest::Off; st.depthWrite = false; st.cull = gfx::Cull::None;
+    dev_.setPipeline(st);
+    pass(rt_, shot_, w, h);
+    static const char* const NAMES[PICS] = {"uAfter", "uBefore", "uDrift", "uTrees", "uScan"};
+    for (int i = 0; i < PICS; i++) { dev_.bindTexture(i, tex_[i]); dev_.setInt(NAMES[i], i); }
+    dev_.draw(tri_, 3);
+    pass({}, film_, W, H);
+    const float from[2] = {float(w), float(h)};
+    dev_.bindTexture(0, dev_.renderTargetColor(rt_));
+    dev_.setInt("uShot", 0);
+    dev_.setVec2("uFrom", from);
+    dev_.draw(tri_, 3);
   }
 
   gfx::Device& dev_;
-  Ui& ui_;
-  Painter pt_;
-  std::vector<Glyph> glyphs_;
-  double wordW_ = 0, vw_ = 1, vh_ = 1;
-  int W_ = 0, H_ = 0, tx_ = 0, ty_ = 0;
-  float bx_ = 0, by_ = 0;   // the logo box's corner (drawable px)
-  float dpr_ = 0, lx_ = 0, ly_ = 0, lw_ = 1, lh_ = 1, fs_ = 12, subTop_ = 0, subH_ = 1;
-  Tex ice_, flash_, glint_, spark_;
+  std::thread loader_;
+  std::atomic<bool> loaded_{false}, stop_{false};
+  bool ok_ = false;   // (read once loaded_ is set)
+  Pic pic_[PICS];
+  gfx::Texture tex_[PICS];
+  gfx::Program shot_, film_;
+  gfx::RenderTarget rt_;
+  gfx::VertexInput tri_;
+  int step_ = 0, w_ = 0, h_ = 0;
 };
 
-// .intro-skip: 12 px, white at 50 %, letter-spacing 0.08em, right 26 px, bottom 22 px; fadeIn 1 s after 1 s
-void drawSkipHint(Ui& ui, int W, int H, double T, bool pad, float alpha) {
+// .intro-skip: 12 px, white at 50 % (over the ident's snow, 0 to 1 of it there: dark), letter-spacing 0.08em, right 26 px,
+// bottom 22 px; fadeIn 1 s after 1 s
+void drawSkipHint(Ui& ui, int W, int H, double T, bool pad, float alpha, float snow = 0) {
   float op = float(ease((T - 1) / 1.0)) * alpha;
   if (op <= 0.002f) return;
   const float D = ui.dpr(), fs = 12 * D;
@@ -966,7 +878,7 @@ void drawSkipHint(Ui& ui, int W, int H, double T, bool pad, float alpha) {
   float y = base - asc * fs - (ui.lineHeight(fs, UiFont::Body) - (asc - desc) * fs) * 0.5f;
   ui.setBlend(UiBlend::Normal);
   const float tr = fitTracking(ui, "Press any key to skip", UiFont::Body, 0.08f, 11.6419f);   // (139.70 px at 12 px in Chrome)
-  ui.text(float(W) - 26 * D - ui.textWidth(s, fs, UiFont::Body, tr), y, fs, UiFont::Body, vec4(1, 1, 1, 0.5f * op), s, UiAlign::Left, tr);
+  ui.text(float(W) - 26 * D - ui.textWidth(s, fs, UiFont::Body, tr), y, fs, UiFont::Body, vec4(glm::mix(vec3(1), vec3(0.03f, 0.08f, 0.17f), snow), (0.5f + 0.15f * snow) * op), s, UiAlign::Left, tr);
 }
 
 void writeFrame(gfx::Device& dev, int W, int H, const std::string& path) {
@@ -996,8 +908,7 @@ bool playIntro(platform::Platform& plat, gfx::Device& dev, Ui& ui, Audio& audio,
   Clip clip(dev, ui);
   const bool haveClip = clip.load(plat, paths);
   if (!haveClip) SL_WARN("intro: the logo clip's layers are missing (%s/intro/clip): the studio ident only", paths.publicRoot.c_str());
-  Studio studio(dev, ui);
-  studio.prepare(W, H, std::clamp(plat.pixelRatio(), 0.5f, 4.f));
+  Studio studio(dev, plat, paths);
   // the ident's sound renders while the clip plays
   std::thread iceThread;
   if (audio.running() && !test) iceThread = std::thread([&audio, &plat] {
@@ -1021,6 +932,7 @@ bool playIntro(platform::Platform& plat, gfx::Device& dev, Ui& ui, Audio& audio,
     plat.drawableSize(W, H);
     const float dpr = std::clamp(plat.pixelRatio(), 0.5f, 4.f);   // (as Ui::begin takes it)
     const bool skipped = skipT >= 0;
+    if (!skipped && T > clipEnd - STUDIO_PREPARE_S) studio.prepare(W, H, T >= studioAt);
     bool open = false;
     // 1 -- the logo clip, its 0.5 s fade to black
     if (haveClip && !skipped && T < clipEnd + CLIP_OUT_S) {
@@ -1034,13 +946,14 @@ bool playIntro(platform::Platform& plat, gfx::Device& dev, Ui& ui, Audio& audio,
       dev.clear(0, 0, 0, 1, true, true);
       ui.begin(W, H);
     }
-    // 2 -- Icecold Studio over it: in from the clip's end, out after STUDIO_S (a skip: shown, fading out at once)
-    float op = skipped ? float(1 - ease((T - skipT) / STUDIO_LEAVE_S)) : T < studioAt ? 0.f : T < total ? float(ease((T - studioAt) / STUDIO_IN_S)) : float(1 - ease((T - total) / STUDIO_LEAVE_S));
+    // 2 -- Icecold Studio over it: in from the clip's end, out after STUDIO_S (a skip: out at once; black if it had not begun)
+    const double upTo = skipped ? skipT : T, out = skipped ? skipT : total;
+    float op = upTo < studioAt ? 0.f : float(ease((upTo - studioAt) / STUDIO_IN_S) * (1 - ease((T - out) / STUDIO_LEAVE_S)));
     if (op > 0.001f) {
-      studio.render(T - studioAt, W, H, dpr);
+      studio.render(T - studioAt, W, H);   // (under all the Ui draws: that is issued at ui.end())
       if (op < 1) ui.rect(0, 0, float(W), float(H), vec4(0, 0, 0, 1 - op));
     }
-    drawSkipHint(ui, W, H, T, usingPad, 1);
+    drawSkipHint(ui, W, H, T, usingPad, 1, op);
     ui.end();
   };
 
@@ -1051,8 +964,8 @@ bool playIntro(platform::Platform& plat, gfx::Device& dev, Ui& ui, Audio& audio,
     else {
       for (int t = 50; t <= 4250; t += 100) times.push_back(t);
       for (int t : {4350, 4500, 4650}) times.push_back(t);
-      for (int t = 4750; t <= 7100; t += 50) times.push_back(t);
-      for (int t : {7250, 7400, 7600}) times.push_back(t);
+      for (int t = 4750; t <= 7950; t += 50) times.push_back(t);
+      for (int t : {8100, 8250, 8450}) times.push_back(t);
     }
     size_t dot = opt.testPng.rfind('.');
     for (int ms : times) {
@@ -1085,6 +998,7 @@ bool playIntro(platform::Platform& plat, gfx::Device& dev, Ui& ui, Audio& audio,
       skipT = T;
       audio.stopIceHit(0.35f);
     }
+    if (T >= studioAt && studio.missing()) break;
     if (skipT < 0) {
       if (haveClip) clip.cues(T, [&](const char* name) { if (std::strcmp(name, "announce") == 0) audio.announce("ski_legacy"); else audio.play(name); });
       if (!iceStarted && T >= studioAt) {

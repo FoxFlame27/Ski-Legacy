@@ -34,12 +34,13 @@ constexpr double ROPE_DOWN = 2.6, ROPE_UP = 4.2;     // winch times (s)
 HeliRescue::HeliRescue(Heli& h, PlayCtx& c, HospitalWard& ward) : amb(c), h_(h), c_(c), ward_(ward) {}
 
 std::string HeliRescue::hudLine() const {
+  const std::string skip = " \xC2\xB7 " + c_.K(Action::Interact) + " to skip", keys = " \xC2\xB7 hold " + c_.K(Action::Jump) + " to speed up" + skip;
   switch (phase) {
-    case Phase::Inbound: return "Rescue helicopter on its way \xC2\xB7 hold " + c_.K(Action::Jump) + " to speed up";
-    case Phase::Settle: case Phase::Pickup: return "The rescue helicopter is landing beside you";
-    case Phase::Hover: return attached ? "Hold on \xC2\xB7 winching you up" : "The rescue helicopter is lowering the winch";
-    case Phase::Home: case Phase::Arrive: return "Flying back to Legacy Village \xC2\xB7 hold " + c_.K(Action::Jump) + " to speed up";
-    case Phase::Ambulance: return "Ambulance to the medical centre \xC2\xB7 " + fmtMoney(c_.save->rescueFee()) + " \xC2\xB7 hold " + c_.K(Action::Jump) + " to speed up";
+    case Phase::Inbound: return "Rescue helicopter on its way" + keys;
+    case Phase::Settle: case Phase::Pickup: return "The rescue helicopter is landing beside you" + skip;
+    case Phase::Hover: return (attached ? "Hold on \xC2\xB7 winching you up" : "The rescue helicopter is lowering the winch") + skip;
+    case Phase::Home: case Phase::Arrive: return "Flying back to Legacy Village" + keys;
+    case Phase::Ambulance: return "Ambulance to the medical centre \xC2\xB7 " + fmtMoney(c_.save->rescueFee()) + keys;
     default: return "";
   }
 }
@@ -557,6 +558,13 @@ void HeliRescue::fail() {
   free = wasFree;
   release();
   failing_ = false;
+}
+
+void HeliRescue::skip() {
+  if (phase == Phase::None || failing_) return;
+  SL_INFO("rescue: skipped (%s, after %.1f s)", stage(), t);
+  if (!inCabin && phase != Phase::Ambulance) h_.prevView_ = int(c_.player->view);   // (not aboard yet: the view you had is the one you get back)
+  fail();
 }
 
 /// End the rescue (Heli::abort / release).

@@ -494,7 +494,7 @@ void Canvas2D::fillText(const std::string& text, float x, float y) {
   float px = st_.px, w = f.width(text, px) + st_.spacing * float(utf8(text).size());   // (letter-spacing: after every letter, as the browser)
   if (sysFonts_ && st_.align == 1 && w > 0) {
     // (a board of the export, lettered in the system's own face: its text was fitted with a narrower one, so a long line ran
-    // over the plate's edges, "Nur Dienstfahrzeuge": set smaller until it stands clear of them)
+    // over the plate's edges: set smaller until it stands clear of them)
     const vec2 a = xf(x - w / 2, y), c = xf(x, y), b = xf(x + w / 2, y);
     if (std::fabs(a.y - b.y) < 1 && c.x > 0 && c.x < float(w_)) {
       const float have = std::fabs(b.x - a.x) / 2, edge = std::min(c.x, float(w_) - c.x), rim = float(w_) * 0.055f;

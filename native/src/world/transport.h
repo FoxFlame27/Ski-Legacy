@@ -138,12 +138,17 @@ public:
   // ---- the railways' track decks (walkable: the ballast, sleepers, viaduct decks, platforms)
   double railDeckHeight(double x, double z) const;
   /// the platforms' top over the rail (world/platforms.cpp), and how far in from the edge a point lies on one (< 0: none)
-  static constexpr double PLATFORM_TOP = 0.15;
+  static constexpr double PLATFORM_TOP = 0.15, EXPRESS_TOP = 0.25;
   /// (Resort::loadPack) the packed net's Wolkenspitzbahn alone: its line and stations
   static void readRailLine(const nlohmann::json& net, const std::vector<uint8_t>& bin, Line& line, std::vector<RailStop>& stops);
   /// ... and the Legacy Express's line; its viaducts
   static std::vector<Span> readExpressLine(const nlohmann::json& net, const std::vector<uint8_t>& bin, Line& line);
   double expressDeckHeight(double x, double z) const;
+  /// what one stands on on either railway's platforms as they are drawn: the top, the ramps at the ends, the snow swept up
+  /// along the back (world/platforms.cpp); NaN beside them. They stand on the ground, there is nothing under them: whoever is
+  /// inside their outline is on top of them, also from the ground beside them, which lies up to 1.3 m lower (World::addDeck)
+  double platformHeight(double x, double z) const;
+  static constexpr double PLATFORM_REACH = 1.5;
   bool inRailTunnel(double s) const;
   bool inExpressTunnel(double s) const;
   double loopOffset(double s) const;
@@ -168,12 +173,6 @@ public:
   dvec2 autohausDir{0, 1};
 
   std::vector<CarSpec> cars;
-  /// the patrol car's plate spots (police.js: car1 as a car template, carconfig.js plateSpots), in the car's frame
-  std::vector<glm::dmat4> policePlates;
-  /// its fit (cars.js fitCar(car1, 5.0): every vertex measured, model space -> nose +z, wheels on y 0)
-  mat4 policeFit{1};
-  bool hasPoliceFit = false;
-  std::vector<float> policePlateTris;   // (cars.js dropPlates on car1: its German plates)
   /// (drive.js FULL) the full-detail models of some cars (their interiors): shown for the car you drive; `kind` holds
   /// the base model's name
   std::vector<CarSpec> carsFull;

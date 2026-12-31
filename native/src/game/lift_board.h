@@ -91,6 +91,8 @@ private:
   dvec3 load_{0}, wait_{0}, camP_{0}, camL_{0};
   CabinStep stepper_;
   void stand0(double heading, double dt);
+  dvec3 stood() const;                                        // (where you stand, on the floor there)
+  bool gearDue_ = false;                                      // (the skis still to come off, once you stand)
   void toCabin(double dt);                                    // (from the queue to the next cabin's doors)
   double left_ = 99;                                          // (s until you start to step in)
   void carrySkis(double dt);                                   // (off your back by hand, into the tube, out of it: rack_)

@@ -10,6 +10,7 @@ struct GameOptions {
   int frames = 600;
   std::string png;            // autotest: write the last frame here
   bool verifyHeights = false;
+  bool raceTimes = false;        // --race-times: every race course's everyday run and fields (game/races.h timesTable)
   std::string rigShots;          // --rig-shots out.png: the characters posed on their own (player/rig_shots.cpp)
   bool verifyBodies = false;     // --verify-bodies: every character keeps its shape through skiing, falls and jumps (player/body_check.h)
   std::string verifyPoses;       // --verify-poses [ref.json]: the skier rig against the JS reference (tools/ref_poses.mjs)

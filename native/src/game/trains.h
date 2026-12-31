@@ -23,10 +23,15 @@ struct TrainRide { bool on = false; dvec3 seat{0}, fwd{0, 0, 1}; std::string hin
                    // seat in it (the seat's surface, the way it faces)
                    glm::dmat4 car{1}; dvec3 seatLocal{0}; double seatYaw = 0;
                    int doorSide = 1;      // (the side of the car, +1: its +x, whose doors open at a platform)
-                   double doorZ = 1e9; }; // (the doorway you got on by, along the car; 1e9: the one nearest your seat)
+                   double doorZ = 1e9;    // (the doorway you got on by, along the car; 1e9: the one nearest your seat)
+                   double doors = 0, stays = 0;   // (how far its doors are open, 0 .. 1; how long until they begin to close, s: 0 as they do and while it rolls)
+                   double deck = 0.10; }; // (the platform's top over the rails)
 
 /// the two doorways of a side, along the trains' own frame
 inline constexpr double TRAIN_DOORS[2] = {4.10, -7.05};
+/// (Dec 31 2026: "when I got in the train I just went through the door because one was closed") you get on and off through
+/// doors that stand open: so far at least (0.8 m between the leaves), and nobody sets out for them in their last seconds
+inline constexpr double DOORS_WIDE = 0.6, DOORS_LAST = 2.5;
 
 /// the chase camera's state (railway.js / express.js this.chase): the orbit, its smoothed offset from the train
 /// how high you sit over a carriage's floor (its cushions)
@@ -67,7 +72,7 @@ public:
   dvec2 edge(int st, const dvec3& p) const;
   /// single player: the timetable moves on so that a train for you pulls in within `in` seconds (one that stands there stays)
   void bringIn(int st, bool up, double in);
-  /// a train going your way stands at the platform with its doors open
+  /// a train going your way stands at the platform with its doors open, and long enough to get on
   bool doorsOpen(int st, bool up) const;
   bool settled = false;   // (you sit: single player, the train does not keep you waiting for the rest of its stop)
   TrainRide ride() const;
@@ -118,6 +123,7 @@ public:
   /// (debug ridelog) the whole timetable, 60 times a second: where a train ever moves otherwise than its speed says
   void smoothCheck() const;
 private:
+  double stays(int k) const;   // (until train k's doors begin to close, s)
   double speedAt(double s) const;
   double boardingU(int st, int dir) const;
   double haltArrival(const std::string& id) const;
@@ -241,6 +247,7 @@ public:
   void smoothCheck() const;
 private:
   const Way& way(int dir) const { return dir > 0 ? up_ : down_; }
+  double stays(int k) const;   // (as Railway's)
   double u(int k) const;
   void carMatrix(int k, int car, glm::dmat4& M) const;
   [[maybe_unused]] World& world_;

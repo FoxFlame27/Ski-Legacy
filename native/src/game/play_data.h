@@ -1,8 +1,8 @@
 // The gameplay data of Phase 5 (native/data/play.json, written by tools/export_play.mjs from the game's own modules):
 // the World Racing courses and the ski bus's free races (line, gates, checkpoints, prizes), the RACING stand, the job
 // sites (boards, destinations, piste-side spots, the router's lifts), the taxi's places, the sites planned with the roads
-// (police station / prison, the Autohaus car park with its impound row, the heli pad, the medical centre), the 18
-// chalets, the chalet's ground floor plan and the furniture catalogue (game/build/catalog.js).
+// (the Autohaus car park with its impound row, the heli pad, the medical centre), the 18 chalets, the chalet's ground
+// floor plan and the furniture catalogue (game/build/catalog.js).
 #pragma once
 #include "core/math.h"
 #include "world/world.h"
@@ -134,7 +134,6 @@ struct RoomDef {
   bool hasDoor = false; double doorX = 0, doorZ = 0, frontX = 0, frontZ = 1, doorR = 3.2;
   dvec3 podium{0};
   bool hasClock = false; mat4 clock{1};   // the wall clock's hands: their frame (turned about its z)
-  bool hasShell = false; dvec3 shell{0};   // a room the C++ walks on its own walls: where the exported model goes in its frame
 };
 
 /// inside a chalet as the web game builds it (export_rooms.mjs from chaletroom.js): the house frame (x toward the front
@@ -163,25 +162,8 @@ struct ChaletRoomDef {
   vec3 background{0.6f, 0.7f, 0.8f};
 };
 
-/// the police station inside (export_rooms.mjs from prison.js): the walker's boxes, the cells, the way out, the guard,
-/// the glass; outdoors: the door's spot, the room's two wings on the house (the windows' frames), its colliders
-struct PrisonDef {
-  bool ok = false;
-  double eye = 1.62, radius = 0.26;
-  std::vector<std::array<double, 4>> boxes;     // x0, x1, z0, z1
-  std::vector<dvec2> cellDoors;
-  double roomX0 = -5.4, roomX1 = 9, roomZ0 = -4, bars = -0.4, roomZ1 = 3.6, frontX0 = 9, frontX1 = 17, frontZ0 = -4, frontZ1 = 5.6, cellW = 3.6, exitX = 16.95, exitZ = 2.6;
-  std::vector<double> cells;
-  bool hasGuard = false; double guardX = 0, guardZ = 0;
-  std::vector<RoomDef::Pane> panes;
-  bool hasOutside = false; double doorX = 0, doorZ = 0, doorYaw = 0;
-  glm::dmat4 cellsFrame{1}, officeFrame{1};     // room -> world, the cell block / the front office
-  dvec3 outsideAt{0};                           // where the station's exported model stands
-  double outsideRot = 0;                        // its turn about +y (a moved site)
-  struct Col { double x, z, hw, hd, rot, r, top = 1e30; };
-  std::vector<Col> colliders;
-  bool hasPatrol = false; double patrolX = 0, patrolZ = 0, patrolYaw = 0;   // the patrol car parked in the first bay
-};
+/// what you bump into at such a place outdoors: a box, or round (r >= 0)
+struct SiteCollider { double x, z, hw, hd, rot, r, top = 1e30; };
 
 /// the chalet village outdoors (export_rooms.mjs from chalets.js build()): where its exported model stands, the lit
 /// windows' panes (about that point) and their warmth, the street lamps' lanterns, what you bump into
@@ -191,7 +173,7 @@ struct ChaletVillageDef {
   struct Win { mat4 m{1}; vec3 c{1}; };
   std::vector<Win> windows;
   std::vector<dvec3> lamps;
-  std::vector<PrisonDef::Col> colliders;
+  std::vector<SiteCollider> colliders;
   struct Inst { std::string key; std::vector<mat4> m; };   // a model standing many times (about `at`)
   std::vector<Inst> inst;
 };
@@ -203,7 +185,7 @@ struct WerkstattDef {
   dvec3 at{0};
   double x = 0, z = 0, ax = 1, az = 0, fx = 0, fz = 1, yaw = 0, atRot = 0;   // (atRot: the model's turn, a moved site)
   double bayX = -3.5, bayZ = -0.6, bayHw = 1.6, bayHl = 2.9, benchX = 3.4, benchZ = -4.8, IW = 6.7, ID = 5.2, repairS = 4;
-  std::vector<PrisonDef::Col> colliders;
+  std::vector<SiteCollider> colliders;
 };
 
 struct PlayData {
@@ -211,10 +193,8 @@ struct PlayData {
   WerkstattDef werkstatt;
   ChaletRoomDef chaletRoom;
   std::vector<std::array<double, 3>> hutDoors;   // village.js: the huts' door spots (x, z, the reach)
-  bool hasTickets = false; std::array<double, 3> tickets{15, -50, 2.6};   // the ticket booth's counter spot
   ChaletVillageDef chaletVillage;
-  PrisonDef prisonDef;
-  RoomDef shop, autohaus, prisonRoom;   // prisonRoom: the exported look of the police station (its model's place: shell)
+  RoomDef shop, autohaus;
   std::vector<Course> courses, busRaces;
   bool hasStand = false;
   double standX = 0, standZ = 0, standYaw = 0;
@@ -223,7 +203,7 @@ struct PlayData {
   std::vector<JobSpot> spots;
   std::vector<RouterLift> routerLifts;
   std::vector<TaxiPlace> taxi;
-  Site prison, rentalPark, hospital, rental;
+  Site rentalPark, hospital, rental;
   dvec2 helipad{92, -128};
   /// (export_play.mjs exportHeli / exportWard) the helicopter, its pad, the ambulance; the medical centre inside
   std::shared_ptr<nlohmann::json> heli, ward;

@@ -30,6 +30,7 @@ int main(int argc, char** argv) {
     else if (a == "--frames") o.frames = std::max(1, std::atoi(next().c_str()));
     else if (a == "--png") o.png = next();
     else if (a == "--verify-heights") o.verifyHeights = true;
+    else if (a == "--race-times") o.raceTimes = true;
     else if (a == "--rig-shots") o.rigShots = next();
     else if (a == "--verify-bodies") o.verifyBodies = true;
     else if (a == "--verify-poses") o.verifyPoses = i + 1 < argc && argv[i + 1][0] != '-' ? next() : std::string("@data");

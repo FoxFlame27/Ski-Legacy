@@ -596,8 +596,9 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
           for (uint32_t t : tris) all.push_back(t + base);
         }
       }
+      const bool light = cast && !opt.lodErrs.empty() && !skinned && own.empty();
       for (float ratio : opt.lodRatios) {
-        if (skinned || !own.empty() || (hasCol && !opt.lodCluster.empty())) break;
+        if (light || skinned || !own.empty() || (hasCol && !opt.lodCluster.empty())) break;
         size_t target = size_t(double(idx.size() / 3) * ratio) * 3;
         if (target < 36) target = 36;
         std::vector<uint32_t> lod(idx.size());
@@ -626,7 +627,14 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
       }
       if (cast) {   // (what it casts its shadow as: engine/shadow_shell)
         ShellPart sp;
-        if (!skinned) {
+        if (light) {
+          const cgltf_material* q = pr.material;
+          op.light = sp.light = std::make_shared<std::vector<Primitive::Lod>>();
+          sp.verts = vb; sp.stride = stride; sp.col = hasCol ? 8 : -1;
+          if (!uv || !q || !(q->pbr_metallic_roughness.base_color_texture.texture || q->normal_texture.texture || q->emissive_texture.texture || q->pbr_metallic_roughness.metallic_roughness_texture.texture || opt.part)) sp.uv = -1;
+          sp.errs = opt.lodErrs;   // (shares yet: the model's size is known at the end)
+          sp.lods.push_back(idx);
+        } else if (!skinned) {
           sp.pos.resize(n);
           for (size_t v = 0; v < n; v++) sp.pos[v] = vec3(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]);
           for (const auto& l : op.lods) sp.lods.emplace_back(all.begin() + long(l.first), all.begin() + long(l.first + l.count));
@@ -651,6 +659,7 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
       PackedVerts pv = packVertices(vb.data(), vb.size() / size_t(stride), shape);
       op.vbo = dev_.createBuffer(gfx::BufferUsage::Vertex, pv.data.data(), pv.data.size());
       op.ibo = dev_.createIndices(all.data(), all.size());
+      if (light) castParts.back().back().ibo = op.ibo;
       op.hasColor = hasCol;
       op.stride = uint32_t(stride * sizeof(float));   // (of cpuVerts)
       op.layout = std::move(pv.layout);
@@ -724,13 +733,26 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
     std::vector<ShellPart> parts;
     std::vector<int> left(model->meshes.size(), 0);   // (a mesh that stands in several places: copied for all but the last)
     for (const Node& nd : model->nodes) if (nd.mesh >= 0) left[size_t(nd.mesh)]++;
+    // (the strays: shares of the model's size, in each mesh's own units; a mesh in several places by its biggest one)
+    const vec3 dim = model->bmax - model->bmin;
+    const float whole = std::max({dim.x, dim.y, dim.z});
+    std::vector<float> stretch(model->meshes.size(), 0.f);
+    for (size_t i = 0; i < model->nodes.size(); i++)
+      if (const int m = model->nodes[i].mesh; m >= 0) {
+        const mat4& g = pose.global[i];
+        stretch[size_t(m)] = std::max({stretch[size_t(m)], glm::length(vec3(g[0])), glm::length(vec3(g[1])), glm::length(vec3(g[2]))});
+      }
+    for (size_t m = 0; m < castParts.size(); m++)
+      for (ShellPart& q : castParts[m]) for (float& e : q.errs) e *= whole / std::max(1e-9f, stretch[m]);
     for (const Node& nd : model->nodes) {
       if (nd.mesh < 0) continue;
       auto& of = castParts[size_t(nd.mesh)];
       if (--left[size_t(nd.mesh)] == 0) for (ShellPart& q : of) parts.push_back(std::move(q));
-      else parts.insert(parts.end(), of.begin(), of.end());
+      else for (ShellPart q : of) { q.light.reset(); parts.push_back(std::move(q)); }
     }
-    shells::want(model, std::move(parts));
+    std::vector<float> errs;
+    for (float e : opt.lodErrs) errs.push_back(e * whole);
+    shells::want(model, std::move(parts), 0, std::move(errs));
   }
   size_t tris = 0;
   for (auto& m : model->meshes) for (auto& p : m.primitives) tris += p.lods[0].count / 3;

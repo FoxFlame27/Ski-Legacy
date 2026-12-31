@@ -63,6 +63,6 @@ private:
 /// (Resort::load) the models built while it is on keep their triangles as solid shapes (world/solid_map)
 extern thread_local bool keepSolid;
 /// (`cast` false: something that never casts a shadow: it needs no shape for one, engine/shadow_shell)
-std::shared_ptr<Model> buildModel(gfx::Device& dev, const std::vector<std::pair<Geo, Material>>& parts, const std::string& name = "kit", bool cast = true);
+std::shared_ptr<Model> buildModel(gfx::Device& dev, const std::vector<std::pair<Geo, Material>>& parts, const std::string& name = "kit", bool cast = true, const std::vector<float>& errs = {});   // errs: with lighter copies that stray this far (m; engine/lighten)
 
 } // namespace sl

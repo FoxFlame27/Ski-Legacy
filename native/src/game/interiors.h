@@ -1,9 +1,8 @@
-// Interiors (Phase 5): the rooms the web game renders as their own scenes (post.setView) — the prison's cell block
-// (game/prison.js + prisoncell.js: the corridor, three barred cells, the guard post, the visiting desk), the medical
-// centre's ward (hospitalroom.js: four beds, the lobby), your chalet's ground floor (chaletroom.js on chaletplan.js's
-// walls). Here a room is built from boxes and the game's furniture GLBs at a quiet spot far from the resort, with its
-// own floor (a World deck while you are inside), walls as colliders, indoor light, and the first-person view; the
-// outside world is not drawn while you are in.
+// Interiors (Phase 5): the rooms the web game renders as their own scenes (post.setView) — the medical centre's ward
+// (hospitalroom.js: four beds, the lobby), your chalet's ground floor (chaletroom.js on chaletplan.js's walls). Here a
+// room is built from boxes and the game's furniture GLBs at a quiet spot far from the resort, with its own floor (a
+// World deck while you are inside), walls as colliders, indoor light, and the first-person view; the outside world is
+// not drawn while you are in.
 #pragma once
 #include "core/math.h"
 #include "engine/renderer.h"
@@ -22,12 +21,11 @@ namespace sl {
 class People;
 struct RoomDef;
 struct ChaletRoomDef;
-struct PrisonDef;
 struct RoomDecor;
 
 class Interiors {
 public:
-  enum class Room : uint8_t { None, Prison, Hospital, Chalet, Shop, Autohaus };
+  enum class Room : uint8_t { None, Hospital, Chalet, Shop, Autohaus };
   explicit Interiors(PlayCtx& c);
   /// builds the room and puts you in at its spawn (first person); `onLeave` runs when you walk out (E at the door)
   void enter(Room r, std::function<void()> onLeave = {});
@@ -78,16 +76,6 @@ public:
   std::string chaletRoomName() const;
   /// 0 the ground floor, 1 on the stair, 2 upstairs
   int chaletLevel() const { return chLevel_; }
-  // ---- the police station as prison.js builds it (interiors_prison.cpp)
-  bool prisonExported() const { return pr_ != nullptr; }
-  /// who you are in it the next time it is entered: shut in cell `cell`, or a visitor in at the front door
-  void setPrisonRole(bool jailed, int cell = 1);
-  bool prisonJailed() const { return prJailed_; }
-  void prisonStep(double dt);
-  /// what is in front of you: 0 nothing, 1 the way out (a visitor), 2 your cell's door (locked)
-  int prisonTarget(const dvec3& eye, const vec3& dir) const;
-  /// the guard at his desk: where, which way he looks (he watches whoever comes near)
-  bool prisonGuard(dvec3& pos, double& yaw) const;
   /// the lamps you bought, switched on (the house frame; power): they light the rooms with the built-in ones
   struct LampAt { dvec3 p; double power; };
   std::vector<LampAt> furnitureLamps;
@@ -114,7 +102,6 @@ private:
   std::shared_ptr<RoomDecor> decors_[3];   // (kept from one visit to the next: the shop, the Autohaus, a chalet)
   void drawDecor(Renderer& r, const dvec3& o);
   float lampK_ = 1;   // the part of the room's lamps this quality draws at once (Low: 4, Medium: 8)
-  void buildPrison();
   void buildHospital();
   void buildChalet();
   void buildExported(const RoomDef& d, const std::string& id);
@@ -124,21 +111,12 @@ private:
   dvec3 origin_{-21000, 0, -21000};
   double floorY_ = 0;
   std::shared_ptr<Model> mesh_;
-  std::vector<std::shared_ptr<Model>> office_;   // (game/shop_models) the police station's front office
   std::shared_ptr<ShopModels> made_;  // (game/shop_models) the ski shop's / the Autohaus's modelled interior, in place of mesh_
   std::array<std::shared_ptr<ShopModels>, 2> madeOf_;
   std::shared_ptr<Model> meshLit_;   // (an exported room's parts that cast no shadow: the shop's walls, floor, ceiling)
   const RoomDef* def_ = nullptr;         // an exported room's data while you are in it
-  const RoomDef* look_ = nullptr;        // a room walked on the C++'s own walls, drawn as the web game's exported model
-  std::shared_ptr<Model> shell_;
   bool dbg_ = false;
   double dbgYaw_ = 0, dbgPitch_ = 0;
-  const PrisonDef* pr_ = nullptr;
-  bool prJailed_ = false;
-  int prCell_ = 1;
-  double prBounds_[4] = {0, 0, 0, 0}, prGuardYaw_ = 0, prT_ = 0;
-  void buildPrisonExported();
-  void prisonColliders(std::vector<Collider>& out) const;
   const ChaletRoomDef* ch_ = nullptr;
   struct DoorSt { double angle = 0, target = 0; std::shared_ptr<Model> model; };
   std::vector<DoorSt> chDoors_;

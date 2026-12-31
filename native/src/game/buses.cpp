@@ -1121,6 +1121,52 @@ void BusLine::fillColliders(std::vector<Collider>& out) const {
     out.push_back(c);
   }
 }
+void BusLine::stopsBy(size_t k, double& to, double& since) const {
+  const Bus& b = fleet_[k];
+  to = since = INF;
+  if (call_.on && call_.bus == int(k)) { if (!call_.in && !call_.way.empty()) to = call_.way[0].s1 - b.s; return; }
+  if (ride_.on && !ride_.mp && ride_.bus == int(k)) {
+    if (b.legs.empty()) return;
+    if (b.li + 1 >= int(b.legs.size())) to = b.legs[size_t(b.li)].s1 - b.s;
+    if (b.li == 0) since = b.s - b.legs[0].s0;
+    return;
+  }
+  if (!b.st || b.fi < 0) return;
+  for (const auto& m : way(b, b.dir).marks) {
+    if (m.s > b.s + 0.05) { if (!m.depot) to = m.s - b.s; break; }
+    since = b.s - m.s;
+  }
+}
+void BusLine::lamps(double dt, const dvec3& cam, bool dark, std::vector<BusLamp>& out) {
+  for (size_t k = 0; k < fleet_.size(); k++) {
+    Bus& b = fleet_[k];
+    if (!b.visible) { b.blink = 0; b.lampA = 0; b.lampV = b.v; continue; }
+    if (dt > 1e-5) { b.lampA += (std::max(-6.0, std::min(6.0, (b.v - b.lampV) / dt)) - b.lampA) * (1 - std::exp(-dt * 7)); b.lampV = b.v; }
+    const bool mine = ride_.on && ride_.bus == int(k), called = call_.on && call_.bus == int(k), stands = b.v < 0.05 && b.turn <= 0;
+    const bool parked = stands && b.at < 0 && !mine && !called && (k == 0 || (b.st && b.mark >= 0));   // (in its bay at the depot)
+    double to, since;
+    stopsBy(k, to, since);
+    int want = 0;
+    if (parked) want = 0;
+    else if (b.turn > 0 || b.passing) want = 1;                       // (pulling out round something; turning round)
+    else if (b.shift > 0.04) want = -1;                               // (and back in)
+    else if (stands) want = mine && !ride_.mp ? (b.at >= 0 && settled && !ride_.done && ride_.wait < 2.4 ? 1 : 0) : b.at >= 0 && b.st && b.mark >= 0 && standsFor(b) < 2.4 ? 1 : 0;
+    else if (since < 13) want = 1;                                    // (out of its stop)
+    else if (to < 42) want = -1;                                      // (into it)
+    else if (b.slowT > 0.55 && b.v > 0.5) want = 1;                   // (behind something slower: about to pull out)
+    b.blinkT += dt;
+    if (want != b.blink && (want || b.blinkT > 2.2)) { b.blink = want; b.blinkT = 0; }
+    if (glm::length(b.pose.pos - cam) > 900) continue;
+    BusLamp L;
+    L.M = frameOf(b.pose);
+    const bool half = std::fmod(b.blinkT, 0.76) < 0.40;
+    L.on = !parked;
+    L.lights = !parked && (dark || t_.roadTunnelDepth(b.pose.pos.x, b.pose.pos.y + 1, b.pose.pos.z) > 0);
+    L.brake = !parked && (stands || b.lampA < -0.55);
+    L.left = b.blink > 0 && half; L.right = b.blink < 0 && half; L.mine = mine;
+    out.push_back(L);
+  }
+}
 void BusLine::addDraw(VehicleDraw& draw, const dvec3& cam) const {
   if (!models_.bus.ok()) return;
   for (const Bus& b : fleet_) {

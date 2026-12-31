@@ -51,7 +51,7 @@ public:
   std::string objective() const;
   bool active() const { return job_ != nullptr; }
   void fail(const std::string& reason);
-  void drop();                       // a race / the bus / jail: the job is dropped
+  void drop();                       // a race / the bus: the job is dropped
   void onCrash();                    // your wipeout
   // the taxi
   bool onDuty() const { return taxiOn_; }
@@ -64,7 +64,6 @@ public:
   void onCarKnock(bool crash);
   /// (taxi.js posePax) your car's frame and seats while you drive: the fare aboard sits in it (false: not driving)
   std::function<bool(glm::dmat4& car, CarTemplate& t)> carFrame;
-  void policeChase();                // the police are after you: the fare ends
   // (autotest)
   int done() const;
   const Offer* current() const { return job_.get(); }

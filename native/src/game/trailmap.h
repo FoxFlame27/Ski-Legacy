@@ -36,7 +36,7 @@ public:
   TrailMap();
   ~TrailMap();
   void load(platform::Platform& p, const AssetPaths& paths, const World& world, const Transport& t, Lifts& lifts);
-  /// the races, job boards, the police station, the chalets (play.json)
+  /// the races, job boards, the chalets (play.json)
   void setPlay(const PlayData* play);
   /// the relief is built on the job system while the map is open
   void buildRelief(JobSystem& jobs, const World& world, gfx::Device& dev);
@@ -54,8 +54,8 @@ public:
   std::string hover;
   int drawnItems = 0;               // (autotest) what the last frame drew
   /// the other systems' markers (trailmap.js markers()): filled by the game each frame the map is open
-  struct Marker { double x = 0, z = 0; std::string kind, label, what; double r = 0, yaw = 0; bool flag = false; };
-  struct Live { std::vector<Marker> jobs, mine, police, players, secrets; int ownChalet = -1; };
+  struct Marker { double x = 0, z = 0; std::string kind, label, what; double r = 0, yaw = 0; };
+  struct Live { std::vector<Marker> jobs, mine, players, secrets; int ownChalet = -1; };
   std::function<void(Live&)> live;
   /// a layer switch (0 pistes, 1 races, 2 roads, 3 transit, 4 places, 5 jobs, 6 mine)
   bool layer(int i) const;

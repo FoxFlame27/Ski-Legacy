@@ -192,13 +192,18 @@ bool Drive::enter(int idx) {
   topF = std::min(topF, e.spec->mass * e.spec->accel) - 0.015 * e.spec->mass * G;
   d_.dragC = std::max(200.0, topF) / (e.spec->top * e.spec->top);
   camReady_ = false; camPlaced_ = false; lookYaw_ = 0; lookPitch_ = -0.05;
+  settle();
   return true;
 }
 
 bool Drive::exit(dvec3& out) {
   if (!d_.on || d_.offT > 0 || d_.crash || speed() > 2.0) return false;
   Parked& e = parked[size_t(d_.e)];
-  e.x = d_.x; e.z = d_.z; e.y = world_.groundHeight(d_.x, d_.z, d_.y + 1) + 0.03; e.yaw = d_.yaw; e.driving = false;
+  {   // (it stays as it stands: level on the flat, along the slope on a slope)
+    dvec2 at[4]; double g[4]; CarSprings s;
+    wheelsAt(at, g); s.rest(at, g);
+    e.x = d_.x; e.z = d_.z; e.y = s.y + 0.03; e.yaw = d_.yaw; e.pitch = s.pitch; e.roll = s.roll; e.driving = false;
+  }
   if (e.smoke) e.smoke->clear();   // (drive.js park: parked, no more steam)
   // drive.js exitSpot: beside the driver's door (the car's left), else the other side, behind, in front
   double fx = std::sin(d_.yaw), fz = std::cos(d_.yaw), lx = fz, lz = -fx;
@@ -229,7 +234,7 @@ bool Drive::wreckOut(dvec3& out) {
 }
 
 void Drive::seat(dvec3& pos, dvec3& fwd) const {
-  double fx = std::sin(d_.yaw), fz = std::cos(d_.yaw), lx = fz, lz = -fx;
+  double fx = std::sin(at_.yaw), fz = std::cos(at_.yaw), lx = fz, lz = -fx;
   fwd = dvec3(fx, 0, fz);
   // (drive.js updateSeat) you sit on the seat's cushion against its backrest (carpeople.js seatHip, the model's own
   // seat; the rig's hip is 0.1 m above its seat point), the seat slid forward where the wheel would be out of reach
@@ -240,22 +245,53 @@ void Drive::seat(dvec3& pos, dvec3& fwd) const {
   }
   // (a car without seat hints) the driver's seat (cars.js driverEye: left front, behind the wheel)
   double sideOff = d_.w * 0.19, along = d_.half * 0.05;
-  pos = dvec3(d_.x + lx * sideOff + fx * along, d_.y + 0.32, d_.z + lz * sideOff + fz * along);
+  pos = dvec3(at_.x + lx * sideOff + fx * along, at_.y + 0.32, at_.z + lz * sideOff + fz * along);
 }
 
 glm::dmat4 Drive::carMatrix() const {
   // (as addDraw draws it: on its springs (pitch, roll), rolled over in a crash)
-  glm::dmat4 R = glm::rotate(glm::dmat4(1), d_.yaw, dvec3(0, 1, 0)) * glm::rotate(glm::dmat4(1), d_.pitch, dvec3(1, 0, 0)) *
-                 glm::rotate(glm::dmat4(1), d_.roll + d_.crashRoll, dvec3(0, 0, 1));
-  if (d_.crashRoll != 0) {
+  glm::dmat4 R = glm::rotate(glm::dmat4(1), at_.yaw, dvec3(0, 1, 0)) * glm::rotate(glm::dmat4(1), at_.pitch, dvec3(1, 0, 0)) *
+                 glm::rotate(glm::dmat4(1), at_.roll + at_.over, dvec3(0, 0, 1));
+  if (at_.over != 0) {
     // (drive.js updateBody) rolling over: round its own middle, resting on whichever side is down (on its roof the
     // body stands on its roof, not sunk to the roof line in the snow)
-    const double cr = d_.crashRoll, h2 = (d_.e >= 0 && parked[size_t(d_.e)].vm ? parked[size_t(d_.e)].vm->size.y : 1.5) / 2;
+    const double cr = at_.over, h2 = (d_.e >= 0 && parked[size_t(d_.e)].vm ? parked[size_t(d_.e)].vm->size.y : 1.5) / 2;
     const double rest = std::fabs(std::cos(cr)) * h2 + std::fabs(std::sin(cr)) * (d_.w / 2);
     const dvec3 off = dvec3(R * glm::dvec4(0, h2, 0, 0));
-    return glm::translate(glm::dmat4(1), dvec3(d_.x - off.x, d_.y + rest - off.y, d_.z - off.z)) * R;
+    return glm::translate(glm::dmat4(1), dvec3(at_.x - off.x, at_.y + rest - off.y, at_.z - off.z)) * R;
   }
-  return glm::translate(glm::dmat4(1), dvec3(d_.x, d_.y + 0.02, d_.z)) * R;
+  return glm::translate(glm::dmat4(1), dvec3(at_.x, at_.y + 0.02, at_.z)) * R;
+}
+
+// where its wheels stand (the car's frame) and the ground under each
+void Drive::wheelsAt(dvec2 at[4], double ground[4]) const {
+  const D& d = d_;
+  const double wb = d.wheelBase / 2, tr = d.w / 2 - 0.15, fx = std::sin(d.yaw), fz = std::cos(d.yaw), lx = fz, lz = -fx;
+  at[0] = dvec2(tr, wb); at[1] = dvec2(-tr, wb); at[2] = dvec2(tr, -wb); at[3] = dvec2(-tr, -wb);
+  const VehicleModel* vm = fullVm_ ? fullVm_ : d.e >= 0 ? parked[size_t(d.e)].vm : nullptr;
+  if (vm && vm->split()) for (const auto& w : vm->wheels) at[w.at()] = dvec2(w.c.x, w.c.z);
+  for (int i = 0; i < 4; i++) ground[i] = world_.groundHeight(d.x + fx * at[i].y + lx * at[i].x, d.z + fz * at[i].y + lz * at[i].x, d.y + 1);
+}
+
+Drive::Pose Drive::now() const {
+  Pose p;
+  p.x = d_.x; p.y = body_.y; p.z = d_.z; p.yaw = d_.yaw; p.pitch = body_.pitch; p.roll = body_.roll; p.over = d_.crashRoll; p.steer = d_.steer;
+  for (int i = 0; i < 4; i++) p.wheel[i] = body_.wheel[i];
+  return p;
+}
+
+// put down where it is: at rest on its springs, nothing left of where it was before
+void Drive::settle() {
+  dvec2 at[4]; double g[4];
+  wheelsAt(at, g);
+  body_.rest(at, g);
+  snap();
+}
+
+glm::dmat4 Drive::parkedMatrix(const Parked& e) const {
+  glm::dmat4 M = glm::translate(glm::dmat4(1), dvec3(e.x, e.y, e.z)) * glm::rotate(glm::dmat4(1), e.yaw, dvec3(0, 1, 0));
+  if (e.pitch != 0 || e.roll != 0) M = M * glm::rotate(glm::dmat4(1), e.pitch, dvec3(1, 0, 0)) * glm::rotate(glm::dmat4(1), e.roll, dvec3(0, 0, 1));
+  return M;
 }
 
 CarTemplate Drive::carTemplate() const {
@@ -328,6 +364,8 @@ void Drive::fixedUpdate(double h, const DriveInput& in, double now) {
   d.railT = std::max(0.0, d.railT - h);
   if (d.railT <= 0) d.railSlide = 0;
   if (d.crash) { d.crashT += h; d.crashRoll += clamp(d.crashRollTo - d.crashRoll, -d.crashRate * h, d.crashRate * h); }
+  springs(h);
+  was_ = is_; is_ = Drive::now();
 }
 
 double Drive::damage() const { return d_.on ? parked[size_t(d_.e)].damage : 0; }
@@ -381,7 +419,9 @@ void Drive::step(double dt, double thr, double brk, double steerIn, bool hb, boo
   double latOk = std::sqrt(std::max(std::pow(0.3 * gf.mu * G, 2), std::pow(gf.mu * G, 2) - d.la * d.la));
   double lock = clamp((L * latOk) / std::max(1.0, au * au) + 0.015, 0.03, 0.6);
   double rate = std::min((steerIn != 0 ? 4.2 : 3.6) / (1 + au / 18), std::max(lock * (steerIn != 0 ? 5.1 : 5), steerIn != 0 ? 0.32 : 0.35));
-  d.steer += clamp(steerIn * lock - d.steer, -rate * dt, rate * dt);
+  // (hands turn it: they begin and end softly, however hard the key is pressed)
+  d.steerV += (clamp((steerIn * lock - d.steer) * 11, -rate, rate) - d.steerV) * (1 - std::exp(-dt * 22));
+  d.steer += d.steerV * dt;
   double delta = d.steer;
   bool held0 = false;
   if (!d.air) {
@@ -482,7 +522,7 @@ void Drive::step(double dt, double thr, double brk, double steerIn, bool hb, boo
     else { d.y = g1; d.vy += (vyG - d.vy) * 0.5; }
   } else {
     d.vy = std::min(d.vy, 6.0) - G * dt; d.y += d.vy * dt;
-    if (d.y <= g1) { events.push_back({VehicleEvent::Type::Land, float(clamp((-d.vy - 1) / 11, 0, 1)), ""}); d.pitchV += std::min(1.5, -d.vy * 0.08); d.y = g1; d.vy = 0; d.air = false; }
+    if (d.y <= g1) { events.push_back({VehicleEvent::Type::Land, float(clamp((-d.vy - 1) / 11, 0, 1)), ""}); d.y = g1; d.vy = 0; d.air = false; }
   }
   // engine revs and gears
   const double speedAbs = std::fabs(u) + (d.gear == 'D' ? d.spin * 2.2 : 0);
@@ -620,14 +660,14 @@ void Drive::collide(double now) {
     }
   }
   if (lamps) {   // a street lamp snapped off: ~15 % of the speed gone and a small damage knock
-    d.vx *= 0.85; d.vz *= 0.85; d.pitchV -= 0.1;
+    d.vx *= 0.85; d.vz *= 0.85; body_.vPitch -= 0.1;
     Parked& e = parked[size_t(d.e)];
     e.damage = std::min(99.0, e.damage + 2 * lamps);
     { const double l = std::max(1e-6, std::hypot(d.vx, d.vz)); dent(-d.vx / l, -d.vz / l, 0.25); }   // (drive.js: a small dent in the nose)
     shake_ = std::max(shake_, 0.3);
     events.push_back({VehicleEvent::Type::Knock, 0.55f, "Lamp post down - car damage " + std::to_string(int(e.damage)) + "%"});
   }
-  if (poles) { events.push_back({VehicleEvent::Type::Bump, 0.2f, ""}); double f = std::max(0.8, 1 - 0.05 * poles); d.vx *= f; d.vz *= f; d.pitchV -= 0.05; d.rollV += (rnd() - 0.5) * 0.08; }
+  if (poles) { events.push_back({VehicleEvent::Type::Bump, 0.2f, ""}); double f = std::max(0.8, 1 - 0.05 * poles); d.vx *= f; d.vz *= f; body_.vPitch -= 0.05; body_.vRoll += (rnd() - 0.5) * 0.08; }
   if (rn) railHit(rpx, rpz, rK, now);
   if (!n || !d.on) return;
   double l = std::hypot(px, pz);
@@ -641,7 +681,7 @@ void Drive::collide(double now) {
     d.vx -= nx * vn * 1.2; d.vz -= nz * vn * 1.2;
     d.vx *= 0.85; d.vz *= 0.85;
     d.yawRate *= 0.6;
-    if (-vn > 2 && now - bangT_ > 0.3) { bangT_ = now; d.pitchV -= std::min(0.6, -vn * 0.04); events.push_back({VehicleEvent::Type::Bump, float(std::min(0.7, -vn / 16)), ""}); }
+    if (-vn > 2 && now - bangT_ > 0.3) { bangT_ = now; body_.vPitch -= std::min(0.6, -vn * 0.04); events.push_back({VehicleEvent::Type::Bump, float(std::min(0.7, -vn / 16)), ""}); }
   }
 }
 
@@ -688,8 +728,8 @@ void Drive::railHit(double px, double pz, int rk, double now) {
       d.yawRate = d.yawRate * 0.3 + clamp(err, -1.0, 1.0) * 0.6;
     } else d.yawRate *= 0.5;
     if (into > KNOCK_V * 1.4) knock(into, nx, nz, now);
-    d.rollV += (rnd() - 0.5) * std::min(0.5, into * 0.05);
-    d.pitchV -= std::min(0.3, into * 0.02);
+    body_.vRoll += (rnd() - 0.5) * std::min(0.5, into * 0.05);
+    body_.vPitch -= std::min(0.3, into * 0.02);
     if (into > 1.2 && now - bangT_ > 0.22) { bangT_ = now; events.push_back({VehicleEvent::Type::RailHit, float(std::min(1.0, into / 14)), ""}); }
   }
   d.railSlide = std::max(d.railSlide, vt);
@@ -708,7 +748,7 @@ void Drive::railBreak(double into, double nx, double nz) {
   d.vx *= 0.64; d.vz *= 0.64;
   double side = rnd() < 0.5 ? -1 : 1;
   d.yawRate = clamp(d.yawRate + side * 0.5, -2, 2);
-  d.pitchV -= 0.7; d.rollV += side * 0.4;
+  body_.vPitch -= 0.7; body_.vRoll += side * 0.4;
   shake_ = std::max(shake_, 0.7);
   events.push_back({VehicleEvent::Type::Break, 0.45f, "Through the guardrail - car damage " + std::to_string(int(e.damage)) + "%"});
 }
@@ -757,7 +797,7 @@ void Drive::bash(double) {
     bool headOn = std::fabs(hit.nx * fx + hit.nz * fz) > 0.6;
     if (-vn > CRASH_V && (bus || headOn)) { crash(-vn, hit.nx, hit.nz); return; }
     if (-vn > KNOCK_V) knock(-vn * (headOn ? 1 : bus ? 0.8 : 0.7), hit.nx, hit.nz, now_);
-    if (now_ - bangT_ > 0.25) { bangT_ = now_; d.pitchV -= 0.25 * hard; d.rollV += (rnd() - 0.5) * 0.6 * hard; events.push_back({VehicleEvent::Type::Bump, float(0.25 + 0.6 * hard), ""}); }
+    if (now_ - bangT_ > 0.25) { bangT_ = now_; body_.vPitch -= 0.25 * hard; body_.vRoll += (rnd() - 0.5) * 0.6 * hard; events.push_back({VehicleEvent::Type::Bump, float(0.25 + 0.6 * hard), ""}); }
   }
 }
 
@@ -835,7 +875,7 @@ void Drive::effects(double dt, const dvec3& cam, double windX, double windZ) {
 
 void Drive::addFx(Renderer& r) const {
   for (const Parked& e : parked) if (e.smoke && e.smoke->any()) e.smoke->draw(r);
-  if (d_.on && cockpit_) cockpit_->draw(r, carMatrix(), clamp(-d_.steer * 3, -WHEEL_TURN, WHEEL_TURN));
+  if (d_.on && cockpit_) cockpit_->draw(r, carMatrix(), clamp(-at_.steer * 3, -WHEEL_TURN, WHEEL_TURN));
 }
 
 void Drive::crash(double v, double nx, double nz) {
@@ -850,7 +890,7 @@ void Drive::crash(double v, double nx, double nz) {
     d.vx = d.vx * 0.22 + nx * v * 0.12; d.vz = d.vz * 0.22 + nz * v * 0.12;
     double side = rnd() < 0.5 ? -1 : 1;
     d.yawRate = clamp(d.yawRate + side * (0.3 + hard * 0.8), -2, 2);
-    d.pitchV -= 1.2 * (0.5 + hard); d.rollV += side * 0.6 * (0.4 + hard);
+    body_.vPitch -= 1.2 * (0.5 + hard); body_.vRoll += side * 0.6 * (0.4 + hard);
     shake_ = 0.75;
     events.push_back({VehicleEvent::Type::Crash, float(0.5 + 0.5 * hard), "Crash - car damage " + std::to_string(int(e0.damage)) + "%"});
     return;
@@ -865,7 +905,7 @@ void Drive::crash(double v, double nx, double nz) {
   double keep = rolls ? 0.35 : 0.1;
   d.vx = d.vx * keep + nx * v * 0.12; d.vz = d.vz * keep + nz * v * 0.12;
   d.yawRate = clamp(d.yawRate + side * (0.6 + hard * 1.8), -3.2, 3.2);
-  d.pitchV -= 1.6 * (0.5 + hard); d.rollV += side * 0.8 * (0.4 + hard);
+  body_.vPitch -= 1.6 * (0.5 + hard); body_.vRoll += side * 0.8 * (0.4 + hard);
   shake_ = 1;
   e0.wrecked = true;
   events.push_back({VehicleEvent::Type::Crash, 1.0f, "Crashed - the car is wrecked"});
@@ -889,15 +929,22 @@ void Drive::frame(double dt, const DriveFrameInput& in) {
   if (in.toggleLights) d.lights = !d.lights;
   if (in.toggleView) { view_ = view_ == View::Chase ? View::Cockpit : View::Chase; camReady_ = false; }
   // on its side or roof (slow, > ~70 degrees for a second): F (or U) flips it back
-  double upY = std::cos(d.pitch) * std::cos(d.roll + d.crashRoll);
+  double upY = std::cos(body_.pitch) * std::cos(body_.roll + d.crashRoll);
   d.flipT = !d.crash && upY < 0.34 && speed() < 2 ? d.flipT + dt : 0;
   if (d.flipT > 1 && (in.flip || in.unstuck)) unflip();
   else if (in.unstuck) unstuck();
-  pose(dt);
+  {   // (this picture: between the last two steps)
+    const double k = clamp(in.between, 0, 1), m = 1 - k;
+    at_.x = was_.x * m + is_.x * k; at_.y = was_.y * m + is_.y * k; at_.z = was_.z * m + is_.z * k;
+    at_.yaw = was_.yaw + wrapPi(is_.yaw - was_.yaw) * k;
+    at_.pitch = was_.pitch * m + is_.pitch * k; at_.roll = was_.roll * m + is_.roll * k; at_.over = was_.over * m + is_.over * k; at_.steer = was_.steer * m + is_.steer * k;
+    for (int i = 0; i < 4; i++) at_.wheel[i] = was_.wheel[i] * m + is_.wheel[i] * k;
+  }
+  wheelSpin_ = std::fmod(wheelSpin_ + (d.vx * std::sin(d.yaw) + d.vz * std::cos(d.yaw)) * dt / 0.34, 2 * PI);   // (Phase 7: the wheels roll, r ~0.34 m)
   placeCamera(dt, in);
   if (cockpit_) {
     Cockpit::State s;
-    s.pos = pos(); s.yaw = d.yaw; s.speed = speed(); s.rpm = d.rpm; s.load = d.load; s.brake = d.brkP; s.lat = d.lat; s.along = d.la;
+    s.pos = pos(); s.yaw = at_.yaw; s.speed = speed(); s.rpm = d.rpm; s.load = d.load; s.brake = d.brkP; s.lat = d.lat; s.along = d.la;
     s.slip = slip(); s.damage = damage(); s.boost = d.boost; s.steer = d.steer; s.gear = d.gear; s.gi = d.gi;
     s.lights = d.lights; s.hand = d.hand; s.crashed = d.crash; s.start = d.start; s.hour = hour_; s.dyn = d.dyn;
     cockpit_->update(dt, s);
@@ -907,27 +954,11 @@ void Drive::frame(double dt, const DriveFrameInput& in) {
   if (d.crash && d.crashT > 1.9 && speed() < 1.2 && std::fabs(d.crashRollTo - d.crashRoll) < 0.05) wreckDone_ = true;
 }
 
-void Drive::pose(double dt) {
-  D& d = d_;
-  double fx = std::sin(d.yaw), fz = std::cos(d.yaw), lx = fz, lz = -fx;
-  wheelSpin_ = std::fmod(wheelSpin_ + (d.vx * fx + d.vz * fz) * dt / 0.34, 2 * PI);   // (Phase 7: the wheels roll, r ~0.34 m)
-  double wb = d.wheelBase / 2, tr = d.w / 2 - 0.15;
-  double hFL = world_.groundHeight(d.x + fx * wb + lx * tr, d.z + fz * wb + lz * tr, d.y + 1);
-  double hFR = world_.groundHeight(d.x + fx * wb - lx * tr, d.z + fz * wb - lz * tr, d.y + 1);
-  double hRL = world_.groundHeight(d.x - fx * wb + lx * tr, d.z - fz * wb + lz * tr, d.y + 1);
-  double hRR = world_.groundHeight(d.x - fx * wb - lx * tr, d.z - fz * wb - lz * tr, d.y + 1);
-  double pitchG = std::atan2((hRL + hRR) / 2 - (hFL + hFR) / 2, wb * 2), rollG = std::atan2((hFL + hRL) / 2 - (hFR + hRR) / 2, tr * 2);
-  double pitchT = clamp(d.air ? d.pitch : pitchG - clamp(d.la * 0.007, -0.06, 0.05), -0.6, 0.6);
-  double yawAccel = d.yawRate * std::hypot(d.vx, d.vz);
-  double rollT = clamp(d.air ? d.roll : rollG + clamp(yawAccel * 0.011, -0.07, 0.07), -0.6, 0.6);
-  // springs damped near critically (sub-stepped: stable at any frame time)
-  int n = std::max(1, int(std::ceil(dt / (1.0 / 120))));
-  double h = dt / n;
-  for (int i = 0; i < n; i++) {
-    d.pitchV += ((pitchT - d.pitch) * 110 - d.pitchV * 18) * h; d.pitch += d.pitchV * h;
-    d.rollV += ((rollT - d.roll) * 95 - d.rollV * 16.5) * h; d.roll += d.rollV * h;
-  }
-  if (!d.air) d.y = std::max(d.y, (hFL + hFR + hRL + hRR) / 4);
+// (the body on its springs; Dec 31 2026. The ground it is on is the one under its wheels, not under its middle)
+void Drive::springs(double dt) {
+  dvec2 at[4]; double g[4];
+  wheelsAt(at, g);
+  body_.step(dt, at, g, d_.y, d_.la, d_.yawRate * std::hypot(d_.vx, d_.vz), d_.air, d_.y, d_.vy);
 }
 
 // The driver's eye in the car's frame: over the seat's cushion, under the headlining (game/cabin). It used to be taken
@@ -959,39 +990,39 @@ void Drive::placeCamera(double dt, const DriveFrameInput& in) {
     // over them (COCKPIT_RAISE: more road over the bonnet), never into the headlining; looking about in the car's frame
     const CarTemplate T = carTemplate();
     const glm::dmat4 G = carMatrix();
-    dvec3 eyeL = eyeAt(T, ly, lookPitch_, d.lat, d.la);
+    dvec3 eyeL = eyeAt(T, ly, lookPitch_, d.ltY, d.ltX);
     dvec3 eye = dvec3(G * glm::dvec4(eyeL, 1));
     dvec3 dir = glm::normalize(dvec3(G * glm::dvec4(std::sin(ly) * std::cos(lookPitch_), std::sin(lookPitch_), std::cos(ly) * std::cos(lookPitch_), 0)));
     camPos_ = eye; camLook_ = eye + dir;
     camFov_ += (72 + (in.fovSetting - 65) + sp * 0.08 - camFov_) * (1 - std::exp(-dt * 4));
   } else {
-    double travel = sp > 2 ? std::atan2(d.vx, d.vz) : d.yaw;
-    if (!camReady_) { camYaw_ = d.yaw + PI; camPitch_ = 0.17; lastMouse_ = -1e9; }
+    double travel = sp > 2 ? std::atan2(d.vx, d.vz) : at_.yaw;
+    if (!camReady_) { camYaw_ = at_.yaw + PI; camPitch_ = 0.17; lastMouse_ = -1e9; }
     if (in.lookX != 0 || in.lookY != 0) { lastMouse_ = in.now; camYaw_ -= in.lookX * sens; camPitch_ = clamp(camPitch_ + in.lookY * sens, -0.08, 1.0); }
     if (lookBackPrev_ || in.now - lastMouse_ > 1.5) {
-      const bool front = in.police && !lookBackPrev_;
-      double target = (lookBackPrev_ ? travel : front ? d.yaw + 0.62 : travel + PI) - d.yawRate * 0.12;
-      camYaw_ += wrapPi(target - camYaw_) * (1 - std::exp(-dt * (lookBackPrev_ ? 10 : front ? 1.9 : 3)));
+      double target = (lookBackPrev_ ? travel : travel + PI) - d.yawRate * 0.12;
+      camYaw_ += wrapPi(target - camYaw_) * (1 - std::exp(-dt * (lookBackPrev_ ? 10 : 3)));
       camPitch_ += (0.17 - camPitch_) * (1 - std::exp(-dt * 2));
     }
-    stopK_ += ((in.police && std::fabs(wrapPi(camYaw_ - d.yaw)) < 1.7 ? 1.0 : 0.0) - stopK_) * (1 - std::exp(-dt * 2.2));   // (at a police stop: your window and the officer in the middle, their car behind)
-    double dist = 5.6 + sp * 0.05 + 0.5 * stopK_, cp = std::cos(camPitch_);
-    dvec3 focus(d.x + (fz * 0.75 - fx * 0.5) * stopK_, d.y + 1.25, d.z - (fx * 0.75 + fz * 0.5) * stopK_);
+    double dist = 5.6 + sp * 0.05, cp = std::cos(camPitch_);
+    dvec3 focus(at_.x, at_.y + 1.25, at_.z);
     dvec3 want(focus.x + std::sin(camYaw_) * cp * dist, focus.y + 0.25 + std::sin(camPitch_) * dist, focus.z + std::cos(camYaw_) * cp * dist);
     // (out of the ground; in a road tunnel the ground is the road: the camera stays in the tube)
-    double gy = world_.groundHeight(want.x, want.z, d.y + 2) + 0.8;
+    double gy = world_.groundHeight(want.x, want.z, at_.y + 2) + 0.8;
     if (want.y < gy) want.y = gy;
-    if (!camReady_) { camPos_ = want; camReady_ = true; }
-    camPos_ += (want - camPos_) * (1 - std::exp(-dt * 9));
+    if (!camReady_) { camPos_ = camWant_ = want; camReady_ = true; }
+    // (it follows the way the car went during this picture, not only where it is at the end: a long picture and a short one
+    // leave it the same distance behind. It used to come closer in every long one: the car trembled in the view)
+    if (dt > 1e-6) { const dvec3 lag = (want - camWant_) / (9 * dt); camPos_ = want - lag + (camPos_ - camWant_ + lag) * std::exp(-dt * 9); }
+    camWant_ = want;
     camLook_ = focus;
     camFov_ += (62 + (in.fovSetting - 65) + sp * 0.2 - camFov_) * (1 - std::exp(-dt * 3));
   }
   (void)fx; (void)fz;
   camPlaced_ = true;
-  // shake: a crash (strong, dying away), rough snow at speed (a smooth wobble)
-  double k = shake_ * shake_ * 0.16, kr = d.rough * std::min(1.0, sp / 25) * 0.01, tt = in.now;
-  if (k > 1e-4) camPos_ += dvec3((rnd() - 0.5) * k, (rnd() - 0.5) * k, (rnd() - 0.5) * k);
-  if (kr > 1e-4) camPos_ += dvec3(std::sin(tt * 19.3) * kr * 0.6, (std::sin(tt * 27.1) + std::sin(tt * 41.7 + 1.3) * 0.5) * kr, std::sin(tt * 23.9 + 0.7) * kr * 0.4);
+  // a crash shakes the picture, dying away; nothing else does (the road is felt through the car's springs)
+  if (const double k = shake_ * shake_ * 0.07, tt = in.now; k > 1e-4)
+    camPos_ += dvec3(std::sin(tt * 61 + 0.4) + 0.5 * std::sin(tt * 97), std::sin(tt * 73) + 0.5 * std::sin(tt * 109 + 1.1), std::sin(tt * 67 + 2.2)) * k;
 }
 
 // U: unstuck (slow, every 10 s): upright on the nearest clear lane of a road within 60 m, facing along it
@@ -1023,19 +1054,21 @@ void Drive::unstuck() {
   if (!found) { events.push_back({VehicleEvent::Type::Bump, 0, "No clear spot nearby"}); return; }
   unstuckT_ = now_;
   d.x = bx; d.z = bz; d.yaw = byaw;
-  d.y = world_.groundHeight(bx, bz, d.y + 3) + 0.25;
-  d.vx = d.vz = d.vy = 0; d.yawRate = 0; d.air = true; d.steer = 0;
-  d.pitch = d.roll = d.pitchV = d.rollV = 0; d.flipT = 0; d.stuckT = 0; d.restSet = false;
+  d.y = world_.groundHeight(bx, bz, d.y + 3);
+  d.vx = d.vz = d.vy = 0; d.yawRate = 0; d.air = false; d.steer = d.steerV = 0;
+  d.flipT = 0; d.stuckT = 0; d.restSet = false;
   d.la = d.lat = d.ltX = d.ltY = d.fyF = d.fyR = d.spin = d.lock = d.slip = d.squeal = 0; d.gripSet = false; d.thrP = d.brkP = 0; d.gear = 'D'; d.gi = 0; d.railT = 0; d.railSlide = 0;
   camReady_ = false;
+  settle();
   events.push_back({VehicleEvent::Type::Bump, 0, "Unstuck"});
 }
 void Drive::unflip() {
   D& d = d_;
-  d.y = world_.groundHeight(d.x, d.z, d.y + 3) + 0.25;
-  d.vx = d.vz = d.vy = 0; d.yawRate = 0; d.air = true;
-  d.pitch = d.roll = d.pitchV = d.rollV = 0; d.flipT = 0; d.crashRoll = d.crashRollTo = 0;
+  d.y = world_.groundHeight(d.x, d.z, d.y + 3);
+  d.vx = d.vz = d.vy = 0; d.yawRate = 0; d.air = false;
+  d.flipT = 0; d.crashRoll = d.crashRollTo = 0;
   d.la = d.lat = d.ltX = d.ltY = d.fyF = d.fyR = 0;
+  settle();
 }
 
 void Drive::addDraw(VehicleDraw& draw, const dvec3& cam) const {
@@ -1050,7 +1083,7 @@ void Drive::addDraw(VehicleDraw& draw, const dvec3& cam) const {
       double dist = std::hypot(e.x - cam.x, e.z - cam.z);
       if (dist > 400) continue;
       // (drive.js wreckOut: the wreck stays as it lies, on its side / roof, crooked, until it is towed)
-      M = e.wrecked && e.wreckPose ? e.wreckM : glm::translate(glm::dmat4(1), dvec3(e.x, e.y, e.z)) * glm::rotate(glm::dmat4(1), e.yaw, dvec3(0, 1, 0));
+      M = e.wrecked && e.wreckPose ? e.wreckM : parkedMatrix(e);
     }
     double dist = std::hypot(M[3][0] - cam.x, M[3][2] - cam.z);
     bool mine = d_.on && int(i) == d_.e;
@@ -1059,7 +1092,7 @@ void Drive::addDraw(VehicleDraw& draw, const dvec3& cam) const {
     if (!e.dents.empty() && dist < 70) vm = models_.dented(vm, e.uid, e.dents);
     if (mine && view_ == View::Cockpit) vm = models_.cabinView(vm, e.name);
     // (drive.js updateBody: the steering wheel ~100 degrees either way at full lock: -steer x 3 about its column)
-    draw.addCar(*vm, M, dist < 70 ? 0 : 1, e.paint, mine ? wheelSpin_ : 0, mine ? d_.steer : 0, mine ? clamp(-d_.steer * 3, -WHEEL_TURN, WHEEL_TURN) : 0);
+    draw.addCar(*vm, M, dist < 70 ? 0 : 1, e.paint, mine ? wheelSpin_ : 0, mine ? at_.steer : 0, mine ? clamp(-at_.steer * 3, -WHEEL_TURN, WHEEL_TURN) : 0, vec4(1, 1, 1, 0), mine ? at_.wheel : nullptr);
   }
 }
 
@@ -1082,7 +1115,7 @@ void Drive::carPoses(std::vector<CarPose>& out, const dvec3& cam, double maxD, b
       c.hazard = d_.crash;
     } else {
       if (std::hypot(e.x - cam.x, e.z - cam.z) > maxD) continue;
-      c.M = e.wrecked && e.wreckPose ? e.wreckM : glm::translate(glm::dmat4(1), dvec3(e.x, e.y, e.z)) * glm::rotate(glm::dmat4(1), e.yaw, dvec3(0, 1, 0));
+      c.M = e.wrecked && e.wreckPose ? e.wreckM : parkedMatrix(e);
       if (e.wrecked) { c.hazard = true; c.lights = night; }   // (the wreck: hazards, dim tails, the headlights on at night)
     }
     uint32_t h = uint32_t(i) * 2654435761u;

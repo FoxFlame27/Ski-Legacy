@@ -65,10 +65,11 @@ public:
   /// clip (round 3): only what lies short of `clipMax` m along `clipDir` from `from` goes (a roadside site: its lot and
   /// buildings, not the road in front of it)
   /// lift (Nov 16, round 3 fixes): the exported terrain cuts (a piste's run-out ramp west of the Autohaus, up to 7 m)
-  /// lay on top of the copied ground, so the Werkstatt stood 3.3 m and the police yard 1.4 m under the Dorfstrasse in
+  /// lay on top of the copied ground, so the Werkstatt stood 3.3 m and the plot beside it 1.4 m under the Dorfstrasse in
   /// front (its yard, sign and floor buried): a roadside site is raised by the cut where the road passes it (liftSites,
   /// added to dy) and within it the cuts give way to its own level (siteGround, World::height)
-  struct Move { std::string name; dvec2 from{0}, to{0}; double r = 0, rot = 0, dy = 0; dvec2 clipDir{0}; double clipMax = 1e30; double lift = 0, floor = 1e30; };   // (floor: the old site's level)
+  /// plot: only the site's level ground is used, for one of the village's own houses; nothing of it is carried along
+  struct Move { std::string name; dvec2 from{0}, to{0}; double r = 0, rot = 0, dy = 0; dvec2 clipDir{0}; double clipMax = 1e30; double lift = 0, floor = 1e30; bool plot = false; };   // (floor: the old site's level)
   const std::vector<Move>& moves() const { return moves_; }
   /// (World::load, before the packs load and before prepareRoads) each roadside site's lift: `cut` (the exported
   /// cuts) at the road in front of it
@@ -81,7 +82,7 @@ private:
   std::function<double(double, double)> cutAt_, fullAt_;   // (liftSites: the exported cuts and ground, for the old sites' ground)
 public:
   /// Roads of the village's own (village.json "roads", round 3: the Dorfstrasse through the village): appended to the
-  /// transport pack's road network (traffic, police, the car's road surface and tarmac, speed limits) with their
+  /// transport pack's road network (traffic, the car's road surface and tarmac, speed limits) with their
   /// heights from the drawn ground, and drawn as the exported roads are (the roadsnow-road ribbon).
   void addRoads(nlohmann::json& j, std::vector<uint8_t>& bin, World& world) const;
   /// (Nov 16) the Autohaus car park (village.json "rentalPark"): the transport pack's impound lot put beside the moved
@@ -101,13 +102,14 @@ public:
   /// pyramid) taken down to a round hump, over the village and the chalet village; once, when the roads are cut in
   void roundPeaks(const World& world);
   /// (Dec 25 2026, the user: "the floor is hovering", "i am sinking into the floor") what you stand on in the forecourts
-  /// of the three roadside sites: the paving, 4 cm over the ground `h` under it; the Werkstatt's slab and its ramp
+  /// of the roadside sites: the paving, 4 cm over the ground `h` under it; the Werkstatt's slab and its ramp
   double yardFloor(double x, double z, double h) const;
   /// a road's level along its points (prepareRoads; empty before)
   /// the drawn surface of its own roads at (x, z), NaN beside them (world/village_paving, world/plough_banks)
   double roadTop(double x, double z) const;
   const std::vector<double>& roadLevel(size_t road) const { static const std::vector<double> none; return road < roadLines_.size() ? roadLines_[road].y : none; }
-  /// the roadside sites' forecourts (world/village_paving: the snow on them, their way on to the road)
+  /// the roadside sites' forecourts (world/village_paving: the snow on them, their way on to the road); a plot has none,
+  /// only its ground
   const auto& yards() const { return yards_; }
   /// (debug: game/villagecheck.h) every prop as applyToPack placed it: model, centre, turn, half extents (from the
   /// model's bounds), base height, height

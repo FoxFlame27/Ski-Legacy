@@ -6,13 +6,12 @@
 // account, net/session.js loadAccount). (Native: a controller opens it from the pause menu, ADMIN, shown to Icey27
 // only: the JS has no controller binding for it.)
 //   PLAYER / YOU   money (give / take; multiplayer: anyone by name, online or not, and everyone online, offline too
-//                  when ticked), out of prison / the police chase called off / cars out of the tow yard, kick, reset a
-//                  player's progress (the name typed again), the FREE CAMERA switch, the result line
+//                  when ticked), cars out of the tow yard, kick, reset a player's progress (the name typed again), the
+//                  FREE CAMERA switch, the result line
 //   WORLD / TIME & WEATHER   the clock (a slider, dawn / noon / dusk / night) and the eleven weathers; the server
 //                  message banner for everyone (multiplayer)
-//   PLAYERS ONLINE (multiplayer: name, money, where, PRISON / WANTED / TOW YARD / INSIDE; GO TO, BRING) and TELEPORT
-//                  (the village, the chalet village, the Autohaus, the medical centre, the police station, every
-//                  gondola's summit)
+//   PLAYERS ONLINE (multiplayer: name, money, where, TOW YARD / INSIDE; GO TO, BRING) and TELEPORT (the village, the
+//                  chalet village, the Autohaus, the medical centre, every gondola's summit)
 // Multiplayer: every action is an 'admin' request the server checks against the login (server.js adminOp / adminNew)
 // and applies to its own records, so nothing reverts. Single player: your own game.
 // FREE CAMERA (V, or the switch): W A S D / arrows fly where you look, Space / E up, C / Q down, Shift x6, the wheel
@@ -47,7 +46,7 @@ struct AdminHost {
   std::function<void(double)> setHour;                           // the game's clock (single player: the save's too)
   std::function<int()> weather;
   std::function<void(int w)> setWeather;                         // setWeather + held 5 min
-  std::function<bool(const std::string& what)> releaseLocal;     // 'jail' | 'chase' | 'impound': done here
+  std::function<bool()> releaseLocal;                            // your cars out of the tow yard: done here
   std::function<std::string()> teleportRefusal;                  // "" when you can be moved
   std::function<void(double x, double z, double heading, const std::string& label)> teleport;   // the fade, moved, streamed
   struct Place { std::string label, sub; double x = 0, z = 0, heading = 0; };
@@ -129,7 +128,7 @@ private:
   void giveAll(int sign);
   void setHour(double h);
   void setWeather(int w);
-  void release(const std::string& what);
+  void release();
   void kick();
   void reset();
   void broadcast();
@@ -150,7 +149,7 @@ private:
   std::string fields_[F_COUNT];
   std::string result_;
   bool resultBad_ = false, confirming_ = false, offline_ = false;
-  struct Player { std::string name; int64_t money = 0; bool hasPos = false; double x = 0, z = 0; bool jailed = false, wanted = false, impound = false, inside = false; };
+  struct Player { std::string name; int64_t money = 0; bool hasPos = false; double x = 0, z = 0; bool impound = false, inside = false; };
   std::vector<Player> players_;
   std::vector<AdminHost::Place> places_;
   double openT_ = 0, plT_ = 0, hourSentT_ = -1;

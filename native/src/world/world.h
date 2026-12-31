@@ -141,8 +141,8 @@ public:
   /// terrain where it applies, like the JS (a road in a tunnel lies under the mountain).
   std::function<double(double, double, double, double)> roadSurface;
   /// Walkable decks given as functions (the railways' track beds, the Legacy Express's viaducts): NaN off them; taken
-  /// like a sampled surface (above the ground, not far above yHint).
-  void addDeck(std::function<double(double, double)> f) { decks_.push_back(std::move(f)); }
+  /// like a sampled surface (above the ground, not far above yHint: `reach`, a high step).
+  void addDeck(std::function<double(double, double)> f, double reach = 0.6) { decks_.push_back({std::move(f), reach}); }
   /// the snow of a ski bridge at (x, z), NaN elsewhere (world/ski_bridges)
   std::function<double(double, double)> overLine;
   /// what one skis on along a run: height(), on a ski bridge its snow instead of the cutting below
@@ -209,7 +209,8 @@ private:
   struct RegTile { float scale; std::vector<int16_t> v; std::vector<uint8_t> f; };
   int regCell_ = 8, regTile_ = 32;
   std::unordered_map<int64_t, RegTile> regs_;
-  std::vector<std::function<double(double, double)>> decks_;
+  struct Deck { std::function<double(double, double)> f; double reach; };
+  std::vector<Deck> decks_;
   int cutCell_ = 2, cutTile_ = 32;
   std::unordered_map<int64_t, CutTile> cuts_;
 

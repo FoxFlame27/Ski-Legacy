@@ -354,6 +354,7 @@ layout(location = 1) in vec4 aSeed;   // xyz position in the unit box, w rank 0.
 uniform vec4 uSnowOff;    // xyz the air's drift (m, accumulated), w time (s)
 uniform vec4 uSnowP;      // x snowfall 0..1, y rain 0..1, z box size (m), w -
 uniform vec4 uSnowVel;    // xyz the air's velocity (m/s), w shutter (s)
+uniform mat4 uSnowDry;    // the cabin the camera is in, as a box -1 .. 1 (all 0: none)
 out vec2 vC;
 out vec4 vP;              // x alpha, y rotation, z lens blur, w small (soft dot)
 out vec3 vCol;
@@ -399,6 +400,8 @@ void main() {
     alpha = step(rank + 1e-4, uSnowP.x) * smoothstep(0.12, 0.5, d) * (1.0 - smoothstep(18.0, 23.0, d / mix(1.0, 0.5, nearK)));
   }
   if (slClipped(wp)) alpha = 0.0;   // (a window's view: no snow falls inside the house you look out of)
+  vec4 dry = uSnowDry * vec4(wp, 1.0);
+  if (dry.w > 0.5 && max(abs(dry.x), max(abs(dry.y), abs(dry.z))) < 1.0) alpha = 0.0;   // (nor inside the bus, train or car you sit in)
   float cr = cos(rot), sr = sin(rot);
   vec2 k = mat2(cr, sr, -sr, cr) * aCorner;
   // (a crystal is a flattened clump, y x 0.55, tumbling in 3D: seen flat or edge-on in turn)
@@ -427,7 +430,8 @@ void main() {
     if (ld > la.w) continue;
     float win = clamp(1.0 - pow(ld / la.w, 4.0), 0.0, 1.0);
     float spot = lb.w < -1.5 ? 1.0 : smoothstep(lb.w, lc.w, dot(-dl / max(ld, 1e-3), lc.xyz));
-    col += lb.rgb * (win * win / (ld * ld + 1.0) * spot * 0.22);
+    vec3 add = lb.rgb * (win * win / (ld * ld + 1.0) * spot * 0.22);
+    col += add * min(1.0, 1.1 / max(max(add.r, max(add.g, add.b)), 1e-3));   // (right before a lamp a flake is lit white, no more: your helmet's would blind you)
   }
   // (against a bright overcast sky a flake is a grey speck, not a light: its own shade grows with the snowfall)
   // (by day a flake is the brightest thing in the grey air: at least half again as bright as the haze behind it, so

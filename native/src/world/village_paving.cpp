@@ -601,7 +601,7 @@ void VillagePaving::addYards(gfx::Device& dev, const Material& m, World& world, 
     const double top = rd < 1.0 ? roadTop(q.x, q.y) : std::nan("");
     return float((std::isnan(top) ? g : std::max(g, top - 0.008)) + 0.026 + 0.02 * (1 - smoothstep(-0.5, 0.2, rd)));
   };
-  for (const auto& y : world.village().yards()) {
+  for (const auto& y : world.village().yards()) if (!y.m->plot) {
     const double z0 = y.hall + 0.2, w = y.hw;
     sheet(y.m->to, y.side, y.dir, w, z0, y.z1 + ONTO + 0.3, [&](double lx, double lz, const dvec2& q, double rd) {
       const double g = world.village().yardFloor(q.x, q.y, world.meshHeight(q.x, q.y));

@@ -24,7 +24,7 @@ std::vector<TunnelMouth> tunnelMouths(const Line& L, const std::vector<Span>& tu
 
 void RailSweep::buildPortals(const Transport& t, AssetManager& assets) {
   ModelLoadOptions o;
-  o.lodRatios = {0.3f, 0.06f}; o.keepShape = true;
+  o.lodErrs = STRAYS; o.keepShape = true;
   for (int k = 0; k < 2; k++) {
     if (k ? !t.express.ok : !t.rail.ok) continue;
     auto m = assets.model(k ? "rail/portal_two" : "rail/portal_one", o);
@@ -49,7 +49,7 @@ void RailSweep::submitPortals(Renderer& r, const dvec3& cam) {
   for (const Portal& p : portals_) {
     const double d = glm::length(glm::clamp(cam, p.bmin, p.bmax) - cam);
     if (d > 2600 || !r.visible(p.bmin, p.bmax)) continue;
-    r.submitModel(*p.model, p.at, p.turn, nullptr, true, d < 40 ? 0 : d < 160 ? 1 : 2, true);
+    r.submitModel(*p.model, p.at, p.turn, nullptr, true, 0, true);
   }
 }
 

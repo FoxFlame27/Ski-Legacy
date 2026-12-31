@@ -13,8 +13,15 @@ namespace sl {
 class AssetPaths;
 namespace platform { class Platform; }
 
+/// How far a model's lighter copies may stray (ModelLoadOptions::lodErrs), shares of its size: a house of 20 m by 1.4 cm,
+/// 4, 14, 44 cm and 1.4 m
+inline const std::vector<float> STRAYS = {0.0007f, 0.0022f, 0.007f, 0.022f, 0.07f};
+
 struct ModelLoadOptions {
   std::vector<float> lodRatios;   // e.g. {0.15f, 0.03f}: extra LOD index ranges at these triangle ratios
+  // (engine/lighten) or by how far each may stray from the full mesh, as shares of the model's size, the finest first: made on
+  // workers beside the loading, and drawn from where the stray is less than a pixel, whatever level the caller asks for
+  std::vector<float> lodErrs;
   // false: the extra LODs only by the topology-preserving simplifier (what it reaches), never the sloppy one (it melts
   // a Meshy building's walls, roof and windows into overlapping shards seen from afar)
   bool lodSloppy = true;

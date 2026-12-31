@@ -19,6 +19,8 @@ struct FallTest {
   double t = 0, next = 0, sayAt = 0, deepest = 0, limb = 0, downT = 0, sheet = 0;
   int limbI = 0;
   bool crashed = false, up = false, init = false;
+  double skiFar[2] = {0, 0};   // (how far each loose ski lay from where you got up, once it had come to rest)
+  dvec3 upAt{0};
   dvec3 from{0}, hold{0};
   /// one frame; true: all done. press: E pressed for the game; png: ask for a picture of this frame
   bool frame(double dt, Player& p, PlayerSkier& skier, World& world, bool& press, std::string& png) {
@@ -62,7 +64,7 @@ struct FallTest {
       SL_INFO("[falltest] pic %s t %.2f state %d speed %.0f off %d %d", b, t, int(p.fall.state), p.speed() * 3.6, int(p.skiOut[0]), int(p.skiOut[1]));
     }
     if (!up && p.mode != PlayerMode::Fall) {
-      up = true; downT = t; step = 1;
+      up = true; downT = t; step = 1; upAt = p.pos; skiFar[0] = skiFar[1] = 0;
       if (p.missingSki()) lostN++;
       const bool ok = deepest < 0.16 && limb < 0.25 && downT < 17;
       if (!ok) bad++;
@@ -81,6 +83,11 @@ struct FallTest {
       }
       if (t > 14) { bad++; SL_INFO("[falltest] %d: the ski could not be picked up -> BAD", at); p.skisBack(); step = 9; return false; }
       if (t > 5) {   // (it has come to rest by now)
+        if (step == 1 && skiFar[0] == 0 && skiFar[1] == 0) {
+          for (int s = 0; s < 2; s++) if (p.skiOut[s]) { const dvec3 q = p.skiAt(s); skiFar[s] = std::hypot(q.x - upAt.x, q.z - upAt.z); }
+          SL_INFO("[falltest] %d: the skis lie %.1f and %.1f m from where you got up%s", at, skiFar[0], skiFar[1], std::max(skiFar[0], skiFar[1]) > 15 ? " -> BAD" : "");
+          if (std::max(skiFar[0], skiFar[1]) > 15) bad++;
+        }
         const int k = p.skiNear(1e6);
         if (t > sayAt) {   // (how high each stands over the snow)
           sayAt = t + 0.25;

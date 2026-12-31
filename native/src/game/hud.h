@@ -45,7 +45,7 @@ struct HudFrame {
   float fps = 0;
   bool inRace = false;              // body.in-race: the race panels replace #info, #money, #waypoint, #speedo, #prompt, #ride-hint
   bool onlyFlash = false;           // body.outfit-open (a full-screen shop): everything but the flash is hidden
-  bool hideHint = false;            // body.wanted: the controls card gives its corner to the WANTED box
+  bool hideHint = false;            // no controls card (indoors, on a ride, under a card dialog)
   bool hidePrompt = false;          // a card dialog is up
   bool cinema = false;              // a race's intro, podium or replay runs: no messages, no trick names over it
 };
@@ -54,6 +54,9 @@ class Hud {
 public:
   enum class Flash { Good, Bad, Gold };
   void flash(const std::string& text, Flash kind, double now, double ms = 1800);
+  /// a line that goes on counting (metres to your ski, seconds to the next cabin), asked for again and again: it stands
+  /// there once, only its words change, and it goes soon after nobody asks for it any more
+  void status(const std::string& text, Flash kind, double now);
   /// a trick landed: its name alone, wiped in and out in the upper middle of the picture
   void trick(const std::string& name, double now) { trick_ = name; trickAt_ = now; }
   /// the controls board (hud.js controlsHint): up for `secs`, gone once you set off
@@ -66,6 +69,8 @@ private:
   std::string flashText_;
   Flash flashKind_ = Flash::Good;
   double flashUntil_ = -1, flashAt_ = -1, hintAt_ = -1, hintUntil_ = -1;
+  bool flashLive_ = false;          // (what stands there is a status)
+  float flashW_ = 0;                // (the bar's width, eased as the words change)
   bool hintSeen_ = false;
   std::string obj_;                 // the objective shown, and when it changed (it slides in)
   double objAt_ = -10;

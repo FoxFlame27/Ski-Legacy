@@ -167,6 +167,11 @@ uniform sampler2D uShadowRaw;         // (Ultra and up) the same atlas read as d
 #endif
 
 // ---- shadows: cascaded, texel-snapped, filtered (bilinear PCF over a disc that keeps its width in metres)
+// (Dec 31 2026, the user: "why is there shade of building during the night ... next to the gondola the snow is darker making an ugly
+// outline") Under the moon the snow throws so much light about that a house's shade has no edge and is hardly darker than the snow
+// round it: read from the next coarser cascade, over a wide disc, and faint
+bool moonlit() { return uSunColor.w < 0.5; }
+const float MOON_SHADE = 0.30;
 float shadowTap(vec3 p) { return texture(uShadowMap, p); }
 float shadowCascade(int c, vec3 rel, vec3 n, float rot) {
   float tx = uCascadeTexel[c];
@@ -200,7 +205,7 @@ float shadowCascade(int c, vec3 rel, vec3 n, float rot) {
   float S = r.z / uFogParams.z;
   float Rc = tx * S * 0.5;
   float range = 2.0 * Rc + 2799.5;
-  float tanSun = 0.0093 * 1.6;   // (penumbra width per metre of caster height)
+  float tanSun = moonlit() ? 0.09 : 0.0093 * 1.6;   // (penumbra width per metre of caster height)
 #if SL_FX >= 4
   const int NB = 12;
 #else
@@ -219,10 +224,10 @@ float shadowCascade(int c, vec3 rel, vec3 n, float rot) {
   float rad = clamp(pen / (2.0 * Rc) * r.z * 0.5, uFogParams.z * 1.2, search);
   const int N = 12;
 #elif SL_FX >= 3
-  float rad = uFogParams.z * 2.2;
+  float rad = uFogParams.z * (moonlit() ? 4.5 : 2.2);
   const int N = 12;
 #else
-  float rad = uFogParams.z * 1.7;
+  float rad = uFogParams.z * (moonlit() ? 3.6 : 1.7);
   const int N = 8;
 #endif
   float sum = 0.0;
@@ -252,13 +257,15 @@ float shadowAt(vec3 rel, vec3 n) {
   // the cascade this pixel falls in (one filtered lookup; a second one only in the blend band into the next)
   int c = 0;
   for (int i = 0; i < SL_CASCADES - 1; i++) if (z >= uCascadeEnd[i]) c = i + 1;
+  bool moon = moonlit();
+  if (moon) c = min(c + 1, SL_CASCADES - 1);
   float e = uCascadeEnd[c];
   if (z >= e) return cs;
   float b = (z - e * 0.88) / (e * 0.12);
 #ifdef SL_LOW
   // dithered hand-over into the next cascade over the last 12 % (one lookup per pixel: smaller shaders, no seams)
   if (b > fract(rot * 0.618 + 0.31)) { c++; if (c >= SL_CASCADES) return cs; }
-  return shadowCascade(c, rel, n, rot) * cs;
+  return mix(1.0, shadowCascade(c, rel, n, rot), moon ? MOON_SHADE : 1.0) * cs;
 #else
   // (Dec 23) blended hand-over into the next cascade over the last 12 %: a second lookup in that band only (a dither
   // there drew a weave on a wall facing you, all of it in the band at once). A loop, so the filter is compiled once
@@ -268,7 +275,7 @@ float shadowAt(vec3 rel, vec3 n) {
     if (w <= 0.0) continue;
     s += w * (c + k < SL_CASCADES ? shadowCascade(c + k, rel, n, rot) : 1.0);
   }
-  return s * cs;
+  return mix(1.0, s, moon ? MOON_SHADE : 1.0) * cs;
 #endif
 }
 
@@ -821,6 +828,21 @@ float pineSnowMask(vec3 tex, vec3 wn, vec3 op, float veil) {
 float rdH(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float rdN(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(rdH(i), rdH(i + vec2(1.0, 0.0)), f.x), mix(rdH(i + vec2(0.0, 1.0)), rdH(i + vec2(1.0, 1.0)), f.x), f.y); }
+#ifndef SL_LOW
+// what a car's polished paint mirrors, sharp as in a mirror: the sky, a range of snowy mountains, the dark woods at their feet,
+// the snow lying round about and the darker road the car stands on
+vec3 coatWorld(vec3 r) {
+  float hl = max(length(r.xz), 1e-3), e = r.y / hl, a = atan(r.x / hl, -r.z / hl) * (0.5 * RECIPROCAL_PI) + 0.5, px = max(fwidth(e), 0.004);
+  vec3 snow = uEnvGround.rgb * uHemiSky.w;
+  vec3 sky = envRadiance(vec3(r.x, abs(r.y) + 0.02 * hl, r.z), 0.03) * 1.15 + uFogColor.rgb * (exp(-abs(e) * 4.0) * 0.55 * uHemiSky.w);
+  float m1 = 0.10 + 0.34 * textureLod(uNoise, vec2(a * 2.0, 0.13), 0.0).r + 0.08 * textureLod(uNoise, vec2(a * 9.0, 0.41), 0.0).r;
+  float m2 = 0.05 + 0.16 * textureLod(uNoise, vec2(a * 3.0, 0.63), 0.0).r + 0.035 * textureLod(uNoise, vec2(a * 31.0, 0.87), 0.0).r;
+  float rock = smoothstep(0.48, 0.62, textureLod(uNoise, vec2(a * 17.0 + e * 2.3, e * 1.9 + 0.2), 0.0).r) * 0.6;
+  vec3 c = mix(sky, mix(mix(snow * vec3(0.78, 0.84, 0.95), snow * vec3(0.26, 0.30, 0.38), rock), uFogColor.rgb * uHemiSky.w, 0.25), smoothstep(m1 + px, m1 - px, e));
+  c = mix(c, snow * vec3(0.055, 0.075, 0.075), smoothstep(m2 + px, m2 - px, e));
+  return mix(c, snow * mix(0.80, 0.20, smoothstep(-0.10, -0.75, e)), smoothstep(px, -px, e));
+}
+#endif
 // what a piece of ice mirrors and lets through: the sky's gradient above, the snowfields below
 vec3 iceWorld(vec3 r) {
   vec3 up = envRadiance(vec3(r.x, abs(r.y), r.z), 0.03) * 1.25 + uFogColor.rgb * (exp(-abs(r.y) * 5.0) * 0.5 * uHemiSky.w);
@@ -955,7 +977,9 @@ void main() {
     float red = smoothstep(0.04, 0.2, base.r - max(base.g, base.b) * 1.1);
     base.rgb = mix(base.rgb, vTint.rgb * (0.35 + 2.4 * dot(base.rgb, vec3(0.5, 0.35, 0.15))), red * vTint.a);
   }
-  if (uFlags2.x > 0.5) base.rgb *= uFlags2.w > 0.5 ? vColor * vColor : vColor;
+  if (uFlags2.x > 0.5 && uFlags2.x < 1.5) base.rgb *= uFlags2.w > 0.5 ? vColor * vColor : vColor;
+  // (a car's own shade, worked out beforehand for every corner: 1 in the open, 0 deep in the gap beside a door)
+  float ownA = uFlags2.x > 1.5 ? vColor.x * vColor.x : 1.0, ownS = smoothstep(0.03, 0.42, ownA);
 #ifndef SL_PREZ
   if (uFanCol.a < 1.0) {   // fans.js: the screen-door cross-fade (LOD switches, people coming on / off stage)
     float dth = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
@@ -1454,7 +1478,7 @@ void main() {
     bool ax = wheel && !(uCabE.w > 1.5 && uCabE.w < 2.5);
     vec3 aZ = ax ? normalize(own ? uFanBase.xyz : vTint.xyz) : normalize(vOZ), aX = ax ? normalize(cross(vec3(0.0, 1.0, 0.0), aZ)) : normalize(vOX), aY = cross(aZ, aX);
     vec3 P = ax ? uCabD.xyz + (own ? vec3(0.0, 0.25, 0.3) : vec3(0.0)) : wheel ? vObj + uCabD.xyz : vObj;
-    float selfAo = uCabE.w > 1.5 && uCabE.w < 2.5 ? mix(0.62, 1.0, clamp(length(vNormal), 0.0, 1.0)) : 1.0;   // (the body's folds: tools/gear/driver_body.py)
+    float selfAo = uCabE.w > 1.5 && uCabE.w < 2.5 ? mix(0.62, 1.0, clamp(length(vNormal), 0.0, 1.0)) : mix(0.42, 1.0, smoothstep(0.0, 0.30, ownA));   // (the body's folds: tools/gear/driver_body.py)
     // what lies outside the cabin (the bonnet through the windscreen, the mirrors' housings) is lit by the open sky
     float zf = uCabB.x + (uCabB.x - uCabB.y) / (uCabA.z - uCabA.y) * (uCabA.y - P.y);
     float zfc = P.y > uCabA.y ? zf : uCabB.x;
@@ -1608,18 +1632,32 @@ void main() {
     L.dDiff += L.sunE * base.rgb * vec3(0.9, 1.25, 0.65) * pTr * 0.45;
 #endif
   }
+  if (ownA < 1.0) { L.iDiff *= ownA; L.dDiff *= ownS; L.dSpec *= ownS; L.iSpec *= saturate(pow(saturate(dot(n, v)) + ownA, exp2(-16.0 * rough - 1.0)) - 1.0 + ownA) * ownS; }
+#ifndef SL_LOW
+  // (a car's rims and trim: polished metal shows the snow, the woods and the sky apart, not one even grey)
+  if (uFlags2.x > 1.5 && metallic > 0.5 && rough < 0.45 && uFlags4.x <= 0.0) L.iSpec = mix(L.iSpec, coatWorld(reflect(-v, n)) * base.rgb * ownS * ownS, 1.0 - smoothstep(0.12, 0.45, rough));
+#endif
   vec3 col = sumLit(L, 1.0);
 #ifndef SL_LOW
   if (uFlags4.x > 0.0) {
     // car paint: a clear coat over the base (three's clearcoat: its own GGX lobe and sky reflection, Fresnel
     // taken off the layer below), metallic flake sparkle
     float nv = saturate(dot(gn, v));
-    float Fc = 0.04 + 0.96 * pow(1.0 - nv, 5.0);
-    vec3 ccSpec = uSunColor.rgb * sh * saturate(dot(gn, uSunDir.xyz)) * BRDF_GGX(uSunDir.xyz, v, gn, vec3(0.04), 0.06);
-    vec3 ccEnv = envRadiance(reflect(-v, gn), 0.04) * saturate(1.0 + 1.5 * dot(reflect(-v, gn), gn));
-    col = col * (1.0 - Fc * uFlags4.x) + (ccSpec + ccEnv * Fc) * uFlags4.x;
-    float fl = tHash(ivec2(floor(vObj.xz * 900.0))) ;
-    col += L.sunE * pow(saturate(dot(reflect(-uSunDir.xyz, n), v)), 60.0) * step(0.93, fl) * 0.6 * metallic * (1.0 - smoothstep(4.0, 15.0, dist));
+    float Fc = 0.05 + 0.95 * pow(1.0 - nv, 5.0);
+    vec3 ccSpec = uSunColor.rgb * sh * ownS * saturate(dot(gn, uSunDir.xyz)) * BRDF_GGX(uSunDir.xyz, v, gn, vec3(0.05), 0.06);
+    vec3 ccEnv = coatWorld(reflect(-v, gn)) * ownS * ownS;
+    if (base.a < 0.999) {
+      // glass: what it mirrors stands before what is behind it, however clear the glass is
+      float a1 = base.a + (1.0 - base.a) * Fc;
+      col = (col * base.a * (1.0 - Fc) + (ccSpec + ccEnv * Fc) * uFlags4.x) / max(a1, 1e-3);
+      base.a = a1;
+    } else {
+      col = col * (1.0 - Fc * uFlags4.x) + (ccSpec + ccEnv * Fc) * uFlags4.x;
+      // (the flakes are a millimetre: seen from close by only, from further off they were single white dots)
+      vec2 fq = vObj.xz * 900.0;
+      float fl = tHash(ivec2(floor(fq))), fw = max(fwidth(fq.x), fwidth(fq.y));
+      if (fw < 2.0) col += L.sunE * ownS * pow(saturate(dot(reflect(-uSunDir.xyz, n), v)), 60.0) * step(0.93, fl) * 0.35 * metallic * (1.0 - smoothstep(0.7, 2.0, fw));
+    }
   }
 #endif
   if (pane > 0.0) {
@@ -1645,7 +1683,7 @@ void main() {
   }
   float day = slDay(vRel, kind == 19);
   if (day < 1.0) col = col * day + base.rgb * uCave.rgb * (1.0 - day);
-  col += em + localLights(base.rgb * (1.0 - metallic), n, vRel, v, rough, mix(vec3(0.04), base.rgb, metallic));
+  col += em + localLights(base.rgb * (1.0 - metallic), n, vRel, v, rough, mix(vec3(0.04), base.rgb, metallic)) * ownS;
   vec3 aired = applyFog(col, vRel);
   if (uMouth[1].w > 1.5) aired = mix(col, aired, day);   // (no weather in the tunnel you ride through)
   oColor = vec4(max(aired, vec3(0.0)), base.a);

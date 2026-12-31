@@ -149,7 +149,7 @@ void Popups::drawBill(Ui& ui, double now) const {
 
 void Popups::draw(Ui& ui, bool inRace, double now) {
   if (!inRace) drawBill(ui, now);
-  if (!inRace) drawCard(ui, best_, float(ui.height()) * 0.5f, now);   // (between the police and the speed)
+  if (!inRace) drawCard(ui, best_, float(ui.height()) * 0.5f, now);   // (half way down, over the speed)
 }
 
 } // namespace sl

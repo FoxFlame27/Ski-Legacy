@@ -126,7 +126,7 @@ void AdminPanel::refreshPlayers() {
         q.name = p.value("name", std::string());
         q.money = p.contains("money") && p["money"].is_number() ? p["money"].get<int64_t>() : 0;
         if (p.contains("pos") && p["pos"].is_array() && p["pos"].size() >= 3) { q.hasPos = true; q.x = p["pos"][0].get<double>(); q.z = p["pos"][2].get<double>(); }
-        q.jailed = p.value("jailed", false); q.wanted = p.value("wanted", false); q.impound = p.value("impound", false);
+        q.impound = p.value("impound", false);
         q.inside = p.contains("inside") && !p["inside"].is_null() && !(p["inside"].is_string() && p["inside"].get<std::string>().empty());
         players_.push_back(q);
       }
@@ -190,16 +190,16 @@ void AdminPanel::setWeather(int w) {
   });
 }
 
-void AdminPanel::release(const std::string& what) {
-  const std::string label = what == "jail" ? "out of prison" : what == "chase" ? "chase called off" : "car out of the tow yard";
+void AdminPanel::release() {
+  const std::string label = "car out of the tow yard";
   if (!h_.online || !h_.online()) {
-    const bool done = h_.releaseLocal && h_.releaseLocal(what);
+    const bool done = h_.releaseLocal && h_.releaseLocal();
     say(done ? "You \xC2\xB7 " + label : "Nothing to release", !done);
     return;
   }
   const std::string n = name();
   if (n.empty()) { say("Type or pick a player name first", true); return; }
-  h_.op("release", Json{{"name", n}, {"what", what}}, [this, label](bool ok, const Json& d, const std::string& err) {
+  h_.op("release", Json{{"name", n}, {"what", "impound"}}, [this, label](bool ok, const Json& d, const std::string& err) {
     if (!ok) { serverError("release", err); return; }
     say(d.value("name", std::string("?")) + " \xC2\xB7 " + label + (d.value("was", false) ? "" : " (there was nothing to release)") + (d.value("online", false) ? "" : " (offline)"));
     refreshPlayers();
@@ -267,7 +267,7 @@ void AdminPanel::act(const std::string& a) {
   if (a == "takeall") return giveAll(-1);
   if (a == "offline") { offline_ = !offline_; return; }
   if (a == "cam") { if (fly_.on) camOff("Free camera off"); else camStart(); return; }
-  if (a.rfind("rel:", 0) == 0) return release(a.substr(4));
+  if (a == "release") return release();
   if (a == "kick") return kick();
   if (a == "reset") return reset();
   if (a == "noreset") { confirming_ = false; focusKey_ = "reset"; return; }
@@ -680,11 +680,7 @@ void AdminPanel::draw(double now) {
       }});
     }
     rows.push_back({"Release", rowH(segH), [&](float yy, float hh) {
-      const std::pair<const char*, const char*> R[3] = {{"Prison", "rel:jail"}, {"Police chase", "rel:chase"}, {"Tow yard", "rel:impound"}};
-      float total = 0;
-      for (auto& r : R) total += segW(r.first);
-      float x = innerR - total - 8 * u;
-      for (auto& r : R) { const std::string k = r.second; x += seg(x, yy + (hh - segH) / 2, r.first, false, k, 0, [this, k] { act(k); }) + 4 * u; }
+      seg(innerR - segW("Tow yard"), yy + (hh - segH) / 2, "Tow yard", false, "release", 0, [this] { act("release"); });
     }});
     if (mp) {
       rows.push_back({"Kick", rowH(btnH), [&](float yy, float hh) {
@@ -842,8 +838,6 @@ void AdminPanel::draw(double now) {
           ui_.textLH(mx + 7 * k, my, 22 * k, fs, UiFont::CondItalic, white, low(t));
           mx += tw;
         };
-        if (p.jailed) tag("PRISON");
-        if (p.wanted) tag("WANTED");
         if (p.impound) tag("TOW YARD");
         if (p.inside) tag("INSIDE");
         Item it; it.key = kp; it.x = L; it.y = yy; it.w = R - L - actW; it.h = rh; it.col = 1;
@@ -991,9 +985,9 @@ bool AdminPanel::test(double now, const TestHooks& t, bool& ok) {
       if (tF_ > 8 && ((t.banner && t.banner() == "Hello from Icey27") || el() > 6)) { log(t.banner && t.banner() == "Hello from Icey27", "message: SEND -> the banner '" + (t.banner ? t.banner() : std::string()) + "'"); next(); }
       break;
     case 8:   // release (multiplayer: yourself by name)
-      if (tF_ == 2) { if (mp) fields_[F_NAME] = me(); result_.clear(); click("rel:jail"); }
+      if (tF_ == 2) { if (mp) fields_[F_NAME] = me(); result_.clear(); click("release"); }
       if (tF_ > 4 && (!result_.empty() || el() > 6)) {
-        log(mp ? result_.find("out of prison") != std::string::npos : result_ == "Nothing to release", "Release \xC2\xB7 Prison -> '" + result_ + "'");
+        log(mp ? result_.find("out of the tow yard") != std::string::npos : result_ == "Nothing to release", "Release \xC2\xB7 Tow yard -> '" + result_ + "'");
         next();
       }
       break;

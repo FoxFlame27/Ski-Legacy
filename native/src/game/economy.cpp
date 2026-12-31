@@ -244,9 +244,11 @@ void Save::fromJson(const nlohmann::json& s) {
   if (s.contains("sensitivity") && s["sensitivity"].is_number()) settings["sensitivity"] = s["sensitivity"];
   static const char* mine[] = {"money", "skis", "boots", "owned", "character", "characterChosen", "dayPass", "tickets", "day", "hour", "stats", "rescues",
                                "tutorial", "quality", "outfits", "garage", "rental", "binds", "layoutVersion", "carDamage"};
+  static const char* gone[] = {"wanted", "policeRecord", "jail", "jailVisits"};   // (older saves: a police chase or a prison stay under way, not carried on)
   for (auto& [k, v] : s.items()) {
     bool known = isSettingKey(k);
     for (const char* m : mine) known = known || k == m;
+    for (const char* m : gone) known = known || k == m;
     if (!known) extra_[k] = v;
   }
 }
@@ -272,7 +274,12 @@ bool Save::write(platform::Platform& p) {
 
 void Save::tick(platform::Platform& p, double now, double interval) {
   clock = now;
-  if (dirty_ && now - lastWrite_ >= interval) write(p);
+  if (!dirty_ || now - lastWrite_ < interval) return;
+  if (mpWrite) { write(p); return; }
+  // (once a minute, in the middle of a run: the disk took up to 16 ms)
+  const std::string s = toJson().dump();
+  p.writeSaveLater(file_, std::vector<uint8_t>(s.begin(), s.end()));
+  dirty_ = false; lastWrite_ = clock;
 }
 
 } // namespace sl

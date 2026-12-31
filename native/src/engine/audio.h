@@ -6,7 +6,7 @@
 //   mixer     sfx / music / voice buses -> master (save.volume) -> glue compressor -> soft clipper, the announcer
 //             ducking the music (and a close siren too); sample voices with pitch, low / high pass, delay, sprites
 //             (variations inside one file), loops crossfaded into themselves (loopify), synthesized voices (tones,
-//             filtered noise bursts: the web game's procedural fallbacks) and continuous instruments (the police
+//             filtered noise bursts: the web game's procedural fallbacks) and continuous instruments (the ambulance's
 //             siren, the helicopter rotor, the snowmobile's two-stroke, the car you drive: engine_synth), air horns
 //             rendered once at start-up (horn()), the music decks crossfading through per-context playlists
 //   3D        positional sounds: inverse-distance attenuation (refDistance / rolloff like Web Audio's 'inverse'),
@@ -77,18 +77,14 @@ public:
   /// a vehicle hitting something: car tree building rock metal net snow
   void impact(const std::string& kind, float amount, const dvec3* at = nullptr);
   void carCrash(float amount, const dvec3* at = nullptr);
-  void ramHit(float amount, bool glass = true);
-  /// police.js: radio spikes star door
-  void police(const std::string& name);
   /// air horns: bus bus2 bus_short train train_long train_short (rendered once at start-up), at a place or here
   void horn(const std::string& kind, const dvec3* at = nullptr, float vol = 1);
   /// the announcer (voice/<key>): three two one go pb checkpoint first second third gold silver bronze wipeout finish
   /// welcome alpine icecanyon bigair rail_*; ducks the music. false if that line is missing.
   bool announce(const std::string& key, float delay = 0, float vol = 1);
-  /// The Icecold Studio ident's sound (audio.js iceHit, synthesized: frost crackling in left to right, a breath drawn
-  /// in, then the freeze hit `hitAt` seconds in: an ice crack, a thump, a glassy ping, singing ice, settling crystals,
-  /// in a large cold room). prepareIceHit renders it (about half a second of work: call it on a thread, ahead of
-  /// time); iceHit plays it `delay` seconds from now (false: not rendered yet); stopIceHit fades it out.
+  /// The Icecold Studio ident's sound, synthesized: a low cold gust over snow from left to right, loudest `hitAt` seconds
+  /// in, fine snow hissing along with it, then the soft deep crump of pressed snow. prepareIceHit renders it (call it on
+  /// a thread, ahead of time); iceHit plays it `delay` seconds from now (false: not rendered yet); stopIceHit fades it out.
   void prepareIceHit(float hitAt);
   bool iceHit(float hitAt, float delay = 0);
   void stopIceHit(float fade = 0.35f);
@@ -111,9 +107,8 @@ public:
   /// a lift's motor and cable heard from outside (the nearest station), 0..1
   void setLiftNear(float level);
 
-  // ---- music: menu freeride race results chase, "" = silence (crossfades; safe every frame)
+  // ---- music: menu freeride race results, "" = silence (crossfades; safe every frame)
   void music(const std::string& context);
-  void chaseMusic(bool on);
   const std::string& musicContext() const { return musicCtx_; }
 
   /// once per frame: the playlist, the snapshot of every continuous parameter to the audio thread

@@ -7,6 +7,8 @@
 #include "world/world.h"
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <queue>
 #include <nlohmann/json.hpp>
 
 namespace sl {
@@ -83,6 +85,8 @@ bool DragLifts::load(gfx::Device& dev, const nlohmann::json& J, World& world, As
     l.cables = buildModel(dev, {{K.merge(0, false), m}}, "drag_rope");
     for (const Tower& t : l.towers) { const dvec2 p = l.b + l.dir * t.u; poles_.push_back(glm::dvec4(p.x, p.y, 0.32, t.ground + 5.4)); }
     { const dvec2 p = l.b + l.side * -3.4 + l.dir * 1.0; poles_.push_back(glm::dvec4(p.x, p.y, 1.25, l.by + 2.6)); }
+    // (the machine's own two legs: you walked through them)
+    { const dvec2 p = l.b + l.dir * 1.1, q = l.b - l.dir * 1.4 - l.side * 0.1; poles_.push_back(glm::dvec4(p.x, p.y, 0.26, l.by + 5.4)); poles_.push_back(glm::dvec4(q.x, q.y, 0.36, l.by + 5.4)); }
     poles_.push_back(glm::dvec4(l.t.x, l.t.y, 0.35, l.ty + 5.4));
     if (gate && lane && spot) {
       const double c = std::cos(l.yaw), q = std::sin(l.yaw);
@@ -129,8 +133,9 @@ void DragLifts::update(double dt, const dvec3& viewer) {
     if (!l.near) continue;
     const bool taking = mine_ == int(i) && hang_ >= 0 && pull_ < 1;
     l.pace += std::clamp((!taking ? 1.0 : pull_ > 0.4 ? 0.62 : 0.36) - l.pace, -1.1 * dt, 0.6 * dt);
+    l.rush += std::clamp((mine_ == int(i) && fast && !taking ? 2.0 : 1.0) - l.rush, -1.5 * dt, 1.2 * dt);
     for (Hanger& h : l.h) {
-      h.s = wrap(h.s + SPEED * l.pace * dt, l.loop());
+      h.s = wrap(h.s + SPEED * l.pace * l.rush * dt, l.loop());
       const double want = h.who == Free || h.who == Kept || (h.who == You && pull_ < 0.6) ? 0 : 1;
       const double was = h.ext;
       h.ext += std::clamp(want - h.ext, -1.1 * dt, 1.6 * dt);   // (pulled out when you set off, sprung back when let go)
@@ -148,7 +153,7 @@ double DragLifts::wait(size_t li) const {
   const Line& l = lines_[li];
   double best = l.loop();
   for (const Hanger& h : l.h) if (h.who == Free) best = std::min(best, wrap(Line::LOAD + 0.4 - h.s, l.loop()));
-  return best / SPEED;
+  return best / (SPEED * l.rush);
 }
 int DragLifts::freeOnTheWay(size_t li, const dvec3& eye, double r) const {
   const Line& l = lines_[li];
@@ -184,27 +189,137 @@ bool DragLifts::atQueue(size_t li, const dvec3& p) const {
   const double u = glm::dot(q, l.dir), v = glm::dot(q, l.side);
   return u < 0.9 && u > (l.place.empty() ? -9 : -20) && std::fabs(v) < (!l.place.empty() && u > -9.2 ? 1.25 : 2.4);   // (in the lane between the nets, or at its mouth)
 }
-void DragLifts::start(size_t l, Player& p) { mine_ = int(l); hang_ = -1; speed_ = std::min(3.0, p.speed()); from_ = me_ = p.pos; joined_ = reach_ = pull_ = 0; sceneT_ = 9; }
+bool DragLifts::closeBy(size_t li, const dvec3& p, double heading, bool onFoot, dvec2& way) const {
+  const Line& l = lines_[li];
+  if (std::fabs(p.y - l.by) > 4) return false;
+  const dvec2 me(p.x, p.z), q = me - l.load(), f(std::sin(heading), std::cos(heading));
+  const double mouth = l.place.empty() ? -9.0 : -16.2, u = glm::dot(q, l.dir), v = glm::dot(q, l.side), c = std::clamp(u, mouth, 0.0);
+  if (std::hypot(v, u - c) > (onFoot ? 3.6 : 7.5)) return false;
+  double best = -2;
+  for (const dvec2& t : {l.load(), l.load() + l.dir * c, l.load() + l.dir * mouth}) {
+    dvec2 w = t - me;
+    if (glm::length(w) < 0.8) w = l.dir;
+    if (const double k = glm::dot(glm::normalize(w), f); k > best) { best = k; way = w; }
+  }
+  return true;
+}
+// From wherever you stand beside the lift to its loading place: over a grid of squares round everything that stands there (the
+// nets, the gate, the boards, the machine and its hut), pulled straight and rounded off. You glide round them, never through
+void DragLifts::findWay(const Line& l, const dvec3& from, const dvec3& vel) {
+  way_.clear(); wayS_.clear(); wayAt_ = 0;
+  constexpr double C = 0.3, BODY = 0.42;
+  constexpr int N = 110;
+  const dvec2 goal = l.load(), me(from.x, from.z);
+  const dvec2 o = goal - l.dir * 6.0 - dvec2(N * C * 0.5);
+  std::vector<glm::dvec4> near;
+  for (const glm::dvec4& q : poles_) if (q.x > o.x - 2 && q.y > o.y - 2 && q.x < o.x + N * C + 2 && q.y < o.y + N * C + 2) near.push_back(q);
+  auto clear = [&](const dvec2& p, double body) { for (const glm::dvec4& q : near) if (std::hypot(p.x - q.x, p.y - q.y) < q.z + body) return false; return true; };
+  auto open = [&](const dvec2& a, const dvec2& b, double body) { const int n = 1 + int(glm::length(b - a) / 0.12); for (int i = 0; i <= n; i++) if (!clear(glm::mix(a, b, double(i) / n), body)) return false; return true; };
+  // (in full swing you first glide out the way you go)
+  std::vector<dvec2> pts{me};
+  if (const double v = std::hypot(vel.x, vel.z); v > 2.2) {
+    dvec2 out = me + dvec2(vel.x, vel.z) / v * std::min(4.5, v * v / 13.0);
+    if (glm::length(goal - me) > 1.5 && open(me, out, BODY)) pts.push_back(out);
+  }
+  const dvec2 begin = pts.back();
+  if (open(begin, goal, BODY + 0.1)) pts.push_back(goal);
+  else {
+    std::vector<uint8_t> wall(size_t(N * N), 0);   // (2: something stands there, 1: close beside it)
+    for (const glm::dvec4& q : near) {
+      const double R = q.z + BODY + 0.5;
+      for (int j = std::max(0, int((q.y - R - o.y) / C)); j <= std::min(N - 1, int((q.y + R - o.y) / C)); j++)
+        for (int i = std::max(0, int((q.x - R - o.x) / C)); i <= std::min(N - 1, int((q.x + R - o.x) / C)); i++) {
+          const double d = std::hypot(o.x + (i + 0.5) * C - q.x, o.y + (j + 0.5) * C - q.y);
+          uint8_t& w = wall[size_t(j * N + i)];
+          w = std::max(w, uint8_t(d < q.z + BODY ? 2 : d < R ? 1 : 0));
+        }
+    }
+    auto cell = [&](const dvec2& p) { return std::clamp(int((p.y - o.y) / C), 0, N - 1) * N + std::clamp(int((p.x - o.x) / C), 0, N - 1); };
+    const int a = cell(goal), z = cell(begin);
+    std::vector<float> cost(size_t(N * N), 1e9f);
+    std::vector<int> next(size_t(N * N), -1);
+    std::priority_queue<std::pair<float, int>, std::vector<std::pair<float, int>>, std::greater<>> Q;
+    cost[size_t(a)] = 0; Q.push({0.f, a});
+    while (!Q.empty()) {   // (from the loading place outwards: `next` then leads there)
+      const auto [k, at] = Q.top(); Q.pop();
+      if (at == z) break;
+      if (k > cost[size_t(at)]) continue;
+      const int x = at % N, y = at / N;
+      for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+        const int i = x + dx, j = y + dy;
+        if ((!dx && !dy) || i < 0 || j < 0 || i >= N || j >= N) continue;
+        const uint8_t w = wall[size_t(j * N + i)];
+        const float c = k + (dx && dy ? 1.414f : 1.f) * (w == 2 ? 60.f : w == 1 ? 1.7f : 1.f);
+        if (c < cost[size_t(j * N + i)]) { cost[size_t(j * N + i)] = c; next[size_t(j * N + i)] = at; Q.push({c, j * N + i}); }
+      }
+    }
+    std::vector<dvec2> raw;
+    for (int c = z; c >= 0 && raw.size() < 4000; c = next[size_t(c)]) raw.push_back(o + dvec2((c % N) + 0.5, (c / N) + 0.5) * C);
+    raw.push_back(goal);
+    auto seen = [&](const dvec2& p, const dvec2& q) { const int n = 1 + int(glm::length(q - p) / 0.15); for (int i = 0; i <= n; i++) if (wall[size_t(cell(glm::mix(p, q, double(i) / n)))] == 2) return false; return true; };
+    for (size_t i = 0; i + 1 < raw.size();) {   // (as far straight on as one can see)
+      size_t k = i + 1;
+      for (size_t t = raw.size() - 1; t > i + 1; t--) if (seen(pts.back(), raw[t])) { k = t; break; }
+      pts.push_back(raw[k]);
+      i = k;
+    }
+  }
+  // rounded off: every point drawn to the middle of its neighbours, and kept clear of what stands there
+  for (size_t i = 0; i + 1 < pts.size(); i++) { const int n = std::max(1, int(glm::length(pts[i + 1] - pts[i]) / 0.15)); for (int k = 0; k < n; k++) way_.push_back(glm::mix(pts[i], pts[i + 1], double(k) / n)); }
+  way_.push_back(goal);
+  for (int it = 0; it < 90; it++)
+    for (size_t i = 1; i + 1 < way_.size(); i++) {
+      dvec2 p = way_[i] + ((way_[i - 1] + way_[i + 1]) * 0.5 - way_[i]) * 0.8;
+      for (const glm::dvec4& q : near) {
+        const dvec2 d = p - dvec2(q.x, q.y);
+        const double r = q.z + BODY - 0.04;
+        if (std::fabs(d.x) >= r || std::fabs(d.y) >= r) continue;
+        if (const double e = glm::length(d); e < r && e > 1e-6) p += d / e * (r - e);
+      }
+      way_[i] = p;
+    }
+  for (size_t i = 0; i < way_.size(); i++) wayS_.push_back(i ? wayS_.back() + glm::length(way_[i] - way_[i - 1]) : 0);
+}
+void DragLifts::start(size_t l, Player& p) {
+  mine_ = int(l); hang_ = -1; speed_ = std::min(8.0, p.speed()); from_ = me_ = p.pos; joined_ = reach_ = pull_ = 0; sceneT_ = 9;
+  findWay(lines_[l], p.pos, p.vel);
+}
+// (Dec 31 2026) the ride skipped: you stand where one lets go, on your skis, and glide off
+void DragLifts::skip(Player& p) {
+  if (mine_ < 0) return;
+  Line& l = lines_[size_t(mine_)];
+  if (hang_ >= 0) { Hanger& h = l.h[size_t(hang_)]; release(size_t(mine_), hang_); h.ext = 0; h.swing = 0.3; }
+  double u = l.L - Line::OFF;
+  for (Hanger& h : l.h) {
+    const double d = std::fabs(h.s - (l.L - Line::OFF + BACK));
+    if (h.who == Skier && d < 3.2) u = l.L - Line::OFF + 3.6;   // (somebody is just letting go there: past them)
+    else if (h.who == Free && d < GAP * 0.5) { h.ext = 0.9; h.sat = false; }   // (the one you had: springing back up)
+  }
+  mine_ = hang_ = -1;
+  const dvec2 at = l.track(u);
+  p.teleport(at.x, at.y, l.yaw, l.ty + 2.0);
+  p.standInPlace(); p.release(SPEED);
+}
 void DragLifts::step(double dt, Player& p) {
   if (mine_ < 0) return;
   Line& l = lines_[size_t(mine_)];
   const double turn = std::atan2(std::sin(l.yaw - p.heading), std::cos(l.yaw - p.heading));
   const double head = p.heading + std::clamp(turn, -2.4 * dt, 2.4 * dt);
   if (hang_ < 0) {   // to the loading spot, skis up the track, and there the next free plate
-    dvec2 q = l.load();
-    // (through the middle of the gate first)
-    const dvec2 f0(p.pos.x - q.x, p.pos.z - q.y);
-    const double back = glm::dot(f0, l.dir);
-    const bool lane = !l.place.empty() && back < -7.6;
-    if (lane) q += l.dir * std::min(back + 1.6 + std::fabs(glm::dot(f0, l.side)) * 0.6, -7.4);
-    const dvec2 d(q.x - p.pos.x, q.y - p.pos.z);
-    const double dist = lane ? 9 : glm::length(d);
-    const double want = std::min(2.4, dist * 1.6);
-    speed_ += std::clamp(want - speed_, -5 * dt, 3 * dt);
-    const dvec2 n = glm::length(d) > 1e-3 ? glm::normalize(d) : l.dir;
-    const dvec2 at = dvec2(p.pos.x, p.pos.z) + n * std::min(dist, speed_ * dt);
-    double h = head;
-    if (dist > 1.6) { const double w = std::atan2(n.x, n.y), a = std::atan2(std::sin(w - p.heading), std::cos(w - p.heading)); h = p.heading + std::clamp(a, -2.6 * dt, 2.6 * dt); }
+    if (way_.empty()) findWay(l, p.pos, dvec3(0));
+    const double L = wayS_.back(), dist = L - wayAt_;
+    size_t i = 1;
+    while (i + 1 < way_.size() && wayS_[i] < wayAt_) i++;
+    const dvec2 t = way_.size() > 1 && glm::length(way_[i] - way_[i - 1]) > 1e-6 ? glm::normalize(way_[i] - way_[i - 1]) : l.dir;
+    const double w = std::atan2(t.x, t.y), a = dist > 1.0 ? std::atan2(std::sin(w - p.heading), std::cos(w - p.heading)) : turn;
+    // (briskly round the nets, slower into the loading place, and no faster than you can turn your skis)
+    const double want = std::min(dist > 5 ? 3.4 : 2.4, dist * 1.6) * (fast ? 1.7 : 1.0) * std::clamp(std::cos(a) * 1.25, 0.2, 1.0);
+    speed_ += std::clamp(want - speed_, -6 * dt, 3 * dt);
+    wayAt_ = std::min(L, wayAt_ + std::max(0.0, speed_) * dt);
+    while (i + 1 < way_.size() && wayS_[i] < wayAt_) i++;
+    const double seg = way_.size() > 1 ? wayS_[i] - wayS_[i - 1] : 0;
+    const dvec2 at = way_.size() > 1 ? glm::mix(way_[i - 1], way_[i], seg > 1e-9 ? std::clamp((wayAt_ - wayS_[i - 1]) / seg, 0.0, 1.0) : 1.0) : l.load();
+    const double h = dist > 1.0 ? p.heading + std::clamp(a, -3.0 * dt, 3.0 * dt) : head;
     p.scriptTo(dvec3(at.x, world_->groundHeight(at.x, at.y), at.y), h, speed_, true);
     if (dist < 0.25 && std::fabs(turn) < 0.12) {
       // (the next free stick, as it comes round the wheel behind you)
@@ -224,7 +339,7 @@ void DragLifts::step(double dt, Player& p) {
   }
   reach_ = 1;
   const Tow t = tow(size_t(mine_), hang_);
-  joined_ += dt; speed_ += std::clamp(SPEED - speed_, -4 * dt, 2.2 * dt);
+  joined_ += dt; speed_ += std::clamp(SPEED * l.rush - speed_, -4 * dt, 2.2 * dt);
   const double k = ease(0, 1.7, joined_);
   const dvec2 at = dvec2(from_.x, from_.z) * (1 - k) + dvec2(t.pos.x, t.pos.z) * k;
   p.scriptTo(dvec3(at.x, world_->groundHeight(at.x, at.y), at.y), head, speed_, true);

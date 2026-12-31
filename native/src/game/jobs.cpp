@@ -3,7 +3,6 @@
 #include "core/noise.h"
 #include "engine/renderer.h"
 #include "engine/ui.h"
-#include "game/policehud.h"
 #include "game/drive.h"
 #include "game/economy.h"
 #include "game/menus.h"
@@ -282,7 +281,7 @@ void Jobs::openBoard(const JobHub& hub) {
     n.id = "taxi"; n.type = "taxi"; n.title = taxiOn_ ? "Legacy Taxi \xC2\xB7 on duty" : "Legacy Taxi \xC2\xB7 drive fares"; n.client = "Legacy Taxi dispatch";
     n.brief = !car ? "Drive guests round the resort in your own car. Buy a car at the Autohaus first, then come back."
             : taxiOn_ ? "You are on duty: the dispatcher sends fares to your car. End your shift here."
-            : "Drive guests between bus stops, lift stations, hotels, car parks and the chalets in your own car. The meter pays by distance, with a tip for a quick, smooth ride; knocks and crashes cost you, a wreck or a police chase costs the fare.";
+            : "Drive guests between bus stops, lift stations, hotels, car parks and the chalets in your own car. The meter pays by distance, with a tip for a quick, smooth ride; knocks and crashes cost you, a wreck costs the fare.";
     n.payText = "$150\xE2\x80\x93" "1,500"; n.bonus = 1; n.tipText = "up to 25%"; n.minutes = "per fare"; n.diff = 1;
     n.locked = !car && !taxiOn_; n.lockText = "Buy a car at the Autohaus first";
     n.takeText = !car ? "BUY A CAR FIRST" : taxiOn_ ? "END MY SHIFT" : "GO ON DUTY";
@@ -649,8 +648,8 @@ std::string Jobs::objective() const {
 
 void Jobs::hud(Ui& ui, float) {
   ui_ = &ui;
-  // (what the passenger says: a subtitle, like the officer's words)
-  if (!say_.empty()) drawSaid(ui, fare_.name.empty() ? "Passenger" : fare_.name, say_, c_.now - sayT_, 3.5);
+  // (what the passenger says: a subtitle)
+  if (!say_.empty()) uiw::said(ui, fare_.name.empty() ? "Passenger" : fare_.name, say_, c_.now - sayT_, 3.5);
 }
 
 // ---------------------------------------------------------------- the taxi
@@ -675,13 +674,6 @@ void Jobs::onCarKnock(bool crash) {
   fare_.knocks++;
   if (crash) fare_.crash = true;
   say_ = crash ? "Are you trying to kill me?!" : "Hey, careful!"; sayT_ = c_.now;
-}
-void Jobs::policeChase() {
-  if (taxiOn_ && (fare_.stage == Fare::Stage::Aboard || fare_.stage == Fare::Stage::Boarding)) {
-    c_.flash(fare_.name + ": Police?! Let me out, NOW!", 1);
-    fare_ = Fare{};
-    nextFareT_ = c_.now + 60;
-  }
 }
 
 } // namespace sl

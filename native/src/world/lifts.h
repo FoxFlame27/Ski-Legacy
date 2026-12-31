@@ -152,7 +152,9 @@ public:
 
 private:
   std::vector<LiftLine> lines_;
-  struct CarKind { std::shared_ptr<Model> model, far; mat4 fit{1}; InstanceBatch lod[3]; };   // far: a plain one of a few hundred triangles, down the line
+  static constexpr int CAR_LEVELS = 6;
+  struct CarKind { std::shared_ptr<Model> model, far; mat4 fit{1}; InstanceBatch lod[CAR_LEVELS + 1]; std::vector<float> err; };   // lod: by how far it may stray (err, m; engine/lighten), the last: far
+    // far: a plain one of a few hundred triangles, down the line
   CarKind cabin_, chair_;
   bool clearPanes_ = false;   // (you sit in a cabin: its panes clear)
   std::shared_ptr<Model> bar_, door_[2], wheel_, wheelG_, strip_;   // (strip_: the lamp under a cabin's ceiling)

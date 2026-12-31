@@ -137,6 +137,7 @@ void Player::scriptTo(const dvec3& p, double h, double speed, bool ski) {
   vel = dvec3(std::sin(h), 0, std::cos(h)) * speed;
   prevVelYaw_ = h; parked = speed < 0.05;
   air = ballistic = false; airTime = 0; charging = false; charge = 0; steer = edge = lean = 0; sideslip = 0; tuck = false;
+  footAir_ = false; footJumpY = footJumpV_ = 0; footWind_ = 0;   // (where it puts you is where you stand)
   normal = dvec3(world_.groundNormal(p.x, p.z, p.y + 0.5));
 }
 
@@ -541,8 +542,11 @@ void Player::absorbImpact(double impact) {
 void Player::crash(int side, FallState::Kind kind, bool ski, double flipAngle, double pitchVel) {
   if (mode == PlayerMode::Fall) return;
   double sp = glm::length(vel), vh = std::hypot(vel.x, vel.z);
-  bool bump = ski && sp < 60 / 3.6; // (player.js: a ski wipeout under 60 km/h is only the fall)
-  const bool bad = mode == PlayerMode::Ski && sp > 120 / 3.6;   // (a wipeout on skis above 120 km/h: badly injured)
+  // (Dec 31 2026, the user: "if 1 ski comes off and its your second crash you dont get taken by the helicopter": judged by what
+  // was left after the tree had stopped you, hardly any crash counted. By the speed you came with)
+  const double came = std::max(hasBefore_ ? std::max(sp, glm::length(before_)) : sp, metAt_);
+  bool bump = ski && came < 60 / 3.6; // (player.js: a ski wipeout under 60 km/h is only the fall)
+  const bool bad = mode == PlayerMode::Ski && came > 120 / 3.6;   // (a wipeout on skis above 120 km/h: badly injured)
   mode = PlayerMode::Fall;
   fallSide = side ? side : (rnd01() < 0.5 ? -1 : 1);
   fallAir_ = air || ballistic;
@@ -567,7 +571,7 @@ void Player::crash(int side, FallState::Kind kind, bool ski, double flipAngle, d
   lastBlow_ = -1;
   if (startDoll(hasBefore_ ? before_ : vel, kind, fallSide, kind == FallState::Kind::Tumble ? pitchVel : 0)) { vel = dvec3(doll.velocity()); fallAir_ = false; }
   hasBefore_ = false;
-  events.push_back({bad ? PlayerEvent::Type::Reckless : bump ? PlayerEvent::Type::Bump : PlayerEvent::Type::Crash, float(clamp(sp / 25, 0.2, 1))});
+  events.push_back({bad ? PlayerEvent::Type::Reckless : bump ? PlayerEvent::Type::Bump : PlayerEvent::Type::Crash, float(clamp(came / 25, 0.2, 1))});
 }
 
 void Player::dropFrom(double y) {
@@ -591,6 +595,13 @@ void Player::bumped(const dvec3& push, double speed) {
   shake_ = std::max(shake_, std::min(0.6, 0.1 + speed / 14));
   rattle_ = std::max(rattle_, std::min(0.7, speed / 9));
   events.push_back({PlayerEvent::Type::Bump, float(clamp(0.2 + speed / 10, 0.25, 0.9))});
+}
+
+// (online) another player and you: how hard the two of you met is what counts, for the one who stood there too
+void Player::met(const dvec3& push, double speed) {
+  const int side = push.x * std::cos(heading) - push.z * std::sin(heading) > 0 ? 1 : -1;
+  if (mode == PlayerMode::Ski) { metAt_ = std::min(speed, 119 / 3.6); bumped(push, speed); metAt_ = 0; }
+  else if (mode == PlayerMode::Walk) { if (speed > 5) knockDown(side, dvec3(push.x, 1.2, push.z), speed > 14 ? 1 : 0, speed > 60 / 3.6); else vel += dvec3(push.x, 0, push.z); }
 }
 
 void Player::knockDown(int side, const dvec3& v, int kind, bool strike) {
@@ -1312,17 +1323,52 @@ void Player::updateFirstPerson(double dt, const PlayerFrameControls& f, double s
   }
   // (native) looking ahead on skis the eye sits back over the heels: the ski tips are in the picture, at work under your
   // hands; looking down it is over the boots again
-  if (skiing) {
-    const double back = 0.85 * ahead * (1 - sstep(0.5, 1.15, -pitch + 0.6 * fpSlope_));
-    eye.x -= std::sin(yaw0) * back; eye.z -= std::cos(yaw0) * back;
-    fpBack = back;
-  } else fpBack = 0;
+  const double most = skiing ? 0.85 * ahead * (1 - sstep(0.5, 1.15, -pitch + 0.6 * fpSlope_)) : 0;
   // speed: a fine buzz through the skis (more when skidding), and the shake of hard landings
   const double fast = skiing && !air ? sstep(14, 34, sp) : 0;
   const double chatter = skiing && !air ? clamp(sideslip, 0, 1) * sstep(5, 14, sp) : 0;
   const double amp = f.camShake ? fast * 0.0022 + chatter * 0.0035 + shake_ * 0.014 + rattle_ * 0.026 : 0;
   const double t = S.t;
   auto buzz = [&](double a, double b, double c) { return (std::sin(t * a + c) * 0.6 + std::sin(t * b + c * 1.7) * 0.4) * amp; };
+  const double fov = FP_FOV + (f.fovSetting - 65) + clamp(sp - 10, 0, 30) * FP_FOV_SPEED + fovKick_ * 2.5;
+  // (Dec 31 2026, the user: "when you turn while skiing in first person mode sometimes you see your skis without feet": from back
+  // there your own body is not drawn. Low in a turn, landing, looking half down the bindings came into the picture with no
+  // boot in them. The eye never sits farther back than keeps them below its lower edge; close over the boots the body is there)
+  if (skiing) {
+    const glm::dquat look = eulerYXZ(pitch, yaw0 + S.lead + lookYaw_ + PI, roll), un = glm::conjugate(look);
+    const double ty = std::tan(0.5 * DEG * std::max(camFov_, fov)) * 1.07 + 0.03, tx = ty * std::max(0.4f, f.aspect);
+    const double sy = std::sin(yaw0), cy = std::cos(yaw0);
+    auto unflip = [&](const dvec3& o) {   // (a flip turns you and the camera alike)
+      if (flip == 0 || !fpRig.hasFlipC) return renderPos + o;
+      return three::applyQ(o - fpRig.flipCOff, three::axisAngle(dvec3(-std::cos(airTravel_), 0, std::sin(airTravel_)), flip)) + renderPos + fpRig.flipCOff;
+    };
+    dvec3 P[4];
+    for (int i = 0; i < fpRig.bindings; i++) P[i] = unflip(fpRig.binding[i]);
+    auto seen = [&](double b) {
+      const dvec3 e(eye.x - sy * b, eye.y, eye.z - cy * b);
+      for (int i = 0; i < fpRig.bindings; i++) {
+        const dvec3 v = three::applyQ(P[i] - e, un);
+        if (v.z < -0.04 && std::fabs(v.x) < tx * -v.z && std::fabs(v.y) < ty * -v.z) return true;
+      }
+      return false;
+    };
+    constexpr double BODY = 0.135;   // (from here on in your body is drawn: player_skier.cpp shadowOnly)
+    double lim = most;
+    if (lim > BODY && seen(lim)) {
+      double hi = lim, lo = lim;
+      while (lo > BODY && seen(lo)) { hi = lo; lo -= 0.05; }
+      if (lo <= BODY) lim = BODY;
+      else { for (int k = 0; k < 6; k++) { const double m = (lo + hi) / 2; (seen(m) ? hi : lo) = m; } lim = lo; }
+    }
+    // (in at once, back out slowly once it has been clear for a while: no to and fro from turn to turn)
+    if (lim < S.back + 0.02) { if (lim < most - 0.02) S.held = 1.4; }
+    S.held = std::max(0.0, S.held - h);
+    S.back = lim < S.back ? lim : std::min(lim, S.back + (S.held > 0 ? 0 : most >= 0.849 ? 0.45 : 1.6) * h);
+    eye.x -= sy * S.back; eye.z -= cy * S.back;
+    fpBack = S.back;
+    static const bool backLog = std::getenv("SKI_LEGACY_BACKLOG") != nullptr;   // (dev: how far back, how far it may)
+    if (backLog) { static double a = 0; if ((a += h) >= 0.1) { a = 0; SL_INFO("[fpback] most %.2f, limit %.2f, now %.2f, pitch %.0f, roll %.0f, eye %.2f over the boots", most, lim, S.back, pitch / DEG, roll / DEG, eye.y - renderPos.y); } }
+  } else fpBack = S.back = 0;
   glm::dquat q = eulerYXZ(pitch + buzz(71, 43.7, 0.3), yaw0 + S.lead + lookYaw_ + PI + buzz(53, 31.3, 1.9) * 0.5, roll + buzz(59, 37.1, 4.1) * 0.7);
   // flips: the helmet cam goes round with you, about the body's center (the rig turns the body the same way)
   const double fl = skiing ? flip : 0;
@@ -1342,7 +1388,6 @@ void Player::updateFirstPerson(double dt, const PlayerFrameControls& f, double s
   }
   camPos_ = eye;
   fpQ_ = q;
-  const double fov = FP_FOV + (f.fovSetting - 65) + clamp(sp - 10, 0, 30) * FP_FOV_SPEED + fovKick_ * 2.5;
   camFov_ = lerp(camFov_, fov, 1 - std::exp(-h * 3));
   // when not dragging the mouse, the view slowly re-centers on the skis while skiing
   if (skiing && f.now - f.lastLook > 1.5) {

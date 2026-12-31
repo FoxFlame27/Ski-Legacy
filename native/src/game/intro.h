@@ -5,8 +5,9 @@
 //       here the same layers go through the GPU 2D layer (engine/ui) at the drawable's resolution: the camera and the
 //       skier's pose, the motion blur (six exposures summed in a render target), the zoom blur (a running average of
 //       exposures), powder, speed streaks, flakes, the sun's bloom, the vignette, the light sweep, the impact
-//   0.5 s to black, then the ident (src/ui/studioident.js + style.css .sd-*, 2.35 s): the ICECOLD logotype wiped in by
-//       a frost edge, the flash-freeze on the hit (audio.js iceHit), a glint, sparks, STUDIO tracking in; 0.55 s out
+//   0.5 s to black, then the ident (3.2 s, 0.55 s out): ICECOLD STUDIO stamped into snow, filmed close and low in cold
+//       side light; a gust blows the loose snow off it from left to right (its sound: Audio::iceHit). The pictures of
+//       it, public/intro/studio, come from tools/intro/studio
 // Any key, a click or a controller button skips. Then the screen passed as `after` fades up from black (0.5 s).
 #pragma once
 #include <functional>

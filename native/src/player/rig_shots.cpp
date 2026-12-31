@@ -1,7 +1,7 @@
 // `ski_legacy --rig-shots out.png`: the characters on their own (no world), for checking them by eye: your skier
 // through the skier rig's poses (standing, walking, running, carving, the tuck, a snowplough, in the air, crashed,
 // seated on a chair / a bench / a snowmobile), the outfit bake, and every other character (the six skiers, the eight
-// townsfolk, the police officer) standing, walking and skiing, posed by their own rigs. Writes out_<name>.png.
+// townsfolk) standing, walking and skiing, posed by their own rigs. Writes out_<name>.png.
 #include "game/pageexport.h"
 #include "player/fp_hands.h"
 #include "player/skier_rig.h"
@@ -429,6 +429,9 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
       {"wave", 0.6, 0.12, false, true, [](double, RigState& s, V3&) { s.mode = RigMode::Idle; s.wave = true; }},
       {"walk", 1.5, 0.14, false, false, [](double t, RigState& s, V3& p) { s.mode = RigMode::Walk; s.speed = 1.5; p.z = 1.5 * t; }},
       {"jog", 1.5, 0.1, false, false, [](double t, RigState& s, V3& p) { s.mode = RigMode::Walk; s.speed = 4.2; p.z = 4.2 * t; }},
+      {"aside", 1.5, 0.14, false, false, [](double t, RigState& s, V3& p) { s.mode = RigMode::Walk; s.speed = 1.5; s.faces = true; s.drift = PI / 2; p.x = -1.5 * t; }},
+      {"backwards", 1.5, 0.14, false, false, [](double t, RigState& s, V3& p) { s.mode = RigMode::Walk; s.speed = 1.5; s.faces = true; s.drift = PI; p.z = -1.5 * t; }},
+      {"round", 0.6, 0.18, false, false, [](double t, RigState& s, V3&) { s.mode = RigMode::Idle; s.faces = true; s.heading = std::clamp(t - 0.7, 0.0, 1.4) * 1.3; }},
       {"sit", 1.5, 1.9, true, false, [](double, RigState& s, V3& p) { s.mode = RigMode::Sit; s.dangle = true; s.hasSeat = true; p.y = 0.9; s.seat = p; }},
       {"bench", 1.5, 1.9, false, false, [](double, RigState& s, V3& p) { s.mode = RigMode::Sit; s.hasSeat = true; p.y = 0.48; s.seat = p; s.hasBench = true; s.bench.back = -0.3; s.bench.front = 0.26; s.bench.floorY = 0; s.bench.recline = 0.15; }},
       {"sled", 1.5, 1.9, false, true, [](double t, RigState& s, V3& p) { s.mode = RigMode::Sit; s.hasSeat = true; p.y = 0.75; s.seat = p; s.hasSled = true; s.sled.grip = V3(0.32, 0.3, 0.62); s.sled.foot = V3(0.24, -0.42, 0.22); s.sled.pivot = 0.55; s.sled.turn = 0.45; s.sled.steer = std::sin(t); }},
@@ -467,7 +470,7 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
         V3 p(0);
         st.hasNormal = true;
         q.f(t, st, p);
-        if (ownEyes) { st.fp = 1; st.ownSeat = st.hasBench; x.rig.setHeadHidden(true); }
+        if (ownEyes) { st.fp = 1; st.fpBody = st.mode != RigMode::Ski; st.ownSeat = st.hasBench; x.rig.setHeadHidden(true); }
         x.rig.rootPos = p;
         x.rig.update(dt, st);
         if (dump.f && tick++ % 8 == 0) {
@@ -488,8 +491,11 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
             const double pitch = view == 0 ? -0.8 : -1.2;
             auto ss = [](double a, double b, double v) { const double k = std::clamp((v - a) / (b - a), 0.0, 1.0); return k * k * (3 - 2 * k); };
             const double nod = ss(0.45, 1.4, -pitch), k = ss(0.55, 1.25, -pitch), back = st.mode == RigMode::Ski ? 0.85 * (1 - ss(0.5, 1.15, -pitch)) : 0;
-            cam.pos = dvec3(x.rig.eyeStable) + dvec3(0, -0.03 * nod - 0.05 * k, 0.085 * nod + 0.16 * k - back);
-            cam.basis = mat3(glm::mat3_cast(three::mul(three::axisAngle(V3(0, 1, 0), PI), three::axisAngle(V3(1, 0, 0), pitch))));
+            static const double fk = std::getenv("SKI_LEGACY_EYEFWD") ? std::atof(std::getenv("SKI_LEGACY_EYEFWD")) : 1;   // (how much of the way forward)
+            const double hd = st.heading;
+            const double ahead = (0.085 * nod + 0.16 * k) * fk - back;
+            cam.pos = dvec3(x.rig.eyeStable) + dvec3(std::sin(hd) * ahead, -0.03 * nod - 0.05 * k, std::cos(hd) * ahead);
+            cam.basis = mat3(glm::mat3_cast(three::mul(three::axisAngle(V3(0, 1, 0), PI + st.heading), three::axisAngle(V3(1, 0, 0), pitch))));
             cam.fovY = 74;
           }
           Lighting L;
@@ -700,12 +706,12 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
   }
   // ---- everyone else
   if (!walksOnly) {
-    const char* names[] = {"skier_blue", "skier_red", "skier_green", "skier_orange", "skier_black", "skier_purple", "fan_man", "fan_woman", "fan_elder", "fan_girl", "fan_kid", "fan_lady", "fan_teen", "fan_skier", "police_officer"};
+    const char* names[] = {"skier_blue", "skier_red", "skier_green", "skier_orange", "skier_black", "skier_purple", "fan_man", "fan_woman", "fan_elder", "fan_girl", "fan_kid", "fan_lady", "fan_teen", "fan_skier"};
     auto G = rigGear(assets, "ski_rental", false);
     std::vector<RigInst> R;
     std::vector<PeopleKind> Ks;
     for (int row = 0; row < 3; row++)
-      for (int i = 0; i < 15; i++) {
+      for (int i = 0; i < 14; i++) {
         std::string n = names[i];
         bool fan = n.rfind("fan_", 0) == 0;
         auto M = rigModel(assets, n, ground, fan ? n : std::string(), fan ? std::string() : std::string("-"));

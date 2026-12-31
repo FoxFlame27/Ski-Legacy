@@ -106,7 +106,7 @@ void Werkstatt::fillColliders(std::vector<Collider>& out) const {
   const WerkstattDef& S = c_.data->werkstatt;
   const dvec3 p = c_.driving && c_.drive ? c_.drive->pos() : c_.player->pos;
   if (std::fabs(p.x - S.x) > 60 || std::fabs(p.z - S.z) > 60) return;
-  for (const PrisonDef::Col& q : S.colliders) {
+  for (const SiteCollider& q : S.colliders) {
     Collider c;
     c.x = q.x; c.z = q.z;
     if (q.r >= 0) c.r = q.r; else { c.hw = q.hw; c.hd = q.hd; c.rot = q.rot; }

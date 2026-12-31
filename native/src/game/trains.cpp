@@ -75,6 +75,7 @@ std::string stopName(std::string nm) {
 // they are shut again
 // (Dec 29 2026: by the timetable's own time, which online is the server's: where the game stuttered the doors were still
 // open at 126 km/h; and rolling they are shut, whatever happened)
+constexpr double DOORS_SHUT = 3.5;   // (s before it leaves they begin to close)
 double doorsNow(double doors, bool stood, bool stays, double dt) { return std::clamp(doors + std::clamp((stood && stays ? 1.0 : 0.0) - doors, -dt / 1.7, dt / 1.5), 0.0, 1.0); }
 // (the side of a car its platform is on: the Wolkenspitzbahn's stations have one, beside the track on their side; the
 // Express stops between two, always at the one outside its own track)
@@ -266,7 +267,7 @@ void Railway::update(double dt, bool fast, const dvec3&) {
     int was = tr.st.at;
     tr.st = trainState(t_now_, tr.phase);
     if (tr.st.at >= 0) tr.stop = tr.st.at;
-    tr.doors = doorsNow(tr.doors, tr.st.at >= 0 && trainState(t_now_ - 1.0, tr.phase).at == tr.st.at, trainState(t_now_ + 3.5, tr.phase).at == tr.st.at, el);
+    tr.doors = doorsNow(tr.doors, tr.st.at >= 0 && trainState(t_now_ - 1.0, tr.phase).at == tr.st.at, trainState(t_now_ + DOORS_SHUT, tr.phase).at == tr.st.at, el);
     if (tr.st.at < 0) tr.doors = 0;
     if (was >= 0 && tr.st.at < 0 && dt > 0) { glm::dmat4 M; carMatrix(int(k), 0, M); departures.push_back(dvec3(M[3])); }   // (Phase 7: the horn)
   }
@@ -362,26 +363,39 @@ int Railway::doorNear(const dvec3& p, double* dist) const {
 int Express::doorNear(const dvec3& p, double* dist) const {
   return ride_.on ? nearestDoor(p, 0, 4, [&](int c, glm::dmat4& M) { carMatrix(ride_.train, c, M); }, dist) : -1;
 }
-// (Dec 30 2026: walk up to an open door and you get on: the way from p into that doorway)
-template <class CarM> static dvec2 intoDoor(const dvec3& p, int cars, double r, const CarM& carM) {
+// how long the doors of a standing train stay as they are (20 s: or longer)
+double Railway::stays(int k) const {
+  const Train& tr = trains_[size_t(k)];
+  auto there = [&](double t) { return trainState(t_now_ + DOORS_SHUT + t, tr.phase).at == tr.st.at; };
+  if (tr.st.at < 0 || !there(0)) return 0;
+  double a = 0, b = 20;
+  if (there(b)) return b;
+  while (b - a > 0.05) { const double m = (a + b) / 2; (there(m) ? a : b) = m; }
+  return a;
+}
+double Express::stays(int k) const { const State& st = trains_[size_t(k)].st; return st.at >= 0 ? std::max(0.0, st.left - DOORS_SHUT) : 0; }
+// (Dec 30 2026: walk up to an open door and you get on: the way from p into that doorway; side: the car's side they open on)
+template <class CarM, class Side> static dvec2 intoDoor(const dvec3& p, int cars, double r, const CarM& carM, const Side& side) {
   double d = 1e9;
   const int k = nearestDoor(p, 0, cars, carM, &d);
   if (k < 0 || d > r) return dvec2(0);
   glm::dmat4 M;
   carM(k / 2, M);
   const dvec3 q = dvec3(glm::inverse(M) * glm::dvec4(p, 1));
-  if (std::fabs(q.y) > 2.6 || std::fabs(q.x) < 1.2) return dvec2(0);
+  if (std::fabs(q.y) > 2.6 || q.x * side(M) < 1.2) return dvec2(0);
   const dvec3 a = dvec3(M * glm::dvec4(0, q.y, TRAIN_DOORS[k % 2], 1));
   return {a.x - p.x, a.z - p.z};
 }
 dvec2 Railway::openDoor(int st, const dvec3& p, double r) const {
   for (size_t i = 0; i < trains_.size(); i++)
-    if (trains_[i].st.at == st && trains_[i].doors > 0.6) if (const dvec2 d = intoDoor(p, ncars_, r, [&](int c, glm::dmat4& M) { carMatrix(int(i), c, M); }); glm::length(d) > 0.1) return d;
+    if (trains_[i].st.at == st && trains_[i].doors > DOORS_WIDE && stays(int(i)) > DOORS_LAST)
+      if (const dvec2 d = intoDoor(p, ncars_, r, [&](int c, glm::dmat4& M) { carMatrix(int(i), c, M); }, [&](const glm::dmat4& M) { return platformSide(M, t_.rail.line, &t_.rail.stations[size_t(st)]); }); glm::length(d) > 0.1) return d;
   return dvec2(0);
 }
 dvec2 Express::openDoor(int st, const dvec3& p, double r) const {
   for (size_t i = 0; i < trains_.size(); i++)
-    if (trains_[i].st.at == st && trains_[i].doors > 0.6) if (const dvec2 d = intoDoor(p, 4, r, [&](int c, glm::dmat4& M) { carMatrix(int(i), c, M); }); glm::length(d) > 0.1) return d;
+    if (trains_[i].st.at == st && trains_[i].doors > DOORS_WIDE && stays(int(i)) > DOORS_LAST)
+      if (const dvec2 d = intoDoor(p, 4, r, [&](int c, glm::dmat4& M) { carMatrix(int(i), c, M); }, [&](const glm::dmat4& M) { return platformSide(M, t_.express.line, nullptr); }); glm::length(d) > 0.1) return d;
   return dvec2(0);
 }
 dvec2 Railway::edge(int st, const dvec3& p) const {
@@ -415,12 +429,14 @@ void Express::byDoor(const dvec3& p, const std::vector<dvec3>& with) {
 }
 bool Railway::doorsOpen(int st, bool up) const {
   const int nst = int(t_.rail.stations.size()), dir = up ? 1 : -1;
-  for (const auto& tr : trains_) if (tr.st.at == st && tr.doors > 0.3 && (tr.st.dir == dir || st == 0 || st == nst - 1)) return true;
+  for (size_t k = 0; k < trains_.size(); k++)
+    if (const auto& tr = trains_[k]; tr.st.at == st && tr.doors > DOORS_WIDE && (tr.st.dir == dir || st == 0 || st == nst - 1) && stays(int(k)) > DOORS_LAST) return true;
   return false;
 }
 bool Express::doorsOpen(int from, int to) const {
   const int dir = rideTime(from, to, 1) <= rideTime(from, to, -1) ? 1 : -1;
-  for (const auto& tr : trains_) if (tr.dir == dir && tr.st.at == from && tr.doors > 0.3 && tr.st.left >= 4) return true;
+  for (size_t k = 0; k < trains_.size(); k++)
+    if (const auto& tr = trains_[k]; tr.dir == dir && tr.st.at == from && tr.doors > DOORS_WIDE && stays(int(k)) > DOORS_LAST) return true;
   return false;
 }
 void Railway::bringIn(int st, bool up, double in) {
@@ -578,9 +594,13 @@ TrainRide Railway::ride() const {
   const State& st = trains_[size_t(ride_.train)].st;
   r.speed = st.speed;
   r.trainPos = dvec3(M[3]); r.trainYaw = std::atan2(M[2][0], M[2][2]);
-  if (const int near = st.at >= 0 ? st.at : ride_.dest; near >= 0) r.doorSide = platformSide(M, t_.rail.line, &t_.rail.stations[size_t(near)]);
+  if (const int near = st.at >= 0 ? st.at : ride_.dest; near >= 0) {
+    r.doorSide = platformSide(M, t_.rail.line, &t_.rail.stations[size_t(near)]);
+    r.deck = t_.rail.stations[size_t(near)].underground ? 0.06 : Transport::PLATFORM_TOP;
+  }
+  r.doors = trains_[size_t(ride_.train)].doors; r.stays = stays(ride_.train);
   r.outdoors = st.at >= 0 && (st.at == 0 || R.stations[size_t(st.at)].halt);   // (the top station lies in the rock: out on its terrace)
-  if (ride_.departed && st.at == ride_.dest) {
+  if (ride_.departed && st.at == ride_.dest && st.speed < 0.05) {   // (it stands: still rolling in you were put out at once, without the way through the door)
     const auto& s = R.stations[size_t(ride_.dest)];
     r.arrived = true; r.exit = s.hasExit ? s.exit : dvec3(s.board.x, s.board.y, 0);
     r.hint = s.name + " - arrived";
@@ -589,7 +609,7 @@ TrainRide Railway::ride() const {
   std::string next = ride_.up ? R.stations.back().name : "Legacy Village";
   if (ride_.up) { for (auto& s : R.stations) if (s.s > st.s + 1) { next = s.name; break; } }
   else for (int i = int(R.stations.size()) - 1; i >= 0; i--) if (R.stations[size_t(i)].s < st.s - 1) { next = R.stations[size_t(i)].name; break; }
-  if (ride_.departed && st.at >= 0 && R.stations[size_t(st.at)].halt && !ride_.exitSent) { r.atStop = true; r.stop = R.stations[size_t(st.at)].name; }
+  if (ride_.departed && st.at >= 0 && st.speed < 0.05 && R.stations[size_t(st.at)].halt && !ride_.exitSent) { r.atStop = true; r.stop = R.stations[size_t(st.at)].name; }
   char b[200];
   const bool way = r.atStop;
   // (Dec 29 2026) online it keeps to the timetable everyone shares, up to two minutes: until it leaves you can still get off again
@@ -831,7 +851,7 @@ void Express::update(double dt, bool fast, const dvec3&) {
     Train& tr = trains_[k];
     tr.st = trainState(way(tr.dir), u(int(k)));
     if (tr.st.at >= 0) tr.stop = tr.st.at;
-    tr.doors = doorsNow(tr.doors, tr.st.at >= 0 && trainState(way(tr.dir), u(int(k)) - 1.0).at == tr.st.at, trainState(way(tr.dir), u(int(k)) + 3.5).at == tr.st.at, mpTime && tr.seen >= 0 ? std::clamp(u(int(k)) - tr.seen, 0.0, 10.0) : dt * scale);
+    tr.doors = doorsNow(tr.doors, tr.st.at >= 0 && trainState(way(tr.dir), u(int(k)) - 1.0).at == tr.st.at, trainState(way(tr.dir), u(int(k)) + DOORS_SHUT).at == tr.st.at, mpTime && tr.seen >= 0 ? std::clamp(u(int(k)) - tr.seen, 0.0, 10.0) : dt * scale);
     if (tr.st.at < 0) tr.doors = 0;
     tr.seen = mpTime ? u(int(k)) : -1;
     if (was >= 0 && trains_[k].st.at < 0 && dt > 0) { glm::dmat4 M; carMatrix(int(k), 0, M); departures.push_back(dvec3(M[3])); }   // (Phase 7: the horn)
@@ -950,7 +970,8 @@ TrainRide Express::ride() const {
   const State& st = trains_[size_t(ride_.train)].st;
   r.speed = st.speed; r.left = !ride_.departed && st.at >= 0 ? st.left : 0;
   r.trainPos = dvec3(M[3]); r.trainYaw = std::atan2(M[2][0], M[2][2]);
-  r.doorSide = platformSide(M, t_.express.line, nullptr);
+  r.doorSide = platformSide(M, t_.express.line, nullptr); r.deck = Transport::EXPRESS_TOP;
+  r.doors = trains_[size_t(ride_.train)].doors; r.stays = stays(ride_.train);
   const auto& S = t_.express.stations;
   if (ride_.departed && st.at == ride_.to) {
     const auto& s = S[size_t(ride_.to)];

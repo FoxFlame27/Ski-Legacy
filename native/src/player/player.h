@@ -38,6 +38,7 @@ struct PlayerFrameControls {
   double now = 0, lastLook = -1e9;
   float fovSetting = 65;     // (SETTINGS · Field of view: live.fov)
   bool camShake = true;      // (SETTINGS · Camera shake: live.camShake)
+  float aspect = 16 / 9.f;   // (the picture's width over its height)
 };
 
 enum class PlayerMode : uint8_t { Walk, Ski, Fall, Sit };   // Sit: riding a lift (lifts.js / player.js sitOn)
@@ -90,13 +91,15 @@ public:
   bool firstPerson() const { return view == View::First && !fpCrash_; }
   /// (player_skier.cpp, after the rig's pose) what the first-person camera takes from your own body: the posed eye
   /// (eyeStable) relative to the feet, the pole plants' timers, the point a flip turns about relative to the feet
-  struct FpRigFeed { bool ok = false; dvec3 eyeOff{0, 1.26, 0}; double plantT[2] = {1, 1}; bool hasFlipC = false; dvec3 flipCOff{0}; } fpRig;
+  struct FpRigFeed { bool ok = false; dvec3 eyeOff{0, 1.26, 0}; double plantT[2] = {1, 1}; bool hasFlipC = false; dvec3 flipCOff{0}; int bindings = 0; dvec3 binding[4]{}; } fpRig;   // (binding: both ends of each one, relative to the feet)
   double skidAmt() const { return skidAmt_; }
   /// (Phase 5, vehiclehits.js / peoplehits.js knock) thrown over by a vehicle or a person: velocity v, kind 0 slam,
   /// 1 tumble, 2 roll; `strike`: a Crash event (counts toward the rescue), else a Bump (you just get up)
   void knockDown(int side, const dvec3& v, int kind, bool strike);
   /// somebody skied into you: pushed, knocked over by a hard one
   void bumped(const dvec3& push, double speed);
+  /// (online) another player and you ran into each other, `speed` between you: over 60 km/h a wipeout that counts
+  void met(const dvec3& push, double speed);
   void debugCrash(int kind) { crash(rnd() < 0.5 ? -1 : 1, FallState::Kind(kind), true); }
   void debugWipeout() { crash(1, FallState::Kind::Tumble, true); }   // (debug: a ski wipeout at whatever speed it is going)
   /// (heli.js jumpOut) dropped from the helicopter's skid: in the air at height y over where you stand, falling
@@ -129,6 +132,8 @@ public:
   /// on foot: the jump's anticipation (0 .. 1 while the knees load before the take-off), in the air
   double footWindK() const { return footWind_ > 0 ? 1 - footWind_ / footWind0_ : 0; }
   bool footAirborne() const { return footAir_; }
+  /// still in a jump, on foot or on skis: nothing else can take you along until you are down
+  bool airborne() const { return mode == PlayerMode::Ski ? air : mode == PlayerMode::Walk && footAir_; }
   FallState fall;
   // the fall as a ragdoll (player_fall.cpp)
   Ragdoll doll;
@@ -212,6 +217,7 @@ private:
   BodySolids bodies_;
   double lastBlow_ = -1;
   dvec3 before_{0}; bool hasBefore_ = false;   // (the speed before a bounce took it)
+  double metAt_ = 0;                          // (met(): the speed between you and the other player)
   // walking
   void walkTick(double h, const PlayerControls& c);
   // collisions
@@ -260,6 +266,7 @@ private:
     dvec3 off{0}, offV{0}; bool init = false;
     double lead = 0, leadV = 0, roll = 0, rollV = 0, blend = 1, t = 0;
     int mode = -1;   // (-1: none yet; the PlayerMode; 99: back from the crash camera)
+    double back = 0, held = 0;   // (how far behind the head the eye is, how long it stays that near)
     glm::dquat fromQ{1, 0, 0, 0}; dvec3 fromP{0};
   } fpCam_;
   double fpBase_ = 0, fpSlope_ = 0;

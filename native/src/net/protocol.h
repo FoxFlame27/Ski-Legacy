@@ -21,8 +21,7 @@ namespace F {
 constexpr uint32_t air = 1, tuck = 2, skisOn = 4, carry = 8, hasSkis = 16, moving = 32, lights = 64, car = 128;
 constexpr uint32_t flying = 1u << 22;          // the admin's fly mode (the server strips it from anyone else)
 constexpr uint32_t sled = 1u << 23, wreck = 1u << 24, paused = 1u << 25;
-constexpr uint32_t wanted = 7u << 26, wSearch = 1u << 29, wArrest = 1u << 30;
-constexpr int W_SHIFT = 26;
+// (bits 26-30: taken, older versions send their police chase in them)
 }
 
 /// presence row as received: [pid, ts, x, y, z, yaw, vx, vy, vz, state, crouch, lean, flags, vehicle, interior]

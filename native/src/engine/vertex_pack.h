@@ -3,11 +3,25 @@
 // A plain model's vertex is 20 - 24 bytes instead of 32, a person's 32 - 36 instead of 64, the ground's 28 instead of 44:
 // a third to a half less memory, and as much less to read for every vertex drawn.
 #pragma once
+#include "core/math.h"
 #include "gfx/gfx.h"
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
 namespace sl {
+/// a unit vector in 3 x 10 bits (AttribType::Int1010102)
+inline uint32_t packNormal(const vec3& n) {
+  uint32_t o = 0;
+  for (int k = 0; k < 3; k++) o |= (uint32_t(int32_t(std::lround(std::clamp(n[k], -1.f, 1.f) * 511.f))) & 1023u) << (10 * k);
+  return o;
+}
+inline vec3 unpackNormal(uint32_t o) {
+  vec3 n;
+  for (int k = 0; k < 3; k++) { int v = int((o >> (10 * k)) & 1023u); if (v > 511) v -= 1024; n[k] = float(v) / 511.f; }
+  return n;
+}
 struct PackedVerts { std::vector<uint8_t> data; std::vector<gfx::VertexAttrib> layout; uint32_t stride = 0; };
 
 struct VertexShape {

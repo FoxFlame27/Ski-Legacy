@@ -1,5 +1,5 @@
 // The skier rig: a port of src/player/skier.js (SkierRig) — the procedurally animated Meshy character every skier in
-// the game is (you, the resort's skiers and walkers, the race field, the police officer, the job people).
+// the game is (you, the resort's skiers and walkers, the race field, the job people).
 //
 // Same as the JS, operation for operation, in double precision and three.js's own math (player/three_math.h): every
 // frame the skeleton is reset to the bind (A-)pose and built again by the mode's poser — on foot the Meshy clips
@@ -64,6 +64,7 @@ struct RigState {
   bool fallAir = false;
   double fallT = 0, flail = 0;
   double lookYaw = 0, lookPitch = 0;
+  bool faces = false; double drift = 0;          // (on foot) heading is where you look, wherever you go: first person; the way you go from there (+: to the right)
   bool hasSeat = false; three::V3 seat{0};
   /// a bench / a chair / a car or train seat (seating.js): along the facing from the seat point (m); NaN = none
   bool hasBench = false;
@@ -227,7 +228,7 @@ public:
 
   // ---- first person: the view model (skier.js buildFpView / updateFpView): the gloved hands holding their poles,
   // carried in the camera's frame. Per frame after the camera.
-  struct FpViewState { bool skiing = false, air = false; double speed = 0, absorb = 0, brake = 0, rough = 0.5; double edge = 0, tuck = 0, charge = 0; bool foot = false; double aisle = 0, step = 0; double tow = 0; three::V3 stick{0}, stickDown{0, -1, 0}, fwd{0, 0, 1}; };   // (tow: on a button lift, one hand on its stick, the poles in the other; foot: on foot in first person: your hands swing; aisle: the same up the steps and along the aisle of a train or bus, how much of a walk it is (0..1), step: how far through your stride)
+  struct FpViewState { bool skiing = false, air = false; double speed = 0, absorb = 0, brake = 0, rough = 0.5; double edge = 0, tuck = 0, charge = 0; bool foot = false; double down = 0; double aisle = 0, step = 0; double tow = 0; three::V3 stick{0}, stickDown{0, -1, 0}, fwd{0, 0, 1}; };   // (tow: on a button lift, one hand on its stick, the poles in the other; foot: on foot in first person: your hands swing; aisle: the same up the steps and along the aisle of a train or bus, how much of a walk it is (0..1), step: how far through your stride)
   struct FpHand { three::V3 p{0}, v{0}, d{0}, e{0}, ev{0}, dv{0}; bool init = false; three::V3 rootP{0}, cuffP{0}; three::Q rootQ{1, 0, 0, 0}, cuffQ{1, 0, 0, 0}; };
   struct FpView {
     bool built = false, visible = false, arms = true, poles = true, both = false;   // arms: the glove and sleeve are loaded; poles: in the fists
@@ -275,6 +276,8 @@ public:
   /// the skinned mesh's vertex i as posed (world)
   three::V3 skinnedVertex(size_t i) const;
   size_t skinnedCount() const;
+  /// (Dec 31 2026) a lamp on the front of the helmet: where it sits, the way the head looks, its crown (world)
+  bool headLamp(three::V3& at, three::V3& ahead, three::V3& crown);
   /// the pose for drawing (model space floats: Pose::global / joints); body matrix = translate(rootPos) * rotY(heading)
   void writePose(Pose& out) const;
   /// one-shot effects (skierFX: 'land' | 'pole' | 'impact' | 'crash' | 'slide')
@@ -386,6 +389,8 @@ private:
   Q rootQ_{1, 0, 0, 0};
   std::vector<V3> headTop_;   // (carpeople.js headTopOf: the crown's points in the head bone's frame, once per rig)
   bool headTopDone_ = false;
+  three::V3 lampAt_{0, 0.17, 0.12};   // (headLamp: over the head's joint, in the head's own axes)
+  bool lampDone_ = false;
   // skier.js state
   enum class Mode : uint8_t { Foot, Move, Sit, Ski, Fall } mode_ = Mode::Foot, prevMode_ = Mode::Foot;
   double blend_ = 1;
@@ -401,7 +406,7 @@ private:
   struct { Q q; V3 p; bool valid = false; } hipsBase_;
   double fallLift_ = 0, fallLiftV_ = 0, airW_ = 0;
   double flail_ = 0; bool fallFresh_ = true;   // (poseFall: the flailing, eased)
-  struct { double phase = 0, move = 0, run = 0, t = 0; } gait_;
+  struct { double phase = 0, move = 0, run = 0, t = 0; bool own = false, back = false, round = false; double legs = 0, turn = 0, stepUp = 0; } gait_;
   struct { double w = 0, side = 1, t = 5; } idle_;
   struct ArmS { double F = 0.26, U = -0.36, O = 0.2, vF = 0, vU = 0, vO = 0; } armS_[2];
   struct Sk {
@@ -531,7 +536,8 @@ private:
   OutfitLook look_;
   std::shared_ptr<class FpHands> fpHands_;
   bool fpTow_ = false;    // (first person on a button lift: your own whole body)
-  bool fpFoot_ = false;   // (first person on foot: only your shadow is drawn)
+  bool fpFoot_ = false;   // (first person on foot, looking ahead: only your shadow is drawn)
+  bool footEyes_ = false, footBody_ = false;   // (first person on foot; looking down, so that your own body is there)
   double fpBack_ = 0, towW_ = 0;
   std::string fpColourKey_;
 };

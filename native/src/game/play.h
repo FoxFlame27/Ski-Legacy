@@ -1,7 +1,7 @@
-// The shared context of the Phase 5 gameplay systems (races, jobs and the taxi, the police / prison / impound, the
-// rescue and the hospital, the chalets and build mode, the people, the weather): references to the game's parts and
-// the services game.cpp gives them (money, flashes, teleports, the waypoint). Each system is a class with
-// interact() (the prompt where you stand; E acts), update(), the people / 3D it adds and its own HUD.
+// The shared context of the Phase 5 gameplay systems (races, jobs and the taxi, the rescue and the hospital, the chalets
+// and build mode, the people, the weather): references to the game's parts and the services game.cpp gives them (money,
+// flashes, teleports, the waypoint). Each system is a class with interact() (the prompt where you stand; E acts),
+// update(), the people / 3D it adds and its own HUD.
 #pragma once
 #include "core/input.h"
 #include "core/math.h"
@@ -48,7 +48,6 @@ struct PlayCtx {
   bool autotest = false;
   bool driving = false;         // in your car (game.cpp rideKind == Car)
   bool riding = false;          // a lift, bus or train (anything you sit on but your car)
-  bool sledding = false;        // ... a snowmobile: out in the open, unlike those
   float night = 0;              // village.js nightUniform: 0 by day .. 1 at night (lamps)
   double hour = 10;             // the game's clock (sky.js env.hour, 0 .. 24)
   float snowing = 0;            // how hard it snows, 0..1 (the helicopter's landing light beam shows in it)
@@ -63,7 +62,6 @@ struct PlayCtx {
   std::function<void(double x, double z, const std::string& label)> mark;   // the HUD's waypoint (trail map mark)
   std::function<void()> unmark;
   std::function<std::shared_ptr<Model>(const std::string& id)> roomModel;   // a walk-in room's exported model (Resort::roomModel)
-  std::function<void()> leaveRide;                                  // out of your car / off the snowmobile, where it stands
   std::function<void()> fade;                                       // a short fade to dark (covers a teleport)
   /// presentation.slowMo({ scale, easeIn, hold, easeOut, reason }) / presentation.cancel() (game/presentation.h)
   std::function<bool(double scale, double easeIn, double hold, double easeOut, const char* reason)> slowMo;
@@ -91,7 +89,6 @@ struct PlayCtx {
   std::function<std::string(int plot)> chaletOwner;                 // another player's chalet ("" none)
   std::function<void(int plot, const std::string& name, std::function<void(bool)> done)> buyChalet;
   std::function<void(int plot, const std::string& owner, std::function<void(bool, const nlohmann::json& furniture)> done)> visitChalet;
-  std::function<void(double seconds, const std::string& reason, bool onFoot)> onJail;   // a sentence starts
   std::string K(Action a) const;
 };
 

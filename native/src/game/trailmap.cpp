@@ -59,10 +59,10 @@ using uiw::upper;
 std::string stripParen(const std::string& s) { size_t p = s.find(" ("); return p == std::string::npos ? s : s.substr(0, p); }
 const char* DOT = " \xC2\xB7 ";
 
-enum class Ico { Lot, Depot, Bus, Train, Hut, Shop, Car, Garage, Police, Med, Heli, PoliceHeli, Drop, Board, Job, Secret, Chalet, ChaletV, MyCar, Impound, MyHeli, Dot };
+enum class Ico { Lot, Depot, Bus, Train, Hut, Shop, Car, Garage, Med, Heli, Drop, Board, Job, Secret, Chalet, ChaletV, MyCar, Impound, MyHeli, Dot };
 struct IcoDef { uint32_t fill; bool round; };
 const IcoDef ICO[] = {{C_BLUE, false}, {0xc99400, false}, {C_BLUE, false}, {C_RED, false}, {0xb8452a, false}, {0x1f5fd6, false}, {0x1f5fd6, false}, {0x1f5fd6, false},
-                      {0x1f3fa8, false}, {C_RED, false}, {C_RED, true}, {0x1f3fa8, true}, {C_RED, true}, {0x7a4a22, false}, {C_GOLD, true}, {0xc98a00, true},
+                      {C_RED, false}, {C_RED, true}, {C_RED, true}, {0x7a4a22, false}, {C_GOLD, true}, {0xc98a00, true},
                       {C_GOLD, false}, {0x8a3a12, false}, {C_GOLD, false}, {0x6f7788, false}, {C_GOLD, false}, {C_RED, true}};
 
 /// the canvas px in drawable px: the screen's own, growing with the window like the HUD (a 4K desktop at 100 %)
@@ -306,12 +306,8 @@ struct TrailMap::Impl {
         ln(-4.5f, 4.5f, 2, -2, 2.6f);
         ui->arc(c.x + 3 * k, c.y - 3 * k, 3 * k, PIf * 0.95f, PIf * 2.55f, 2 * k, wh);
         break;
-      case Ico::Police:
-        for (float bx : {-5.f, -1.5f, 2.f}) rect(bx, -6, 2, 12, wh);
-        rect(-6, -6, 12, 1.6f, wh); rect(-6, 4.4f, 12, 1.6f, wh);
-        break;
       case Ico::Med: rect(-6, -2, 12, 4, wh); rect(-2, -6, 4, 12, wh); break;
-      case Ico::Heli: case Ico::PoliceHeli: case Ico::MyHeli: txt("H", 13, UiFont::CondItalic); break;
+      case Ico::Heli: case Ico::MyHeli: txt("H", 13, UiFont::CondItalic); break;
       case Ico::Drop: ui->polyAA({G(0, -5), G(5.5f, 4), G(-5.5f, 4)}, wh); break;
       case Ico::Board:
         ui->roundRectStroke(c.x - 5.3f * k, c.y - 5.8f * k, 10.6f * k, 12.6f * k, 0.8f * k, 1.6f * k, wh);
@@ -1346,7 +1342,7 @@ struct TrailMap::Impl {
         Icon o;
         o.kind = m.kind; o.x = X(m.x); o.y = Z(m.z); o.r = IR; o.prio = 2; o.alpha = float(fadeIn(s, 0.045)); o.wx = m.x; o.wz = m.z; o.label = m.label; o.tip = {m.label, {m.what}};
         if (s >= 0.18) o.lab = m.label;
-        o.labo.size = 14; o.labo.color = m.kind == Ico::Med ? 0xb01810 : m.kind == Ico::Police ? 0x1f3fa8 : 0x1f5fd6; o.labo.prio = 3; o.labo.alpha = float(fadeIn(s, 0.18)); o.labo.hasAlpha = true;
+        o.labo.size = 14; o.labo.color = m.kind == Ico::Med ? 0xb01810 : 0x1f5fd6; o.labo.prio = 3; o.labo.alpha = float(fadeIn(s, 0.18)); o.labo.hasAlpha = true;
         icon(std::move(o));
       }
       for (const Marker& m : mk.secrets) {
@@ -1389,7 +1385,7 @@ struct TrailMap::Impl {
       Ico kind = m.kind == "impound" ? Ico::Impound : m.kind == "heli" ? Ico::MyHeli : Ico::MyCar;
       Icon o;
       o.kind = kind; o.x = X(m.x); o.y = Z(m.z); o.r = IR; o.prio = 0.7f; o.wx = m.x; o.wz = m.z; o.label = m.label;
-      o.tip = {m.label, {kind == Ico::Impound ? "Impounded" + std::string(DOT) + "at the police station" : kind == Ico::MyHeli ? "Your helicopter" : "Your car"}};
+      o.tip = {m.label, {kind == Ico::Impound ? "Impounded" + std::string(DOT) + "at the Autohaus car park" : kind == Ico::MyHeli ? "Your helicopter" : "Your car"}};
       o.lab = m.label;
       o.labo.size = 13.5f; o.labo.color = kind == Ico::Impound ? 0x4a5263 : 0x8a6a00; o.labo.prio = 1;
       icon(std::move(o));
@@ -2043,10 +2039,10 @@ void TrailMap::load(platform::Platform& p, const AssetPaths& paths, const World&
   if (t.hasAutohaus) M.services.insert(M.services.begin(), {t.autohaus.x, t.autohaus.z, "Autohaus", "Cars to rent and buy", Ico::Car});
   for (const Lot& L : t.lots) if (L.name == "Werkstatt") M.services.push_back({L.ex != 0 ? L.ex : L.x, L.ez != 0 ? L.ez : L.z, "Werkstatt \xC2\xB7 Garage", "Car repairs", Ico::Garage});
   M.services.push_back({-40, -18 + 9.5, "Ski shop", "Skis, boards and gear", Ico::Shop});
-  // (the native village's own buildings, world/village.h: the ski shop and the ticket booth stay where they were)
+  // (the native village's own buildings, world/village.h: the ski shop stays where it was)
   if (world.village().loaded()) {
-    M.village = {{-40, -18}, {15, -50}};
-    std::vector<dvec2> pts = {{-40 - 14, -18 - 14}, {-40 + 14, -18 + 14}, {-40 - 14, -18 + 14}, {-40 + 14, -18 - 14}, {15 - 8, -50 - 8}, {15 + 8, -50 + 8}};
+    M.village = {{-40, -18}};
+    std::vector<dvec2> pts = {{-40 - 14, -18 - 14}, {-40 + 14, -18 + 14}, {-40 - 14, -18 + 14}, {-40 + 14, -18 - 14}};
     for (const VillageBuilding& b : world.village().buildings()) {
       M.village.push_back(dvec2(b.x, b.z));
       const double c = std::cos(b.yaw), sn = std::sin(b.yaw), hw = b.w / 2 + 10, hd = b.d / 2 + 10;
@@ -2089,11 +2085,6 @@ void TrailMap::setPlay(const PlayData* play) {
   M.boards.insert(M.boards.begin(), hubs.begin(), hubs.end());
   if (play->hasStand) { Marker m; m.x = play->standX; m.z = play->standZ; m.kind = "board"; m.label = "Racing stand"; m.what = "Race just for fun"; M.boards.push_back(std::move(m)); }
   M.helipad = play->helipad; M.hasHelipad = true;
-  if (play->prison.ok) {
-    bool have = false;
-    for (const auto& s : M.services) have = have || s.kind == Ico::Police;
-    if (!have) M.services.push_back({play->prison.ex != 0 ? play->prison.ex : play->prison.x, play->prison.ez != 0 ? play->prison.ez : play->prison.z, "Police / Prison", "Police station", Ico::Police});
-  }
 }
 
 std::vector<NavGuide::Way> TrailMap::navWays() const {
@@ -2201,7 +2192,7 @@ bool TrailMap::frame(Ui& ui, const UiNav& nav, const Input& in, double dt, const
     {L_RACES, "RACES", {{Sym::Pin, 0x2fbf5b, Ico::Dot, "Easy"}, {Sym::Pin, 0x2f7bff, Ico::Dot, "Medium"}, {Sym::Pin, 0xe23b3b, Ico::Dot, "Hard"}, {Sym::Pin, 0x161616, Ico::Dot, "Expert"},
                         {Sym::Finish, 0, Ico::Dot, "Finish"}, {Sym::Tape, 0x2f7bff, Ico::Dot, "Race line"}}},
     {L_PLACES, "PLACES", {{Sym::Icon, 0, Ico::ChaletV, "Chalet village"}, {Sym::Icon, 0, Ico::Hut, "Mountain hut"}, {Sym::Icon, 0, Ico::Shop, "Ski shop"}, {Sym::Icon, 0, Ico::Car, "Autohaus"},
-                          {Sym::Icon, 0, Ico::Garage, "Werkstatt"}, {Sym::Icon, 0, Ico::Med, "Medical centre"}, {Sym::Icon, 0, Ico::Police, "Police"}, {Sym::Icon, 0, Ico::Secret, "Landmark"}}},
+                          {Sym::Icon, 0, Ico::Garage, "Werkstatt"}, {Sym::Icon, 0, Ico::Med, "Medical centre"}, {Sym::Icon, 0, Ico::Secret, "Landmark"}}},
     {L_JOBS, "JOBS", {{Sym::Icon, 0, Ico::Board, "Job board"}, {Sym::Icon, 0, Ico::Job, "Job target"}}},
     {L_MINE, "MINE", {{Sym::Icon, 0, Ico::Chalet, "Your chalet"}, {Sym::Icon, 0, Ico::MyCar, "Your car"}, {Sym::Icon, 0, Ico::Impound, "Impounded"}, {Sym::Icon, 0, Ico::MyHeli, "Your heli"}}},
   };
@@ -2347,21 +2338,6 @@ bool TrailMap::frame(Ui& ui, const UiNav& nav, const Input& in, double dt, const
       Spot s; s.x = x; s.y = y; s.r = 9; s.wx = m.x; s.wz = m.z; s.label = m.label; s.tip = {m.label, {"Player"}};
       M.dynSpots.push_back(std::move(s));
     }
-  }
-  for (const Marker& m : M.mk.police) {
-    float x = M.X(m.x), y = M.Z(m.z);
-    if (!M.inView(x, y)) continue;
-    Spot s; s.x = x; s.y = y; s.wx = m.x; s.wz = m.z;
-    if (m.kind == "heli") {
-      if (m.flag) M.ringS(x, y, 13 - 1.25f, 2.5f, hex(0xd0342c, 0.5f + 0.4f * float(std::sin(M.now * 1000 / 180))));
-      M.mapIcon(Ico::PoliceHeli, x, y, 9);
-      s.r = 10; s.label = "Police helicopter"; s.tip = {"Police helicopter", {m.flag ? "It is tracking you" : "Searching for you"}};
-    } else {
-      float r = M.vs >= 0.2 ? 7.f : 6.f;
-      M.disc(x, y, r + 1, white); M.disc(x, y, r - 1, hex(0x1f4fff));
-      s.r = 8; s.label = "Police"; s.tip = {"Police patrol", {"You are wanted"}};
-    }
-    M.dynSpots.push_back(std::move(s));
   }
   M.drawYou(you, heading);
   if (nav.usingPad) {

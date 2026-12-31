@@ -59,7 +59,7 @@ int runUiOnly(platform::Platform& plat, gfx::Device& dev, Ui& ui, Save& save, In
   ah.weather = []() { return 1; };
   ah.places = []() {
     std::vector<AdminHost::Place> p;
-    for (const char* n : {"Legacy Village", "Chalet village", "Autohaus", "Medical centre", "Police station", "Sonnenkopf Gondola", "Adlerspitze Gondola", "Kaiserjoch Panorama Funicular and Restaurant", "Wildkogel Gondola", "Hochalm Gondola", "Gletscher Gondola"}) p.push_back({n, p.size() < 5 ? "in the valley" : "summit, 2,840 m"});
+    for (const char* n : {"Legacy Village", "Chalet village", "Autohaus", "Medical centre", "Sonnenkopf Gondola", "Adlerspitze Gondola", "Kaiserjoch Panorama Funicular and Restaurant", "Wildkogel Gondola", "Hochalm Gondola", "Gletscher Gondola"}) p.push_back({n, p.size() < 4 ? "in the valley" : "summit, 2,840 m"});
     return p;
   };
   AdminPanel admin(menus, ui, plat, input, std::move(ah));

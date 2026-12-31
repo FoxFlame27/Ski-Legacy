@@ -218,7 +218,8 @@ Seat LiftLine::seatFor(size_t idx) const {
 std::shared_ptr<Model> Lifts::part(const std::string& name, std::vector<float> lods, int tex) {
   if (!assets_ || std::getenv("SKI_LEGACY_OLDLIFTS")) return nullptr;
   ModelLoadOptions o;
-  o.lodRatios = std::move(lods); o.maxTextureSize = tex; o.colorTextureSize = tex;
+  if (!lods.empty()) o.lodErrs = STRAYS;
+  o.maxTextureSize = tex; o.colorTextureSize = tex;
   return assets_->model("lift/" + name, o);
 }
 
@@ -323,7 +324,7 @@ bool Lifts::load(gfx::Device& dev, const nlohmann::json& J, const FontSet* fonts
   }
   for (auto [k, n] : {std::pair<CarKind*, size_t>{&cabin_, nCab}, {&chair_, nChair}}) {
     if (!k->model) continue;
-    for (int i = 0; i < 3; i++) k->lod[i].init(dev, i == 2 && k->far ? *k->far : *k->model, uint32_t(std::max<size_t>(1, n)));
+    for (int i = 0; i <= CAR_LEVELS; i++) k->lod[i].init(dev, i == CAR_LEVELS && k->far ? *k->far : *k->model, uint32_t(std::max<size_t>(1, n)));
     hasCars_ = true;
   }
   SL_INFO("lifts: %zu lines, %zu cabins, %zu chairs", lines_.size(), nCab, nChair);
@@ -370,7 +371,10 @@ void Lifts::submit(Renderer& r, const dvec3& viewer) {
       for (Model* m : {cabin_.model.get(), door_[0].get(), door_[1].get()}) if (m) for (Material& q : m->materials) if (q.name.rfind("glass", 0) == 0) pane(q, in);
     }
   }
-  std::vector<InstanceBatch::Inst> lists[2][3];
+  CarKind* kinds[2] = {&cabin_, &chair_};
+  std::vector<InstanceBatch::Inst> lists[2][CAR_LEVELS + 1];
+  bool casts[2][CAR_LEVELS + 1] = {};
+  for (CarKind* k : kinds) if (k->model && k->err.empty()) { k->err = k->model->strays(); for (float& e : k->err) e *= glm::length(vec3(k->fit[0])); }
   for (auto& l : lines_) {
     if (!l.near) continue;
     int kind = l.gondola ? 0 : 1;
@@ -382,8 +386,8 @@ void Lifts::submit(Renderer& r, const dvec3& viewer) {
       if (!r.visible(p - ext - dvec3(0, l.cfg.carH, 0), p + ext) && d2 > CAR_HI * CAR_HI) continue;
       const float yaw = float(std::atan2(l.fwd[i].x, l.fwd[i].y));
       const float roll = l.swayOf(i);
-      // (the LODs hand over in dithered bands, shaders.h vLodFade: a car within a band is drawn by both)
-      const double d = std::sqrt(d2), b0 = std::max(CAR_HI * 0.16, 4.0), b1 = std::max(CAR_MID * 0.16, 4.0);
+      // (it hands over to the plain one in a dithered band, shaders.h vLodFade: a car within it is drawn by both)
+      const double d = std::sqrt(d2), b1 = std::max(CAR_MID * 0.16, 4.0);
       const vec4 ps(float(p.x), float(p.y), float(p.z), 1.f);
       if (d < DETAIL) {   // the safety bar (up in the stations) / the sliding doors (open in the stations)
         const mat4 at = glm::rotate(glm::rotate(mat4(1), yaw, vec3(0, 1, 0)), roll, vec3(0, 0, 1));
@@ -397,17 +401,22 @@ void Lifts::submit(Renderer& r, const dvec3& viewer) {
           for (int k = 0; k < 2; k++) r.submitModel(*door_[k], p, glm::translate(at, vec3(-0.05f * float(std::min(1.0, o * 6)), 0, float((k ? 0.6 : -0.6) * o))), nullptr, false);
         }
       }
-      if (d < CAR_HI + b0) lists[kind][0].push_back({ps, vec4(yaw, roll, 0, float(CAR_HI))});
-      if (d >= CAR_HI && d < CAR_MID + b1) lists[kind][1].push_back({ps, vec4(yaw, roll, float(CAR_HI), float(CAR_MID))});
-      if (d >= CAR_MID) lists[kind][2].push_back({ps, vec4(yaw, roll, float(CAR_MID), 0)});
+      const CarKind& K = *kinds[kind];
+      if (d < CAR_MID + b1 || !K.far) {   // (as light as it can be without the difference being seen)
+        size_t lv = 0;
+        const float can = float(std::max(0.0, d - 3)) * r.strayPerMetre();
+        while (lv + 1 < std::min<size_t>(K.err.size(), CAR_LEVELS) && K.err[lv + 1] <= can) lv++;
+        lists[kind][lv].push_back({ps, vec4(yaw, roll, 0, K.far ? float(CAR_MID) : 0.f)});
+        casts[kind][lv] = casts[kind][lv] || d < CAR_HI + 9;
+      }
+      if (d >= CAR_MID && K.far) lists[kind][CAR_LEVELS].push_back({ps, vec4(yaw, roll, float(CAR_MID), 0)});
     }
   }
-  CarKind* kinds[2] = {&cabin_, &chair_};
   for (int k = 0; k < 2; k++) {
     if (!kinds[k]->model) continue;
-    for (int lod = 0; lod < 3; lod++) {
+    for (int lod = 0; lod <= CAR_LEVELS; lod++) {
       kinds[k]->lod[lod].upload(r.device(), lists[k][lod]);
-      r.submitInstances(kinds[k]->lod[lod], kinds[k]->fit, std::min(lod, 1), lod == 0);
+      r.submitInstances(kinds[k]->lod[lod], kinds[k]->fit, lod == CAR_LEVELS ? 1 : lod, casts[k][lod]);
     }
   }
   for (const Terminal& t : terminals_) {
@@ -427,10 +436,26 @@ void Lifts::submit(Renderer& r, const dvec3& viewer) {
       const mat4 M = glm::rotate(glm::rotate(mat4(1), float(std::atan2(l.fwd[i].x, l.fwd[i].y)), vec3(0, 1, 0)), l.swayOf(i), vec3(0, 0, 1));
       const vec3 up(M[1]);
       r.submitModel(*strip_, l.pos[i] - dvec3(up) * 1.172, M, nullptr, false);
-      if (n > 2 || night < 0.03f || by[n].first > 60) continue;
-      PointLight w;
-      w.pos = l.pos[i] - dvec3(up) * 1.34; w.color = vec3(1.0f, 0.86f, 0.66f) * (0.62f * night); w.range = 2.6f;
-      r.addLight(w);
+      if (night < 0.03f) continue;
+      // (Dec 31 2026, the user: "the light inside the gondola is super dim and you cant see anything": your own cabin is lit like a
+      // room, by the strip's two ends and what the light floor and walls throw back up; the others' windows shine up the line)
+      const bool own = ride_.line == &l && ride_.idx == i;
+      if (own) {
+        for (float z : {-0.55f, 0.55f}) {
+          PointLight w;
+          w.pos = l.pos[i] + dvec3(M * vec4(0, -1.36f, z, 0)); w.color = vec3(1.0f, 0.87f, 0.68f) * (2.5f * night); w.range = 4.2f; w.first = 1e5f;
+          r.addLight(w);
+        }
+        PointLight f;
+        f.pos = l.pos[i] + dvec3(M * vec4(0, -2.30f, 0, 0)); f.color = vec3(1.0f, 0.86f, 0.70f) * (0.42f * night); f.range = 3.0f; f.first = 1e5f;
+        r.addLight(f);
+        continue;
+      }
+      if (n < 4 && by[n].first < 60) {
+        PointLight w;
+        w.pos = l.pos[i] - dvec3(up) * 1.40; w.color = vec3(1.0f, 0.86f, 0.66f) * (2.6f * night); w.range = 3.0f;
+        r.addLight(w);
+      }
     }
   }
   if (const float night = r.lighting().night; night > 0.03f) for (auto& l : lines_) if (l.gondola) for (int top = 0; top < 2; top++) {   // (the halls lit in the evening)
@@ -474,7 +499,7 @@ std::shared_ptr<Model> drape(gfx::Device& dev, const std::shared_ptr<Model>& m, 
 // a piece of a lift's boarding place (public/models/lift/): lit lamps and screens, clear glass
 std::shared_ptr<Model> boardingPart(AssetManager& assets, const char* n, bool cpu) {
   ModelLoadOptions mo;
-  mo.lodRatios = {0.3f, 0.08f}; mo.maxTextureSize = mo.colorTextureSize = 2048; mo.keepCpu = cpu;
+  mo.lodErrs = STRAYS; mo.maxTextureSize = mo.colorTextureSize = 2048; mo.keepCpu = cpu;
   auto m = assets.model(std::string("lift/") + n, mo);
   if (!m) { SL_WARN("lift/%s missing", n); return m; }
   m->images.clear();

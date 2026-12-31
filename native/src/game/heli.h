@@ -109,6 +109,9 @@ public:
   void after(double dt, bool fastKey);
   void cleanup();
   void fail();
+  /// E: the whole ride skipped, you wake up in the hospital bed (the bill as after the ride)
+  bool canSkip() const { return phase != Phase::None && t > 1.2; }
+  void skip();
   void draw(Renderer& r, const dvec3& cam) const;
   /// (debug: ambtest) straight to the pad, landed, you in the cabin
   void debugArrive();
@@ -313,6 +316,7 @@ private:
   void updateSmoke(double dt);
   double collide(double dt);
   friend class HeliRescue;
+  friend class BotRescue;
 };
 
 } // namespace sl

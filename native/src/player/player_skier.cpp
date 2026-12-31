@@ -22,6 +22,7 @@ namespace sl {
 using namespace three;
 
 namespace {
+constexpr double FOOT_LOOK = 0.42;   // (rad) on foot in first person: from this far down on your own body is drawn
 std::unordered_map<std::string, std::shared_ptr<RigModel>>& rigModels() { static std::unordered_map<std::string, std::shared_ptr<RigModel>> m; return m; }
 std::unordered_map<std::string, std::shared_ptr<RigGear>>& rigGears() { static std::unordered_map<std::string, std::shared_ptr<RigGear>> m; return m; }
 /// (Dec 27, "the shoulders are so bulky") the padded jackets a size smaller: the sleeve drawn in round the arm's own
@@ -243,7 +244,12 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
     st.change = p.changeK(); st.changeOff = p.changingOff();
     st.reach = reach; st.reachP = V3(reachP); st.reachDn = V3(reachDn); st.drawn = drawn; st.polesOne = polesOne;
   }
-  st.fpBody = fp && ((st.tow > 0.02 && p.fpBack < 0.14) || (p.liftSeat && p.mode == PlayerMode::Sit) || st.change >= 0 || st.reach > 0.02);
+  // (on foot. Dec 31 2026, the user: "why don't you see your own body when you look down in 1st person mode": there was only its
+  // shadow, since a picture of Dec 25 with the jacket's torn shoulders in front of the eye. Whole now, its arms on: nothing of
+  // it is in view until you look down, and then it is all there)
+  footEyes_ = fp && p.mode == PlayerMode::Walk && !bed.on && !car.on && !showcase && !cine.on;
+  footBody_ = footEyes_ && -p.lookPitch() > (footBody_ ? FOOT_LOOK - 0.08 : FOOT_LOOK);
+  st.fpBody = fp && ((st.tow > 0.02 && p.fpBack < 0.14) || (p.liftSeat && p.mode == PlayerMode::Sit) || st.change >= 0 || st.reach > 0.02 || footEyes_);
   st.lookYaw = fp ? p.lookYaw() * 0.5 : 0.95 * glance;   // (the look back over the left shoulder for the chair)
   st.lookPitch = fp ? p.lookPitch() * 0.4 : 0;
   st.hasSeat = p.mode == PlayerMode::Sit;
@@ -273,6 +279,8 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
   }
   st.fallAir = p.mode == PlayerMode::Fall && p.fallAir();
   st.fp = fp ? 1 : 0;
+  st.faces = footEyes_;
+  if (footEyes_ && std::hypot(p.vel.x, p.vel.z) > 0.3) { const double s = std::sin(p.heading), c = std::cos(p.heading); st.drift = std::atan2(p.vel.z * s - p.vel.x * c, p.vel.x * s + p.vel.z * c); }
   rig.setHeadHidden(bed.on ? bed.hideHead : fp || (seatHeadHidden && p.mode == PlayerMode::Sit));
   // the pole plants the controller asked for (startPolePlant: the root is where the rig stood last frame)
   for (int8_t side : p.polePlants) {
@@ -316,6 +324,8 @@ void PlayerSkier::update(double dt, Player& p, World& world) {
   p.fpRig.plantT[0] = rig.plantT(0); p.fpRig.plantT[1] = rig.plantT(1);
   p.fpRig.hasFlipC = rig.hasFpFlipC;
   p.fpRig.flipCOff = dvec3(rig.fpFlipC - rig.rootPos);
+  p.fpRig.bindings = 0;
+  for (int s = 0; s < 2 && p.mode == PlayerMode::Ski; s++) for (double z : {0.27, -0.20}) if (rig.skis[s].visible) p.fpRig.binding[p.fpRig.bindings++] = dvec3(rig.skis[s].p + three::applyQ(V3(0, 0.07, z), rig.skis[s].q) - rig.rootPos);
   if (!coatHeld) updateCoat(dt, p, world);
   rig.writePose(pose_);
   if (BodyLog::on()) BodyLog::see(this, rig, pose_);
@@ -391,7 +401,7 @@ void PlayerSkier::updateFpView(double dt, const Camera& cam, const Player& p, gf
   if (!rig.ready()) return;
   SkierRig::FpViewState o;
   fpBack_ = rig.firstPerson() ? p.fpBack : 0;
-  fpFoot_ = rig.firstPerson() && p.mode == PlayerMode::Walk && !bed.on && !car.on && !showcase && !cine.on && !forceThird;
+  fpFoot_ = rig.firstPerson() && p.mode == PlayerMode::Walk && !bed.on && !car.on && !showcase && !cine.on && !forceThird && !footBody_;
   o.skiing = p.view == Player::View::First && p.mode == PlayerMode::Ski && !fpTow_ && !showcase && !cine.on && !forceThird;
   if (o.skiing) {
     o.speed = p.speed(); o.air = p.air; o.absorb = p.absorb; o.brake = p.skidAmt();
@@ -400,6 +410,7 @@ void PlayerSkier::updateFpView(double dt, const Camera& cam, const Player& p, gf
     o.edge = p.edge; o.tuck = p.tuck ? 1 : 0; o.charge = p.charging ? p.charge : 0;
   } else if (p.view == Player::View::First && p.mode == PlayerMode::Walk && !car.on && !showcase && !cine.on && !forceThird) {
     o.foot = true; o.speed = p.speed(); o.air = state.airY > 0.02;
+    o.down = smoothT(-p.lookPitch(), FOOT_LOOK - 0.24, FOOT_LOOK - 0.02);   // (the hands in view give way to your own ones)
   }
   // the arms in your colours: the sleeve your jacket (the outfit's jacket colour, else the character's own sleeve),
   // the gloves the character's own; follows the shop
@@ -471,8 +482,7 @@ void PlayerSkier::submit(Renderer& r, bool hideBody) const {
   const bool seated = car.on && (car.passenger || carFrames_ > 0);
   // (first person on skis: the eye sits back over the heels, so your own body would stand in the picture: only its
   // shadow is drawn. Looking down, the eye is over the boots again and the body is there)
-  // (on foot, too: with the arms folded away the jacket's shoulders and collar stood in front of the eye as black jagged
-  // pieces when you looked down. Dec 25 2026, the user's picture from the medical centre: "this is bad")
+  // (on foot, too, as long as you look ahead)
   // (at the wheel, seen from the seat: player/cabin_driver.h is the body you see)
   const bool driving = fpHands_ && fpHands_->driving && !hideBody;
   const bool shadowOnly = fpBack_ > 0.14 || fpFoot_ || seatBodyHidden || driving || pilot.on;

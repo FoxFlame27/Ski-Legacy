@@ -36,7 +36,7 @@ constexpr double SIM_H = 1.0 / 120;   // fixed physics step of the bots (s)
 /// bots.js DIFFICULTY
 struct Difficulty {
   const char* key; const char* label;
-  double pace[14];
+  double pace[14];   // the clean runs, shares of an everyday run (EVERYDAY) by somebody who skis as you do
   double aLat, lineQ[2], tuckA, tuckV, reaction[2], push[2], brake, mistakes, severity;
   double consistency, paceMax;
 };
@@ -89,6 +89,9 @@ std::vector<float> speedProfile(const Track& tr, const Path& path, const Params&
 double simulateRun(const Track& tr, const Params& P, const std::function<void(const SimState&, double t, bool tuck)>& trace = nullptr);
 /// clean run time of an ideal player (tucked where possible, racing line) on skis { speed, grip }
 double referenceTime(const Track& tr, double skiSpeed, double skiGrip);
+/// What a good run at the keys takes, as a share of the reference (a perfect line at the limit of grip all the way down, which
+/// nobody skis). Measured: the test driver's races on nine courses, 1.21 to 1.46 times the reference, 1.31 on average.
+constexpr double EVERYDAY = 1.31;
 
 /// one racer of the field (bots.js createField's spec)
 struct Spec {
@@ -103,8 +106,9 @@ struct Spec {
   Params P;
   std::vector<double> cleanTab;   // (s, t) pairs every ~4 m of the clean run
 };
-struct Field { std::vector<std::unique_ptr<Spec>> specs; double refTime = 0; };
-Field createField(const Track& tr, int ai, int count, uint32_t seed, double playerSkiSpeed, double playerSkiGrip);
+struct Field { std::vector<std::unique_ptr<Spec>> specs; double refTime = 0, parTime = 0; };
+/// form: how you ski, your runs' time over the everyday run's (Races::form): the field is as good as that
+Field createField(const Track& tr, int ai, int count, uint32_t seed, double playerSkiSpeed, double playerSkiGrip, double form = 1);
 
 /// aistate.js makeStyle(seed, 'racer')
 struct Style {

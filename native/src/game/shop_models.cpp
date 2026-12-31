@@ -7,6 +7,7 @@ std::shared_ptr<Model> load(AssetManager& assets, const char* name) {
   ModelLoadOptions o;
   o.maxTextureSize = 2048; o.colorTextureSize = 4096; o.ignoreEmissive = false; o.lodSloppy = false;
   o.capFloor = assets.textureCap < 2048 ? 2048 : 4096;   // (looked at from half a metre: the preset's cap halved it)
+  o.lodErrs = STRAYS;   // (seen through the windows from the street)
   auto m = assets.model(name, o);
   if (!m) return nullptr;
   auto c = std::make_shared<Model>(*m);
@@ -18,7 +19,6 @@ std::shared_ptr<Model> load(AssetManager& assets, const char* name) {
         q.alpha = Material::Alpha::Blend; q.metallic = 0.35f; q.roughness = 0.07f; q.clearcoat = 1;
         q.baseColor = is("amber") ? vec4(0.62f, 0.20f, 0.03f, 0.9f) : is("glacier") ? vec4(0.06f, 0.34f, 0.40f, 0.9f) : is("violet") ? vec4(0.20f, 0.10f, 0.42f, 0.9f) : vec4(0.07f, 0.09f, 0.11f, 0.9f);
       }
-      else if (q.name.find("glass_green") != std::string::npos) { q.baseColor = vec4(0.03f, 0.20f, 0.09f, 1); q.metallic = 0; q.roughness = 0.08f; q.clearcoat = 1; q.emissive = vec3(0.02f, 0.16f, 0.06f); }   // (the banker's lamp)
       else if (q.name.find("digits") != std::string::npos) q.emissive = vec3(0.10f, 1.5f, 0.42f);   // (the till's display)
       else if (q.name.find("glass") != std::string::npos) { q.alpha = Material::Alpha::Blend; q.baseColor = vec4(0.62f, 0.70f, 0.72f, q.name.find("smoked") != std::string::npos ? 0.34f : 0.13f); q.metallic = 0; q.roughness = 0.06f; q.doubleSided = true; }
       else if (q.name.find("lamp") != std::string::npos) q.emissive = vec3(1.0f, 0.93f, 0.82f) * (q.name.find("cove") != std::string::npos ? 1.7f : 2.4f);
@@ -35,12 +35,6 @@ std::shared_ptr<Model> ShopModels::lit(const std::shared_ptr<Model>& m, float st
     for (Material& q : *mats)
       if (q.alpha == Material::Alpha::Opaque && q.emissive == vec3(0)) { q.emissive = vec3(1.0f, 0.95f, 0.88f) * strength; q.emissiveTex = q.baseTex; }
   return c;
-}
-
-std::vector<std::shared_ptr<Model>> policeOffice(AssetManager& assets) {
-  std::vector<std::shared_ptr<Model>> out;
-  for (const char* n : {"rooms/police_counter", "rooms/police_back", "rooms/police_labels"}) if (auto m = load(assets, n)) out.push_back(m);
-  return out;
 }
 
 std::shared_ptr<ShopModels> shopModels(AssetManager& assets, const RoomDef& def, bool skiShop) {

@@ -124,6 +124,30 @@ void SkierRig::leanBack(const V3& Rt, double rec, double neck, double head) {
   rotW(b[RigModel::spine0], rec * 0.55); rotW(b[RigModel::spine1], rec * 0.45); rotW(b[RigModel::neck], neck); rotW(b[RigModel::head], head);
 }
 
+bool SkierRig::headLamp(V3& at, V3& ahead, V3& crown) {
+  const int head = M_->b[RigModel::head];
+  if (head < 0) return false;
+  const Q q = mul(wquat(head), M_->headRestInv);
+  ahead = applyQ(V3(0, 0, 1), q); crown = applyQ(V3(0, 1, 0), q);
+  const V3 side = glm::cross(crown, ahead), o = wpos(head);
+  if (!lampDone_ && s_[size_t(head)].x > 0.5 && skinnedCount()) {
+    // the shell right in front, 6 to 9 cm under the crown (over the goggles): once per rig, on the posed head
+    lampDone_ = true;
+    std::vector<V3> pts;
+    double top = 0;
+    for (size_t i = 0, n = skinnedCount(); i < n; i++) {
+      const V3 d = skinnedVertex(i) - o, l(glm::dot(d, side), glm::dot(d, crown), glm::dot(d, ahead));
+      if (std::fabs(l.x) > 0.16 || l.y < 0.02 || l.y > 0.40 || std::fabs(l.z) > 0.25) continue;
+      pts.push_back(l); top = std::max(top, l.y);
+    }
+    double z = -1;
+    for (const V3& l : pts) if (std::fabs(l.x) < 0.03 && l.y > top - 0.095 && l.y < top - 0.050) z = std::max(z, l.z);
+    if (z > 0.02) lampAt_ = V3(0, top - 0.072, z);
+  }
+  at = o + side * lampAt_.x + crown * lampAt_.y + ahead * lampAt_.z;
+  return true;
+}
+
 double SkierRig::underRoof(const glm::dmat4* g, const CarTemplate* t, int seat, bool wheel) {
   const int* b = M_->b;
   const int head = b[RigModel::head], hips = b[RigModel::hips], lUp = b[RigModel::lUp], rUp = b[RigModel::rUp];

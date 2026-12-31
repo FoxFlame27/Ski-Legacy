@@ -249,6 +249,9 @@ public:
   void addParticle(const Particle& p) { particles_.push_back(p); }
   void addPlume(const SnowPlume& p) { plumes_.push_back(p); }
   void setSnowfall(const Snowfall& s) { snowfall_ = s; }
+  /// (Dec 31 2026: it snowed inside the bus) the cabin the camera is in: no snow falls within lo .. hi of its frame; off without
+  void setDry() { dryOn_ = false; }
+  void setDry(const glm::dmat4& frame, const vec3& lo, const vec3& hi) { dryOn_ = true; dryM_ = frame; dryLo_ = lo; dryHi_ = hi; }
   /// atmosphere.js's cloud scenery for this frame (world/clouds): the cumulus cards, the overcast deck, the height map
   void setClouds(const CloudFrame& f);
   int snowFlakes() const { return snowN_; }
@@ -283,6 +286,10 @@ public:
   }
   /// (the same for a tile of the ground: a ridge may shade a valley far below it)
   bool groundInCascade(const dvec3& bmin, const dvec3& bmax, int k) const;
+  /// (engine/lighten) how far a copy may stray for each metre it stands away: about a pixel of the 3D picture; lodPixels:
+  /// how many (the preset's say: a little more on the light ones, less on the fine ones)
+  float lodPixels = 1;
+  float strayPerMetre() const { return lodTol_; }
   /// the size of a shadow cascade's texel (m)
   float cascadeTexel(int k) const { return casc_[std::clamp(k, 0, 3)].texel; }
   int shadowCascades() const { return inPortal_ ? std::min(nCasc_, 1) : nCasc_; }
@@ -309,7 +316,7 @@ public:
   /// windowsSeen() says whether any pixel of it was on the screen a few frames ago (-1: no answer yet)
   bool occlusionTag = false;
   int windowsSeen() const { return occSeen_; }
-  /// the portal picture's size against the 3D resolution (liveportal.js: 0.4 in the chalets, the station and the ward;
+  /// the portal picture's size against the 3D resolution (liveportal.js: 0.4 in the chalets and the ward;
   /// here 0.84 of a view 1.12 times as wide, WindowView, so 0.75 on the glass: at half the mountains' ridges and the
   /// roofs stair-stepped through it, and the pass is not bound by its pixels)
   float portalScale = 0.84f;
@@ -366,6 +373,7 @@ private:
   void wantPictures(const Item& it, float share);
   void askPictures();
   float pxPerRad_ = 1000;     // (the screen's pixels a metre covers, a metre away)
+  float lodTol_ = 0.001f;     // (strayPerMetre)
   struct Cascade { mat4 viewProj{1}, view{1}; float radius = 1, end = 1, texel = 1; vec4 rect{0, 0, 1, 1}; };
   vec3 shadeDir_{0, -1, 0}, shadeFwd_{0, 0, -1};   // (fitCascades) which way the shadows fall, where the view looks
   float shadeK_ = 1;                               // metres along the light a shadow may run for every metre of height
@@ -520,6 +528,9 @@ private:
   gfx::VertexInput snowVi_;
   int snowN_ = 0, crystalN_ = 0;
   Snowfall snowfall_;
+  bool dryOn_ = false;
+  glm::dmat4 dryM_{1};
+  vec3 dryLo_{0}, dryHi_{0};
   void snowPass();
   std::vector<Item> items_;
   std::vector<const Item*> blend_;

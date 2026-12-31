@@ -236,11 +236,11 @@ uniform float uUpscale;   // 1: the 3D was drawn below the output size (render s
 // (native) the upscale of a reduced 3D resolution: Catmull-Rom (5 bilinear taps) instead of a plain bilinear
 // stretch, its ringing clamped to the 2x2 texels round the sample (EASU-style): edges and texture detail stay crisp
 vec3 upsampleCR(vec2 uv) {
-  vec2 all = vec2(textureSize(uHdr, 0)), sz = floor(all * uPart.xy + 0.5);
+  vec2 full = vec2(textureSize(uHdr, 0)), sz = floor(full * uPart.xy + 0.5);
   vec2 p = uv * sz, tc = floor(p - 0.5) + 0.5, f = p - tc;
   vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)), w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
   vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f)), w3 = f * f * (-0.5 + 0.5 * f);
-  vec2 w12 = w1 + w2, t0 = min((tc - 1.0) / all, uPart.zw), t3 = min((tc + 2.0) / all, uPart.zw), t12 = min((tc + w2 / w12) / all, uPart.zw);
+  vec2 w12 = w1 + w2, t0 = min((tc - 1.0) / full, uPart.zw), t3 = min((tc + 2.0) / full, uPart.zw), t12 = min((tc + w2 / w12) / full, uPart.zw);
   vec3 r = texture(uHdr, vec2(t12.x, t0.y)).rgb * (w12.x * w0.y) + texture(uHdr, vec2(t0.x, t12.y)).rgb * (w0.x * w12.y)
          + texture(uHdr, t12).rgb * (w12.x * w12.y) + texture(uHdr, vec2(t3.x, t12.y)).rgb * (w3.x * w12.y)
          + texture(uHdr, vec2(t12.x, t3.y)).rgb * (w12.x * w3.y);

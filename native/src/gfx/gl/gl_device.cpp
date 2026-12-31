@@ -203,6 +203,22 @@ public:
     bufs_[b.id].half = true;
     return b;
   }
+  void replaceIndices(Buffer b, const uint32_t* idx, size_t n) override {
+    auto it = bufs_.find(b.id);
+    if (it == bufs_.end() || !n) return;
+    GLBuf& q = it->second;
+    std::vector<uint16_t> s;
+    if (q.half) { s.assign(n + (n & 1), 0); for (size_t i = 0; i < n; i++) s[i] = uint16_t(idx[i]); }
+    const size_t bytes = q.half ? s.size() * 2 : n * 4;
+    bufBytes_ += bytes; bufBytes_ -= std::min(bufBytes_, q.size);
+    MemRow& r = rows_[size_t(q.tag)];
+    r.buffers += bytes; r.buffers -= std::min(r.buffers, q.size);
+    q.size = bytes; q.used = 0; q.sum = 0;
+    noVao();
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, q.id);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(bytes), q.half ? static_cast<const void*>(s.data()) : static_cast<const void*>(idx), GL_STATIC_DRAW);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+  }
   void updateBuffer(Buffer b, const void* data, size_t bytes, size_t offset) override {
     auto it = bufs_.find(b.id);
     if (it == bufs_.end()) return;

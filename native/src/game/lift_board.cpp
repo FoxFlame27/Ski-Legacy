@@ -41,7 +41,7 @@ bool LiftBoarding::atQueue(const LiftLine& line, bool up, const dvec3& p) const 
   // (Dec 29 2026, the user: "very close to entering from the front, from the side you shouldnt be able to enter": beside the
   // ramp, behind the nets and round the back there is no way on)
   if (line.gondola) {
-    if (q.y < gondgeo::GATE_Z) return q.x > -8.0 && q.x < -1.6 && q.y > std::min(gondgeo::FOOT_Z - 2.6, end.y - 2.0);   // (before the ramp, or on it)
+    if (q.y < gondgeo::GATE_Z) return q.x > -8.0 && q.x < -1.6 && q.y > std::min(gondgeo::FOOT_Z - (player_.skisOn ? 5.0 : 2.6), end.y - 2.0);   // (before the ramp, or on it; on skis they come off there, in front of it)
     return q.x > -8.0 && q.x < -4.7 && q.y < 5.4;   // (through the gates already, among those who wait)
   }
   // (between the nets: the lane you are in; in front of their mouth: either)
@@ -76,7 +76,8 @@ void LiftBoarding::path(LiftLine& line, bool up) {
     load_ = local(-line.cfg.side - lat, LOAD_Z + 0.32); wait_ = local(WAIT_X - (seat - line.preferredSeat()) * 0.62, WAIT_Z);
   }
   if (up && !shared_) crowd_.join(int(&line - lifts_.lines().data()), line.gondola, line.gondola ? -1 : laneAt(mine()), mine()); else crowd_.leave();
-  if (line.gondola && player_.skisOn) { phase_ = Phase::Gear; player_.changeSkis(true); }
+  gearDue_ = line.gondola && player_.skisOn;
+  if (gearDue_) phase_ = Phase::Gear;
   else phase_ = up && !shared_ ? Phase::Queue : Phase::Wait;
 }
 
@@ -229,7 +230,7 @@ void LiftBoarding::step(double dt) {
   auto stand = [&](double heading) {
     speed_ = 0;
     const double h = turned(heading, 1.35, dt);
-    player_.scriptTo(player_.pos, h, 0, player_.skisOn);
+    player_.scriptTo(stood(), h, 0, player_.skisOn);
   };
   if (phase_ == Phase::GearOn) {   // (into the bindings again)
     player_.changeTick(dt);
@@ -258,6 +259,7 @@ void LiftBoarding::step(double dt) {
   const int li = int(&l - lifts_.lines().data());
   const double target = Lifts::boardTarget(l, up_, false), L2 = 2 * l.L;
   if (phase_ == Phase::Gear) {   // the skis off by hand, in front of the ramp
+    if (gearDue_) { gearDue_ = false; player_.scriptTo(stood(), player_.heading, 0, true); player_.changeSkis(true); }
     player_.changeTick(dt);
     crowd_.at(mine());
     if (!player_.changing()) { if (player_.skisOn) player_.setSkisOn(false); phase_ = up_ && !shared_ ? Phase::Queue : Phase::Wait; t_ = 0; }
@@ -420,7 +422,8 @@ void LiftBoarding::toCabin(double dt) {
   if (P.wait <= 0.02 && d < 0.5) { crowd_.go(); phase_ = Phase::Load; t_ = 0; stepper_.stop(); return; }
   if (d > 0.12) go(local(to.x, to.y), queue ? std::min(WALK, 0.5 + d) : std::clamp(d / std::max(0.4, P.wait) + 0.35, 0.8, WALK), dt); else stand0(yaw_ + PI / 2, dt);
 }
-void LiftBoarding::stand0(double heading, double dt) { speed_ = 0; const double h = turned(heading, 1.35, dt); player_.scriptTo(player_.pos, h, 0, player_.skisOn); }
+void LiftBoarding::stand0(double heading, double dt) { speed_ = 0; const double h = turned(heading, 1.35, dt); player_.scriptTo(stood(), h, 0, player_.skisOn); }
+dvec3 LiftBoarding::stood() const { const dvec3& p = player_.pos; return dvec3(p.x, floor_ > -1e29 ? floor_ : world_.groundHeight(p.x, p.z), p.z); }
 
 // (you are on it at once; how the body gets down there is the figure's own: SkierRig::easeSeat)
 dvec3 LiftBoarding::seat(const dvec3& s, double) { return s; }

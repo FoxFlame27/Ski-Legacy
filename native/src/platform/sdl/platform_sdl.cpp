@@ -2,6 +2,7 @@
 #include "platform/platform.h"
 #include "core/log.h"
 
+#include <future>
 #include <SDL.h>
 #include <filesystem>
 #include <fstream>
@@ -110,6 +111,7 @@ public:
     t0_ = SDL_GetPerformanceCounter();
   }
   ~SdlPlatform() override {
+    if (saving_.valid()) saving_.wait();
     closeAudio();
     for (auto* c : pads_) if (c) SDL_GameControllerClose(c);
     if (testJoy_) SDL_JoystickClose(testJoy_);
@@ -388,13 +390,24 @@ public:
     return s;
   }
   bool writeSave(const std::string& name, const std::vector<uint8_t>& data) override {
+    if (saving_.valid()) saving_.wait();
+    return writeNow(name, data);
+  }
+  void writeSaveLater(const std::string& name, std::vector<uint8_t> data) override {
+    if (saving_.valid()) saving_.wait();
+    saving_ = std::async(std::launch::async, [this, name, data = std::move(data)] { if (!writeNow(name, data)) SL_WARN("save: could not write %s", name.c_str()); });
+  }
+  bool writeNow(const std::string& name, const std::vector<uint8_t>& data) {
     std::string tmp = saveDir() + name + ".tmp", dst = saveDir() + name;
     { std::ofstream f(u8(tmp), std::ios::binary); if (!f) return false; f.write((const char*)data.data(), data.size()); }
     std::error_code ec;
     fs::rename(u8(tmp), u8(dst), ec); // atomic replace: a crash never leaves half a save
     return !ec;
   }
-  bool readSave(const std::string& name, std::vector<uint8_t>& out) override { return readFile(saveDir() + name, out); }
+  bool readSave(const std::string& name, std::vector<uint8_t>& out) override {
+    if (saving_.valid()) saving_.wait();
+    return readFile(saveDir() + name, out);
+  }
 
   std::string userName() const override {
     const char* u = SDL_getenv("USER");
@@ -515,6 +528,7 @@ private:
   Uint64 t0_ = 0;
   SDL_AudioDeviceID audioDev_ = 0;
   int audioChannels_ = 2;
+  std::future<void> saving_;   // (writeSaveLater)
   AudioCallback audioCb_;
 };
 

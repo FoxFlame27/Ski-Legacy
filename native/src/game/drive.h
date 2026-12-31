@@ -2,6 +2,7 @@
 // damage, cameras) with parking.js's parked cars and carrental.js's Autohaus (buy a car: it waits in your bay, nose to
 // the road; only your own cars let you in). See vehicles.h for the list of what Phase 3 ports.
 #pragma once
+#include "game/car_springs.h"
 #include "game/car_dyn.h"
 #include "game/cockpit.h"
 #include "game/vehicles.h"
@@ -19,7 +20,7 @@ struct DriveFrameInput {
   float lookX = 0, lookY = 0;
   double now = 0;
   float fovSetting = 65;   // SETTINGS: field of view (drive.js: the cockpit and chase cameras follow it)
-  bool police = false;       // (you stand, an officer comes from the car behind you: seen from in front, over your bonnet)
+  double between = 1;      // (0..1) how far this picture is from the last step but one to the last
 };
 
 /// another body the car can hit (traffic, a bus, a parked car): drive.js bash()
@@ -95,8 +96,10 @@ public:
 
   // ---- state for the HUD, the traffic, the autotest
   double speed() const { return std::hypot(d_.vx, d_.vz); }
-  dvec3 pos() const { return dvec3(d_.x, d_.y, d_.z); }
-  double yaw() const { return d_.yaw; }
+  /// (as this picture shows it: between the last two steps. Until Dec 31 2026 it stood where the last step had left it, and
+  /// a picture that took one step more or less than the one before threw it 20 cm forward or back against the camera)
+  dvec3 pos() const { return d_.on ? dvec3(at_.x, at_.y, at_.z) : dvec3(d_.x, d_.y, d_.z); }
+  double yaw() const { return d_.on ? at_.yaw : d_.yaw; }
   dvec2 vel() const { return dvec2(d_.vx, d_.vz); }
   double halfLen() const { return d_.half; }
   double halfWidth() const { return d_.w / 2; }
@@ -131,7 +134,7 @@ public:
   Grip surface() const { Grip g = d_.gf; gripToward(g, d_.gr, 0.5); return g; }
   bool shifting() const { return d_.shiftT > 0; }
   bool hornOn() const { return d_.horn; }
-  double steerAngle() const { return d_.steer; }
+  double steerAngle() const { return d_.on ? at_.steer : d_.steer; }
   std::string carName() const { return d_.on ? parked[size_t(d_.e)].name : std::string(); }
   /// the wheels' roll angle (rad), integrated from the speed along the car (drive.js wheel spin)
   double wheelSpin() const { return wheelSpin_; }
@@ -156,6 +159,7 @@ public:
     double svx = 0, svz = 0, sw = 0;   // shoved: sliding to a stop
     int impoundDay = -1;               // (Phase 5, impound.js) towed: locked until this game day
     vec4 paint{1, 1, 1, 0};            // (Phase 7) its paint (a = 0: the model's own colour)
+    double pitch = 0, roll = 0;        // how it stands on the slope you left it on
     bool wreckPose = false;            // (drive.js wreckOut) a wreck lies as it came to rest: wreckM (car -> world)
     glm::dmat4 wreckM{1};
     std::vector<Dent> dents;           // (cardamage.js e.dents) its dents, car frame, kept until it is repaired
@@ -178,7 +182,10 @@ private:
   void crash(double v, double nx, double nz);
   void dent(double nx, double nz, double hard);
   void crashStep(double h);
-  void pose(double dt);
+  void springs(double dt);
+  void wheelsAt(dvec2 at[4], double ground[4]) const;
+  void settle();
+  glm::dmat4 parkedMatrix(const Parked& e) const;
   void placeCamera(double dt, const DriveFrameInput& in);
   void unstuck();
   void unflip();
@@ -201,7 +208,7 @@ private:
     int gi = 0;
     double shiftT = 0, holdR = 0;
     bool air = false;
-    double pitch = 0, roll = 0, pitchV = 0, rollV = 0, la = 0, lat = 0;
+    double la = 0, lat = 0, steerV = 0;
     bool lights = false, horn = false, hand = false;
     double squeal = 0, offT = 0, wheelBase = 2.8, half = 2.35, w = 1.9, start = 0, load = 0, thrP = 0, brkP = 0;
     bool restSet = false;
@@ -217,12 +224,16 @@ private:
     bool gripSet = false;
     double dragC = 0.5, ltX = 0, ltY = 0, fyF = 0, fyR = 0, boost = 0, spin = 0, lock = 0, slip = 0, sport = 0, sinceShift = 9;
   } d_;
+  CarSprings body_;            // the body over its wheels
+  /// where it is after a step, and (at_) in this picture: between the last two
+  struct Pose { double x = 0, y = 0, z = 0, yaw = 0, pitch = 0, roll = 0, over = 0, steer = 0; double wheel[4] = {0, 0, 0, 0}; } was_, is_, at_;
+  Pose now() const;
+  void snap() { was_ = is_ = at_ = now(); }
   double icy_ = 0, hour_ = 12;
   std::unique_ptr<Cockpit> cockpit_;       // its instruments (none in the car that brings its own)
   enum class View : uint8_t { Chase, Cockpit } view_ = View::Chase;
-  dvec3 camPos_{0}, camLook_{0};
+  dvec3 camPos_{0}, camLook_{0}, camWant_{0};
   double camFov_ = 62, camYaw_ = 0, camPitch_ = 0.17, lastMouse_ = -1e9, lookYaw_ = 0, lookPitch_ = -0.05, shake_ = 0;
-  double stopK_ = 0;         // (0..1: the view of a police stop)
   bool camPlaced_ = false, camReady_ = false, lookBackPrev_ = false, eyeRigOk_ = false;
   dvec3 eyeRig_{0};
   double wheelSpin_ = 0;

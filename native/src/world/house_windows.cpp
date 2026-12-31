@@ -16,7 +16,7 @@ const WindowPlan* windowPlan(const std::string& model) {
     {"village/chalet_modern", {W::House, 6.85}}, {"village/chalet_small", {W::House, 1}}, {"village/chalet_stone", {W::House, 1}},
     {"village/clinic", {W::Office, 1}}, {"village/fire_station", {W::Office, 1}}, {"village/garages", {W::House, 7}},
     {"village/hotel_lodge", {W::House, 18}}, {"village/hotel_tyrol", {W::House, 1}}, {"village/hotel_valais", {W::House, 9}},
-    {"village/lift_hall", {W::Hall, 12.1}}, {"village/police_station", {W::Office, 1}}, {"village/restaurant_stube", {W::House, 8.4}},
+    {"village/lift_hall", {W::Hall, 12.1}}, {"village/restaurant_stube", {W::House, 8.4}},
     {"village/shop_pastel", {W::House, 9.5}}, {"village/shop_timber", {W::House, 1, true}}, {"village/shop_townhouse", {W::House, 7.8}},
     {"village/skischool", {W::House, 1}}, {"village/town_hall", {W::House, 9.5}}};
   const auto it = P.find(model);

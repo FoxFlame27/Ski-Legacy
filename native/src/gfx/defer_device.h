@@ -56,6 +56,10 @@ public:
     later(n * 4, [=](Device& r) { r.nextId(id); r.createIndices(d->data(), n); });
     return Buffer{id};
   }
+  void replaceIndices(Buffer b, const uint32_t* idx, size_t n) override {
+    auto d = std::make_shared<std::vector<uint32_t>>(idx, idx + n);
+    later(n * 4, [=](Device& r) { r.replaceIndices(b, d->data(), n); });
+  }
   void updateBuffer(Buffer b, const void* data, size_t bytes, size_t offset) override {
     auto d = std::make_shared<std::vector<uint8_t>>(static_cast<const uint8_t*>(data), static_cast<const uint8_t*>(data) + bytes);
     later(bytes, [=](Device& r) { r.updateBuffer(b, d->data(), bytes, offset); });

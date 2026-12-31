@@ -1,3 +1,5 @@
+#include "engine/beside.h"
+#include "engine/beside_assets.h"
 #include "game/chalets.h"
 #include "core/log.h"
 #include "core/noise.h"
@@ -69,6 +71,7 @@ void Chalets::load(AssetManager& assets) {
   buildThumbs(c_.dev, c_.plat);   // (the catalogue's thumbnails: public/ui/furniture_thumbs.webp)
   ModelLoadOptions o;
   o.maxTextureSize = 1024;
+  o.lodErrs = STRAYS;
   hi_ = assets.model("chalet", o);
   lo_ = assets.model("chalet_lo", o);
   if (c_.data) {
@@ -191,12 +194,43 @@ void Chalets::offer(int i) {
   c_.menus->openDialog(d);
 }
 
-const Chalets::Fit* Chalets::fitFor(const FurnitureDef& d) {
-  for (auto& [k, f] : fits_) if (k == d.id) return &f;
-  Fit f;
+const Chalets::Fit* Chalets::fitFor(const FurnitureDef& d, bool now) {
+  const auto have = [&]() -> const Fit* { for (auto& [k, f] : fits_) if (k == d.id) return &f; return nullptr; };
+  if (const Fit* f = have()) return f;
+  const std::string file = "furniture/" + d.id;
   ModelLoadOptions o;
   o.maxTextureSize = 512;
-  f.model = c_.assets->model("furniture/" + d.id, o);
+  if (beside) {
+    if (now) { beside->finish(file); if (const Fit* f = have()) return f; }
+    else {
+      // (an armchair took 0.28 s, and you stood still for it at the door)
+      if (beside->has(file)) return nullptr;
+      auto got = std::make_shared<std::shared_ptr<Model>>();
+      beside->add(file, [game = c_.assets, file, o, got](gfx::DeferDevice& dev) { *got = assetsBeside(*game, dev)->model(file, o); },
+                  [this, id = d.id, got] {
+                    if (const FurnitureDef* fd = c_.data->furnitureById(id)) fits_.push_back({id, fitOf(*fd, *got)});
+                    rebuildFurniture();
+                  }, false);
+      return nullptr;
+    }
+  }
+  fits_.push_back({d.id, fitOf(d, c_.assets->model(file, o))});
+  return &fits_.back().second;
+}
+
+void Chalets::bringFurniture() {
+  const nlohmann::json& ch = c_.save->data("chalet");
+  if (!ch.value("owned", false) || !ch.contains("furniture") || !ch["furniture"].is_array()) return;
+  const int id = ch.value("id", -1);
+  for (const ChaletHouse& h : c_.data->chalets) {
+    if (h.id != id || std::hypot(h.x - c_.player->pos.x, h.z - c_.player->pos.z) > 140) continue;
+    for (auto& r : ch["furniture"]) if (const FurnitureDef* d = c_.data->furnitureById(r.value("id", std::string()))) fitFor(*d, false);
+  }
+}
+
+Chalets::Fit Chalets::fitOf(const FurnitureDef& d, std::shared_ptr<Model> m) const {
+  Fit f;
+  f.model = std::move(m);
   vec3 raw = f.model ? f.model->bmax - f.model->bmin : d.size;
   vec3 mid = f.model ? (f.model->bmax + f.model->bmin) * 0.5f : vec3(0);
   float mny = f.model ? f.model->bmin.y : 0;
@@ -226,8 +260,7 @@ const Chalets::Fit* Chalets::fitFor(const FurnitureDef& d) {
   f.local = glm::scale(mat4(1), sc) * glm::translate(mat4(1), vec3(-c.x, -mn.y, zoff)) * R;
   f.dims = (mx - mn) * sc;
   (void)mid; (void)mny;
-  fits_.push_back({d.id, f});
-  return &fits_.back().second;
+  return f;
 }
 
 void Chalets::rebuildFurniture() {
@@ -244,7 +277,8 @@ void Chalets::rebuildFurniture() {
   for (auto& r : ch["furniture"]) {
     const FurnitureDef* d = c_.data->furnitureById(r.value("id", std::string()));
     if (!d || idx == moving_) { idx++; continue; }
-    const Fit* f = fitFor(*d);
+    const Fit* f = fitFor(*d, false);
+    if (!f) { idx++; continue; }   // (it stands there a moment later)
     Interiors::Prop p;
     p.model = f->model; p.fit = f->local;
     p.local = dvec3(r.value("x", 0.0), r.value("y", G) - G, r.value("z", 0.0));
@@ -398,6 +432,7 @@ bool Chalets::interact(std::string& prompt, bool pressed) {
 }
 
 void Chalets::update(double, const Camera& cam, const UiNav& nav) {
+  if (beside && (broughtAt_ -= 1 / 60.0) < 0) { broughtAt_ = 1; bringFurniture(); }
   camPos_ = cam.pos; camDir_ = cam.forward();
   ghostOn_ = false; hover_ = -1;
   if (!inside()) { build_ = false; return; }
@@ -479,7 +514,7 @@ void Chalets::update(double, const Camera& cam, const UiNav& nav) {
   if (hand_.empty()) return;
   const FurnitureDef* fd = D.furnitureById(hand_);
   if (!fd) { hand_.clear(); return; }
-  fitFor(*fd);
+  if (!fitFor(*fd, false)) { ghostOn_ = false; return; }
   double gx = snap(fp.x), gz = snap(fp.z), rot = rot_;
   if (fd->place == "wall") {
     // the wall the aim points at (placement.js rayWall): flush on its face, at the item's mount height
@@ -521,7 +556,7 @@ void Chalets::update(double, const Camera& cam, const UiNav& nav) {
 void Chalets::fillColliders(std::vector<Collider>& out) const {
   if (!c_.data || !c_.data->chaletVillage.ok || rooms_.inside()) return;
   const dvec3& p = c_.driving && c_.drive ? c_.drive->pos() : c_.player->pos;
-  for (const PrisonDef::Col& q : c_.data->chaletVillage.colliders) {
+  for (const SiteCollider& q : c_.data->chaletVillage.colliders) {
     if (std::fabs(q.x - p.x) > 40 || std::fabs(q.z - p.z) > 40) continue;
     Collider c;
     c.x = q.x; c.z = q.z;
@@ -593,7 +628,8 @@ void Chalets::draw(Renderer& r, const dvec3& cam) {
   if (build_ && ghostOn_) {
     const FurnitureDef* fd = c_.data->furnitureById(hand_);
     if (fd) {
-      const Fit* f = fitFor(*fd);
+      const Fit* f = fitFor(*fd, false);
+      if (!f) return;
       vec4 col = ghostOk_ ? vec4(0.2f, 0.5f, 1, 0.4f) : vec4(1, 0.15f, 0.1f, 0.4f);
       dvec3 w = rooms_.toWorld(ghost_.x, ghost_.y, ghost_.z);
       mat4 L = glm::rotate(mat4(1), float(fd->place == "wall" ? rot_ : rot_), vec3(0, 1, 0)) * glm::translate(mat4(1), vec3(0, 0, fd->place == "wall" ? f->dims.z / 2 : 0)) * glm::scale(mat4(1), f->dims) * glm::translate(mat4(1), vec3(-0.5f, 0, -0.5f)) * glm::translate(mat4(1), vec3(0.5f, 0, 0.5f));

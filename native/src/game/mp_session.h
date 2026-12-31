@@ -11,11 +11,10 @@
 //    checks; a rise that did not come from the server is undone), the profile pushes (profileSet), your car's 'veh'
 //    record and your other cars' 'parked' list, interiors ('enter'), permission prompts, the admin banner, chat
 //  - the server-authoritative purchases and payouts: buy skis / outfit / car / chalet, sell / switch a car, repair,
-//    the tow, earn (jobs), jail and the accomplice arrest, seats on shared transport, car rides
+//    the tow, earn (jobs), seats on shared transport, car rides
 //  - reconnects: the server holds you for a minute; a login on the new socket resumes (same world, pid, seat...)
 #pragma once
 #include "core/math.h"
-#include <array>
 #include "net/client.h"
 #include "net/protocol.h"
 #include <deque>
@@ -35,7 +34,7 @@ struct MpPose {
   double x = 0, y = 0, z = 0, yaw = 0, vx = 0, vy = 0, vz = 0, crouch = 0, lean = 0;
   int st = 0;
   uint32_t flags = 0;
-  std::string interior;   // "" outdoors; skishop, carrental, prison, hospital, chalet:<id>
+  std::string interior;   // "" outdoors; skishop, carrental, hospital, chalet:<id>
   bool hold = false;      // a door fading: nothing goes out this time
 };
 
@@ -46,17 +45,15 @@ struct MpHost {
   std::function<void(const std::string&, int kind)> flash;    // 0 good, 1 bad, 2 gold
   std::function<void(MpPose&)> pose;
   std::function<void(bool on)> setAI;                         // traffic, the decorative parked cars, the race field
-  std::function<void()> applySave;                            // the save was swapped: skis, character, garage, jail...
+  std::function<void()> applySave;                            // the save was swapped: skis, character, garage...
   std::function<void(const std::string& why)> onLost;         // back at the menu
   std::function<void(const std::string& interior)> onKickInterior;
   std::function<void(double x, double z, double yaw, const std::string& to)> adminTp;
-  std::function<void(const std::string& what)> adminRelease;  // ("Admin · new") out of prison / the chase / the tow yard here
-  std::function<void(const Json& d)> onArrested;              // the driver you rode with was caught: you go to jail too
+  std::function<void()> adminRelease;                         // ("Admin · new") your cars out of the tow yard here
   std::function<void(const Json& d)> onSeatLost;              // the server took your seat (the owner left / took it back)
   std::function<void(const Json& d)> onBusHold;               // a ski bus's shared hold-up record (busHold: bus.js setHold)
   std::function<std::vector<int>()> plots;                    // the chalet plots' ids (the server learns them from us)
   std::function<std::string()> transitFingerprint;            // the timetables' version (transit.js fingerprint)
-  std::function<Json()> wantedNow;                            // (police.js chaseSnap) a chase under way, else null
   std::function<void(const Json& d, double age)> onBrk;       // (breakables.js remote) a pole / guardrail another player knocked (age: s since)
 };
 
@@ -134,7 +131,6 @@ public:
   int chaletPlot = -1;
   bool chaletWaiting = false;
   std::vector<std::string> guests;         // your chalet's guest list
-  Json jailBoard = Json::array();
   std::map<std::string, Json> seats;       // 'kind|id' -> [[seat, pid], ...]
   std::map<std::string, Json> warps;       // 'kind|line' -> { off, rate, since }
   std::map<std::string, Json> skips;       // 'kind|id' -> { holding, aboard, active }
@@ -194,14 +190,9 @@ public:
   /// parked out at `at`, yaw); the pad's "A helicopter is waiting" when you are within 400 m. Returns whether a
   /// helicopter shows on the pad
   bool heliFrame(bool onPad, bool flying, bool parkedAway, const dvec3& at, double yaw, double padDist);
-  /// (police.js netFrame) your patrol cars to the others: 'veh' police { cars: [[x, y, z, yaw, v]] } ~6 times a
-  /// second, { off } once they are gone
-  void policeFrame(double dt, const std::vector<std::array<double, 5>>& cars);
   /// (net/sled.js frame) your snowmobile: 'veh' { k: 'sled' } once as you get on; off it, { at } where you left it
   void sledFrame(double dt, bool driving, bool hasLast, const dvec3& at, double yaw);
   void sledGone();   // (somebody rode off on the one you left)
-  void jail(double seconds, const std::string& reason);
-  void policeArrest(bool onFoot);
   void chaletFurniture(int id, std::function<void(bool, const Json&)> done);
 
   // ---- interiors, permissions, seats
@@ -303,8 +294,8 @@ private:
   double carCheckT_ = 0;
   std::string keptSig_;
   std::string lookSent_;
-  bool heliRented_ = false, heliReturning_ = false, policeSent_ = false;
-  double policeT_ = 0, sledT_ = 0;
+  bool heliRented_ = false, heliReturning_ = false;
+  double sledT_ = 0;
   std::string sledSent_;
   int heliWasReady_ = -1;
   std::string heliV_ = "none";

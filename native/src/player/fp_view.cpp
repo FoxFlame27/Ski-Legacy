@@ -45,7 +45,7 @@ void SkierRig::updateFpView(double dt, const V3& camPos, const Q& camQ, const Fp
   const bool ski = fp_ && hasPoles_ && st.skiing && !fpGearHidden_ && (!hasSkis_ || skis[0].visible);
   const double h = clamp(dt, 0, 0.05);
   S.foot += ((ski ? 0 : going) - S.foot) * ek(h, 7);
-  const bool foot = !ski && (aisle || (st.foot && fp_)) && armsLoaded && S.foot > 0.01;
+  const bool foot = !ski && (aisle || (st.foot && fp_)) && armsLoaded && S.foot * (1 - st.down) > 0.01;
   if (!ski && !foot) { if (S.built) { S.visible = false; S.raise = 0; S.init = false; } return; }
   if (!S.built) { S.built = true; S.t = 0; }
   if (S.poles != ski) { S.poles = ski; S.init = false; S.raise = 0; }
@@ -61,7 +61,7 @@ void SkierRig::updateFpView(double dt, const V3& camPos, const Q& camQ, const Fp
     for (FpHand& H : S.hands) H.init = false;
   }
   S.raise = std::min(1.0, S.raise + h / 0.45);
-  const double rise = foot ? 1 - S.foot : 1 - S.raise * S.raise * (3 - 2 * S.raise);
+  const double rise = foot ? 1 - S.foot * (1 - st.down) : 1 - S.raise * S.raise * (3 - 2 * S.raise);   // (looking down: out of the way of your own, player_skier.cpp footBody_)
   S.edge += (clamp(st.edge, -1, 1) * (st.air ? 0 : 1) - S.edge) * ek(h, 6);
   S.tuck += (st.tuck * (st.air ? 0 : 1) - S.tuck) * ek(h, 5);
   S.air += ((st.air ? 1 : 0) - S.air) * ek(h, st.air ? 9 : 12);

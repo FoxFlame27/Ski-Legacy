@@ -1,7 +1,7 @@
 // The Wolkenspitzbahn's and the Legacy Express's platforms: precast edge slabs, the white safety line, the ribbed strip for
 // the blind, paving (their maps: tools/ground/make_platform.py) swept free of snow and the snow swept up along the back edge. They follow the track; their top is
-// Transport::PLATFORM_TOP over the rail (Transport::railDeckHeight walks on it), the packed platform under them is
-// taken out as it is loaded (Resort::loadPack, Transport::onPlatform).
+// Transport::PLATFORM_TOP over the rail (the Express's: EXPRESS_TOP), the packed platform under them is taken out as it is loaded
+// (Resort::loadPack, Transport::onPlatform). One stands on what is built here: Transport::platformHeight, at the end.
 #include "core/assets_path.h"
 #include "core/log.h"
 #include "engine/asset_manager.h"
@@ -22,6 +22,41 @@ double noise2(double x, double y) {
   return (hash1(i, j) * (1 - u) + hash1(i + 1, j) * u) * (1 - v) + (hash1(i, j + 1) * (1 - u) + hash1(i + 1, j + 1) * u) * v;
 }
 double fbm(double x, double y) { return noise2(x, y) * 0.55 + noise2(x * 2.3 + 7, y * 2.3 + 3) * 0.3 + noise2(x * 5.1 + 1, y * 5.1 + 9) * 0.15; }
+constexpr double RAMP = 2.4, RAMP_FOOT = -0.30;       // (the ramps at a platform's ends: how long, down to where over the rail)
+constexpr double SNOW_IN = 1.42, SNOW_OUT = 1.45;     // (the snow along the back edge: from how far before it to how far behind it)
+
+// A platform: both what is drawn and what one stands on come from here.
+// (E, back: the edge and the back, metres from the track's middle; house: how far either way from its middle the
+// platform is kept clear, a building or a roof stands there)
+struct Job {
+  const Line* line; double s0, s1, side, E, back, top, house; bool underground;
+  // the heap along the back, metres over the paving
+  double away(double s) const { return house > 0 ? std::clamp((std::fabs(s - (s0 + s1) / 2) - house) / 3.0, 0.0, 1.0) : 1.0; }
+  double ends(double s) const { return std::clamp(std::min(s - s0, s1 - s) / 2.0, 0.0, 1.0); }
+  double heap(double s, double l) const {
+    const double w = 0.35 * (fbm(s * 0.23 + 5, 3.0 * side) - 0.5), r = std::clamp((l - back + 1.0 + w) / 1.0, 0.0, 1.0);
+    const double ridge = r * r * (3 - 2 * r) * (l > back + 0.25 ? std::max(0.0, 1 - (l - back - 0.25) / 1.1) : 1.0);
+    return ridge * away(s) * (0.16 + 0.26 * fbm(s * 0.4 + 11, l * 0.7)) * ends(s);
+  }
+  // the snow along the back over the rail (dust: what lies between the slabs)
+  double snow(double s, double l, double dust = -0.012) const {
+    return top + dust + heap(s, l) - (l > back ? (l - back) * 0.24 * (1 - 0.4 * away(s)) : 0) - (1 - ends(s)) * 0.05;
+  }
+  // what one stands on at (s along the line, l out from the track), over the rail; NaN: beside it
+  double stand(double s, double l) const {
+    const double e = std::max(s0 - s, s - s1);
+    if (e > RAMP || l < E || l > back + (e > 0 || underground ? 0 : SNOW_OUT)) return std::nan("");
+    if (e > 0) return l < E + 0.1 ? std::nan("") : top + (RAMP_FOOT - top) * e / RAMP;
+    if (underground || l < back - SNOW_IN) return top;
+    return l > back ? snow(s, l) : std::max(top, snow(s, l));
+  }
+};
+Job railJob(const Transport& t, const Transport::Station& st) {
+  return {&t.rail.line, st.s0 + 4, st.s1 - 4, st.side, 1.70, st.underground ? 7.3 : 5.95, st.underground ? 0.06 : Transport::PLATFORM_TOP, st.id == "tal" ? 17.0 : st.halt ? 11.0 : 0.0, st.underground};
+}
+Job expressJob(const Transport& t, const Transport::Station& st, double side) {   // (Dec 29 2026: the Express's, one either side of its two tracks)
+  return {&t.express.line, st.s - 120, st.s + 120, side, 3.90, 8.70, Transport::EXPRESS_TOP, side != st.side || st.course.empty() ? 17.0 : 11.0, false};
+}
 } // namespace
 
 void RailSweep::buildPlatforms(gfx::Device& dev, const Transport& t) {
@@ -52,19 +87,12 @@ void RailSweep::buildPlatforms(gfx::Device& dev, const Transport& t) {
   // how much snow is left lying on a platform at (s along it, l out from the track): little where everybody walks and
   // before the building's doors, more towards the heap swept up along the back (0 .. 1; the shader feathers it)
   if (maps) pave.shading = edge.shading = 17;
-  // (E, back: the edge and the back, metres from the track's middle; house: how far either way from its middle the
-  // platform is kept clear, a building or a roof stands there)
-  struct Job { const Line* line; double s0, s1, side, E, back, top, house; bool underground; };
   std::vector<Job> jobs;
-  if (t.rail.ok)
-    for (const Transport::Station& st : t.rail.stations)
-      jobs.push_back({&t.rail.line, st.s0 + 4, st.s1 - 4, st.side, 1.70, st.underground ? 7.3 : 5.95, st.underground ? 0.06 : Transport::PLATFORM_TOP, st.id == "tal" ? 17.0 : st.halt ? 11.0 : 0.0, st.underground});
-  if (t.express.ok)   // (Dec 29 2026: the Express's, one either side of its two tracks)
-    for (const Transport::Station& st : t.express.stations)
-      for (const double sd : {1.0, -1.0}) jobs.push_back({&t.express.line, st.s - 120, st.s + 120, sd, 3.90, 8.70, 0.25, sd != st.side || st.course.empty() ? 17.0 : 11.0, false});
+  if (t.rail.ok) for (const Transport::Station& st : t.rail.stations) jobs.push_back(railJob(t, st));
+  if (t.express.ok) for (const Transport::Station& st : t.express.stations) for (const double sd : {1.0, -1.0}) jobs.push_back(expressJob(t, st, sd));
   for (const Job& st : jobs) {
     const Line& L = *st.line;
-    const double s0 = st.s0, s1 = st.s1, mid = (s0 + s1) / 2, side = st.side, E = st.E, back = st.back, top = st.top, house = st.house;
+    const double s0 = st.s0, s1 = st.s1, side = st.side, E = st.E, back = st.back, top = st.top;
     for (double c0 = s0; c0 < s1 - 0.01; c0 += 24) {
       const double c1 = std::min(s1, c0 + 24);
       const Line::P m = L.at((c0 + c1) / 2);
@@ -80,14 +108,10 @@ void RailSweep::buildPlatforms(gfx::Device& dev, const Transport& t) {
         for (uint32_t i : {0u, 1u, 2u, 0u, 2u, 3u}) G.idx.push_back(k + i);
       };
       const vec3 UP(0, 1, 0);
-      // the heap along the back, metres over the paving; and how thickly the snow lies in front of it
-      auto away = [&](double s) { return house > 0 ? std::clamp((std::fabs(s - mid) - house) / 3.0, 0.0, 1.0) : 1.0; };
-      auto ends = [&](double s) { return std::clamp(std::min(s - s0, s1 - s) / 2.0, 0.0, 1.0); };
-      auto heap = [&](double s, double l) {
-        const double w = 0.35 * (fbm(s * 0.23 + 5, 3.0 * side) - 0.5), r = std::clamp((l - back + 1.0 + w) / 1.0, 0.0, 1.0);
-        const double ridge = r * r * (3 - 2 * r) * (l > back + 0.25 ? std::max(0.0, 1 - (l - back - 0.25) / 1.1) : 1.0);
-        return ridge * away(s) * (0.16 + 0.26 * fbm(s * 0.4 + 11, l * 0.7)) * ends(s);
-      };
+      // how thickly the snow lies in front of the heap along the back
+      auto away = [&](double s) { return st.away(s); };
+      auto ends = [&](double s) { return st.ends(s); };
+      auto heap = [&](double s, double l) { return st.heap(s, l); };
       auto lies = [&](double s, double l) {
         if (st.underground) return 0.0;
         const double free = std::clamp((l - E - 0.75) / 0.9, 0.0, 1.0), out = std::clamp((l - E - 1.3) / 2.5, 0.0, 1.0);
@@ -133,18 +157,18 @@ void RailSweep::buildPlatforms(gfx::Device& dev, const Transport& t) {
       face(g, c0, c1, back, -1.6, top + 0.004, cWall, -OUT);
       // the ends: a ramp down to the snow
       for (int e = 0; e < 2; e++) if (e ? c1 >= s1 - 0.01 : c0 <= s0 + 0.01) {
-        const double a = e ? s1 : s0, b = e ? s1 + 2.4 : s0 - 2.4;
-        quad(g, P(a, E + 0.1, top), P(b, E + 0.1, -0.30), P(b, back, -0.30), P(a, back, top), cPave, UP);
-        quad(g, P(a, E + 0.1, top), P(b, E + 0.1, -0.30), P(b, E + 0.1, -0.75), P(a, E + 0.1, -0.75), cWall, OUT);
+        const double a = e ? s1 : s0, b = e ? s1 + RAMP : s0 - RAMP;
+        quad(g, P(a, E + 0.1, top), P(b, E + 0.1, RAMP_FOOT), P(b, back, RAMP_FOOT), P(a, back, top), cPave, UP);
+        quad(g, P(a, E + 0.1, top), P(b, E + 0.1, RAMP_FOOT), P(b, E + 0.1, -0.75), P(a, E + 0.1, -0.75), cWall, OUT);
         quad(g, P(a, E, top), P(a, E + 0.72, top), P(a, E + 0.72, top - 0.14), P(a, E, top - 0.14), cCope, e ? ALONG : -ALONG);
       }
       if (!st.underground) {   // ---- the snow: dust between the slabs, swept up along the back edge (not where the building's doors are)
-        const double ds = 0.25, l0 = maps ? back - 1.42 : E + 0.9, l1 = back + 1.45, dl = 0.22;
+        const double ds = 0.25, l0 = maps ? back - SNOW_IN : E + 0.9, l1 = back + SNOW_OUT, dl = 0.22;
         const int ns = int(std::ceil((c1 - c0) / ds)), nl = int(std::ceil((l1 - l0) / dl));
         auto h = [&](double s, double l) {
           const double aw = away(s), en = ends(s);
           const double dust = maps ? -0.012 : std::max((fbm(s * 0.55, l * 0.9 + 40 * side) - 0.62 + 0.10 * std::clamp((l - E - 1.3) / 2.5, 0.0, 1.0)) * 0.10, -0.03) * en * (0.4 + 0.6 * aw);
-          return top + dust + heap(s, l) - (l > back ? (l - back) * 0.24 * (1 - 0.4 * aw) : 0) - (1 - en) * 0.05;
+          return st.snow(s, l, dust);
         };
         std::vector<vec3> pt(size_t((ns + 1) * (nl + 1)));
         auto at = [&](int i, int k) -> vec3& { return pt[size_t(i * (nl + 1) + k)]; };
@@ -188,6 +212,26 @@ void RailSweep::submitPlatforms(Renderer& r, const dvec3& cam) {
     if (d > 1500 || !r.visible(p.bmin, p.bmax)) continue;
     r.submitModel(*p.body, p.origin, mat4(1), nullptr, false, 0, true);
   }
+}
+
+double Transport::platformHeight(double x, double z) const {
+  auto on = [&](const Job& q, double at, double s) {   // (at: along the line, s: the same in the platform's own count)
+    const Line::P p = q.line->at(at);
+    return p.y + q.stand(s, ((x - p.x) * -p.dz + (z - p.z) * p.dx) * q.side);
+  };
+  double y = std::nan("");
+  if (express.ok)
+    for (const Station& st : express.stations) {
+      if (std::fabs(x - st.pos.x) > 132 || std::fabs(z - st.pos.z) > 132) continue;   // (first: every height asked for comes by here)
+      const Line::Near n = express.line.nearest(x, z, 10.5);
+      const double u = std::remainder(n.s - st.s, express.line.length);   // (the village's station lies where the ring closes)
+      if (n.d > 10.5 || std::fabs(u) > 120 + RAMP) continue;
+      for (const double sd : {1.0, -1.0}) if (std::isnan(y)) y = on(expressJob(*this, st, sd), n.s, st.s + u);
+    }
+  if (rail.ok && std::isnan(y))
+    if (const Line::Near n = rail.line.nearest(x, z, 7.6); n.d <= 7.6)
+      for (const Station& st : rail.stations) if (!st.underground && n.s > st.s0 && n.s < st.s1) y = on(railJob(*this, st), n.s, n.s);
+  return y;
 }
 
 } // namespace sl

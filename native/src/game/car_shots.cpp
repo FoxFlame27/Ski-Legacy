@@ -58,7 +58,8 @@ int carShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
 
   struct View { const char* name; double yaw, pitch, fov, steer; int out; };
   const View V[] = {{"fwd", 0, -0.05, 72, 0, 0}, {"down", 0, -0.95, 72, 0, 0}, {"left", 1.15, -0.12, 72, 0, 0}, {"right", -1.15, -0.12, 72, 0, 0}, {"back", 2.6, -0.1, 72, 0, 0}, {"up", -0.15, 0.62, 80, 0, 0},
-    {"wheel", 0, -0.42, 60, 0, 0}, {"steerl", 0, -0.30, 72, 0.55, 0}, {"steerr", 0, -0.30, 72, -0.55, 0}, {"mirror", -0.62, 0.12, 34, 0, 0}, {"mirl", 0.80, -0.16, 34, 0, 0}, {"dash", -0.45, -0.38, 42, 0, 0}, {"out", 0, 0, 50, 0, 1}, {"outside", 0, 0, 38, 0, 2}};
+    {"wheel", 0, -0.42, 60, 0, 0}, {"steerl", 0, -0.30, 72, 0.55, 0}, {"steerr", 0, -0.30, 72, -0.55, 0}, {"mirror", -0.62, 0.12, 34, 0, 0}, {"mirl", 0.80, -0.16, 34, 0, 0}, {"dash", -0.45, -0.38, 42, 0, 0}, {"out", 0, 0, 50, 0, 1}, {"outside", 0, 0, 38, 0, 2},
+    {"front34", 0, 0, 34, 0, 3}, {"side", 0, 0, 34, 0, 4}, {"rear34", 0, 0, 34, 0, 5}, {"wheelf", 0, 0, 40, 0.45, 6}, {"wheelr", 0, 0, 40, 0, 7}, {"front", 0, 0, 34, 0, 8}, {"rear", 0, 0, 34, 0, 9}, {"top34", 0, 0, 36, 0, 10}};
   VehicleDraw draw;
   int rc = 0;
   for (const CarSpec& s : t.cars) {
@@ -87,7 +88,21 @@ int carShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
       renderer.resize(dw, dh);
       if (w.out == 0) { const dvec3 eye(G * glm::dvec4(e0, 1)), d(std::sin(w.yaw) * std::cos(w.pitch), std::sin(w.pitch), std::cos(w.yaw) * std::cos(w.pitch)); cam.lookAt(eye, eye + d); }
       else if (w.out == 1) cam.lookAt(dvec3(4.6, 1.9, 5.2), dvec3(0, 0.75, 0.2));
-      else cam.lookAt(dvec3(2.5, 1.45, 0.75), dvec3(0.2, 0.95, 0.05));
+      else if (w.out == 2) cam.lookAt(dvec3(2.5, 1.45, 0.75), dvec3(0.2, 0.95, 0.05));
+      else {
+        const double k = double(vm->size.z) / 4.7;
+        const VehicleModel::Wheel* fw = nullptr; const VehicleModel::Wheel* rw = nullptr;
+        for (const auto& q : vm->wheels) if (q.c.x > 0) (q.front ? fw : rw) = &q;
+        const dvec3 F = fw ? dvec3(fw->c) : dvec3(0.8, 0.34, 1.4), R = rw ? dvec3(rw->c) : dvec3(0.8, 0.34, -1.4);
+        if (w.out == 3) cam.lookAt(dvec3(3.5, 1.35, 5.3) * k, dvec3(0, 0.62, 0.25));
+        else if (w.out == 4) cam.lookAt(dvec3(8.0, 1.15, 0) * k, dvec3(0, 0.68, 0));
+        else if (w.out == 5) cam.lookAt(dvec3(-3.7, 1.5, -5.4) * k, dvec3(0, 0.66, -0.25));
+        else if (w.out == 6) cam.lookAt(F + dvec3(1.15, 0.30, 0.95), F + dvec3(0, 0.05, 0));
+        else if (w.out == 7) cam.lookAt(R + dvec3(1.25, 0.25, -0.75), R + dvec3(0, 0.05, 0));
+        else if (w.out == 8) cam.lookAt(dvec3(0.35, 1.05, 6.4) * k, dvec3(0, 0.66, 0));
+        else if (w.out == 9) cam.lookAt(dvec3(-0.35, 1.15, -6.4) * k, dvec3(0, 0.68, 0));
+        else cam.lookAt(dvec3(4.4, 3.4, 4.6) * k, dvec3(0, 0.6, 0));
+      }
       cam.fovY = float(w.fov); cam.nearZ = w.out ? 0.1f : 0.05f; cam.aspect = float(dw) / float(std::max(1, dh));
       Lighting L;
       if (const char* sd = std::getenv("SKI_LEGACY_SUN")) { float a = 0, h = 0; if (std::sscanf(sd, "%f,%f", &a, &h) == 2) L.sunDir = glm::normalize(vec3(std::sin(a) * std::cos(h), std::sin(h), std::cos(a) * std::cos(h))); }
@@ -96,10 +111,12 @@ int carShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
         renderer.submitModel(*ground, dvec3(0), mat4(1), nullptr, false);
         const VehicleModel* dv = w.out || raw ? vm : models.cabinView(vm, s.name);
         draw.begin();
-        draw.addCar(*dv, G, 0, w.out == 2 ? vec4(1, 1, 1, 0) : paintColor("silver"), 0, w.steer, turn);
+        // (SKI_LEGACY_PAINT=red: in that colour; from outside the wheels have rolled a bit, so what turns with them shows)
+        static const std::string colour = std::getenv("SKI_LEGACY_PAINT") ? std::getenv("SKI_LEGACY_PAINT") : "silver";
+        draw.addCar(*dv, G, 0, w.out == 2 ? vec4(1, 1, 1, 0) : paintColor(colour), w.out > 2 ? 1.9 : 0, w.steer, turn);
         draw.submit(renderer, dev, cam.pos);
         cockpit.draw(renderer, G, turn);
-        if (!raw) { driver.pose(1 / 30.0, G, T, turn, 0); driver.submit(renderer, w.out == 0); }
+        if (!raw && w.out < 3) { driver.pose(1 / 30.0, G, T, turn, 0); driver.submit(renderer, w.out == 0); }
         renderer.endFrame();
       }
       std::vector<uint8_t> px;

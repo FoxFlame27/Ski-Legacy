@@ -41,6 +41,7 @@ glm::dmat4 SledPose::frame(const dvec3& p, double yaw) const {
 void Snowmobiles::load(AssetManager& assets) {
   ModelLoadOptions o;
   o.maxTextureSize = 512;
+  o.lodErrs = STRAYS;
   model_ = assets.model("snowmobile", o);
   if (model_) {
     vec3 sz = model_->bmax - model_->bmin;
@@ -193,7 +194,7 @@ bool Snowmobiles::update(double dt, const In& in) {
     else if (gy < s.pos.y - std::max(0.3, std::fabs(s.v) * h * 1.2) && std::fabs(s.v) > 12) { s.air = true; s.vy = (s.pos.y - gy) / h * 0.0 + grade * s.v * 0.5; np.y = s.pos.y; }
     else np.y = gy;
     // snowmobile.js collide: soft bumps off trees, rocks, buildings, towers, nets, the traffic, parked cars, buses,
-    // trains, patrol cars and parked sleds (the dynamic colliders) and people; a hard hit at speed throws you off.
+    // trains and parked sleds (the dynamic colliders) and people; a hard hit at speed throws you off.
     // Two circles along the sled (0.95 m ahead, 0.85 m behind its middle, 0.72 m each).
     double px = 0, pz = 0, hard = 0;
     int nHit = 0;
@@ -247,7 +248,7 @@ bool Snowmobiles::update(double dt, const In& in) {
       };
       if (const std::vector<int>* near = c_.scenery->collidersNear(cx, cz))
         for (int ci : *near) test(c_.scenery->colliders()[size_t(ci)], false);
-      // (the moving things: cars, buses, trains, patrol cars, the other sleds. A vehicle's box is `soft` for you on
+      // (the moving things: cars, buses, trains, the other sleds. A vehicle's box is `soft` for you on
       // foot; to a sled its body is solid)
       for (const Collider& c : c_.scenery->dynamic) {
         const double size = c.r >= 0 ? c.r : std::max(c.hw, c.hd);

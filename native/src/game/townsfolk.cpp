@@ -4,7 +4,7 @@
 //
 // The village (townsfolk.js Village): someone comes out of a door with something to do (a plan: off to the gondola with
 // the skis on the shoulder, back from the slopes, the market, the shop, the bus, a stroll), a list of stops (a stall,
-// the fire pit, the tree, the trail map, the ticket booth, the shop's window, the bus stop's waiting area), walking the
+// the fire pit, the tree, the trail map, the shop's window, the bus stop's waiting area), walking the
 // plaza's path ring round the Christmas tree between them; a third bring a friend along (side by side, stopping
 // together, talking); people standing at the same place chat now and then; at the last stop they go in through a door
 // (or fade where they stand). Fewer at night; while the camera is away (260 m) the village sleeps, and coming back
@@ -15,7 +15,7 @@
 // what it's there for, fades in at a door and out where it goes in; standing people never overlap; thrown by a car
 // (the rigid throw: a ballistic arc somersaulting, a bounce, tumbling on the snow, lying, getting up).
 // The places come from the web game's own build (village.js / layout.js / roads.js stopWaitArea, measured by running
-// them: the shop's door and front, the ticket booth's counter, the village lifts' bases, the bus stop's waiting area).
+// them: the shop's door and front, the village lifts' bases, the bus stop's waiting area).
 #include "game/people.h"
 #include "player/fans_rig.h"
 #include "core/log.h"
@@ -37,10 +37,9 @@ constexpr double RING = 15;   // the path ring round the Christmas tree (decor.j
 const double HOTELS[8][2] = {{62, 34}, {-74, 44}, {100, -34}, {-108, -60}, {22, 92}, {-36, 108}, {118, 70}, {-128, 22}};
 const double MARKET[3][2] = {{30, 4}, {30.5, 11.2}, {31, 18.4}};
 const dvec2 FIRE(22, 12);
-// (measured in the web game's build: village.js shopDoor / shopFront / booth.counter / booth.front, layout.js's village
+// (measured in the web game's build: village.js shopDoor / shopFront, layout.js's village
 // lifts' bottoms and directions, the plaza's bus stop and roads.js stopWaitArea for it)
 const dvec2 SHOP_DOOR(-34.863552, -16.97271), SHOP_FRONT(0.980581, 0.196116);
-const dvec2 BOOTH_COUNTER(14.082882, -47.554353), BOOTH_FRONT(-0.351123, 0.936329);
 const double VILLAGE_LIFTS[2][4] = {{100, 0, 0.968827, -0.247737}, {-75, 84, -0.991091, -0.133185}};
 [[maybe_unused]] const dvec2 WAIT_AREA(9.632381, 57.089685);
 constexpr double WAIT_FACE = 2.677568;
@@ -168,8 +167,6 @@ struct PeopleSim::Impl {
   int shop = -1, gondola = -1;
   dvec2 shopIn{0}, shopOut{0}, shopWindow{0};
   double shopFace = 0;
-  dvec2 boothAt{0};
-  double boothFace = 0;
   // the village's clocks: Townsfolk.time (the crowd's posing), Village.time (the plans)
   double ttime = 0, vtime = 0, spawnT = 0, idleFor = 1e9;
   bool active = false, awake = false;
@@ -378,8 +375,8 @@ struct PeopleSim::Impl {
           if (std::fabs(dx) > 48 || std::fabs(dz) > 48) continue;
           const double fx = std::sin(c.yaw), fz = std::cos(c.yaw), lz = dx * fx + dz * fz, lx = dx * fz - dz * fx;
           const bool moving = std::fabs(c.v) > 0.5;
-          if (!moving && !c.siren && p.hasPath) continue;   // (it stands: walk on)
-          const double reach = c.hl + (moving ? 3 : 2) + std::min(20.0, std::max(0.0, c.v) * 1.7 * c.late) + (c.siren ? 9 : 0);
+          if (!moving && p.hasPath) continue;   // (it stands: walk on)
+          const double reach = c.hl + (moving ? 3 : 2) + std::min(20.0, std::max(0.0, c.v) * 1.7 * c.late);
           if (lz < -c.hl || lz > reach) continue;
           if (std::fabs(lx) < c.hw + 0.7) { const double s = lx >= 0 ? 1 : -1; ox += fz * s; oz -= fx * s; side = 1; }
           else if (std::fabs(lx) < c.hw + 2.0 && p.hasPath && side == 0) side = 2;
@@ -564,7 +561,6 @@ struct PeopleSim::Impl {
       s.dur = 6 + rnd() * 6;
       return s;
     };
-    auto booth = [&]() { Stop s; s.at = boothAt; s.face = boothFace; s.dur = 5 + rnd() * 5; return s; };
     auto window = [&]() {
       Stop s;
       const double x = shopWindow.x + (rnd() - 0.5) * 1.5;
@@ -592,7 +588,6 @@ struct PeopleSim::Impl {
     auto leave = [&](int kinds) { Stop s; s.door = pickDoor(kinds); return s; };
     if (plan == SKI) {
       if (rnd() < 0.35) out.push_back(map());
-      if (rnd() < 0.3) out.push_back(booth());
       Stop s;
       s.door = rnd() < 0.75 ? gondola : pickDoor(GONDOLA);
       out.push_back(s);
@@ -758,8 +753,6 @@ void PeopleSim::init(World& world, const std::vector<std::vector<dvec2>>&, int f
   S.gondola = int(S.doors.size());
   S.doors.push_back({GONDOLA, dvec2(0, -62), dvec2(0, -53), 2});
   for (auto& l : VILLAGE_LIFTS) S.doors.push_back({GONDOLA, dvec2(l[0] - l[2] * 9, l[1] - l[3] * 9), dvec2(l[0] - l[2] * 16, l[1] - l[3] * 16), 1});
-  S.boothAt = BOOTH_COUNTER + BOOTH_FRONT * 0.5;
-  S.boothFace = std::atan2(-BOOTH_FRONT.x, -BOOTH_FRONT.y);
   S.center = dvec3(0, world.height(0, -4), -4);
   S.bcenter = dvec3(0, world.height(0, 0), 0);
   // the crowd (fans.js FanCrowd, dynamic): its people's characters, sizes, personalities and colours from the same

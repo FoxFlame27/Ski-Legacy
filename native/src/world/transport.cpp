@@ -202,14 +202,6 @@ bool Transport::load(const nlohmann::json& net, const std::vector<uint8_t>& bin)
       parsePlateDrop(c, bin, s.plateTris);
       carsFull.push_back(s);
     }
-  if (net.contains("policeCar") && net["policeCar"].is_object() && net["policeCar"].contains("fit")) { policeFit = mat16(net["policeCar"]["fit"]); hasPoliceFit = true; parsePlateDrop(net["policeCar"], bin, policePlateTris); }
-  if (net.contains("policeCar") && net["policeCar"].is_object() && net["policeCar"]["plates"].is_array())
-    for (auto& p : net["policeCar"]["plates"]) {
-      if (!p.contains("m") || p["m"].size() != 16) continue;
-      glm::dmat4 M(1);
-      for (int k = 0; k < 16; k++) M[k / 4][k % 4] = p["m"][size_t(k)].get<double>();
-      policePlates.push_back(M);
-    }
   for (auto& c : net["cars"]) {
     CarSpec s;
     s.name = c["name"]; s.label = c.value("label", s.name); s.kind = c.value("kind", std::string());
@@ -262,6 +254,9 @@ bool Transport::load(const nlohmann::json& net, const std::vector<uint8_t>& bin)
     for (auto& g : b["glass"]) if (g.is_number()) busGlass.push_back(g.get<int>());
     for (auto& g : b["paint"]) if (g.is_number()) busPaint.push_back(g.get<int>());
     for (auto& s : b["seats"]) bus.seats.push_back({vec3(s["p"][0].get<float>(), s["p"][1].get<float>(), s["p"][2].get<float>()), s.value("window", false), s.value("side", 1), s.value("row", 0)});
+    // (Dec 31 2026, the user: "in the bus half of your body is through the bus wall") the side wall is 15 cm from the middle of a
+    // window seat: whoever sits there sits a little nearer the aisle, shoulder, hip and knee inside
+    for (auto& s : bus.seats) if (s.window && std::fabs(s.p.x) > 0.8f) s.p.x -= std::copysign(0.075f, s.p.x);
   }
   if (net.contains("fleet") && net["fleet"].is_object()) {
     auto way = [&](const nlohmann::json& w, FleetWay& o) {
@@ -565,7 +560,7 @@ bool Transport::roadLevel(double x, double z, double& d, double& y) const {
   const auto it = laneGrid_.find(gkey(int64_t(std::floor(x / 16)), int64_t(std::floor(z / 16))));
   if (it == laneGrid_.end()) return false;
   d = 1e18;
-  int road = -1; double s = 0;
+  int road = -1;
   for (const Seg& g : it->second) {
     const Road& r = roads[size_t(g.ri)];
     if (r.village) continue;   // (the village's own: world/village.cpp roadCut)
@@ -577,7 +572,7 @@ bool Transport::roadLevel(double x, double z, double& d, double& y) const {
     const auto up = std::upper_bound(r.S.begin(), r.S.end(), float(g.s) + 1e-3f);
     const size_t i = size_t(std::clamp<int64_t>(int64_t(up - r.S.begin()) - 1, 0, int64_t(r.Y.size()) - 2));
     y = r.Y[i] + (r.Y[i + 1] - r.Y[i]) * t;
-    road = g.ri; s = double(g.s) + std::sqrt(l2) * t;
+    road = g.ri;
   }
   if (road >= 0) y = levelOn(road, onRoad(road, x, z), x, z);
   return d < 1e17;
@@ -806,16 +801,19 @@ double Transport::roadSurface(const World& world, double x, double z, double mes
   // in a road tunnel (below its crown: the mountain over it is ridden from above), the tube's floor
   for (const RoadTunnel& t : tunnels) {
     if (x < t.bmin.x || x > t.bmax.x || z < t.bmin.y || z > t.bmax.y) continue;
+    // (its nearest piece: in a bend no piece is square to the outer lane's wedge between two of them, and whoever drove
+    // through it was up on the mountain for a moment)
+    double d = 1e9, floor = 0; bool beyond = false;
     for (size_t i = 0; i + 1 < t.pts.size(); i++) {
       const dvec3 &a = t.pts[i], &b = t.pts[i + 1];
-      double ex = b.x - a.x, ez = b.z - a.z, l2 = ex * ex + ez * ez;
+      const double ex = b.x - a.x, ez = b.z - a.z, l2 = ex * ex + ez * ez;
       if (l2 < 1e-9) continue;
-      double u = ((x - a.x) * ex + (z - a.z) * ez) / l2;
-      if (u < 0 || u > 1) continue;
-      double d = std::hypot(a.x + ex * u - x, a.z + ez * u - z), floor = a.y + (b.y - a.y) * u;
-      // (whoever is nearer the slope over a shallow tunnel than its road stands on the slope, not down in the tube)
-      if (d < t.wi + 3 && yHint < floor + t.hc + 1.2 && floor < exact() - 1.0 && (mesh - floor < 3 || yHint < std::max(floor + 2.6, mesh - 0.6))) return floor + 0.035;
+      const double v = ((x - a.x) * ex + (z - a.z) * ez) / l2, u = clamp(v, 0, 1), q = std::hypot(a.x + ex * u - x, a.z + ez * u - z);
+      if (q < d) { d = q; floor = a.y + (b.y - a.y) * u; beyond = (v < 0 && i == 0) || (v > 1 && i + 2 == t.pts.size()); }
     }
+    if (beyond) continue;
+    // (whoever is nearer the slope over a shallow tunnel than its road stands on the slope, not down in the tube)
+    if (d < t.wi + 3 && yHint < floor + t.hc + 1.2 && floor < exact() - 1.0 && (mesh - floor < 3 || yHint < std::max(floor + 2.6, mesh - 0.6))) return floor + 0.035;
   }
   double d = laneDistance(x, z);
   if (d > ROAD_HALF && d < ROAD_HALF + KERB)   // (the rounded corners of a junction)
@@ -824,7 +822,12 @@ double Transport::roadSurface(const World& world, double x, double z, double mes
   double r = exact() + 0.035;
   {   // (the ground is held 12 cm under the road: World::height)
     double ld = 0, ly = 0;
-    if (roadLevel(x, z, ld, ly) && std::min(ld, d) <= ROAD_HALF + 2 && std::fabs(ly - 0.12 - exact()) < 0.35) r = ly + 0.04;
+    if (roadLevel(x, z, ld, ly) && std::min(ld, d) <= ROAD_HALF + 2) {
+      const double over = exact() - (ly - 0.12);
+      // (at a tunnel's mouth the foot of the cliff stands a hand's breadth across the lanes: whoever drives here is on the road)
+      // (and beside a gorge the exact height may already be the gorge's, where the drawn snow still carries the road)
+      if (std::fabs(over) < 0.35 || std::fabs(mesh - (ly - 0.12)) < 0.20 || (over > 0 && ld <= ROAD_HALF + 0.5 && yHint < ly + 2.2)) r = ly + 0.04;
+    }
   }
   if (d > ROAD_HALF + 0.5) r += (mesh - r) * clamp((d - ROAD_HALF - 0.5) / 1.5, 0, 1);
   // (over a tunnel's mouth the ground falls to the road like a cliff and the drawn snow, 2 m a triangle, spans it: who

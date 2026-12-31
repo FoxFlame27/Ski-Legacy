@@ -377,7 +377,8 @@ void Showroom::drawOutside(Renderer& r, gfx::Device& dev, const dvec3& cam) {
       if (const VehicleModel* vm = models_.dressed(models_.car(c.id), carPaintOf(c.paintId).finish, "orig")) vd_.addCar(*vm, H * c.M, dist < 70 ? 0 : 1, c.paint);
     vd_.submit(r, dev, cam);
     // (the hall behind its glass: its rooms by the light of its lamps, a little of their own)
-    if (dist < 160)
+    const dvec3 hall(H * glm::dvec4(0, 4, 0, 1)), half(20, 9, 20);
+    if (dist < 160 && r.visible(hall - half, hall + half))
       if (const auto made = rooms_.made(false)) {
         if (litHall_.empty()) { for (size_t i = 0; i < made->parts.size(); i++) if (i != made->front) litHall_.push_back(ShopModels::lit(made->parts[i], 0.42f)); litHall_.push_back(ShopModels::lit(made->floor, 0.42f)); }
         const dvec3 at(H * glm::dvec4(0, 0.045, 0, 1));

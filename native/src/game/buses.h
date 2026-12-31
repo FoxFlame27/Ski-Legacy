@@ -21,6 +21,7 @@
 // something takes it over (mustTake). Online you wait at the stop for a real bus going your way and ride it (mpBoard)
 // in the seat the server gave you; bus 0 (single player's own bus, in its bay at the depot) is not used online.
 #pragma once
+#include "game/bus_lamps.h"
 #include "game/trains.h"
 #include "game/vehicles.h"
 #include <functional>
@@ -63,6 +64,12 @@ public:
   /// how far the door of the bus you ride is open (0..1)
   double doorOpen() const { return ride_.on ? fleet_[size_t(ride_.bus)].door : 0; }
   bool riding() const { return ride_.on; }
+  /// (Dec 31 2026) the lamps of every bus about: lights in the dark, brake lights, the indicators as it pulls out to overtake and back
+  /// in, and into and out of its stops (game/bus_lamps)
+  void lamps(double dt, const dvec3& cam, bool dark, std::vector<BusLamp>& out);
+  /// the side of the bus your seat is against (1 right, -1 left, 0 on the aisle)
+  int rideWall() const { return ride_.on ? wallOf(ride_.seat) : 0; }
+  int wallOf(int seat) const { return seat < 0 || size_t(seat) >= t_.bus.seats.size() ? 1 : t_.bus.seats[size_t(seat)].window ? (t_.bus.seats[size_t(seat)].p.x < 0 ? 1 : -1) : 0; }
   /// (bus_inside.cpp) the driver and the skiers riding along, in the buses near you
   void addPeople(People& people, const dvec3& cam) const;
   std::function<std::vector<int>(int bus)> takenOn;   // (multiplayer) the players' seats on a bus: nobody else sits there
@@ -202,11 +209,13 @@ private:
     bool repPass = false, repRam = false;
     // its front door (0 shut .. 1 open); turning round at a stop: how far round (0: not), from where
     double door = 0, turn = 0;
+    double lampV = 0, lampA = 0, blinkT = 0; int blink = 0;   // (its lamps: how hard it brakes; the indicator, 1 left, -1 right, on for how long)
     mutable dvec3 atWheel{1e9, 0, 0}; mutable double wheel = 0;   // (addPeople: where it was, x, z and its yaw; the driver's wheel)
     Pose from{dvec3(1e9), 0, 0}, drawn{dvec3(1e9), 0, 0};
   };
   void doorsAndTurns(double dt, const dvec3& player);
   double standsFor(const Bus& b) const;
+  void stopsBy(size_t k, double& to, double& since) const;   // (how far to its next stop, how far since the last, m)
   static glm::dmat4 frameOf(const Pose& p);
   struct Call { bool on = false; int bus = 0, from = -1, to = -1; bool in = false, gone = false; double held = 0; std::vector<Leg> way; } call_;
   std::vector<Ob> obs_;

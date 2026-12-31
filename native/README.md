@@ -7,9 +7,11 @@ A portable C++20 rewrite of Ski Legacy (the Three.js / Electron game in `../src`
 props, signs, gondola and railway stations, all 18 gondolas and chairlifts in motion, boarding and riding them, day /
 night lighting), **Phase 3** (roads, tunnels, car parks, your car, traffic, the ski buses, the Wolkenspitzbahn and
 the Legacy Express), **Phase 4** (menus, HUD, trail map, the economy and saving), **Phase 5** (races, jobs and the
-taxi, the police / prison / impound, the rescue and the hospital, chalets and build mode, people, snowmobiles, weather),
+taxi, the impound, the rescue and the hospital, chalets and build mode, people, snowmobiles, weather),
 **Phase 6** (multiplayer: a C++ client for the game's Node server over wss://) and **Phase 7** (audio from the game's
-recordings, visual polish, the Switch performance preset, packaging and the release workflow) are done. Where the port
+recordings, visual polish, the Switch performance preset, packaging and the release workflow) are done.
+**Taken out on Dec 31** (the user: "ok remove the police chase and police station that kinda stuff"): the police, the chases,
+the wanted stars and the prison; the history below still tells how they were built. Where the port
 stands against the JS game: "Status" near the end; what a Switch release still needs: "Nintendo Switch porting checklist".
 
 ---
@@ -108,7 +110,7 @@ three files as the rolling `latest-native` release.
 ### Command line
 | option | |
 |---|---|
-| `--quality switch\|super\|performance\|balanced\|high\|ultra\|superultra` (and the old `low` / `medium`) | graphics preset (Phase 8: the look, see "Graphics overhaul"; default `auto`: Balanced) (terrain LOD, shadow map, tree distances, render scale; Phase 7: texture cap / compression, triangle budget, LOD scale, NPC density, lights, simplified shaders, dynamic resolution); else the SETTINGS preset of the save. `switch` = the Nintendo Switch budget |
+| `--quality switch\|super\|performance\|balanced\|high\|ultra` (and the old `low` / `medium`) | graphics preset (Phase 8: the look, see "Graphics overhaul"; default `auto`: Balanced) (terrain LOD, shadow map, tree distances, render scale; Phase 7: texture cap / compression, triangle budget, LOD scale, NPC density, lights, simplified shaders, dynamic resolution); else the SETTINGS preset of the save. `switch` = the Nintendo Switch budget |
 | `--no-menu` | straight into the game (no main menu) |
 | `--no-intro` | no boot intro (the SKI LEGACY logo clip, Icecold Studio: `game/intro.cpp`, a port of `src/ui/intro.js`, `introclip.js`, `studioident.js`; any key, a click or a controller button skips it). It plays before the world loads (loading holds the main thread for seconds at a time), then the black loading screen fades up; never with `--no-menu`, `--autotest`, `--mptest`, `--verify-*`, `--rig-shots` |
 | `--save name.json` | another save slot (default `ski-legacy-save-v1.json` in the platform's save directory) |
@@ -136,7 +138,7 @@ whole resort); `sidecam` looks at the rider from the side while riding, `chairte
 `vehtest` starts the autotest with the Phase 3 vehicles (skipping the skiing, the hotel and the gondola), `cartest`
 straight with the cars on the player's path (see "The cars on the player's path" below), `maptest`
 straight with the trail map, `p5test` straight with the Phase 5 checks.
-`uitest` (with `--autotest --png out.png`) shows every UI screen in turn and writes `out_ui_<name>.png` (the trail map at three zooms, its legend and tooltip, the route pickers, then sample states of the race HUD / results, the WANTED box, the build catalogue, the shop, the job board, the racing stand, a card dialog and the menus), then quits; `SKI_LEGACY_UISTEP=<name>` starts at that sample screen (`SKI_LEGACY_UIONLY=1`: only it).
+`uitest` (with `--autotest --png out.png`) shows every UI screen in turn and writes `out_ui_<name>.png` (the trail map at three zooms, its legend and tooltip, the route pickers, then sample states of the race HUD / results, the build catalogue, the shop, the job board, the racing stand, a card dialog and the menus), then quits; `SKI_LEGACY_UISTEP=<name>` starts at that sample screen (`SKI_LEGACY_UIONLY=1`: only it).
 `fpview` skis the autotest's run in first person (the hands on the poles in `out.png`), `carside` looks at your car (else the nearest traffic car) from a low side view (the boots in the footwell, not under the sill).
 `introtest` with `--autotest --png out.png` draws only the boot intro's frames at fixed times (`out_intro_<ms>.png`; `SKI_LEGACY_INTRO_TIMES=50,150,...` for other times) and quits before the world loads: the frames to hold against the web game's (`SKI_LEGACY_DPR=2` for the Retina layout); without `--png` it plays the intro once in real time with its sound and prints the frame rate.
 `SKI_LEGACY_SHOT=x,y,z,tx,ty,tz` fixes the camera during the autotest's skiing phase (screenshots of a place).
@@ -177,7 +179,7 @@ back, LB / RB or Q / E switch tabs, the mouse hovers, clicks and scrolls; **M** 
 everything can be rebound under SETTINGS → CONTROLS (stored in the save).
 
 **Phase 5:** **E** at a course's start house / a bus race board / the RACING stand opens the race card, at a job board the
-offers, at a chalet's door the sale (or: go in), at the police station's / the medical centre's door a visit; **Backspace**
+offers, at a chalet's door the sale (or: go in), at the medical centre's door a visit; **Backspace**
 (d-pad down) is unused in races (no restart: you respawn at the last checkpoint after a wipeout); **T** ends a taxi shift;
 in your chalet **F** (top button) opens build mode: **[ ]** (d-pad left / right) browse the catalogue, **Space** / click
 places, **R** / the wheel turns, **Q** picks a piece up, **X** sells it, **E** toggles a lamp, **Backspace** empties your
@@ -211,7 +213,7 @@ native/
   tools/export_resort.mjs, resort_hooks.mjs  builds the resort and the transport with the game's own modules in Node,
                                              writes resort.* and transport.* (export_net.mjs: the vehicles' data)
   tools/export_play.mjs                      (Phase 5) the courses (meshes + lines, gates, checkpoints, prizes), the bus
-                                             races, the RACING stand, the job sites, taxi places, the police / hospital /
+                                             races, the RACING stand, the job sites, taxi places, the hospital /
                                              impound sites, the chalets and their plan, the furniture catalogue -> play.*
   tools/export_fonts.mjs, datafile.mjs       the UI fonts (WOFF / WOFF2 -> TTF); zstd writing + the grid filter
   tools/list_models.mjs, cmake/CopyAssets.cmake   (Phase 6) the models the game loads -> build/models.txt; the
@@ -253,7 +255,7 @@ native/
     game/                                    main loop, spawn, HUD, autotest; vehicles (models, instanced draw),
                                              drive (drive.js + the Autohaus), traffic, buses, trains (Wolkenspitzbahn,
                                              Legacy Express); (Phase 4) menus, hud, trailmap, economy (+ save); (Phase 5)
-                                             play (the shared context) / play_data, races, jobs (+ taxi), police (+ prison,
+                                             play (the shared context) / play_data, races, jobs (+ taxi), road_hits (+
                                              vehicle / people hits), rescue (+ hospital), chalets (+ build mode), interiors,
                                              people (+ PeopleSim), snowmobile, weather, shapes; (Phase 7) scenefx (lamps'
                                              light pools, car lights and plates, snowmaking, flags, snowcats); (Phase 6) mp_session
@@ -747,7 +749,7 @@ resort's skiers in your character's suit, not in your own outfit.
   pools (the L key only toggles the flag), no engine / tyre / horn sounds (audio is Phase 7), no tyre tracks *(Phase 7:
   wheels, lights, light pools, sounds, paint and plates done)*; the
   cockpit view showed the car's own interior only as far as its GLB has one (the `_full` models, your seated body with
-  its hands on the turning wheel: done since, see "The cockpit, 1:1"); paint colours of the parked / traffic cars are the models' own; the Werkstatt, the tow truck's job, police, taxi and bad
+  its hands on the turning wheel: done since, see "The cockpit, 1:1"); paint colours of the parked / traffic cars are the models' own; the Werkstatt, the tow truck's job, taxi and bad
   drivers are not ported (Phase 3; later phases and "The Autohaus, 1:1" below port most of them).
 - Knocked poles, signs, lamps and broken guardrail sections lose their colliders for 90 s but stay drawn.
 - **Traffic** turns into a car park bay and out of it without the arcs (it appears in / leaves the bay), the scenic
@@ -808,7 +810,7 @@ card once per save (`save.tutorial`), FPS; all scaled by the HUD size setting an
 (trailmap.js `buildTile`: hillshade from the north-west, rock, forest tint, contours) at two levels computed on the
 worker threads at start-up; roads (valley grey, scenic amber, access), the Wolkenspitzbahn and the Legacy Express
 (violet, dashed in tunnels), pistes in their grade colours with names zoomed in, lifts with names, huts, bus stops,
-stations, services (ski shop, tickets, Autohaus, Werkstatt, medical centre, police), car parks, summits, your car and
+stations, services (ski shop, Autohaus, Werkstatt, medical centre), car parks, summits, your car and
 you; drag / wheel or left stick / triggers to pan and zoom, R / Y back to you, a click (or confirm) marks a place
 (the HUD's waypoint points there), hover / centre tooltips, a legend.
 
@@ -878,7 +880,7 @@ world ready in 15.29 s (the trail map's relief builds on the worker threads mean
 grandstands, timing boards, floodlight masts... captured like the resort, 20 540 props and 1 233 mesh chunks with their
 colliders), the ski bus's three free races (`BusRaces`: their piste courses' meshes and the race boards beside the stops),
 the RACING stand placed by `RaceStand`'s own rules, `new Sites(...)` (jobs/sites.js: the 6 boards, 54 destinations, 1 963
-piste-side spots, the router's lifts), the taxi's 22 places (`Taxi.buildPlaces`), the police station / prison, the
+piste-side spots, the router's lifts), the taxi's 22 places (`Taxi.buildPlaces`), the
 Autohaus car park with its impound row, the heli pad and the medical centre (busRoads), the 18 chalets (`Chalets.plan`),
 the chalet's ground floor (`chaletlayout.js planLayout`) and the furniture catalogue (`build/catalog.js`). Per course: the
 line every 2 m (x, y, z, half width, heading, curvature), start / finish / checkpoints, the gates, the prize (freeworld.js
@@ -920,33 +922,15 @@ your tracks at their skill's pace (lost after 20 s over 150 m). Fail texts and s
 (taxi.js): the TAXI note on every board (a car of your own needed), the dispatcher's fare at one of the nearer places, they
 walk to your car when you stop within 16 m, the destination 900 m+ away, the tariff ($60 + $180 a km + $15 per 100 m
 climbed, $150-2,200), the time limit, tips for quick (under 70 %) and smooth (no knocks) rides, late: -25 %, a crash:
-half; knocks make them complain; a police chase ends the fare; T ends the shift.
+half; knocks make them complain; T ends the shift.
 
-**Police** (`game/police`): wanted when your car hits traffic / a parked car / a person at 25+ km/h, a patrol car at 15+,
-or speeding 40 km/h over the limit past the station; police.js TUNING and LEVELS (cars, reinforcements, road speed,
-catch-up, ram gaps, sight range, the escape time). Patrol cars (car1.glb in its POLIZEI livery, the flashing blue roof
-bar) appear out of sight 260-420 m away on the roads behind you, follow the roads while far (the lane toward you), cut
-straight at you when close (or when a road leads nowhere), ram the rear quarter while you flee (the impacts are drive.js's
-own bash: knocks, crashes, damage; hitting them raises the heat). Stop with them within 40 m: pulled over, the officer
-(police_officer_rigged.glb) walks to your window: pay $1,000 (+$500 for each earlier fine / arrest) or drive off (Nov 16: the fine's card shuts when you
-flee, getting out of the car is not running off (2.5 s, as police.js), on foot only a run is; dismissed, E at the
-officer opens it again; paid, the stop ends whatever came after it: before, "Press E to pay" stayed up while they were
-after you and you were arrested). A towed car comes back repaired (every tow, as the server clears the damage). The
-Werkstatt: stopped in its box in your damaged car, E repairs it (before, E got you out of the car first). Not
-stopping within 6 s of them reaching you: fleeing (2 stars, then a star every 48 s in sight; police.js: 36 s. Nov 16, the user: "does it go to 5 stars way too fast?": the C++ also added the hit heat on every frame of a contact, police.js once a second (a patrol car once per 1.5 s): now gated the same, and slower: hits +0.15 (0.2), a patrol car +0.3 (0.35)). Escape: out of every patrol
-car's sight (line of sight through the terrain, a road tunnel hides you) and the helicopter's: SEARCHING after 2.5 s,
-escaped after the level's time (x2.2 on foot); seen again: half the time kept. The helicopter (4+ stars or 45 s fleeing:
-heli_body.glb, 72 m up, 64 m/s) keeps over you with its searchlight cone. Arrested when boxed in (two cars within 12 m for
-10 s), stopped while fleeing with them close, or caught by the officer on foot (he runs 5.95 m/s, Nov 16: police.js's 6.9 outran your
-6.3 m/s sprint; within 1.2 m (1.5), slowed on steep ground, gives up once you are 20 m further off than he ever got
-(police.js footLoseM 45) and the next one gets out 6 s later): the ARRESTED banner (the word slamming in, red / blue at the edges), $3,000 (+$1,000 each time),
-45 s in prison. **Prison** (prison.js): the cell block as an interior (three cells behind the bars, bunks, toilets, the
-guard's desk and the visiting desk, the front office): "In prison · 0:45", walking the cell, released at the station's
-door; `save.jail` resumes a sentence after a reload; E at the station's door visits it (the visitors' book: a local
-leaderboard of visits, arrests, fines, the longest sentence). **Hits** (vehiclehits.js / peoplehits.js): traffic, the
-buses and patrol cars running into you on foot or on skis knock you over along their line (launchFor's arc), under
+(The police, its chases and the prison of the web game were taken out on Dec 31: the user, "ok remove the police chase and
+police station that kinda stuff"; an ordinary chalet stands on the station's plot.) A towed car comes back repaired (every
+tow, as the server clears the damage). The Werkstatt: stopped in its box in your damaged car, E repairs it.
+**Hits** (vehiclehits.js / peoplehits.js): traffic and the
+buses running into you on foot or on skis knock you over along their line (launchFor's arc), under
 35 km/h a bump, 35-45 km/h a strike (the second: the rescue), 45+ km/h the rescue at once; 2 s safe after; your car
-throws the village's people (they lie and get up), $12 per km/h (200-1,500) and the police. **Impound** (impound.js):
+throws the village's people (they lie and get up). **Impound** (impound.js):
 your car left empty on a road or out on the snow (not in a car park, a lay-by or the chalet village) with you 40 m+ away
 for 2 minutes is towed to the impound row of the Autohaus car park ($1,500, the wreck fee), locked until the next game day
 ("Impounded · available tomorrow"; `save.impound`). (Replaces Phase 4's 60 s / 250 m / $500.)
@@ -1011,7 +995,7 @@ meets a wall (`rayWall`) at their mount height; ceiling lamps hang from the ceil
 (X, half back), lamps on / off (E, glowing bulbs), all in `save.chalet.furniture` (the house frame).
 
 **People** (`game/people`): one renderer for every person: the six skier characters (with skis), the eight fan_*
-townsfolk and the police officer, posed from shared poses built once per character (idle and walking / running cycles in
+townsfolk, posed from shared poses built once per character (idle and walking / running cycles in
 phases, a skiing crouch, a tuck, seated, lying, waving: the skier_*_anims clips retargeted by bone name), the nearest 48
 within 220 m, the lighter LOD past 35 m, shadows within 40 m. **The townsfolk** (`game/townsfolk.cpp` + `player/fans_rig`,
 townsfolk.js / peoplesim.js / fans.js): the village's 56 people are fans.js's crowd people, not skier rigs: each fan_*
@@ -1046,7 +1030,7 @@ Autotest output (llvmpipe, 1280×720, medium; the Phase 5 lines and the summary)
 ```
 play: 20540 props, 1233 mesh chunks, 272 canvases, 11018 colliders
 play: 11 courses, 3 bus races, 6 job boards, 54 destinations, 1963 spots, 22 taxi places, 18 chalets, 45 furniture items
-people: 15 characters (6 skiers, 8 townsfolk, the police officer)
+people: 14 characters (6 skiers, 8 townsfolk)
 snowmobiles: 15 parked (5 in the village)
 world ready in 21.61 s ...
 [autotest] race: Sunny Meadow (Easy, 1317 m, 190 m drop, par 72.0 s, entry $0, 0 gates, 3 checkpoints) -> started
@@ -1057,10 +1041,6 @@ world ready in 21.61 s ...
 [autotest] job board Legacy Village: Skier down · Hasenweg · rescue · $2200 (+550 tip) · limit 810 s
 [autotest] job board Legacy Village: Guide Yuki to Adlerhorn Hütte · escort · $1190 (+360 tip) · limit 795 s
 [autotest] job: delivered: money $3275 -> $4745 (+1470; reward $1130 + tip), jobs done 0 -> 1 -> ok
-[autotest] police: wanted (fleeing 2*) at (57, 110)
-[autotest] police: ARRESTED after 32.9 s
-[autotest] police: jail timer 45.0 s -> 41.0 s, in the cell yes -> ok
-[autotest] police: released outside the station (142, 264) ok; record {"arrests":1,"fined":3000,"longest":45.0} -> ok
 [autotest] chalet: bought Chalet 1: $61745 -> $11745, inside yes -> ok
 [autotest] chalet: build mode, placed the Wingback Armchair at (-2.97, -5.03): $11745 -> $10845, 1 pieces -> ok
 [autotest] chalet: left it (outside), in the save: {"furniture":[{"id":"armchair",...}],"id":0,"layout":3,"name":"Chalet 1","owned":true,...} -> ok
@@ -1070,7 +1050,7 @@ world ready in 21.61 s ...
 [autotest] ski ok, building collision ok, gondola ride ok
 [autotest] drive ok, traffic ok, bus ok, Wolkenspitzbahn ok, Legacy Express ok
 [autotest] menus ok, settings ok, shop ok, save / reload ok, lift / car charges ok, trail map ok
-[autotest] race + records ok, job ok, police chase + jail ok, chalet + furniture ok, weather ok, snowmobile ok
+[autotest] race + records ok, job ok, chalet + furniture ok, weather ok, snowmobile ok
 [autotest] PASS
 ```
 
@@ -1086,10 +1066,7 @@ world ready in 21.61 s ...
 - **Jobs**: the people are drawn but have no lines of dialogue beyond the flash texts; the guest follows a simplified
   trail; no pack fitting to the jacket (a box on your back); no job board notice-board UI (the card dialog); the taxi's
   passengers don't sit visibly in the car and walk straight to the door; no lost & found.
-- **Police**: no roadblocks or spike strips, no PIT / T-bone choreography beyond aiming at the rear quarter, no radio
-  road names (compass only), no siren audio (Phase 7), no chalet raids, no slow motion; patrol cars don't brake for the
-  bends or avoid obstacles off the roads.
-- **Interiors**: the ski shop, the chalet (both floors) and the police station are the web game's own rooms now, with
+- **Interiors**: the ski shop and the chalet (both floors) are the web game's own rooms now, with
   their windows onto the world (see "The rooms, inside and outside, as the web game"); the build mode furnishes the
   chalet's ground floor only.
 - **Helicopter / rescue**: the landing light's
@@ -1104,7 +1081,7 @@ world ready in 21.61 s ...
   throw, not peoplehits.js's SkierRig ragdoll (crowdFall).
 - Snowmobiles are free to take (as snowmobile.js: no rental counter); the rider uses the seated rig, not skier.js's
   handlebar IK. (`-DSL_COPY_ASSETS=ON` lists every model the game loads since Phase 6.)
-- The trail map shows no races, jobs, chalets or the police yet.
+- The trail map shows no races, jobs or chalets yet.
 - Not ported yet: snowcats and ploughs, snowmaking spray, flags, the parkour mode, multiplayer bits of all of the above.
 
 ---
@@ -1114,7 +1091,7 @@ world ready in 21.61 s ...
 Multiplayer against the **existing Node server** (`server/`, unchanged: its 415 tests still pass), speaking the JS game's
 protocol exactly (`src/net/protocol.js`, `server/lib/server.js`, `docs/multiplayer.md`): JSON text frames `{ t, d, id? }`,
 answers `{ t: 'res', id, ok, d | err }`, presence rows `[ts, x, y, z, yaw, vx, vy, vz, state, crouch, lean, flags]` with
-the same state enum and flag bits (air, tuck, skis on / carried, car, lights, wreck, sled, paused, the wanted stars,
+the same state enum and flag bits (air, tuck, skis on / carried, car, lights, wreck, sled, paused,
 the wipeout's packed tumble), the server stamping pid, vehicle (`kind:id:seat`) and interior.
 
 **The network layer** (`src/net/`). `stream.h` is the one interface a console port replaces: a blocking TCP / TLS byte
@@ -1152,9 +1129,6 @@ server lets you go at once) and 4000 for a stale socket (the server holds you fo
   another of your cars: `carSwitch`; the Werkstatt: `carRepair` (the server's price); crash damage: `carDamage`; a wreck
   or a car left on a road: `tow` / `towDone` (the server's fee, its tow yard); job payouts and furniture sold back: `earn`
   (`job` / `sell`, the server's caps); races are practice races (`raceSolo` / `raceFinish`, no fee, no prize).
-- **Police**: an arrest is the server's sentence (`jail`) and then `policeArrest` (your passengers and anyone who rode
-  with you in the chase go to prison too); `arrested` jails you when the driver you rode with is caught; a sentence
-  left unserved puts you back in the cell at the next login.
 - **The world's clock and weather** from the server (the hour, the in-game day the day pass counts, the weather and its
   forecast in the HUD), and the **Wolkenspitzbahn / Legacy Express on the shared timelines** (`lineTime`: the server
   clock plus each line's speed-up): every client places every train at the same spot; nobody jumps the timetable, you
@@ -1162,7 +1136,7 @@ server lets you go at once) and 4000 for a stale socket (the server holds you fo
 - **Seats** in the server's registry on the bus / train / Express / cabin / chair you ride (`seatClaim` with the
   vehicle's seat count, `seatRelease`), so the others see you seated in it and a full vehicle says so.
 - **Car rides** (carride.js): your car out (`veh` with its spot, or driven: your presence is the car's pose with
-  steering, lights, wreck, the wanted stars) and your other cars parked (`parked`) are shown to everyone; beside another
+  steering, lights, wreck) and your other cars parked (`parked`) are shown to everyone; beside another
   player's car **E** asks the owner (`perm carRide`; they get "Allow X to get in your car?" Y / N), the server seats you
   (seat 1 front, 2.. back) and you ride in that seat of their car as it is drawn here; **E** gets out; `seatLost` (the
   owner left or took it back) puts you out. The players riding in your car sit in its seats.
@@ -1238,7 +1212,7 @@ world ready in 22.18 s: 315 terrain nodes, 1908 trees in range, 29404 resort pro
 [autotest] ski ok, building collision ok, gondola ride ok
 [autotest] drive ok, traffic ok, bus ok, Wolkenspitzbahn ok, Legacy Express ok
 [autotest] menus ok, settings ok, shop ok, save / reload ok, lift / car charges ok, trail map ok
-[autotest] race + records ok, job ok, police chase + jail ok, chalet + furniture ok, weather ok, snowmobile ok (people drawn 18)
+[autotest] race + records ok, job ok, chalet + furniture ok, weather ok, snowmobile ok (people drawn 18)
 [autotest] PASS
 ```
 

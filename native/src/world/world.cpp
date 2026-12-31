@@ -1057,7 +1057,7 @@ double World::groundHeight(double x, double z, double yHint) {
   double h = village_.yardFloor(x, z, meshHeight(x, z));
   if (roadSurface) { double r = roadSurface(x, z, h, yHint); if (!std::isnan(r)) h = r; }
   if (bankOver) h += bankOver(x, z);
-  for (auto& f : decks_) { double d = f(x, z); if (!std::isnan(d) && d > h && d <= yHint + 0.6) h = d; }
+  for (auto& q : decks_) { double d = q.f(x, z); if (!std::isnan(d) && d > h && d <= yHint + q.reach) h = d; }
   if (!ramps_.empty()) {
     auto rt = rampGrid_.find((int64_t(std::floor(x / 64)) << 32) ^ (int64_t(std::floor(z / 64)) & 0xffffffff));
     if (rt != rampGrid_.end())

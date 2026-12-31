@@ -128,6 +128,8 @@ public:
   virtual bool fileExists(const std::string& path) const = 0;
   virtual std::string saveDir() = 0;         // per-user writable directory (created on demand)
   virtual bool writeSave(const std::string& name, const std::vector<uint8_t>& data) = 0;
+  /// the same without waiting for the disk (writeSave, readSave and the end of the game wait for it)
+  virtual void writeSaveLater(const std::string& name, std::vector<uint8_t> data) { writeSave(name, data); }
   virtual bool readSave(const std::string& name, std::vector<uint8_t>& out) = 0;
 
   // user account (nickname of the signed-in user; the Switch preselects an account at boot)

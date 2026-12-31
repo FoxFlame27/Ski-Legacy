@@ -70,7 +70,7 @@ public:
   /// settings go into the stored file, and the session pushes the parts the player owns (economy.js writeSave)
   std::function<bool(Save&)> mpWrite;
   void markDirty() { dirty_ = true; }
-  /// (Phase 5) the web save's other keys in their JSON shape (records, jobs, chalet, policeRecord, impound, jail...):
+  /// (Phase 5) the web save's other keys in their JSON shape (records, jobs, chalet, impound...):
   /// the entry (created as `def` when missing or of another type); written back with the save
   nlohmann::json& data(const std::string& key, const nlohmann::json& def = nlohmann::json::object()) {
     auto it = extra_.find(key);

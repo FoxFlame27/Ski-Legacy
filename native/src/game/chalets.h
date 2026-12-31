@@ -30,6 +30,7 @@ struct UiNav;
 class Chalets {
 public:
   Chalets(PlayCtx& c, Interiors& rooms, WindowView& win);
+  class Beside* beside = nullptr;   // (furniture is loaded beside the game)
   void load(AssetManager& assets);
   bool interact(std::string& prompt, bool pressed);
   /// build mode's input (game.cpp: every frame while inside your chalet; the nav for the mouse / virtual mouse)
@@ -67,7 +68,11 @@ public:
   bool visiting() const { return visiting_ && inside(); }
 private:
   struct Fit { std::shared_ptr<Model> model; mat4 local{1}; vec3 dims{1}; };
-  const Fit* fitFor(const FurnitureDef& d);
+  /// now: loaded here and now if need be; else beside the game, and null until it is there
+  const Fit* fitFor(const FurnitureDef& d, bool now = true);
+  Fit fitOf(const FurnitureDef& d, std::shared_ptr<Model> m) const;
+  void bringFurniture();   // (your own chalet's, while you come near)
+  double broughtAt_ = 0;
   void rebuildFurniture();
   bool valid(const FurnitureDef& d, double x, double z, double rot, int skip, double& y) const;
   /// buildmode.js currentStorey: the floor you stand on (the upper one from half a metre under its floor)

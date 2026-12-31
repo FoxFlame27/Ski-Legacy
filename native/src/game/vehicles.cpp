@@ -3,6 +3,7 @@
 #include "engine/beside.h"
 #include "engine/beside_assets.h"
 #include "engine/tex_stream.h"
+#include "engine/vertex_pack.h"
 #include "game/cabin.h"
 #include "core/log.h"
 #include "engine/asset_manager.h"
@@ -13,6 +14,7 @@
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <functional>
+#include <future>
 #include <cstring>
 #include <unordered_map>
 
@@ -22,8 +24,9 @@ namespace {
 // cars.js carTemplate: real glass turned plain tinted glass (no transmission pass), tail-light glass red, lamps clear
 Material glassMat(bool red, bool clear) {
   Material m;
-  m.baseColor = vec4(hexColor(red ? "#7a0c0c" : clear ? "#c9d0d8" : "#161d24"), red ? 0.7f : clear ? 0.45f : 0.42f);
-  m.roughness = 0.06f; m.metallic = 0.15f;
+  // (a lamp's cover is as good as invisible but for what it mirrors: at 45 % of a pale grey every lamp had a cataract)
+  m.baseColor = red ? vec4(hexColor("#7a0c0c"), 0.7f) : clear ? vec4(0.02f, 0.022f, 0.025f, 0.08f) : vec4(hexColor("#161d24"), 0.42f);
+  m.roughness = 0.06f; m.metallic = 0; m.clearcoat = 1;
   m.alpha = Material::Alpha::Blend;
   m.doubleSided = true;
   return m;
@@ -34,9 +37,24 @@ std::shared_ptr<Model> withHidden(const std::shared_ptr<Model>& base, const std:
   for (auto& n : m->nodes) for (auto& h : hide) if (n.name == h) n.s = vec3(0);
   return m;
 }
+// What the models' files say about their wheels, put right: rims as white as plaster are silver, a tyre is rubber (three of
+// the cars had it as polished metal)
+void wheelMaterials(Model& m) {
+  for (Material& q : m.materials) {
+    std::string n = q.name;
+    for (char& c : n) c = char(std::tolower(uint8_t(c)));
+    auto has = [&](const char* k) { return n.find(k) != std::string::npos; };
+    if (has("rim") && !has("trim") && !has("blur") && q.metallic > 0.5f) {
+      const float l = std::max(q.baseColor.x, std::max(q.baseColor.y, q.baseColor.z));
+      if (l > 0.6f) { const vec3 c = vec3(q.baseColor) * (0.42f / l) * vec3(0.98f, 1.f, 1.03f); q.baseColor = vec4(c, q.baseColor.w); }
+      q.roughness = std::clamp(q.roughness, 0.24f, 0.5f);
+    } else if ((has("tire") || has("tyre") || has("rubber")) && !has("rim")) { q.metallic = 0; q.roughness = std::max(q.roughness, 0.8f); }
+  }
+}
 } // namespace
 
-static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steerSpec, bool mid = false);
+struct CarCopies;
+static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steerSpec, std::future<CarCopies>& copies);
 
 // Some of the models' trim, leather and dashboards are marked as see-through in their files although their pictures are
 // solid: drawn as glass they were pale grey sheets one behind the other in the wrong order, and the roof stood open.
@@ -165,95 +183,140 @@ void VehicleModels::init(gfx::Device& dev, AssetManager& assets, Transport& t, c
   dev_ = &dev; assets_ = &assets; t_ = &t; fonts_ = &fonts;
 }
 
-/// A car from afar (the traffic and the car parks past 70 m, where a pixel is 5 cm and more): what shares a picture is one
-/// part, the plain colours are one too, each in its corners, and nothing strays more than 2 cm from the shape. The models
-/// come in as many pieces as whoever made them left (the RS6: 746, every one a draw, for each kind of car in the street)
-static std::shared_ptr<Model> farCar(gfx::Device& dev, const Model& m, const mat4& fit, const std::string& name) {
+namespace {
+// a car in few parts: what shares a picture is one, the plain colours are one too, each in its corners. The models come in
+// as many pieces as whoever made them left (the RS6: 746, every one a draw, for each kind of car in the street)
+struct FewParts {
   struct Part { Geo g; Material mat; bool plain = false; double area = 0, metal = 0, rough = 0; };
   std::vector<Part> parts;
   std::map<std::pair<int, int>, size_t> of;
+  size_t was = 0, now = 0;
+
+  // (id: the material's number; V: 8 floats a corner; G: where the piece stands)
+  // (C: how open each corner stands, null: not known)
+  void add(const Material& q, int id, const float* V, size_t n, const std::vector<uint32_t>& I, const mat4& G, const vec3* C = nullptr) {
+    const float det = glm::determinant(mat3(G));
+    if (std::fabs(det) < 1e-12f || I.empty()) return;   // (hidden)
+    const mat3 N = glm::transpose(glm::inverse(mat3(G)));
+    const bool plain = q.alpha == Material::Alpha::Opaque && !q.baseTex && !q.mrTex && !q.normalTex && !q.emissiveTex && !q.paint && q.emissive == vec3(0) && q.glow == 0;
+    const std::pair<int, int> key = plain ? std::pair<int, int>(-1 - int(q.shading), (q.metallic > 0.5f ? 2 : 0) + (q.roughness < 0.35f ? 1 : 0)) : std::pair<int, int>(id, 0);
+    auto it = of.find(key);
+    if (it == of.end()) { it = of.emplace(key, parts.size()).first; parts.push_back({}); parts.back().mat = q; parts.back().plain = plain; }
+    Part& P = parts[it->second];
+    P.mat.doubleSided = P.mat.doubleSided || q.doubleSided;
+    P.mat.ownShade = C && !plain && q.alpha == Material::Alpha::Opaque;
+    const uint32_t base = uint32_t(P.g.pos.size());
+    const vec3 col = plain ? vec3(q.baseColor) : vec3(1);
+    for (size_t v = 0; v < n; v++, V += 8) {
+      const vec3 nn = N * vec3(V[3], V[4], V[5]);
+      const float l = glm::length(nn);
+      P.g.pos.push_back(vec3(G * vec4(V[0], V[1], V[2], 1)));
+      P.g.nor.push_back(l > 1e-12f ? nn / l : vec3(0, 1, 0));
+      P.g.uv.push_back(vec2(V[6], V[7]));
+      P.g.col.push_back(!C ? col : plain ? col * (0.12f + 0.88f * C[v].x) : P.mat.ownShade ? vec3(C[v].x) : vec3(1));
+    }
+    for (size_t t = 0; t + 2 < I.size(); t += 3) {
+      const uint32_t a = base + I[t], b = base + I[t + (det < 0 ? 2 : 1)], c = base + I[t + (det < 0 ? 1 : 2)];
+      const double A = 0.5 * double(glm::length(glm::cross(P.g.pos[b] - P.g.pos[a], P.g.pos[c] - P.g.pos[a])));
+      P.area += A; P.metal += A * q.metallic; P.rough += A * q.roughness;
+      P.g.idx.insert(P.g.idx.end(), {a, b, c});
+    }
+  }
+  void add(const Material& q, int id, const Geo& g, const vec3& at) {
+    std::vector<float> V;
+    V.reserve(g.pos.size() * 8);
+    for (size_t i = 0; i < g.pos.size(); i++) V.insert(V.end(), {g.pos[i].x, g.pos[i].y, g.pos[i].z, g.nor[i].x, g.nor[i].y, g.nor[i].z, g.uv[i].x, g.uv[i].y});
+    add(q, id, V.data(), g.pos.size(), g.idx, glm::translate(mat4(1), at), g.col.size() == g.pos.size() ? g.col.data() : nullptr);
+  }
+  // nothing strays more than `err` metres from the shape
+  void thin(float err) {
+    was = now = 0;
+    for (Part& P : parts) {
+      Geo& g = P.g;
+      if (g.idx.empty()) continue;
+      struct Corner { float f[11]; };
+      std::vector<Corner> C(g.pos.size());
+      for (size_t i = 0; i < C.size(); i++) {
+        const float f[11] = {g.pos[i].x, g.pos[i].y, g.pos[i].z, g.nor[i].x, g.nor[i].y, g.nor[i].z, g.uv[i].x, g.uv[i].y, g.col[i].x, g.col[i].y, g.col[i].z};
+        std::copy(f, f + 11, C[i].f);
+      }
+      std::vector<uint32_t> remap(C.size());
+      const size_t nu = meshopt_generateVertexRemap(remap.data(), g.idx.data(), g.idx.size(), C.data(), C.size(), sizeof(Corner));
+      std::vector<Corner> U(nu);
+      std::vector<uint32_t> I(g.idx.size()), S(g.idx.size());
+      meshopt_remapVertexBuffer(U.data(), C.data(), C.size(), sizeof(Corner), remap.data());
+      meshopt_remapIndexBuffer(I.data(), g.idx.data(), g.idx.size(), remap.data());
+      const float tw = P.mat.baseTex ? 0.5f : 0.f, cw = P.plain ? 0.02f : P.mat.ownShade ? 0.004f : 0.f, w[8] = {0.01f, 0.01f, 0.01f, tw, tw, cw, cw, cw};
+      const size_t n = meshopt_simplifyWithAttributes(S.data(), I.data(), I.size(), U[0].f, nu, sizeof(Corner), U[0].f + 3, sizeof(Corner), w, 8, nullptr, 0, err,
+                                                      meshopt_SimplifyErrorAbsolute | meshopt_SimplifyPrune, nullptr);
+      was += I.size() / 3; now += n / 3;
+      Geo r;
+      if (n) {
+        S.resize(n);
+        meshopt_optimizeVertexCache(S.data(), S.data(), S.size(), nu);
+        std::vector<uint32_t> fetch(nu);
+        const size_t nv = meshopt_optimizeVertexFetchRemap(fetch.data(), S.data(), S.size(), nu);
+        std::vector<Corner> K(nv);
+        meshopt_remapVertexBuffer(K.data(), U.data(), nu, sizeof(Corner), fetch.data());
+        meshopt_remapIndexBuffer(S.data(), S.data(), S.size(), fetch.data());
+        r.idx = std::move(S);
+        for (const Corner& c : K) {
+          r.pos.push_back({c.f[0], c.f[1], c.f[2]}); r.nor.push_back({c.f[3], c.f[4], c.f[5]}); r.uv.push_back({c.f[6], c.f[7]}); r.col.push_back({c.f[8], c.f[9], c.f[10]});
+        }
+      }
+      g = std::move(r);
+    }
+  }
+  std::vector<std::pair<Geo, Material>> out() const {
+    std::vector<std::pair<Geo, Material>> o;
+    for (const Part& P : parts) {
+      if (P.g.idx.empty()) continue;
+      Material q = P.mat;
+      q.vertexColor = P.plain;
+      if (P.plain) {
+        q.baseColor = vec4(1);
+        if (P.area > 0) { q.metallic = float(P.metal / P.area); q.roughness = float(P.rough / P.area); }
+      }
+      o.push_back({P.g, q});
+    }
+    return o;
+  }
+};
+const std::vector<float> FAR_ERRS = {0.05f, 0.12f, 0.30f}, MID_ERRS = {0.02f, 0.05f}, WHEEL_ERRS = {0.004f, 0.012f, 0.035f};
+} // namespace
+
+/// The two lighter copies of a car (made on a worker): its body from 14 m on (nothing strays more than 8 mm; the wheels go on
+/// turning beside it), and all of it from 70 m, where a pixel is 5 cm and more (2 cm)
+struct CarCopies { FewParts mid, far; };
+struct CopyJobs { std::vector<std::pair<std::string, std::future<CarCopies>>> of; };
+static std::shared_ptr<Model> buildFar(gfx::Device& dev, const FewParts& f, const std::string& name) {
+  auto o = f.out();
+  if (o.empty()) return nullptr;
+  SL_INFO("vehicles: %s from afar: %zu parts, %zu -> %zu triangles", name.c_str(), o.size(), f.was, f.now);
+  return buildModel(dev, o, name + "_far", false, FAR_ERRS);
+}
+static std::shared_ptr<Model> buildMid(gfx::Device& dev, const FewParts& f, const std::string& name) {
+  auto o = f.out();
+  if (o.empty()) return nullptr;
+  SL_INFO("vehicles: %s from a few steps: %zu parts, %zu -> %zu triangles", name.c_str(), o.size(), f.was, f.now);
+  return buildModel(dev, o, name + "_bodymid", true, MID_ERRS);
+}
+// (a car whose wheels were not found: all of it from afar, in one go)
+static std::shared_ptr<Model> farCar(gfx::Device& dev, const Model& m, const mat4& fit, const std::string& name) {
+  FewParts f;
   Pose rest;
   m.restPose(rest);
   m.finishPose(rest);
   for (size_t ni = 0; ni < m.nodes.size(); ni++) {
     const Node& nd = m.nodes[ni];
     if (nd.mesh < 0 || size_t(nd.mesh) >= m.meshes.size()) continue;
-    const mat4 G = fit * rest.global[ni];
-    const float det = glm::determinant(mat3(G));
-    if (std::fabs(det) < 1e-12f) continue;   // (hidden)
-    const mat3 N = glm::transpose(glm::inverse(mat3(G)));
     for (const Primitive& p : m.meshes[size_t(nd.mesh)].primitives) {
       if (!p.cpuVerts || !p.cpuIdx || p.skinned || p.material < 0 || size_t(p.material) >= m.materials.size()) return nullptr;
-      const auto& V = *p.cpuVerts;
-      const auto& I = *p.cpuIdx;
-      if (I.empty()) continue;
-      const Material& q = m.materials[size_t(p.material)];
-      const bool plain = q.alpha == Material::Alpha::Opaque && !q.baseTex && !q.mrTex && !q.normalTex && !q.emissiveTex && !q.paint && q.emissive == vec3(0) && q.glow == 0;
-      const std::pair<int, int> key = plain ? std::pair<int, int>(-1 - int(q.shading), (q.metallic > 0.5f ? 2 : 0) + (q.roughness < 0.35f ? 1 : 0)) : std::pair<int, int>(p.material, 0);
-      auto it = of.find(key);
-      if (it == of.end()) { it = of.emplace(key, parts.size()).first; parts.push_back({}); parts.back().mat = q; parts.back().plain = plain; }
-      Part& P = parts[it->second];
-      P.mat.doubleSided = P.mat.doubleSided || q.doubleSided;
-      const uint32_t base = uint32_t(P.g.pos.size());
-      const vec3 col = plain ? vec3(q.baseColor) : vec3(1);
-      for (size_t v = 0; v + 7 < V.size(); v += 8) {
-        const vec3 n = N * vec3(V[v + 3], V[v + 4], V[v + 5]);
-        const float l = glm::length(n);
-        P.g.pos.push_back(vec3(G * vec4(V[v], V[v + 1], V[v + 2], 1)));
-        P.g.nor.push_back(l > 1e-12f ? n / l : vec3(0, 1, 0));
-        P.g.uv.push_back(vec2(V[v + 6], V[v + 7]));
-        P.g.col.push_back(col);
-      }
-      for (size_t t = 0; t + 2 < I.size(); t += 3) {
-        const uint32_t a = base + I[t], b = base + I[t + (det < 0 ? 2 : 1)], c = base + I[t + (det < 0 ? 1 : 2)];
-        const double A = 0.5 * double(glm::length(glm::cross(P.g.pos[b] - P.g.pos[a], P.g.pos[c] - P.g.pos[a])));
-        P.area += A; P.metal += A * q.metallic; P.rough += A * q.roughness;
-        P.g.idx.insert(P.g.idx.end(), {a, b, c});
-      }
+      f.add(m.materials[size_t(p.material)], p.material, p.cpuVerts->data(), p.cpuVerts->size() / 8, *p.cpuIdx, fit * rest.global[ni]);
     }
   }
-  std::vector<std::pair<Geo, Material>> out;
-  size_t was = 0, now = 0;
-  for (Part& P : parts) {
-    Geo& g = P.g;
-    if (g.idx.empty()) continue;
-    if (P.plain) {
-      P.mat.baseColor = vec4(1); P.mat.vertexColor = true;
-      if (P.area > 0) { P.mat.metallic = float(P.metal / P.area); P.mat.roughness = float(P.rough / P.area); }
-    }
-    struct Corner { float f[11]; };
-    std::vector<Corner> C(g.pos.size());
-    for (size_t i = 0; i < C.size(); i++) {
-      const float f[11] = {g.pos[i].x, g.pos[i].y, g.pos[i].z, g.nor[i].x, g.nor[i].y, g.nor[i].z, g.uv[i].x, g.uv[i].y, g.col[i].x, g.col[i].y, g.col[i].z};
-      std::copy(f, f + 11, C[i].f);
-    }
-    std::vector<uint32_t> remap(C.size());
-    const size_t nu = meshopt_generateVertexRemap(remap.data(), g.idx.data(), g.idx.size(), C.data(), C.size(), sizeof(Corner));
-    std::vector<Corner> U(nu);
-    std::vector<uint32_t> I(g.idx.size()), S(g.idx.size());
-    meshopt_remapVertexBuffer(U.data(), C.data(), C.size(), sizeof(Corner), remap.data());
-    meshopt_remapIndexBuffer(I.data(), g.idx.data(), g.idx.size(), remap.data());
-    const float tw = P.mat.baseTex ? 0.5f : 0.f, cw = P.plain ? 0.02f : 0.f, w[8] = {0.01f, 0.01f, 0.01f, tw, tw, cw, cw, cw};
-    const size_t n = meshopt_simplifyWithAttributes(S.data(), I.data(), I.size(), U[0].f, nu, sizeof(Corner), U[0].f + 3, sizeof(Corner), w, 8, nullptr, 0, 0.02f,
-                                                    meshopt_SimplifyErrorAbsolute | meshopt_SimplifyPrune, nullptr);
-    was += I.size() / 3; now += n / 3;
-    if (!n) continue;
-    S.resize(n);
-    std::vector<uint32_t> fetch(nu);
-    const size_t nv = meshopt_optimizeVertexFetchRemap(fetch.data(), S.data(), S.size(), nu);
-    std::vector<Corner> F(nv);
-    meshopt_remapVertexBuffer(F.data(), U.data(), nu, sizeof(Corner), fetch.data());
-    meshopt_remapIndexBuffer(S.data(), S.data(), S.size(), fetch.data());
-    Geo r;
-    r.idx = std::move(S);
-    for (const Corner& c : F) {
-      r.pos.push_back({c.f[0], c.f[1], c.f[2]}); r.nor.push_back({c.f[3], c.f[4], c.f[5]}); r.uv.push_back({c.f[6], c.f[7]}); r.col.push_back({c.f[8], c.f[9], c.f[10]});
-    }
-    out.push_back({std::move(r), P.mat});
-  }
-  if (out.empty()) return nullptr;
-  SL_INFO("vehicles: %s from afar: %zu parts, %zu -> %zu triangles", name.c_str(), out.size(), was, now);
-  return buildModel(dev, out, name + "_far", false);
+  f.thin(0.02f);
+  return buildFar(dev, f, name);
 }
 
 // one car: its model whole, whatever the preset's triangle budget (a cabin thinned out is shards of chrome)
@@ -269,6 +332,7 @@ bool VehicleModels::loadCar(const CarSpec& s) {
   auto m = withHidden(base, s.hide);
   nPlate_ += dropTriangles(dev, *m, s.fit, s.plateTris);
   for (const auto& g : s.glass) if (g.i >= 0 && size_t(g.i) < m->materials.size()) { Material gm = glassMat(g.red, g.clear); gm.name = m->materials[size_t(g.i)].name; m->materials[size_t(g.i)] = gm; }
+  wheelMaterials(*m);
   VehicleModel vm;
   vm.model = m; vm.fit = s.fit; vm.size = s.size;
   vm.hasPlates = s.hasPlates; vm.plates = s.plates;
@@ -278,13 +342,27 @@ bool VehicleModels::loadCar(const CarSpec& s) {
   vm.lampR = vec3(s.size.x * 0.36f, 0.85f, -s.size.z * 0.5f + 0.1f);
   if (s.hasSteer) { vm.steerKnown = true; vm.steerC = s.steerC; vm.steerTilt = s.steerTilt; vm.steerRimR = s.steerRimR; }
   solidTrim(*m, s);
-  vm.far = farCar(dev, *m, s.fit, s.name);
-  splitWheels(dev, vm, &s, assets_->triangleBudget > 0);
+  std::future<CarCopies> copies;
+  splitWheels(dev, vm, &s, copies);
+  if (!copies.valid()) vm.far = farCar(dev, *m, s.fit, s.name);
   for (auto& mesh : base->meshes) for (auto& p : mesh.primitives) { p.cpuVerts.reset(); p.cpuIdx.reset(); }
   base->images.clear(); m->images.clear();
   for (auto& mesh : m->meshes) for (auto& p : mesh.primitives) { p.cpuVerts.reset(); p.cpuIdx.reset(); }
   cars_[s.name] = vm;
+  if (copies.valid()) { if (!copies_) copies_ = std::make_shared<CopyJobs>(); copies_->of.push_back({s.name, std::move(copies)}); }
   return true;
+}
+
+// (their lighter copies are worked out beside the loading)
+void VehicleModels::takeCopies() {
+  if (!copies_) return;
+  for (auto& [name, job] : copies_->of) {
+    const CarCopies c = job.get();
+    VehicleModel& vm = cars_[name];
+    vm.bodyMid = buildMid(*dev_, c.mid, name);
+    vm.far = buildFar(*dev_, c.far, name);
+  }
+  copies_.reset();
 }
 
 void VehicleModels::load(gfx::Device& dev, AssetManager& assets, Transport& t, Resort& resort) {
@@ -293,6 +371,7 @@ void VehicleModels::load(gfx::Device& dev, AssetManager& assets, Transport& t, R
   mo.lodRatios = {0.12f};
   init(dev, assets, t, resort.fonts());
   for (const CarSpec& s : t.cars) loadCar(s);
+  takeCopies();
   int nSplit = 0;
   for (const auto& [n, vm] : cars_) nSplit += vm.split();
   if (t.bus.ok) {
@@ -406,12 +485,15 @@ VehicleModel VehicleModels::loadFull(gfx::Device& dev, AssetManager& assets, con
       const size_t nPlate = dropTriangles(dev, *m, s.fit, s.plateTris);
       SL_INFO("vehicles: %s: %zu triangles of its own number plates left out", s.name.c_str(), nPlate);
       for (const auto& g : s.glass) if (g.i >= 0 && size_t(g.i) < m->materials.size()) { Material gm = glassMat(g.red, g.clear); gm.name = m->materials[size_t(g.i)].name; m->materials[size_t(g.i)] = gm; }
+      wheelMaterials(*m);
       vm.model = m; vm.fit = s.fit; vm.size = s.size;
       if (const VehicleModel* b = car(baseName)) { vm.hasPlates = b->hasPlates; vm.plates = b->plates; vm.lampF = b->lampF; vm.lampR = b->lampR; vm.far = b->far; }
       if (s.hasSteer) { vm.steerKnown = true; vm.steerC = s.steerC; vm.steerTilt = s.steerTilt; vm.steerRimR = s.steerRimR; }
       vm.spec = &s;
       solidTrim(*m, s);
-      splitWheels(dev, vm, &s);
+      std::future<CarCopies> copies;
+      splitWheels(dev, vm, &s, copies);
+      if (copies.valid()) vm.bodyMid = buildMid(dev, copies.get().mid, s.name);
       for (auto& mesh : base->meshes) for (auto& p : mesh.primitives) { p.cpuVerts.reset(); p.cpuIdx.reset(); }
       base->images.clear(); m->images.clear();
       for (auto& mesh : m->meshes) for (auto& p : mesh.primitives) { p.cpuVerts.reset(); p.cpuIdx.reset(); }
@@ -459,7 +541,7 @@ void VehicleModels::setBusGlassInside(bool in) {
   if (!bus.model || int(in) == busGlassIn_) return;
   busGlassIn_ = int(in);
   for (Model* q : {bus.model.get(), busDoor.get()}) if (q)
-    for (int i : busGlassMats_) q->materials[size_t(i)].baseColor = in ? vec4(hexColor("#6f8796"), 0.16f) : vec4(hexColor("#0e151b"), 0.82f);
+    for (int i : busGlassMats_) q->materials[size_t(i)].baseColor = in ? vec4(hexColor("#1c262c"), 0.16f) : vec4(hexColor("#0e151b"), 0.82f);
 }
 
 void VehicleModels::setCabinLight(float k) {
@@ -495,7 +577,7 @@ const VehicleModel* VehicleModels::dressed(const VehicleModel* vm, int finish, c
       auto m = std::make_shared<Model>(*src);
       m->sameShape();
       for (auto* list : {&m->materials, &m->lodMaterials})
-        for (Material& q : *list) if (q.paint == 1) { q.roughness = FIN[finish][0]; q.metallic = FIN[finish][1]; q.clearcoat = FIN[finish][2]; }
+        for (Material& q : *list) if (q.paint == 1) { q.roughness = FIN[finish][0]; q.metallic = FIN[finish][1]; q.clearcoat = FIN[finish][2] > 0 ? FIN[finish][2] : -1.f; }
       return m;
     };
     out->model = paint(vm->model);
@@ -518,7 +600,8 @@ const VehicleModel* VehicleModels::dressed(const VehicleModel* vm, int finish, c
       m->sameShape();
       for (Material& q : m->materials) {
         if (tyre(q.name)) continue;
-        q.baseColor = vec4(vec3(q.baseColor) * lin, q.baseColor.w);
+        // (a plain rim: the colour picked, not that colour on its own silver)
+        q.baseColor = vec4(!q.baseTex && q.metallic > 0.5f ? lin : vec3(q.baseColor) * lin, q.baseColor.w);
         if (black) q.roughness = std::min(q.roughness, 0.3f);
       }
       w.model = m;
@@ -556,22 +639,19 @@ const VehicleModel* VehicleModels::dented(const VehicleModel* vm, uint64_t owner
         uint8_t* o = &vb[i * 28];
         vec3 pos;
         std::memcpy(&pos, o, 12);
-        const int8_t* nn = reinterpret_cast<const int8_t*>(o + 12);
-        vec3 nor = vec3(float(nn[0]), float(nn[1]), float(nn[2])) / 127.f;
+        uint32_t nn;
+        std::memcpy(&nn, o + 12, 4);
+        vec3 nor = unpackNormal(nn);
         const vec3 p0 = pos;
         for (const Dent& D : dents) dentVertex(D, pos, nor);
         if (pos == p0) continue;
         moved++;
         std::memcpy(o, &pos, 12);
-        int8_t w[3];
-        for (int k = 0; k < 3; k++) w[k] = int8_t(std::lround(std::clamp(nor[k], -1.f, 1.f) * 127.f));
-        std::memcpy(o + 12, w, 3);
+        nn = packNormal(nor);
+        std::memcpy(o + 12, &nn, 4);
       }
       p.vbo = dev_->createBuffer(gfx::BufferUsage::Vertex, vb.data(), vb.size());
-      const uint32_t st = 28;
-      p.input = dev_->createVertexInput({{0, 0, 3, gfx::AttribType::Float, false, 0, st}, {1, 0, 3, gfx::AttribType::Byte, true, 12, st},
-                                         {2, 0, 2, gfx::AttribType::Float, false, 16, st}, {7, 0, 3, gfx::AttribType::UByte, true, 24, st}},
-                                        {p.vbo}, p.ibo);
+      p.input = dev_->createVertexInput(vertexLayout(p), {p.vbo}, p.ibo);
       E.c.bufs.push_back(p.vbo); E.c.ins.push_back(p.input);   // (this copy's own: freeDented)
     }
   body->name = vm->body->name + "_dented";
@@ -631,7 +711,7 @@ vec4 rimColor(const std::string& id) {
   return vec4(1, 1, 1, 0);
 }
 
-void VehicleDraw::addCar(const VehicleModel& vm, const glm::dmat4& M, int lod, const vec4& tint, double spin, double steer, double wheelTurn, const vec4& rim) {
+void VehicleDraw::addCar(const VehicleModel& vm, const glm::dmat4& M, int lod, const vec4& tint, double spin, double steer, double wheelTurn, const vec4& rim, const double* up) {
   if (!vm.ok()) return;
   if (lod > 0 && vm.far) { add(vm.far.get(), M, 1, tint); return; }
   if (lod > 0 || !vm.split()) { add(vm.model.get(), M * glm::dmat4(vm.fit), lod, tint); return; }
@@ -645,8 +725,9 @@ void VehicleDraw::addCar(const VehicleModel& vm, const glm::dmat4& M, int lod, c
     add(vm.steer.get(), S, 0, inside ? vec4(glm::normalize(vec3(M[2])), 0) : tint);
   }
   for (const auto& w : vm.wheels) {
-    glm::dmat4 W = M * glm::translate(glm::dmat4(1), dvec3(w.c));
+    glm::dmat4 W = M * glm::translate(glm::dmat4(1), dvec3(w.c) + dvec3(0, up ? up[w.at()] : 0.0, 0));
     if (w.front && steer != 0) W = W * glm::rotate(glm::dmat4(1), steer, dvec3(0, 1, 0));
+    if (w.hub) add(w.hub.get(), W, 0, vec4(1, 1, 1, 0));
     if (spin != 0) W = W * glm::rotate(glm::dmat4(1), spin * (0.34 / std::max(0.2f, w.r)), dvec3(1, 0, 0));
     add(w.model.get(), W, 0, rim);   // (the rims' own tint: the wheels carry no body paint, splitWheels keeps that on the body)
   }
@@ -734,7 +815,7 @@ static void roundOff(std::vector<Geo>& gs, const std::vector<char>& on, const st
           if (l > 0.0005f && std::fabs(bow) > 0.0003f && l < 0.22f * glm::length(e) && glm::dot(A.n, B.n) > -0.2f) {
             const vec3 p = (g.pos[a] + g.pos[b]) * 0.5f + off, n = glm::normalize(A.n + B.n);
             r = int64_t(g.pos.size());
-            g.pos.push_back(p); g.nor.push_back(n); g.uv.push_back((g.uv[a] + g.uv[b]) * 0.5f); g.col.push_back(vec3(1));
+            g.pos.push_back(p); g.nor.push_back(n); g.uv.push_back((g.uv[a] + g.uv[b]) * 0.5f); g.col.push_back((g.col[a] + g.col[b]) * 0.5f);
             K.key.push_back(key(p)); K.at.push_back(~0u);
             fresh.push_back({uint32_t(gi), uint32_t(r), n});
           }
@@ -762,9 +843,111 @@ static void roundOff(std::vector<Geo>& gs, const std::vector<char>& on, const st
   }
 }
 
-static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steerSpec, bool mid) {
+namespace {
+struct Tri { vec3 p[3], n[3]; vec2 uv[3]; float open[3]; uint64_t key[3]; int mat; bool named; };   // key: the source vertex (shared ones stay shared); open: 1 .. 0 deep in a gap (the length of the file's normals: tools/cars/shade_normals.mjs)
+struct Wh { vec3 mn{1e30f}, mx{-1e30f}; int n = 0; vec3 c{0}; float r = 0, hw = 0; bool ok = false; };   // (quadrants: bit 0 x > 0, bit 1 z > 0, the front)
+}
+// Which triangles are a wheel, by how the model hangs together: the tyre is the round piece that stands on the ground in
+// its corner, and whatever lies wholly inside its cylinder is the wheel's. Everything else (the arch, its liner, the
+// chassis) stays on the body in one piece: cutting it along the cylinder tore teeth out of the arches and the rims.
+// of: per triangle -1 the body, 0..3 the wheel in that quadrant, 4..7 its brake caliper. False: no clear tyres.
+static bool wheelPieces(const std::vector<Tri>& tris, float W, float L, Wh (&q)[4], std::vector<int8_t>& of) {
+  auto corner = [&](const vec3& p) { return std::fabs(p.x) > W * 0.2f && std::fabs(p.z) > L * 0.13f && p.y < 1.2f; };
+  auto quad = [](const vec3& p) { return (p.x > 0 ? 1 : 0) | (p.z > 0 ? 2 : 0); };
+  auto key = [](const vec3& p) {
+    const int64_t x = int64_t(std::lround(p.x * 5000.f)), y = int64_t(std::lround(p.y * 5000.f)), z = int64_t(std::lround(p.z * 5000.f));
+    return (uint64_t(x & 0x1fffff) << 42) | (uint64_t(y & 0x1fffff) << 21) | uint64_t(z & 0x1fffff);
+  };
+  std::vector<uint32_t> in, half;
+  for (size_t i = 0; i < tris.size(); i++) { const int n = corner(tris[i].p[0]) + corner(tris[i].p[1]) + corner(tris[i].p[2]); if (n == 3) in.push_back(uint32_t(i)); else if (n) half.push_back(uint32_t(i)); }
+  if (in.size() < 200) return false;
+  // joined corners: one piece
+  FlatMap<uint32_t> no(in.size());
+  std::vector<uint32_t> up;
+  auto root = [&](uint32_t a) { while (up[a] != a) a = up[a] = up[up[a]]; return a; };
+  std::vector<uint32_t> first(in.size());
+  for (size_t i = 0; i < in.size(); i++) {
+    uint32_t v[3];
+    for (int k = 0; k < 3; k++) { bool fresh; uint32_t& id = no.at(key(tris[in[i]].p[k]), fresh); if (fresh) { id = uint32_t(up.size()); up.push_back(id); } v[k] = root(id); }
+    const uint32_t a = std::min({v[0], v[1], v[2]});
+    for (uint32_t b : v) up[root(b)] = root(a);
+    first[i] = a;
+  }
+  struct Piece { vec3 lo{1e30f}, hi{-1e30f}; uint32_t n = 0, arc = 0; bool cut = false; int wheel = -1; float r0 = 1e9f, r1 = 0, side = 0; };
+  std::vector<int32_t> at(up.size(), -1);
+  std::vector<Piece> ps;
+  std::vector<uint32_t> of1(in.size());
+  for (size_t i = 0; i < in.size(); i++) {
+    int32_t& p = at[root(first[i])];
+    if (p < 0) { p = int32_t(ps.size()); ps.emplace_back(); }
+    of1[i] = uint32_t(p);
+    Piece& P = ps[size_t(p)];
+    P.n++;
+    for (const vec3& v : tris[in[i]].p) { P.lo = glm::min(P.lo, v); P.hi = glm::max(P.hi, v); }
+  }
+  for (uint32_t i : half) for (const vec3& v : tris[i].p) if (corner(v)) if (const uint32_t* id = no.find(key(v))) if (const int32_t p = at[root(*id)]; p >= 0) ps[size_t(p)].cut = true;
+  int tyre[4] = {-1, -1, -1, -1};
+  for (size_t i = 0; i < ps.size(); i++) {
+    const Piece& P = ps[i];
+    const vec3 d = P.hi - P.lo;
+    if (P.cut || P.n < 40 || P.lo.y > 0.06f || d.y < 0.5f || d.y > 1.15f || std::fabs(d.y - d.z) > 0.06f || d.x > 0.45f || quad(P.lo) != quad(P.hi)) continue;
+    int& t = tyre[quad(P.lo)];
+    if (t < 0 || d.y > ps[size_t(t)].hi.y - ps[size_t(t)].lo.y) t = int(i);
+  }
+  for (int k = 0; k < 4; k++) {
+    if (tyre[k] < 0) return false;
+    const Piece& P = ps[size_t(tyre[k])];
+    Wh& w = q[k];
+    w.r = (P.hi.z - P.lo.z) * 0.5f;   // (across: a tyre may stand a little flat)
+    w.c = vec3((P.lo.x + P.hi.x) * 0.5f, P.hi.y - w.r, (P.lo.z + P.hi.z) * 0.5f);
+    w.hw = (P.hi.x - P.lo.x) * 0.5f; w.ok = true;
+  }
+  // what lies wholly inside a tyre's cylinder (a hand's breadth further in for the disc and the hub), and how far round
+  // the axle it goes
+  for (size_t i = 0; i < in.size(); i++) {
+    Piece& P = ps[of1[i]];
+    if (P.cut || quad(P.lo) != quad(P.hi)) continue;
+    const Wh& w = q[quad(P.lo)];
+    if (P.lo.x < w.c.x - w.hw - 0.12f || P.hi.x > w.c.x + w.hw + 0.12f || P.lo.y < w.c.y - w.r - 0.02f || P.hi.y > w.c.y + w.r + 0.02f || P.lo.z < w.c.z - w.r - 0.02f || P.hi.z > w.c.z + w.r + 0.02f) continue;
+    P.wheel = quad(P.lo);
+    for (const vec3& v : tris[in[i]].p) {
+      const float y = v.y - w.c.y, z = v.z - w.c.z, r = std::sqrt(y * y + z * z);
+      P.r0 = std::min(P.r0, r); P.r1 = std::max(P.r1, r);
+      if (r > 0.03f) P.arc |= 1u << (int((std::atan2(y, z) / 6.2831853f + 1) * 32) & 31);
+    }
+  }
+  std::vector<int8_t> part(ps.size(), -1);
+  for (size_t i = 0; i < ps.size(); i++) { const Piece& P = ps[i]; if (P.wheel >= 0 && (int(i) == tyre[P.wheel] || P.r1 < q[P.wheel].r + 0.006f)) part[i] = int8_t(P.wheel); }
+  // the caliper: a big piece that sits at one place on the rim's inside, and there is no second one like it round the wheel
+  auto span = [](uint32_t arc) { int gap = 0, run = 0; for (int k = 0; k < 64; k++) { run = (arc >> (k & 31)) & 1u ? 0 : run + 1; gap = std::max(gap, run); } return 32 - std::min(gap, 32); };
+  Piece cal[4];
+  for (size_t i = 0; i < ps.size(); i++) {
+    const Piece& P = ps[i];
+    if (part[i] < 0 || int(i) == tyre[P.wheel]) continue;
+    const vec3 d = P.hi - P.lo;
+    if (P.r0 < 0.28f * q[P.wheel].r || std::max(d.y, d.z) < 0.09f || d.x < 0.025f || span(P.arc) > 13) continue;
+    int like = 0;
+    for (size_t j = 0; j < ps.size(); j++) { const Piece& Q = ps[j]; like += part[j] >= 0 && Q.wheel == P.wheel && std::fabs(double(Q.n) - P.n) <= P.n * 0.04 && std::fabs(Q.r0 - P.r0) < 0.008f && std::fabs(Q.r1 - P.r1) < 0.008f; }
+    if (like > 2) continue;
+    Piece& C = cal[P.wheel];
+    C.lo = glm::min(C.lo, P.lo); C.hi = glm::max(C.hi, P.hi); C.n += P.n; C.arc |= P.arc;
+  }
+  for (size_t i = 0; i < ps.size(); i++) {   // (with its bolts, pads and lettering)
+    const Piece& P = ps[i];
+    if (part[i] < 0 || int(i) == tyre[P.wheel]) continue;
+    const Piece& C = cal[P.wheel];
+    const vec3 e(0.012f);
+    if (C.n && glm::all(glm::greaterThan(P.lo, C.lo - e)) && glm::all(glm::lessThan(P.hi, C.hi + e)) && (P.arc & ~C.arc) == 0 && P.r0 > 0.25f * q[P.wheel].r) part[i] = int8_t(4 + P.wheel);
+  }
+  of.assign(tris.size(), -1);
+  size_t n[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  for (size_t i = 0; i < in.size(); i++) { const int8_t p = part[of1[i]]; of[in[i]] = p; if (p >= 0) n[p]++; }
+  SL_INFO("vehicles: wheels by their pieces: %zu %zu %zu %zu triangles, calipers %zu %zu %zu %zu, radius %.3f / %.3f", n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7], q[2].r, q[0].r);
+  return n[0] > 60 && n[1] > 60 && n[2] > 60 && n[3] > 60;
+}
+
+static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steerSpec, std::future<CarCopies>& copies) {
   const Model& m = *vm.model;
-  struct Tri { vec3 p[3], n[3]; vec2 uv[3]; uint64_t key[3]; int mat; bool named; };   // key: the source vertex (shared ones stay shared)
   std::vector<Tri> tris;
   Pose rest;
   m.restPose(rest);
@@ -785,6 +968,7 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
     mat4 G = vm.fit * rest.global[ni];
     if (std::fabs(glm::determinant(mat3(G))) < 1e-12f) continue;   // (hidden: zero scale)
     mat3 N = glm::transpose(glm::inverse(mat3(G)));
+    const bool mirrored = glm::determinant(mat3(G)) < 0;   // (its triangles turn round with it: the Taycan's left rims showed only their insides)
     const Mesh& mesh = m.meshes[size_t(nd.mesh)];
     for (const Primitive& p : mesh.primitives) {
       if (!p.cpuVerts || !p.cpuIdx) return;
@@ -797,10 +981,12 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
         Tri tr;
         tr.mat = mi; tr.named = named;
         for (int k = 0; k < 3; k++) {
-          tr.key[k] = (primNo << 32) | I[t + size_t(k)];
-          const float* v = &V[size_t(I[t + size_t(k)]) * (p.skinned ? 16 : 8)];
+          const size_t c = t + size_t(mirrored && k ? 3 - k : k);
+          tr.key[k] = (primNo << 32) | I[c];
+          const float* v = &V[size_t(I[c]) * (p.skinned ? 16 : 8)];
           tr.p[k] = vec3(G * vec4(v[0], v[1], v[2], 1));
           tr.n[k] = glm::normalize(N * vec3(v[3], v[4], v[5]) + vec3(1e-9f));
+          tr.open[k] = std::min(1.f, glm::length(vec3(v[3], v[4], v[5])));
           tr.uv[k] = vec2(v[6], v[7]);
         }
         tris.push_back(tr);
@@ -809,16 +995,18 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
   }
   if (tris.empty()) return;
   float W = vm.size.x, L = vm.size.z;
-  struct Wh { vec3 mn{1e30f}, mx{-1e30f}; int n = 0; vec3 c{0}; float r = 0, hw = 0; bool ok = false; };
-  Wh q[4];   // 0 FR (+x? no: by sign) quadrants: bit 0 x > 0, bit 1 z > 0 (front)
-  for (const Tri& t : tris) if (t.named)
+  Wh q[4];
+  std::vector<int8_t> of;
+  const bool byPiece = wheelPieces(tris, W, L, q, of);
+  if (!byPiece) for (Wh& w : q) w = Wh{};
+  if (!byPiece) for (const Tri& t : tris) if (t.named)
     for (int k = 0; k < 3; k++) {
       const vec3& p = t.p[k];
       if (p.y > 1.0f || std::fabs(p.x) < W * 0.2f || std::fabs(p.z) < L * 0.15f) continue;
       Wh& w = q[(p.x > 0 ? 1 : 0) | (p.z > 0 ? 2 : 0)];
       w.mn = glm::min(w.mn, p); w.mx = glm::max(w.mx, p); w.n++;
     }
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; i < 4 && !byPiece; i++) {
     Wh& w = q[i];
     if (w.n > 8) {
       w.c = (w.mn + w.mx) * 0.5f;
@@ -827,8 +1015,7 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
       w.ok = w.r > 0.2f && w.r < 0.6f && std::fabs(w.c.y - w.r) < 0.25f && w.hw < 0.45f;
     }
   }
-  bool allNamed = q[0].ok && q[1].ok && q[2].ok && q[3].ok;
-  if (!allNamed) {
+  if (!(q[0].ok && q[1].ok && q[2].ok && q[3].ok)) {
     // from the ground contact: the lowest geometry at each corner
     for (int i = 0; i < 4; i++) { q[i] = Wh{}; }
     for (const Tri& t : tris)
@@ -883,14 +1070,17 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
     return -1;
   };
   // split the triangles
-  std::vector<std::vector<Geo>> parts(6, std::vector<Geo>(nMat + nMir));
-  std::vector<std::vector<FlatMap<uint32_t>>> seen(6, std::vector<FlatMap<uint32_t>>(nMat + nMir));
+  constexpr int PARTS = 10;   // (0-3 the wheels, 4 the body, 5 the steering wheel, 6-9 the calipers)
+  std::vector<std::vector<Geo>> parts(PARTS, std::vector<Geo>(nMat + nMir));
+  std::vector<std::vector<FlatMap<uint32_t>>> seen(PARTS, std::vector<FlatMap<uint32_t>>(nMat + nMir));
   size_t nSteer = 0;
-  for (const Tri& t : tris) {
+  for (size_t ti = 0; ti < tris.size(); ti++) {
+    const Tri& t = tris[ti];
     vec3 cen = (t.p[0] + t.p[1] + t.p[2]) / 3.f;
     int part = 4;
     bool paint = size_t(t.mat) < m.materials.size() && m.materials[size_t(t.mat)].paint == 1;
     if (isSteer(cen)) { part = 5; nSteer++; }
+    else if (byPiece) part = of[ti] < 0 ? 4 : of[ti] < 4 ? of[ti] : of[ti] + 2;
     else if (!paint)
       for (int i = 0; i < 4; i++) {
         const Wh& w = q[i];
@@ -902,14 +1092,25 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
       if (const int mk = mirrorOf(t, cen); mk >= 0) { slot = nMat + size_t(mk); for (const vec3& p : t.p) { mirLo[size_t(mk)] = glm::min(mirLo[size_t(mk)], p); mirHi[size_t(mk)] = glm::max(mirHi[size_t(mk)], p); } }
     Geo& g = parts[size_t(part)][slot];
     auto& sn = seen[size_t(part)][slot];
-    vec3 off = part < 4 ? q[part].c : part == 5 ? sp->steerC : vec3(0);
+    vec3 off = part < 4 ? q[part].c : part > 5 ? q[part - 6].c : part == 5 ? sp->steerC : vec3(0);
     for (int k = 0; k < 3; k++) {
       bool fresh;
       uint32_t& no = sn.at(t.key[k], fresh);
-      if (fresh) { no = uint32_t(g.pos.size()); g.pos.push_back(t.p[k] - off); g.nor.push_back(t.n[k]); g.uv.push_back(t.uv[k]); g.col.push_back(vec3(1)); }
+      if (fresh) { no = uint32_t(g.pos.size()); g.pos.push_back(t.p[k] - off); g.nor.push_back(t.n[k]); g.uv.push_back(t.uv[k]); g.col.push_back(vec3(t.open[k])); }
       g.idx.push_back(no);
     }
   }
+  // its lighter copies, from the pieces as they are here (CarCopies)
+  copies = std::async(std::launch::async, [parts, mats = m.materials, nMat, c0 = q[0].c, c1 = q[1].c, c2 = q[2].c, c3 = q[3].c, hub = sp ? sp->steerC : vec3(0)] {
+    CarCopies o;
+    for (size_t mi = 0; mi < nMat; mi++) if (!parts[4][mi].empty()) o.mid.add(mats[mi], int(mi), parts[4][mi], vec3(0));
+    o.mid.thin(0.008f);
+    o.far = o.mid;
+    const vec3 at[PARTS] = {c0, c1, c2, c3, vec3(0), hub, c0, c1, c2, c3};
+    for (int k : {0, 1, 2, 3, 5, 6, 7, 8, 9}) for (size_t mi = 0; mi < nMat; mi++) if (!parts[size_t(k)][mi].empty()) o.far.add(mats[mi], int(mi), parts[size_t(k)][mi], at[k]);
+    o.far.thin(0.02f);
+    return o;
+  });
   auto build = [&](int part) -> std::shared_ptr<Model> {
     std::vector<std::pair<Geo, Material>> ps;
     for (size_t mi = 0; mi < parts[size_t(part)].size(); mi++) {
@@ -928,6 +1129,7 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
         mt.cabin = sh; mt.cab = vec4(float(CabClass::Mirror), 0, 0, 0);
       } else mt.cab.y = float(mi + 1);
       mt.vertexColor = false;
+      mt.ownShade = mi < nMat && mt.alpha == Material::Alpha::Opaque;
       if (part < 4 && mt.paint == 0) {
         // (carconfig.js dressCar: a wheel's metal takes the rim colour; tyres, discs and calipers keep their own)
         const std::string n = lower(mt.name);
@@ -938,13 +1140,13 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
       }
       ps.push_back({std::move(g), mt});
     }
-    return ps.empty() ? nullptr : buildModel(dev, ps, m.name + (part < 4 ? "_wheel" : part == 5 ? "_steer" : "_body"));
+    return ps.empty() ? nullptr : buildModel(dev, ps, m.name + (part < 4 ? "_wheel" : part == 5 ? "_steer" : part > 5 ? "_caliper" : "_body"), true, part < 4 || part > 5 ? WHEEL_ERRS : std::vector<float>{});
   };
   std::vector<VehicleModel::Wheel> wheels;
   for (int i = 0; i < 4; i++) {
     auto wm = build(i);
     if (!wm) return;
-    wheels.push_back({wm, q[i].c, q[i].r, (i & 2) != 0});
+    wheels.push_back({wm, build(i + 6), q[i].c, q[i].r, (i & 2) != 0});
   }
   if (cab && !cab->own) {
     const CabinShape& c = cab->shape;
@@ -955,29 +1157,6 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
     roundOff(parts[5], all, [](const vec3&) { return true; });
     roundOff(parts[4], in, [&](const vec3& p) { return std::fabs(p.x) < c.a.x + 0.02f && p.y > 0.15f && p.y < c.a.z + 0.02f && p.z < c.b.x + 0.06f && p.z > c.c.w - 0.25f; });   // (what the driver sees from near)
     SL_INFO("vehicles: %s cabin rounded off: %zu -> %zu triangles", m.name.c_str(), before, count());
-  }
-  if (mid) {
-    // the lighter body: every part simplified with its outline kept (within 1.5 cm: less than a pixel from where it is shown)
-    std::vector<std::pair<Geo, Material>> ps;
-    for (size_t mi = 0; mi < parts[4].size(); mi++) {
-      const Geo& g = parts[4][mi];
-      if (g.empty() || mi >= nMat) continue;
-      Geo o;
-      o.idx.resize(g.idx.size());
-      const size_t target = std::max<size_t>(36, g.idx.size() / 6 / 3 * 3);
-      const size_t cnt = meshopt_simplify(o.idx.data(), g.idx.data(), g.idx.size(), &g.pos[0].x, g.pos.size(), sizeof(vec3), target, 0.015f, meshopt_SimplifyErrorAbsolute | meshopt_SimplifyPrune, nullptr);
-      if (cnt < 3) continue;
-      o.idx.resize(cnt);
-      std::vector<uint32_t> at(g.pos.size(), ~0u);
-      for (uint32_t& i : o.idx) {
-        if (at[i] == ~0u) { at[i] = uint32_t(o.pos.size()); o.pos.push_back(g.pos[i]); o.nor.push_back(g.nor[i]); o.uv.push_back(g.uv[i]); o.col.push_back(g.col[i]); }
-        i = at[i];
-      }
-      Material mt = m.materials[mi];
-      mt.vertexColor = false;
-      ps.push_back({std::move(o), mt});
-    }
-    if (!ps.empty()) vm.bodyMid = buildModel(dev, ps, m.name + "_bodymid");
   }
   vm.body = build(4);
   if (vm.body) vm.wheels = std::move(wheels);

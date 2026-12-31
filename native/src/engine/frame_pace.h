@@ -67,7 +67,8 @@ private:
   void drop() { q_[0] = q_[1]; n_--; }
   void done(double after, double by) {                         // (the first one: finished somewhere between the two)
     const double from = std::max(q_[0].at, last_);
-    lo_ += std::max(0.0, after - from) * 1000; hi_ += std::max(0.0, by - from) * 1000; count_++;
+    // (not known to within 10 ms: the program was busy with something long in between; that says nothing about the chip)
+    if (by - std::max(after, from) < 0.010) { lo_ += std::max(0.0, after - from) * 1000; hi_ += std::max(0.0, by - from) * 1000; count_++; }
     last_ = std::max(last_, (std::max(after, from) + by) / 2);
     drop();
   }
@@ -84,8 +85,9 @@ public:
   void screen(double hz) { t_ = hz >= 30 && hz <= 400 ? 1 / hz : 0; }
   double step(double raw) {
     if (t_ <= 0 || raw > 0.15 || raw <= 0) { owed_ = 0; return raw; }
-    const double want = std::max(0.0, raw + owed_), n = std::round(want / t_);
-    const double dt = n >= 1 && n <= 4 && std::fabs(want - n * t_) < 0.36 * t_ ? n * t_ : want;
+    // (a little of what is left over goes into every frame: a screen of 59.94 Hz calls itself 60, and it would add up to a jump)
+    const double want = std::max(0.0, raw + owed_), n = std::round(want / t_), off = want - n * t_;
+    const double dt = n >= 1 && n <= 4 && std::fabs(off) < 0.36 * t_ ? n * t_ + 0.04 * off : want;
     owed_ = std::clamp(raw + owed_ - dt, -t_, t_);
     return dt;
   }

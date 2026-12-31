@@ -12,8 +12,8 @@
 //            houses or walls
 //   ground   buildings sunk into the drawn ground on a side (the terrain through the floor) or floating, their doors
 //            buried or hanging; small props on a step
-// The three roadside sites (Autohaus, police, Werkstatt) and the heliport are checked as discs (rail / lift / piste /
-// overlap). Ends with the counts by category and PASS / FAIL.
+// The two roadside sites (Autohaus, Werkstatt) and the heliport are checked as discs (rail / lift / piste / overlap). Ends
+// with the counts by category and PASS / FAIL.
 #pragma once
 #include "core/log.h"
 #include "world/lifts.h"
@@ -59,7 +59,7 @@ inline int villageCheck(World& world, Lifts& lifts, const Transport& T) {
     const double hw = k == "tree" ? 0.6 : p.hw, hd = k == "tree" ? 0.6 : p.hd;
     items.push_back({k, short_ + " #" + std::to_string(nByModel[short_]++), p.x, p.z, p.yaw, hw, hd, p.y, p.h});
   }
-  for (const auto& m : V.moves()) items.push_back({"site", m.name, m.to.x, m.to.y, 0, m.r * 0.6, m.r * 0.6, world.height(m.to.x, m.to.y), 8, true});
+  for (const auto& m : V.moves()) if (!m.plot) items.push_back({"site", m.name, m.to.x, m.to.y, 0, m.r * 0.6, m.r * 0.6, world.height(m.to.x, m.to.y), 8, true});
 
   std::map<std::string, int> cats;
   std::map<std::string, int> seen;   // (one line per item and category)

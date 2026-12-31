@@ -169,7 +169,6 @@ RoomDef parseRoom(const nlohmann::json& r) {
   if (r.contains("door") && r["door"].is_object()) { o.hasDoor = true; o.doorX = num(r["door"], "x"); o.doorZ = num(r["door"], "z"); o.frontX = num(r["door"], "fx"); o.frontZ = num(r["door"], "fz", 1); o.doorR = num(r["door"], "r", 3.2); }
   if (r.contains("clock") && r["clock"].is_object() && r["clock"].contains("m") && r["clock"]["m"].size() >= 12) { o.hasClock = true; for (int k = 0; k < 12; k++) o.clock[k % 4][k / 4] = r["clock"]["m"][size_t(k)].get<float>(); }
   if (r.contains("podium") && r["podium"].is_array() && r["podium"].size() >= 3) o.podium = dvec3(r["podium"][0].get<double>(), r["podium"][1].get<double>(), r["podium"][2].get<double>());
-  if (r.contains("shell") && r["shell"].is_array() && r["shell"].size() >= 3) { o.hasShell = true; o.shell = dvec3(r["shell"][0].get<double>(), r["shell"][1].get<double>(), r["shell"][2].get<double>()); }
   if (r.contains("stair") && r["stair"].is_array() && r["stair"].size() >= 4) { o.hasStair = true; for (size_t k = 0; k < 4; k++) o.stair[k] = r["stair"][k]; o.FL = num(r, "FL"); o.MZ = num(r, "MZ"); }
   if (r.contains("obstaclesUp")) for (auto& q : r["obstaclesUp"]) if (q.is_array() && q.size() >= 3) o.obstaclesUp.push_back({q[0], q[1], q[2]});
   if (r.contains("cars")) for (auto& c : r["cars"]) {
@@ -218,11 +217,6 @@ RoomDef::Pane parsePane(const nlohmann::json& q) {
   pn.w = float(num(q, "w", 1)); pn.h = float(num(q, "h", 1));
   return pn;
 }
-glm::dmat4 parseM34(const nlohmann::json& m) {
-  glm::dmat4 o(1);
-  if (m.is_array() && m.size() >= 12) for (int k = 0; k < 12; k++) o[k % 4][k / 4] = m[size_t(k)].get<double>();
-  return o;
-}
 ChaletRoomDef parseChaletRoom(const nlohmann::json& r) {
   ChaletRoomDef o;
   if (!r.is_object() || !r.contains("solid") || !r.contains("plan")) return o;
@@ -262,33 +256,6 @@ ChaletRoomDef parseChaletRoom(const nlohmann::json& r) {
     o.rooms.push_back(std::move(m));
   }
   if (r.contains("background") && r["background"].is_array() && r["background"].size() >= 3) o.background = vec3(r["background"][0].get<float>(), r["background"][1].get<float>(), r["background"][2].get<float>());
-  return o;
-}
-PrisonDef parsePrison(const nlohmann::json& r, const nlohmann::json* outModel) {
-  PrisonDef o;
-  if (!r.is_object() || !r.contains("boxes") || !r.contains("EXIT")) return o;
-  o.ok = true;
-  o.eye = num(r, "eye", 1.62); o.radius = num(r, "radius", 0.26);
-  for (auto& q : r["boxes"]) if (q.is_array() && q.size() >= 4) o.boxes.push_back({q[0].get<double>(), q[1].get<double>(), q[2].get<double>(), q[3].get<double>()});
-  if (r.contains("cellDoors")) for (auto& q : r["cellDoors"]) if (q.is_array() && q.size() >= 2) o.cellDoors.push_back(dvec2(q[0].get<double>(), q[1].get<double>()));
-  if (r.contains("ROOM")) { const auto& R = r["ROOM"]; o.roomX0 = num(R, "x0", o.roomX0); o.roomX1 = num(R, "x1", o.roomX1); o.roomZ0 = num(R, "z0", o.roomZ0); o.bars = num(R, "bars", o.bars); o.roomZ1 = num(R, "z1", o.roomZ1); }
-  if (r.contains("FRONT")) { const auto& F = r["FRONT"]; o.frontX0 = num(F, "x0", o.frontX0); o.frontX1 = num(F, "x1", o.frontX1); o.frontZ0 = num(F, "z0", o.frontZ0); o.frontZ1 = num(F, "z1", o.frontZ1); }
-  o.exitX = num(r["EXIT"], "x", o.exitX); o.exitZ = num(r["EXIT"], "z", o.exitZ);
-  o.cellW = num(r, "CELL_W", 3.6);
-  if (r.contains("CELLS")) for (auto& q : r["CELLS"]) o.cells.push_back(q.get<double>());
-  if (o.cells.empty()) o.cells = {-3.6, 0, 3.6};
-  if (r.contains("guard") && r["guard"].is_object()) { o.hasGuard = true; o.guardX = num(r["guard"], "x"); o.guardZ = num(r["guard"], "z"); }
-  if (r.contains("panes")) for (auto& q : r["panes"]) o.panes.push_back(parsePane(q));
-  if (r.contains("outside") && r["outside"].is_object()) {
-    const auto& O = r["outside"];
-    o.hasOutside = true;
-    o.doorX = num(O["door"], "x"); o.doorZ = num(O["door"], "z"); o.doorYaw = num(O["door"], "yaw");
-    o.cellsFrame = parseM34(O["cells"]); o.officeFrame = parseM34(O["office"]);
-    if (O.contains("colliders")) for (auto& c : O["colliders"]) o.colliders.push_back({num(c, "x"), num(c, "z"), num(c, "hw"), num(c, "hd"), num(c, "rot"), num(c, "r", -1), 1e30});
-    if (O.contains("patrol") && O["patrol"].is_object()) { o.hasPatrol = true; o.patrolX = num(O["patrol"], "x"); o.patrolZ = num(O["patrol"], "z"); o.patrolYaw = num(O["patrol"], "yaw"); }
-    if (outModel && outModel->contains("at") && (*outModel)["at"].size() >= 3) o.outsideAt = dvec3((*outModel)["at"][0].get<double>(), (*outModel)["at"][1].get<double>(), (*outModel)["at"][2].get<double>());
-    if (outModel) o.outsideRot = num(*outModel, "atRot", 0);   // (a moved site: world/village.cpp applyMoves)
-  }
   return o;
 }
 ChaletVillageDef parseVillage(const nlohmann::json& r) {
@@ -356,15 +323,9 @@ bool PlayData::load(const nlohmann::json& j, const std::vector<uint8_t>& bin) {
   if (j.contains("rooms") && j["rooms"].is_object() && j["rooms"].contains("chalet_village")) chaletVillage = parseVillage(j["rooms"]["chalet_village"]);
   if (j.contains("rooms") && j["rooms"].is_object() && j["rooms"].contains("village") && j["rooms"]["village"].contains("huts"))
     for (auto& h : j["rooms"]["village"]["huts"]) if (h.is_array() && h.size() >= 3) hutDoors.push_back({h[0].get<double>(), h[1].get<double>(), h[2].get<double>()});
-  if (j.contains("rooms") && j["rooms"].is_object() && j["rooms"].contains("village") && j["rooms"]["village"].contains("tickets") && j["rooms"]["village"]["tickets"].is_array() && j["rooms"]["village"]["tickets"].size() >= 3) {
-    const auto& t = j["rooms"]["village"]["tickets"];
-    hasTickets = true; tickets = {t[0].get<double>(), t[1].get<double>(), t[2].get<double>()};
-  }
   if (j.contains("rooms") && j["rooms"].is_object() && j["rooms"].contains("chalet")) chaletRoom = parseChaletRoom(j["rooms"]["chalet"]);
-  if (j.contains("rooms") && j["rooms"].is_object() && j["rooms"].contains("prison")) prisonDef = parsePrison(j["rooms"]["prison"], j["rooms"].contains("prison_outside") ? &j["rooms"]["prison_outside"] : nullptr);
   if (j.contains("rooms") && j["rooms"].is_object() && j["rooms"].contains("shop")) shop = parseRoom(j["rooms"]["shop"]);
   if (j.contains("rooms") && j["rooms"].is_object() && j["rooms"].contains("autohaus")) { autohaus = parseRoom(j["rooms"]["autohaus"]); grandStair(autohaus); }
-  if (j.contains("rooms") && j["rooms"].is_object() && j["rooms"].contains("prison")) prisonRoom = parseRoom(j["rooms"]["prison"]);
   for (auto& c : j["courses"]) { Course o = parseCourse(c, bin); if (o.line.n > 1) courses.push_back(std::move(o)); }
   for (auto& c : j["busRaces"]) { Course o = parseCourse(c, bin); if (o.line.n > 1) busRaces.push_back(std::move(o)); }
   if (j.contains("stand") && j["stand"].is_object()) { hasStand = true; standX = num(j["stand"], "x"); standZ = num(j["stand"], "z"); standYaw = num(j["stand"], "yaw"); }
@@ -385,7 +346,7 @@ bool PlayData::load(const nlohmann::json& j, const std::vector<uint8_t>& bin) {
     }
   }
   for (auto& t : j["taxi"]) taxi.push_back({str(t, "name"), num(t, "x"), num(t, "z"), num(t, "sx"), num(t, "sz")});
-  prison = site(j.value("prison", nlohmann::json())); rentalPark = site(j.value("rentalPark", nlohmann::json()));
+  rentalPark = site(j.value("rentalPark", nlohmann::json()));
   hospital = site(j.value("hospital", nlohmann::json())); rental = site(j.value("rental", nlohmann::json()));
   if (j.contains("helipad")) helipad = dvec2(num(j["helipad"], "x", 92), num(j["helipad"], "z", -128));
   for (auto& c : j["chalets"]) {

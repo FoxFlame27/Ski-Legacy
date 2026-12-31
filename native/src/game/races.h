@@ -36,6 +36,11 @@ public:
   bool interact(std::string& prompt, bool pressed);
   /// start a race on `c`: ai 0..3 (easy .. superhard), forMoney (the start house / bus race: entry + prize), practice
   bool start(const Course& c, int ai, bool forMoney, bool practice, bool teleport);
+  /// how you ski: your races' times over an everyday run's (racebots::EVERYDAY), the last ones counting most: on this course,
+  /// or on all of them as long as you have not raced here; 1.12 before the first
+  double form(const std::string& course) const;
+  /// (--race-times) every course's reference, everyday run and fields
+  static int timesTable(const std::vector<Course>& courses, World& w);
   /// (Phase 6, session.js onRaceStart / main.js mpRaceStart) a race with the other players: the server's start in
   /// `secondsToGo` s (the same moment for everyone), your grid slot, no AI field; the server ranks and pays
   bool startMp(const Course& c, int slot, double secondsToGo, bool practice);
@@ -52,7 +57,7 @@ public:
   bool finished() const;
   /// the course flyover before the countdown runs (presentation/intro.js): the racer on show, the HUD's panels aside
   bool introPlaying() const;
-  void abort();                            // (pause RETURN TO VILLAGE, arrested...)
+  void abort();                            // (pause RETURN TO VILLAGE...)
   void addPeople(People& people, const dvec3& cam) const;
   void draw(Renderer& r, const dvec3& cam);
   void hud(Ui& ui, float u);

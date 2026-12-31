@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstring>
 #include <map>
+#include <set>
 #include <queue>
 
 namespace sl {
@@ -52,6 +53,18 @@ std::vector<glm::dmat4> instances(const nlohmann::json& e, const std::vector<uin
   }
   return out;
 }
+
+// The plot between the Werkstatt and the Autohaus: village.json carries a site of the exported world there, of which only
+// the level ground is used (Move::plot). An ordinary chalet stands on it, listed as the layout lists its other houses (the
+// building, its prop with the collider, the way to its door), so that the map, the paving, the drifts and the checks find
+// it among them. `at`: the middle of its front.
+constexpr const char *PLOT_SITE = "Police / Prison", *PLOT_HOUSE = "Haus Arnika";
+void addPlotHouse(nlohmann::json& j, const dvec2& at) {
+  const double w = 14.764, d = 16.598, x = at.x, z = at.y - d / 2, door = at.y + 0.6;
+  j["buildings"].push_back({{"id", "chalet_stone"}, {"name", PLOT_HOUSE}, {"kind", "house"}, {"x", x}, {"z", z}, {"yaw", 0.0}, {"w", w}, {"d", d}, {"h", 11.213}});
+  j["props"].push_back({{"m", "village/chalet_stone"}, {"x", x}, {"z", z}, {"yaw", 0.0}, {"s", {1.0, 1.0, 1.0}}, {"ground", "min"}, {"sink", 0.35}, {"glow", 3}, {"col", {{"k", 0.42}}}});
+  j["paths"].push_back({{"name", std::string("door ") + PLOT_HOUSE}, {"w", 2}, {"pts", {{x, door}, {x, door + 11}}}});
+}
 } // namespace
 
 Village::Village() = default;
@@ -72,6 +85,8 @@ bool Village::load(platform::Platform& p, const AssetPaths& paths) {
   if (off + n * 2 > bb.size()) { SL_ERROR("village.bin: short"); j_.reset(); return false; }
   relief_.resize(n);
   std::memcpy(relief_.data(), bb.data() + off, n * 2);
+  if (j.contains("moves"))
+    for (auto& m : j["moves"]) if (m.value("name", std::string()) == PLOT_SITE) addPlotHouse(j, dvec2(m["to"][0].get<double>(), m["to"][1].get<double>()));
   const auto& P = j["places"];
   for (auto& h : P["hotels"]) {
     VillageDoor d;
@@ -108,6 +123,7 @@ bool Village::load(platform::Platform& p, const AssetPaths& paths) {
         v.clipDir = dvec2(m["clip"][0].get<double>(), m["clip"][1].get<double>());
         v.clipMax = m["clip"][2].get<double>();
       }
+      if (v.name == PLOT_SITE) { v.name = PLOT_HOUSE; v.plot = true; }
       moves_.push_back(v);
     }
   for (auto& q : j["walk"]["nodes"]) nodes_.push_back(dvec2(q[0].get<double>(), q[1].get<double>()));
@@ -139,10 +155,10 @@ double Village::delta(double x, double z) const {
 }
 
 namespace {
-// the halls of the sites moved onto the Dorfstrasse, in the site's frame (carrental.js YARD.hall, prisonoutside.js HOUSE,
-// werkstatt.js SHOP): the site's exported floor level, the hall's middle along the way to the road, its half sizes
+// the halls of the sites moved onto the Dorfstrasse, in the site's frame (carrental.js YARD.hall, werkstatt.js SHOP; the
+// walls of the plot's house): the site's exported floor level, the hall's middle along the way to the road, its half sizes
 struct SiteHall { const char* site; double y, back, hw, hd, yard, level; bool flat; };   // (yard: the forecourt's half width; level: the floor on the Dorfstrasse, 0 as it falls)
-constexpr SiteHall HALLS[] = {{"Autohaus", 2.7516, -7.9, 16.46, 9.2, 16.6, 0, true}, {"Police / Prison", 3.5138, -5.8, 8.62, 5.12, 12.2, 0.80, false}, {"Werkstatt", 3.2992, 0, 7.05, 5.55, 8.2, 1.80, false}};
+constexpr SiteHall HALLS[] = {{"Autohaus", 2.7516, -7.9, 16.46, 9.2, 16.6, 0, true}, {PLOT_HOUSE, 3.5138, -8.3, 5.8, 6.7, 12.2, 0.80, false}, {"Werkstatt", 3.2992, 0, 7.05, 5.55, 8.2, 1.80, false}};
 constexpr double ROAD_FLAT = 2.6, ROAD_EASE = 5.0, ROAD_UNDER = 0.06, ROAD_JOIN = 24.0;
 }
 
@@ -414,7 +430,7 @@ double Village::yardFloor(double x, double z, double h) const {
   for (const Yard& Y : yards_) {
     const dvec2 d = dvec2(x, z) - Y.m->to;
     const double lx = glm::dot(d, Y.side), lz = glm::dot(d, Y.dir);
-    if (std::fabs(lx) > Y.hw || lz < Y.z0 || lz > Y.z1) continue;
+    if (Y.m->plot || std::fabs(lx) > Y.hw || lz < Y.z0 || lz > Y.z1) continue;
     if (lz > Y.hall) h += 0.045;
     if (Y.shop) {   // (werkstatt.js: its concrete slab, the ramp down from the bay's sill)
       if (std::fabs(lx) < 7 && std::fabs(lz) < 5.5) return std::max(h, Y.floor);
@@ -459,7 +475,7 @@ double Village::siteGround(double x, double z, double cut) const {
   if (!reliefOn) return cut;
   constexpr double FADE = 12.0;   // (village_layout.mjs MOVE_FADE)
   // (the level: the nearest site's, by the distance past 3/4 of its radius (its buildings and yard), blended over ~1 m
-  // where two meet (the police yard and the Werkstatt's overlap); the cut faded out within the nearest radius)
+  // where two meet (the plot's and the Werkstatt's overlap); the cut faded out within the nearest radius)
   double wmax = 0, best = 1e30;
   for (const Move& m : moves_) {
     if (m.lift == 0) continue;
@@ -542,7 +558,7 @@ std::vector<dvec2> Village::route(const dvec2& from, const dvec2& to, double lan
 
 const Village::Move* Village::moveAt(double x, double z) const {
   for (const Move& m : moves_)
-    if (glm::length(dvec2(x, z) - m.from) < m.r && glm::dot(dvec2(x, z) - m.from, m.clipDir) < m.clipMax) return &m;
+    if (!m.plot && glm::length(dvec2(x, z) - m.from) < m.r && glm::dot(dvec2(x, z) - m.from, m.clipDir) < m.clipMax) return &m;
   return nullptr;
 }
 
@@ -692,10 +708,6 @@ void Village::applyMoves(const std::string& pack, nlohmann::json& j, std::vector
         }
         return;
       }
-      if ((key == "cells" || key == "office") && o.size() == 12 && o[0].is_number()) {
-        if (const Move* m = moveAt(o[3].get<double>(), o[11].get<double>())) { o = toRows34(moveMatrix(*m) * rows34(o)); nPlace++; }
-        return;
-      }
       if (key == "path" && !o.empty() && o[0].is_array() && o[0].size() == 2 && o[0][0].is_number()) {
         // a path leaving a moved site: its points in the site carried; then on from the nearest of the rest
         size_t k = 0;
@@ -743,13 +755,19 @@ void Village::applyMoves(const std::string& pack, nlohmann::json& j, std::vector
         nPlace++;
       }
     // (a room model standing at `at` (its parts about that point, unturned): the turn it now stands at, "atRot",
-    // applied where it is drawn (the police station outside, the Werkstatt); before, only `at` moved and the house
-    // stood unturned while its door, colliders, cells and the patrol car's bay were turned: the car stood inside)
+    // applied where it is drawn (the Werkstatt); before, only `at` moved and the house stood unturned while its door and
+    // colliders were turned)
     if (o.contains("at") && o.contains("parts") && o["at"].is_array() && o["at"].size() >= 3 && o["at"][0].is_number())
       if (const Move* m = moveAt(o["at"][0].get<double>(), o["at"][2].get<double>())) o["atRot"] = o.value("atRot", 0.0) + m->rot;
     for (auto it = o.begin(); it != o.end(); ++it) if (it.key() != "parts") walk(it.value(), it.key());
   };
   for (const char* key : {"play", "net"}) if (j.contains(key)) walk(j[key], key);
+  // (the lot of the site that is only a plot now: nothing is left of it, at the old place or here)
+  if (j.contains("net")) for (const Move& m : moves_) if (m.plot) {
+    nlohmann::json lots = nlohmann::json::array();
+    for (auto& L : j["net"]["lots"]) if (glm::length(dvec2(L["x"].get<double>(), L["z"].get<double>()) - m.from) > m.r) lots.push_back(std::move(L));
+    j["net"]["lots"] = std::move(lots);
+  }
   if (nInst + nCol + nTri + nSurf + nPlace)
     SL_INFO("village: moved sites in %s: %zu props, %zu colliders, %zu triangles, %zu decks, %zu places", pack.c_str(), nInst, nCol, nTri, nSurf, nPlace);
 }
@@ -1023,6 +1041,32 @@ void Village::addRentalPark(nlohmann::json& j, std::vector<uint8_t>& bin, World&
 // cabin out, with its two boards, its firewood, sled and rack; the new house (tools/buildings/skishop, made in the room's own
 // frame: the origin the middle of the room's floor, +z the street) stands exactly where the room is behind the door.
 static const dvec2 SHOP_DOOR(-34.8636, -16.9727), SHOP_DIR(0.9806, 0.1961);   // (play.json rooms.shop.door: where one goes in, the way the house faces)
+// drawn pieces of the pack (boards, their frames) out of the small meshes: the triangles with all three corners where `in`
+static size_t cutPieces(nlohmann::json& j, std::vector<uint8_t>& bin, const std::function<bool(const dvec3&)>& in) {
+  size_t out = 0;
+  for (auto& m : j["meshes"]) {
+    const size_t verts = m["verts"], tris = m["tris"], vOff = m["vOff"], iOff = m["iOff"];
+    const bool i16 = m.value("i16", false);
+    if (verts > 200 || vOff + verts * 28 > bin.size() || iOff + tris * 3 * (i16 ? 2 : 4) > bin.size()) continue;
+    const dvec3 o(m["origin"][0].get<double>(), m["origin"][1].get<double>(), m["origin"][2].get<double>());
+    size_t w = 0;
+    for (size_t t = 0; t < tris; t++) {
+      uint32_t v[3];
+      bool all = true;
+      for (int k = 0; k < 3; k++) {
+        if (i16) { uint16_t q; std::memcpy(&q, &bin[iOff + (t * 3 + k) * 2], 2); v[k] = q; } else std::memcpy(&v[k], &bin[iOff + (t * 3 + k) * 4], 4);
+        float q[3]; std::memcpy(q, &bin[vOff + size_t(v[k]) * 28], 12);
+        all = all && in(o + dvec3(q[0], q[1], q[2]));
+      }
+      if (all) { out++; continue; }
+      for (int k = 0; k < 3; k++) { if (i16) { const uint16_t q = uint16_t(v[k]); std::memcpy(&bin[iOff + (w * 3 + k) * 2], &q, 2); } else std::memcpy(&bin[iOff + (w * 3 + k) * 4], &v[k], 4); }
+      w++;
+    }
+    m["tris"] = w;
+  }
+  return out;
+}
+
 void Village::newSkiShop(nlohmann::json& j, std::vector<uint8_t>& bin, World& world, const std::function<std::shared_ptr<Model>(const std::string&)>& model) const {
   glm::dmat4 F(1);
   bool found = false;
@@ -1049,29 +1093,7 @@ void Village::newSkiShop(nlohmann::json& j, std::vector<uint8_t>& bin, World& wo
   }
   for (const char* m : {"village/skishop_out", "village/skishop_lit"}) j["props"].push_back({{"model", m}, {"glow", 0}, {"inst", nlohmann::json::array({toRows34(F)})}});
   // (its two painted boards with their frames: drawn pieces, not props)
-  size_t boards = 0;
-  for (auto& m : j["meshes"]) {
-    const size_t verts = m["verts"], tris = m["tris"], vOff = m["vOff"], iOff = m["iOff"];
-    const bool i16 = m.value("i16", false);
-    if (verts > 200 || vOff + verts * 28 > bin.size() || iOff + tris * 3 * (i16 ? 2 : 4) > bin.size()) continue;
-    const double ox = m["origin"][0], oy = m["origin"][1], oz = m["origin"][2];
-    size_t w = 0;
-    for (size_t t = 0; t < tris; t++) {
-      uint32_t v[3];
-      bool in = true;
-      for (int k = 0; k < 3; k++) {
-        if (i16) { uint16_t q; std::memcpy(&q, &bin[iOff + (t * 3 + k) * 2], 2); v[k] = q; } else std::memcpy(&v[k], &bin[iOff + (t * 3 + k) * 4], 4);
-        float q[3]; std::memcpy(q, &bin[vOff + size_t(v[k]) * 28], 12);
-        const dvec2 l = local(ox + q[0], oz + q[2]);
-        const double h = oy + q[1];
-        in = in && std::fabs(l.x) < 6 && l.y > 3 && l.y < 8 && h > y + 0.6 && h < y + 3.6;
-      }
-      if (in) { boards++; continue; }
-      for (int k = 0; k < 3; k++) { if (i16) { const uint16_t q = uint16_t(v[k]); std::memcpy(&bin[iOff + (w * 3 + k) * 2], &q, 2); } else std::memcpy(&bin[iOff + (w * 3 + k) * 4], &v[k], 4); }
-      w++;
-    }
-    m["tris"] = w;
-  }
+  const size_t boards = cutPieces(j, bin, [&](const dvec3& p) { const dvec2 l = local(p.x, p.z); return std::fabs(l.x) < 6 && l.y > 3 && l.y < 8 && p.y > y + 0.6 && p.y < y + 3.6; });
   // what you walk against: the house (17.4 x 11 m), the firewood store on its side, the bench on the other
   nlohmann::json cols = nlohmann::json::array();
   size_t n = 0;
@@ -1120,6 +1142,31 @@ void Village::applyToPack(const std::string& pack, nlohmann::json& j, std::vecto
     }
   if (!j_ || pack != j_->value("clear", nlohmann::json::object()).value("pack", std::string("resort"))) return;
   newSkiShop(j, bin, world, model);
+  // (Dec 31 2026, the user: "remove the lift tickets stall thing shop its not needed") the stall on the way to the gondola
+  // with its board and what you ran into there: a ride is paid for as you get on
+  {
+    std::vector<dvec2> stall;
+    nlohmann::json props = nlohmann::json::array();
+    for (auto& p : j["props"]) {
+      if (p.value("model", std::string()) != "ticket_booth") { props.push_back(std::move(p)); continue; }
+      for (const auto& M : instances(p, bin)) stall.push_back(dvec2(M[3][0], M[3][2]));
+    }
+    j["props"] = std::move(props);
+    if (!stall.empty()) {
+      nlohmann::json cols = nlohmann::json::array();
+      for (auto& c : j["colliders"]) {
+        bool at = false;
+        for (const dvec2& s : stall) at = at || glm::length(s - dvec2(c["x"].get<double>(), c["z"].get<double>())) < 0.6;
+        if (!at) cols.push_back(std::move(c));
+      }
+      j["colliders"] = std::move(cols);
+      const size_t n = cutPieces(j, bin, [&](const dvec3& p) {   // (its lettering and the board behind it)
+        for (const dvec2& s : stall) if (glm::length(s - dvec2(p.x, p.z)) < 3.4 && p.y > world.height(p.x, p.z) + 0.8) return true;
+        return false;
+      });
+      SL_INFO("village: the ticket stall out, %zu triangles of its board", n);
+    }
+  }
   const nlohmann::json& V = *j_;
   const auto& C = V["clear"];
   const auto& zone = C["zone"];

@@ -115,8 +115,11 @@ public:
   bool partMatrix(int64_t h, glm::dmat4& M, vec3& bmin, vec3& bmax) const;
 
 private:
-  struct Cell { dvec3 origin; std::vector<glm::dmat4> inst; double radius = 10; dvec3 bmin{1e30}, bmax{-1e30}; std::vector<uint8_t> band; };   // band: each instance's last LOD (0 near .. 3 far, OFF, DOWN: knocked over)
-  struct PropSet { std::shared_ptr<Model> model; float radius = 5, reach = 0; int levels = 1; std::vector<Cell> cells; bool shadow = true; std::string what; std::vector<uint64_t> loc; };   // loc: the pack's instance k -> (cell << 20 | index in it)
+  static constexpr int LEVELS = 6;   // (levels of detail a prop may have)
+  struct Cell { dvec3 origin; std::vector<glm::dmat4> inst; double radius = 10; dvec3 bmin{1e30}, bmax{-1e30}; std::vector<uint8_t> band; std::vector<float> size; };   // band: each instance's last LOD (0 near .. LEVELS - 1 far, OFF, DOWN: knocked over); size: its scale
+  struct PropSet { std::shared_ptr<Model> model; float radius = 5, reach = 0; int levels = 1; std::vector<Cell> cells; bool shadow = true; std::string what; std::vector<uint64_t> loc;
+    float err[LEVELS] = {}; size_t tris[LEVELS] = {}; int parts = 1; bool known = false; };   // err: each level's stray (m at scale 1; engine/lighten), tris: its triangles, parts: its draws; known: err is
+    // loc: the pack's instance k -> (cell << 20 | index in it)
   std::map<int, BreakParts> brk_;   // collider index -> its parts (handles as knockProp's)
   int64_t hideHandle(int64_t h, KnockedProp& out);
   struct Chunk {
@@ -131,7 +134,7 @@ private:
   std::vector<dvec3> lamps_, glows_;
   std::vector<glm::dmat4> cannons_;
   void rebuild(const dvec3& cam);
-  std::shared_ptr<Model> partsModel(const nlohmann::json& parts, const std::vector<uint8_t>& bin, const std::vector<Material>& mats);
+  std::shared_ptr<Model> partsModel(const nlohmann::json& parts, const std::vector<uint8_t>& bin, const std::vector<Material>& mats, bool light = false);
   bool loadPack(platform::Platform& p, const AssetPaths& paths, const std::string& name, std::vector<Collider>& cols, size_t& nSurf);
   std::shared_ptr<nlohmann::json> tjson_;
   std::vector<uint8_t> tbin_;
@@ -146,13 +149,13 @@ private:
   FontSet fonts_;
   std::vector<PropSet> props_;
   // (a window's view: per prop set, its instances in view, the full model / the light copy; origin: the camera's metre)
-  struct ViewProps { MatrixInstanceBatch lod[4]; uint32_t cap = 0; };
+  struct ViewProps { MatrixInstanceBatch lod[LEVELS]; uint32_t cap = 0; };
   std::vector<ViewProps> viewProps_;
   void submitPropsView(Renderer& r);
   // (outdoors) of each set: the instances in view, and those casting into each shadow area, one batch per level each; sent
   // again only when they are others (`at`: the 64 m square they are measured from)
   struct Gather { std::vector<uint32_t> ids; dvec3 at{1e300}; uint32_t cap = 0; MatrixInstanceBatch b; };
-  struct PropDraw { Gather see[4], cast[4][4]; };
+  struct PropDraw { Gather see[LEVELS], cast[LEVELS][4]; };
   std::vector<std::unique_ptr<PropDraw>> propDraw_;
   void submitProps(Renderer& r);
   void drawGather(Renderer& r, const PropSet& ps, Gather& g, const std::vector<uint32_t>& ids, const dvec3& o, int level, int cascade);
@@ -162,6 +165,8 @@ private:
   std::vector<Placed> stations_;
   Lifts lifts_;
   dvec3 lastBuild_{1e18};
+  float stray_ = 0, strayBuilt_ = 0;   // (Renderer::strayPerMetre: as last drawn, as the levels were last picked by)
+  int buildIn_ = 60;                   // (the levels picked again now and then while the lighter copies are still being made)
   struct CheckPack { std::string name; nlohmann::json j; std::vector<uint8_t> bin; std::function<ModelLoadOptions(const std::string&)> opt; };
   std::vector<CheckPack> checkPacks_;   // (debug: groundCheck)
   size_t nProps_ = 0;

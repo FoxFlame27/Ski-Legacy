@@ -423,6 +423,24 @@ void statusBar(Ui& ui, float u, const vec4& lead, const std::string& title, cons
   if (sh > 0) keyedLH(ui, tx, y + h, sh, ss, UiFont::Cond, live::ink, sub, true);
 }
 
+void said(Ui& ui, const std::string& who, const std::string& text, double age, double dur) {
+  if (age < 0 || age >= dur || text.empty()) return;
+  const float u = liveU(ui), W = float(ui.width()), H = float(ui.height());
+  const float k = std::min(ease(age / 0.18), float(std::clamp((dur - age) / 0.18, 0.0, 1.0)));
+  const float fs = 23 * u, lh = 28 * u, nh = 26 * u, ns = 18 * u;
+  const std::vector<std::string> ls = wrap(ui, text, fs, UiFont::Cond, std::min(W * 0.55f, 600 * u));
+  float tw = 0;
+  for (const std::string& l : ls) tw = std::max(tw, ui.textWidth(l, fs, UiFont::Cond));
+  const float h = 14 * u + lh * float(ls.size()), nw = ui.textWidth(who, ns, UiFont::CondBold) + 26 * u, w = std::max(tw + 40 * u + LEAN * h, nw + 40 * u), x = (W - w - LEAN * h) / 2, y = H - 46 * u - footTaken() - h;   // (on the foot line, or just over the prompt)
+  ui.pushAlpha(k);
+  slab(ui, x, y, w, h, live::ink);
+  slab(ui, x + LEAN * h, y - nh, nw, nh, live::blue);
+  ui.textLH(x + LEAN * h + (nw + LEAN * nh) / 2, y - nh, nh, ns, UiFont::CondBold, white, who, UiAlign::Center);
+  float ty = y + 7 * u;
+  for (const std::string& l : ls) { ui.textLH(x + LEAN * h + 18 * u, ty, lh, fs, UiFont::Cond, white, l); ty += lh; }
+  ui.popAlpha();
+}
+
 float board(Ui& ui, float x, float w, float u, const std::string& title, const std::string& sub, const std::string& right, float alpha) {
   const float H = float(ui.height()), hh = 78 * u, lead = 9 * u;
   ui.rect(x, 0, w, H, a(live::white, alpha));

@@ -9,6 +9,7 @@
 #include "platform/platform.h"
 #include "world/lifts.h"
 #include "world/transport.h"
+#include "world/lift_lanes.h"
 #include "world/world.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -1850,10 +1851,11 @@ void TrailMap::load(platform::Platform& p, const AssetPaths& paths, const World&
         pl.number = q.contains("number") && q["number"].is_number() ? q["number"].get<int>() : idx;
         pl.lane = q.value("lane", false);
         for (auto& pt : q["pts"]) pl.pts.push_back(dvec2(pt[0].get<double>(), pt[1].get<double>()));
-        bounds(pl.pts, pl.lo, pl.hi);
         if (pl.pts.size() < 2) continue;
         // (from the top down)
         if (world.height(pl.pts.front().x, pl.pts.front().y) < world.height(pl.pts.back().x, pl.pts.back().y)) std::reverse(pl.pts.begin(), pl.pts.end());
+        pl.pts = LiftLanes::whole(pl.name, pl.pts);   // (from the lift and to the next one)
+        bounds(pl.pts, pl.lo, pl.hi);
         M.pistes.push_back(std::move(pl));
       }
       if (j["layout"].contains("drags")) for (auto& q : j["layout"]["drags"]) {   // (the button lifts of the beginners' hills)

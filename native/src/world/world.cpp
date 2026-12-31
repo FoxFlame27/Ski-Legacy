@@ -461,6 +461,12 @@ bool World::load(platform::Platform& p, const AssetPaths& paths) {
 void World::addCorridor(const CorridorSeg& s) {
   int id = int(corridors_.size());
   corridors_.push_back(s);
+  // (the round place at a lift station: a run of two metres' length, 45 to 98 m to each side. Not in the village: streets)
+  if (s.kind == CorridorKind::Piste && s.w > 24 && std::hypot(s.bx - s.ax, s.bz - s.az) < 3 && std::hypot(s.ax, s.az) > 190) {
+    corridors_.back().field = true;
+    for (int cx = fl((s.ax - s.w - 40) / 64); cx <= fl((s.ax + s.w + 40) / 64); cx++)
+      for (int cz = fl((s.az - s.w - 40) / 64); cz <= fl((s.az + s.w + 40) / 64); cz++) fieldGrid_[cellKey(cx, cz)].push_back(id);
+  }
   double minx = std::min(s.ax, s.bx) - s.w - 40, maxx = std::max(s.ax, s.bx) + s.w + 40;
   double minz = std::min(s.az, s.bz) - s.w - 40, maxz = std::max(s.az, s.bz) + s.w + 40;
   for (int cx = fl(minx / 64); cx <= fl(maxx / 64); cx++)
@@ -1077,12 +1083,89 @@ vec3 World::groundNormal(double x, double z, double yHint) {
   return glm::normalize(vec3(float(-hx), float(2 * e), float(-hz)));
 }
 
-CorridorHit World::corridorAt(double x, double z) const {
-  CorridorHit out;
+CorridorHit World::corridorAt(double x, double z) const { return nearestRun(x, z, false); }
+
+void World::addLane(const std::vector<dvec3>& P) {
+  for (size_t i = 0; i + 1 < P.size(); i++) {
+    const LaneSeg s{P[i].x, P[i].y, P[i + 1].x, P[i + 1].y, P[i].z, P[i + 1].z};
+    const int id = int(laneSegs_.size());
+    laneSegs_.push_back(s);
+    const double r = std::max(s.wa, s.wb) + 40;
+    for (int cx = fl((std::min(s.ax, s.bx) - r) / 64); cx <= fl((std::max(s.ax, s.bx) + r) / 64); cx++)
+      for (int cz = fl((std::min(s.az, s.bz) - r) / 64); cz <= fl((std::max(s.az, s.bz) + r) / 64); cz++) laneGrid_[cellKey(cx, cz)].push_back(id);
+  }
+}
+static double laneDist(const LaneSeg& s, double x, double z, double* w = nullptr) {
+  const double ex = s.bx - s.ax, ez = s.bz - s.az, l2 = std::max(1e-9, ex * ex + ez * ez), t = clamp(((x - s.ax) * ex + (z - s.az) * ez) / l2, 0, 1), half = s.wa + (s.wb - s.wa) * t;
+  if (w) *w = half;
+  return std::hypot(s.ax + ex * t - x, s.az + ez * t - z) - half;
+}
+double World::laneAt(double x, double z) const {
+  double d = 1e9;
+  if (auto it = laneGrid_.find(cellKey(fl(x / 64), fl(z / 64))); it != laneGrid_.end()) for (int id : it->second) d = std::min(d, laneDist(laneSegs_[size_t(id)], x, z));
+  return d;
+}
+double World::fieldAt(double x, double z) const {
+  double d = 1e9;
+  if (auto it = fieldGrid_.find(cellKey(fl(x / 64), fl(z / 64))); it != fieldGrid_.end()) for (int id : it->second) { const CorridorSeg& s = corridors_[size_t(id)]; d = std::min(d, std::hypot(s.ax - x, s.az - z) - s.w); }
+  return d;
+}
+CorridorHit World::runAt(double x, double z) const {
+  CorridorHit out = nearestRun(x, z, true);
+  const auto it = laneGrid_.find(cellKey(fl(x / 64), fl(z / 64)));
+  if (it == laneGrid_.end()) return out;
+  // (what lies round this place, to see whether it is only a thin strip between two of them)
+  struct Side { double d, x, z; bool lane; };
+  Side near[32]; int n = 0;
+  constexpr double GAP = 16.0;   // (strips narrower than this are combed over by and by, under 5 m altogether: gently, or the 2 m grid makes steps of it)
+  auto beside = [&](double d, double px, double pz, bool lane) {
+    if (d < -3.6 || d > GAP + 4 || n >= 32) return;   // (just inside one of them too: the strip's width counts, not where in it you are)
+    const double l = std::max(1e-6, std::hypot(px, pz));
+    near[n++] = {d, px / l, pz / l, lane};
+  };
+  for (int id : it->second) {
+    const LaneSeg& s = laneSegs_[size_t(id)];
+    double w = 0; const double d = laneDist(s, x, z, &w);
+    if (d < GAP + 4) {
+      const double ex = s.bx - s.ax, ez = s.bz - s.az, t = clamp(((x - s.ax) * ex + (z - s.az) * ez) / std::max(1e-9, ex * ex + ez * ez), 0, 1);
+      beside(d, s.ax + ex * t - x, s.az + ez * t - z, true);
+    }
+    if (d >= out.d && !(out.kind == CorridorKind::Lift && d < 3)) continue;
+    const double ex = s.bx - s.ax, ez = s.bz - s.az, il = 1 / std::max(1e-6, std::hypot(ex, ez));
+    out = CorridorHit{};
+    out.d = d; out.kind = CorridorKind::Piste; out.any = true; out.groomed = true; out.w = w; out.dx = ex * il; out.dz = ez * il;
+    out.lat = (ex * (s.az - z) - ez * (s.ax - x)) * il;
+  }
+  if (n > 0 && out.d > -3 && out.d < GAP) {
+    if (auto c = corridorGrid_.find(cellKey(fl(x / 64), fl(z / 64))); c != corridorGrid_.end()) for (int id : c->second) {
+      const CorridorSeg& s = corridors_[size_t(id)];
+      if (s.field || s.kind == CorridorKind::Lift) continue;
+      const double ex = s.bx - s.ax, ez = s.bz - s.az, t = clamp(((x - s.ax) * ex + (z - s.az) * ez) / std::max(1e-9, ex * ex + ez * ez), 0, 1);
+      const double px = s.ax + ex * t - x, pz = s.az + ez * t - z;
+      beside(std::hypot(px, pz) - s.w, px, pz, false);
+    }
+    double most = 0;
+    for (int i = 0; i < n; i++) for (int j = i + 1; j < n; j++) {
+      if (!near[i].lane && !near[j].lane) continue;
+      const double gap = near[i].d + near[j].d;
+      if (gap >= GAP) continue;
+      const double facing = -(near[i].x * near[j].x + near[i].z * near[j].z);   // (1: one on each side)
+      most = std::max(most, (1 - smoothstep(5, GAP, gap)) * smoothstep(-0.2, 0.8, facing) * (gap / 2 + 3.2));
+    }
+    out.d -= most;
+  }
+  return out;
+}
+
+CorridorHit World::nearestRun(double x, double z, bool combed) const {
+  CorridorHit runs;
   auto it = corridorGrid_.find(cellKey(fl(x / 64), fl(z / 64)));
-  if (it == corridorGrid_.end()) return out;
+  if (it == corridorGrid_.end()) return runs;
+  CorridorHit line;   // (the strip under a lift's rope: a run or a lane that leads through it is combed all the same)
   for (int id : it->second) {
     const CorridorSeg& s = corridors_[id];
+    if (combed && s.field) continue;
+    CorridorHit& out = combed && s.kind == CorridorKind::Lift ? line : runs;
     double ex = s.bx - s.ax, ez = s.bz - s.az;
     double l2 = ex * ex + ez * ez;
     if (l2 == 0) l2 = 1;
@@ -1097,6 +1180,7 @@ CorridorHit World::corridorAt(double x, double z) const {
       out.groomed = s.kind != CorridorKind::Lift;
     }
   }
+  CorridorHit& out = line.any && runs.d > 3 && line.d < runs.d ? line : runs;
   if (auto is = islandGrid_.find(cellKey(fl(x / 64), fl(z / 64))); ownLayers && is != islandGrid_.end() && out.any && out.kind == CorridorKind::Piste)
     for (int id : is->second) out.d = islandDist(islands_[size_t(id)], x, z, out.d, &out.island);
   return out;

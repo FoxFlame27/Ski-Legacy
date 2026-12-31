@@ -104,6 +104,8 @@ void Terrain::build(const Key& k, CpuNode& out) const {
   // (terrain.js marks the groomed runs on the 128-512 m nodes only; here also on the coarser ones out to 2 km nodes,
   // so the pistes read as smooth bright bands down the far slopes)
   const bool near = size <= 2048;
+  std::vector<CorridorHit> runs(near ? size_t(W) * W : 0);
+  if (near) for (int j = -1; j <= V; j++) for (int i = -1; i <= V; i++) runs[size_t(j + 1) * W + (i + 1)] = world_.runAt(x0 + i * st, z0 + j * st);
   const auto lane = [&](const CorridorHit& c) { return st <= 12 ? 1.0 : std::clamp(c.w / st, 0.0, 1.0); };
   // terrain.js macro slope: the slope without the crags' cliff bands and small bumps (heights band-limited to
   // 40 m on a coarse grid every MS vertices); the shader tells cliff zones from open slopes by it
@@ -136,9 +138,18 @@ void Terrain::build(const Key& k, CpuNode& out) const {
       const double grove = world_.groves(wx, wz, h, std::sqrt(std::max(0.0, 1 - ny * ny)) / std::max(ny, 0.05), CorridorHit{});
       if (grove > forest) forest = grove;
       if (!near && forest > 0.05) { const CorridorHit c = world_.corridorAt(wx, wz); if (c.any && c.kind == CorridorKind::Lift && c.w > 6) { if (c.d < 2) forest *= 0.45; } else if (c.any && c.d < 3) forest *= 1 - lane(c); }   // (on the coarse far tiles a lane takes only the share of the wood it really cuts: no broad white stripes on the mountains across the valley)
-      double g = 0, dx = 0, dz = 0, made = 0;   // (made: the runs and the banks beside them, laid by the groomer and the diggers: snow, however steep)
+      double g = 0, dx = 0, dz = 0, made = 0, trod = 0;   // (trod: packed by everybody's skis at a lift; made: the runs and the banks beside them, laid by the groomer and the diggers: snow, however steep)
       if (near) {
-        CorridorHit c = world_.corridorAt(wx, wz);
+        const CorridorHit* at = &runs[size_t(j + 1) * W + i + 1];
+        CorridorHit c = *at;
+        if (c.any && c.groomed && std::fabs(c.d) < 7 && st <= 4) {   // (where two edges meet in a sharp corner this grid made teeth of it: the corners are rounded as wide as it can show)
+          double sum = 0;
+          for (int b = -1; b <= 1; b++) for (int a = -1; a <= 1; a++) {
+            const CorridorHit& n = at[b * W + a];
+            sum += (a ? 1 : 2) * (b ? 1 : 2) * std::clamp(n.groomed ? n.d : 1e9, c.d - 1.5 * st, c.d + 1.5 * st);
+          }
+          c.d = sum / 16;
+        }
         if (c.any && c.groomed) {
           g = lane(c) * (1 - std::min(1.0, std::max(0.0, (c.d + 3) / 6)));
           forest *= 1 - g;
@@ -147,7 +158,17 @@ void Terrain::build(const Key& k, CpuNode& out) const {
           made = lane(c) * (1 - smoothstep(16, 28, c.d));
         } else if (c.any && c.d < 4) forest *= c.kind == CorridorKind::Lift && c.w > 6 ? 0.45 : 1 - lane(c);
         double pad = world_.padInfluence(wx, wz);
-        if (pad > 0.02 && pad > g) { g = std::min(1.0, pad * 1.5); forest = 0; if (dx == 0 && dz == 0) dx = 1; }
+        // (Dec 31 2026, the user: "the pistes are kinda far away of the ski lift") the round place at a lift is trodden
+        // snow, no groomed run: on it the lanes from the lift into every run show, combed and with an edge
+        const double field = world_.fieldAt(wx, wz);
+        if (field < 40) {
+          // (it thins out over some thirty metres, further here, less far there: a hard edge drew a grey disc from above)
+          trod = 1 - smoothstep(-26, 10, field + 8 * std::sin(wx * 0.071 + wz * 0.043) + 6 * std::sin(wz * 0.113 - wx * 0.031));
+          if (pad > 0.02) { trod = std::max(trod, 1 - smoothstep(0, 30, field)); forest = 0; }
+          forest *= 1 - trod;
+          made = std::max(made, 1 - smoothstep(16, 28, field));   // (the banks round it)
+          if (dx == 0 && dz == 0) dx = 1;
+        } else if (pad > 0.02 && pad > g) { g = std::min(1.0, pad * 1.5); forest = 0; if (dx == 0 && dz == 0) dx = 1; }
       }
       o[6] = float(forest); o[7] = float(g); o[8] = float(dx); o[9] = float(dz);
       {
@@ -156,7 +177,7 @@ void Terrain::build(const Key& k, CpuNode& out) const {
         double ti = fi - i0, tj = fj - j0;
         double a = macro[size_t(j0) * MV + i0], b = macro[size_t(j0) * MV + i0 + 1], cc = macro[size_t(j0 + 1) * MV + i0], dd = macro[size_t(j0 + 1) * MV + i0 + 1];
         o[10] = float((a + (b - a) * ti) * (1 - tj) + (cc + (dd - cc) * ti) * tj);
-        o[11] = float(made);
+        o[11] = float(0.5 * std::max(made, std::min(1.0, trod * 4)) + 0.5 * trod);   // (the lower half: made, the upper: trodden, on made ground only)
       }
       out.minY = std::min(out.minY, o[1]); out.maxY = std::max(out.maxY, o[1]);
     }
@@ -199,7 +220,7 @@ void Terrain::bank(CpuNode& n) const {
       if (a > LINE) {
         if (v[1] > top - 2 || std::fabs(b) > o.wall - 0.3) continue;
         const dvec2 q = place(LINE + 0.15, b);
-        v[0] = float(q.x); v[2] = float(q.y); v[3] = 0; v[4] = 1; v[5] = 0; v[10] = 0; v[11] = 1;
+        v[0] = float(q.x); v[2] = float(q.y); v[3] = 0; v[4] = 1; v[5] = 0; v[10] = 0; v[11] = 0.5f;
         continue;
       }
       double at = a;
@@ -208,14 +229,14 @@ void Terrain::bank(CpuNode& n) const {
       if (at == a && h < v[1] + 0.02) {   // (ground of its own that stands higher: snow like the rest over the wall, or every other corner of the steep edge shows as a tooth of rock)
         const float k = float((1 - smoothstep(o.wall - 1.5, o.wall + 0.5, std::fabs(b))) * smoothstep(HILL, LID, a));
         const vec3 m = glm::normalize(glm::mix(vec3(v[3], v[4], v[5]), vec3(0, 1, 0), 0.75f * k));
-        v[3] = m.x; v[4] = m.y; v[5] = m.z; v[6] *= 1 - k; v[10] = std::min(v[10], 1 - 0.75f * k); v[11] += (1 - v[11]) * k;
+        v[3] = m.x; v[4] = m.y; v[5] = m.z; v[6] *= 1 - k; v[10] = std::min(v[10], 1 - 0.75f * k); v[11] += (0.5f - v[11]) * k;
         continue;
       }
       v[1] = float(h);
       auto near = [&](double da, double db) { const dvec2 q = place(std::min(a, LINE - BAND) + da, b + db); return fill(std::min(a, LINE - BAND) + da, b + db, world_.height(q.x, q.y)); };
       const double sa = (near(1, 0) - near(-1, 0)) / 2, sb = (near(0, 1) - near(0, -1)) / 2;
       const dvec3 nn = glm::normalize(dvec3(-(sa * o.fx - sb * o.fz), 1, -(sa * o.fz + sb * o.fx)));
-      v[3] = float(nn.x); v[4] = float(nn.y); v[5] = float(nn.z); v[6] = 0; v[10] = float(std::min(double(v[10]), 0.25)); v[11] = 1;
+      v[3] = float(nn.x); v[4] = float(nn.y); v[5] = float(nn.z); v[6] = 0; v[10] = float(std::min(double(v[10]), 0.25)); v[11] = 0.5f;
     }
   }
   for (size_t i = 0; i < size_t(V) * V; i++) { const float y = n.verts[i * FLOATS + 1]; n.minY = std::min(n.minY, y); n.maxY = std::max(n.maxY, y); }

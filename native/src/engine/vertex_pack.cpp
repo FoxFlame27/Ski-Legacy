@@ -70,7 +70,7 @@ PackedVerts packGround(const float* v, size_t n, int floats) {
     std::memcpy(o + 12, &nn, 4);
     const int16_t d[4] = {s16(q[6]), s16(q[7]), s16(q[8] / 8.f), s16(q[9] / 8.f)};   // (the shader takes the last two times 8)
     std::memcpy(o + 16, d, 8);
-    const uint16_t m[2] = {u16(q[10]), u16(floats > 11 ? q[11] : 1.f)};
+    const uint16_t m[2] = {u16(q[10]), u16(floats > 11 ? q[11] : 0.5f)};
     std::memcpy(o + 24, m, 4);
   }
   return P;

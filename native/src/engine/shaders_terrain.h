@@ -170,6 +170,7 @@ void main() {
   float tRock, tGroomed, tDist, tFw; vec3 tTriW, tRockN;
   vec2 tRelG; float tRelV, tRelK, tRelA;
   float tIce = 0.0, tCav = 1.0, tCrust = 0.0; vec4 tTrk = vec4(0.0);
+  float tTrod = 0.0;   // (packed by everybody's skis and boots: the place at a lift station)
   float tEdge = 0.0, tEdgeK = 0.0; vec2 tEdgeG = vec2(0.0);   // (the groomer's edge: metres outside it, how sharp it is drawn here, the slope of its lip)
   vec3 alb;
   // trail map (sampled outside every branch: derivatives)
@@ -242,7 +243,14 @@ void main() {
     tRock = smoothstep(rockT, rockT + edgeW, slopeR + (n1 - 0.5) * mix(0.1, 0.02, smoothstep(350.0, 1300.0, tDist)) + (edgeN - 0.5) * mix(0.06, 0.008, smoothstep(600.0, 1700.0, tDist)) + (rockHgt - 0.5) * 0.16);
     tRock *= 1.0 - smoothstep(0.6, 0.72, streak) * cliff * 0.85 * smoothstep(300.0, 900.0, tDist);
     tGroomed = vData.y;
-    tRock *= (1.0 - tGroomed) * (1.0 - vMade);
+    tRock *= (1.0 - tGroomed) * (1.0 - min(1.0, vMade * 2.0));
+    tTrod = saturate(vMade * 2.0 - 1.0);
+    if (tTrod > 0.004 && tTrod < 0.996) {   // (single tracks and patches at its rim, not a border)
+      const vec2 kT = vec2(0.047);
+      vec4 tn = nTexG(vWPos.xz * kT + 2.3, tDx.xz * kT, tDy.xz * kT);
+      tTrod = saturate(tTrod + (tn.r * 0.6 + tn.a * 0.4 - 0.5) * 5.0 * tTrod * (1.0 - tTrod));
+    }
+    tTrod *= 1.0 - smoothstep(500.0, 1500.0, tDist) * 0.5;
     // (Dec 30 2026, the user: "it should be very clear where the piste is") the run ends in a line, as the groomer leaves it:
     // packed and combed up to it, then the lip of snow its tiller pushed aside, then the untouched snow
     if (vData.y > 0.002 && vData.y < 0.998 && tDist < 420.0) {
@@ -298,10 +306,11 @@ void main() {
     // itself blue on top of the blue sky light)
     vec3 snow = vec3(0.90, 0.886, 0.868) * (0.965 + 0.035 * n1);   // (a touch warm: neutral white under the blue sky's light)
     vec3 relA = mix(vec3(0.945, 0.96, 0.98), vec3(1.02), smoothstep(0.2, 0.8, tRelV));
-    snow *= mix(vec3(1.0), relA, (0.45 + 0.55 * tRelK) * (1.0 - uSnowCover * 0.6) * (1.0 - 0.8 * tGroomed));
+    snow *= mix(vec3(1.0), relA, (0.45 + 0.55 * tRelK) * (1.0 - uSnowCover * 0.6) * (1.0 - 0.8 * tGroomed) * (1.0 - 0.6 * tTrod));
     snow *= 0.955 + 0.09 * smoothstep(0.25, 0.75, tRelA);
     snow = mix(snow, vec3(0.88, 0.878, 0.872), smoothstep(0.55, 0.8, n2) * 0.35);
     snow = mix(snow, vec3(0.885, 0.875, 0.862), tGroomed * 0.6);
+    snow = mix(snow, vec3(0.845, 0.850, 0.856), tTrod * (1.0 - tGroomed) * 0.7 * (1.0 - 0.8 * uSnowCover));
     {
       float gpm = length(vData.zw);
       float lane = (gpm - 4.0) * 50.0 / 5.5;
@@ -313,9 +322,9 @@ void main() {
       snow *= 1.0 + ((lh - 0.5) * 0.05 - seam * 0.03) * gOn;
     }
     // the runs: the day's tracks in the groomed snow
-    if (tGroomed > 0.02 && tDist < 420.0) {
+    if (max(tGroomed, tTrod) > 0.02 && tDist < 420.0) {
       tTrk = pisteTracks(vWPos.xz, normalize(vData.zw + 1e-4), tDx.xz, tDy.xz);
-      float on = tGroomed * (1.0 - smoothstep(0.12, 0.80, uSnowCover)) * (1.0 - smoothstep(240.0, 420.0, tDist));
+      float on = max(tGroomed, tTrod) * (1.0 - smoothstep(0.12, 0.80, uSnowCover)) * (1.0 - smoothstep(240.0, 420.0, tDist));
       tTrk *= on;
       snow *= mix(vec3(1.0), vec3(0.80, 0.845, 0.90), tTrk.b);
       snow *= 1.0 - tTrk.a * 0.09;
@@ -350,7 +359,7 @@ void main() {
       loose = mix(loose, vec3(0.80, 0.785, 0.765), town * 0.75);
       // (kilometres off the patches run together into one bright cover)
       loose = mix(loose, vec3(0.985, 0.985, 0.98), 0.7 * smoothstep(700.0, 2600.0, tDist));
-      snow *= mix(vec3(1.0), mix(loose, packedC, smoothstep(0.3, 0.8, tGroomed)), 1.0 - uSnowCover);
+      snow *= mix(vec3(1.0), mix(loose, packedC, max(smoothstep(0.3, 0.8, tGroomed), tTrod * 0.85)), 1.0 - uSnowCover);
     }
     if (tEdgeK > 0.0 && vData.y > 0.002 && vData.y < 0.998) {
       float foot = exp(-pow((tEdge - 0.02) / max(0.17, tFw * 0.8), 2.0)), crest = smoothstep(0.1, 0.5, tEdge) * (1.0 - smoothstep(1.4, 3.2, tEdge));
@@ -686,7 +695,7 @@ void main() {
     float fade = 1.0 - smoothstep(30.0, 140.0, tDist);
     float fadeMid = 1.0 - smoothstep(60.0, 320.0, tDist);
     float onSnow = 1.0 - tRock;
-    vec2 g = tRelG * (0.10 + 0.24 * smoothstep(60.0, 600.0, tDist)) * onSnow * (1.0 - 0.88 * tGroomed) * (1.0 - 0.35 * uSnowCover);   // (native: 0.42 -> 0.52, the wind relief reads)
+    vec2 g = tRelG * (0.10 + 0.24 * smoothstep(60.0, 600.0, tDist)) * onSnow * (1.0 - 0.88 * tGroomed) * (1.0 - 0.55 * tTrod) * (1.0 - 0.35 * uSnowCover);   // (native: 0.42 -> 0.52, the wind relief reads)
 #if TERRAIN_DETAIL >= 1
     if (fadeMid * onSnow > 0.0) {
       vec2 sq = ngrad((mat2(0.8, 0.6, -0.6, 0.8) * vWPos.xz) * vec2(0.04, 0.22)) * vec2(0.04, 0.22);

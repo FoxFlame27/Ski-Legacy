@@ -1,4 +1,5 @@
 #include "world/piste_edges.h"
+#include "world/lift_lanes.h"
 #include "core/log.h"
 #include "engine/canvas2d.h"
 #include "engine/mesh_kit.h"
@@ -55,7 +56,7 @@ struct Ground {
     const auto& C = w.corridors();
     for (size_t i = 0; i < C.size(); i++) {
       const CorridorSeg& s = C[i];
-      if (s.kind == CorridorKind::Lift) continue;
+      if (s.kind == CorridorKind::Lift || s.field) continue;
       const double r = s.w + 64;
       for (int64_t cx = int64_t(std::floor((std::min(s.ax, s.bx) - r) / 32)); cx <= int64_t(std::floor((std::max(s.ax, s.bx) + r) / 32)); cx++)
         for (int64_t cz = int64_t(std::floor((std::min(s.az, s.bz) - r) / 32)); cz <= int64_t(std::floor((std::max(s.az, s.bz) + r) / 32)); cz++)
@@ -81,9 +82,11 @@ struct Ground {
       const double d = std::hypot(s.ax + ex * t - x, s.az + ez * t - z) - s.w;
       if (d < best) { best = d; seg = &s; }
     }
-    if (at) *at = seg;
+    // (a lane between a lift and a run: groomed as well, but nobody's own)
+    if (const double d = w.laneAt(x, z); d < best) { if (at) *at = nullptr; if (d < best - 0.05 || !seg) return d; best = d; }
+    else if (at) *at = seg;
     // (where a stand of trees splits the run it opens a little: the world knows that edge)
-    if (seg && best > -30) if (const CorridorHit c = w.corridorAt(x, z); c.any && c.kind != CorridorKind::Lift) { if (island) *island = std::fabs(c.d - best) > 0.05; best = c.d; }
+    if (seg && best > -30) if (const CorridorHit c = w.runAt(x, z); c.any && c.kind != CorridorKind::Lift) { if (island) *island = std::fabs(c.d - best) > 0.05; best = c.d; }
     return best;
   }
 };
@@ -164,6 +167,7 @@ void PisteEdges::plan(const World& world, const std::vector<Run>& runs, const st
           }
           // on groomed snow still: this run's own (it opens round a stand of trees, a wider piece begins), or another
           // one running along with it: on to its edge. One that crosses or leaves: the way there stays open.
+          if (lat > seg->w + 1 && !by) break;   // (a lift's lane leaves here)
           if (lat > seg->w + 1 && !island && by) {
             const dvec2 b = glm::normalize(dvec2(by->bx - by->ax, by->bz - by->az) + dvec2(1e-9, 0));
             if (std::fabs(glm::dot(b, t)) < 0.72 || lat > seg->w + 26) break;
@@ -280,6 +284,28 @@ void PisteEdges::plan(const World& world, const std::vector<Run>& runs, const st
       }
     }
   }
+  // ---- the lanes between the lifts and the runs: a pole every 9 m on both sides, in the colour of the run it leads to
+  size_t laned = 0;
+  for (const LiftLanes::Lane& l : LiftLanes::all()) {
+    const std::vector<dvec3>& P = l.line;
+    std::vector<double> S(1, 0);
+    for (size_t i = 1; i < P.size(); i++) S.push_back(S.back() + std::hypot(P[i].x - P[i - 1].x, P[i].y - P[i - 1].y));
+    const double L = S.back(), a = l.top ? 5.5 : 3, b = l.top ? L - 1 : L - 3.5;
+    for (int side = 0; side < 2; side++) for (double s = a; s <= b; s += 1.5) {
+      const size_t k = std::clamp<size_t>(size_t(std::upper_bound(S.begin(), S.end(), s) - S.begin()), 1, S.size() - 1);
+      const double u = (s - S[k - 1]) / std::max(1e-6, S[k] - S[k - 1]);
+      const dvec3 c = P[k - 1] + (P[k] - P[k - 1]) * u;
+      const dvec2 t = glm::normalize(dvec2(P[k].x - P[k - 1].x, P[k].y - P[k - 1].y)), o = dvec2(-t.y, t.x) * (side ? 1.0 : -1.0), at = dvec2(c.x, c.y) + o * (c.z + POLE_OUT);
+      if (ground.out(at.x, at.y) < POLE_OUT - 0.12 || world.runAt(at.x, at.y).d < 0.1 || crowded(at, 8.6) || !free(at.x, at.y, 0.4)) continue;
+      Pole q;
+      q.at = {at.x, world.height(at.x, at.y), at.y}; q.along = t;
+      const uint32_t n = uint32_t(poles_.size());
+      q.yaw = noise(n) * 6.28f; q.lean = (noise(n, 7) - 0.5f) * 0.05f; q.kind = uint8_t((l.diff > 3 ? 1 : l.diff) * 2 + side);
+      poleGrid_[cell(at.x, at.y, 16)].push_back(int(n));
+      poles_.push_back(q); laned++;
+      take(at.x, at.y, 3.5);
+    }
+  }
   for (const Net& t : nets_) for (size_t i = 0; i + 1 < t.line.size(); i += 2) {
     const dvec3 a = t.line[i], b = t.line[std::min(i + 2, t.line.size() - 1)];
     Collider k; k.x = (a.x + b.x) / 2; k.z = (a.z + b.z) / 2; k.hw = std::hypot(b.x - a.x, b.z - a.z) / 2; k.hd = 0.14; k.rot = std::atan2(b.z - a.z, b.x - a.x);
@@ -287,7 +313,7 @@ void PisteEdges::plan(const World& world, const std::vector<Run>& runs, const st
     cols_.push_back(k);
   }
   for (const Number& m : numbers_) { Collider k; k.x = m.at.x; k.z = m.at.z; k.r = 0.06; k.top = m.at.y + 2.4; k.soft = true; cols_.push_back(k); }
-  SL_INFO("[edges] %zu runs: %zu poles, %zu numbers, %zu nets (%.0f m)", runs.size(), poles_.size(), numbers_.size(), nets_.size(), netLength);
+  SL_INFO("[edges] %zu runs: %zu poles (%zu along the lifts' lanes), %zu numbers, %zu nets (%.0f m)", runs.size(), poles_.size(), laned, numbers_.size(), nets_.size(), netLength);
 }
 
 bool PisteEdges::onRun(double x, double z) const {

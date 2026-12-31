@@ -147,6 +147,7 @@ private:
     double u = 0, v = 3, amp = 4, wave = 26, phase = 0, maxV = 7, heading = 0, lean = 0, lastTurn = 0;
     dvec3 pos{0}, vel{0};
     bool rest = false; double side = 0, face = 0;   // standing at the edge of the run
+    double stay = 0;                                // (down at the lift: how long it has been standing there)
     double rate = 0, brake = 0, edge = 0;           // turning (rad/s), how hard it brakes 0..1, the edge set
     int fall = 0; double ft = 0, fspin = 0, fside = 1, cool = 0, nervous = 0;   // 0 skiing, 1 tumbling / sliding, 2 lying, 3 getting up
     double towK = 0;                                // (how far the hand has got to the lift's stick, 0..1)

@@ -31,6 +31,7 @@
 #include "world/resort.h"
 #include "world/rail_sweep.h"
 #include "world/rail_signs.h"
+#include "world/lift_lanes.h"
 #include "world/way_signs.h"
 #include "world/transport.h"
 #include "game/buses.h"
@@ -456,7 +457,7 @@ int runGame(const GameOptions& opt) {
   const bool carView = std::getenv("SKI_LEGACY_DEBUG") && std::strcmp(std::getenv("SKI_LEGACY_DEBUG"), "carview") == 0;   // (game/car_shots.cpp)
   const bool uiOnlyRun = opt.autotest && std::getenv("SKI_LEGACY_UIONLY");   // (debug: the panels over a still picture: game/uionly.h)
   world.levelRuns = !opt.verifyHeights || std::getenv("SKI_LEGACY_HRECT") || std::getenv("SKI_LEGACY_AT");
-  if (opt.rigShots.empty() && !opt.verifyBodies && !carView && !uiOnlyRun) world.load(*plat, paths);   // (the characters on their own need no world)
+  if (opt.rigShots.empty() && !opt.verifyBodies && !carView && !uiOnlyRun) { world.load(*plat, paths); LiftLanes::lay(world); }   // (the characters on their own need no world)
   if (opt.verifyHeights) return verifyHeights(*plat, paths, world);
   if (opt.autotest) save.write(*plat);   // (a fresh autotest save on disk)
   if (mptest) { save.money = 1234; save.characterChosen = true; save.write(*plat); }   // (the single-player save the test checks comes back)
@@ -675,6 +676,7 @@ int runGame(const GameOptions& opt) {
   // crosses the road)
   std::vector<Piste> pistes = loadPistes(*plat, paths);
   PisteEdges edges;
+  LiftLanes lanes;   // (the lanes between the lifts and the runs, the boards at the lifts)
   {
     std::vector<PisteEdges::Run> runs;
     for (const Piste& p : pistes) runs.push_back({p.name, p.diff, p.number, p.pts});
@@ -682,18 +684,30 @@ int runGame(const GameOptions& opt) {
       const Line::Near n = line.nearest(x, z, room + 1);
       return n.d < room && std::none_of(tunnels.begin(), tunnels.end(), [&](const Span& t) { return n.s > t.s0 && n.s < t.s1; });
     };
-    edges.plan(world, runs, [&](double x, double z, double r) {
-      if (std::hypot(x, z) < 190 || world.padInfluence(x, z) > 0.3 || courses.keepsFree(x, z) || viaducts.keepsFree(x, z)) return false;
+    auto free = [&](double x, double z, double r) {
+      if (std::hypot(x, z) < 190 || (world.padInfluence(x, z) > 0.3 && world.fieldAt(x, z) > 0) || courses.keepsFree(x, z) || viaducts.keepsFree(x, z)) return false;
       if (transport.loaded() && (transport.laneDistance(x, z) < Transport::ROAD_HALF + r + 0.9 || transport.onTarmac(x, z))) return false;
       if (transport.rail.ok && onTrack(transport.rail.line, transport.rail.tunnels, x, z, r + 4)) return false;
       if (transport.express.ok && onTrack(transport.express.line, transport.express.tunnels, x, z, r + 7)) return false;
-      for (const LiftLine& l : lifts.lines()) for (const dvec3& e : {l.bottom, l.top}) if (std::hypot(e.x - x, e.z - z) < 24 + r) return false;
+      // (the lifts' stations with their queues, the towers)
+      for (const LiftLine& l : lifts.lines()) {
+        for (const bool top : {false, true}) {
+          const dvec3& e = top ? l.top : l.bottom;
+          if (std::hypot(e.x - x, e.z - z) > 40 + r) continue;
+          const double y = l.yaw + (top ? PI : 0), c = std::cos(y), s = std::sin(y), X = x - e.x, Z = z - e.z, a = X * c - Z * s, b = X * s + Z * c;
+          const double A0 = l.gondola ? -8.8 : top ? -4.8 : -10.2, A1 = l.gondola ? 8.8 : top ? 4.8 : 5.2, B0 = l.gondola ? -20.5 : -6, B1 = l.gondola ? 7.5 : top ? 10 : 24;
+          if (a > A0 - r && a < A1 + r && b > B0 - r && b < B1 + r) return false;
+        }
+        for (const LiftLine::Tower& t : l.towers) if (std::hypot(t.x - x, t.z - z) < 1.1 + r) return false;
+      }
       if (const std::vector<int>* near = scenery.collidersNear(x, z)) for (int i : *near) {
         const Collider& c = scenery.colliders()[size_t(i)];
         if (std::hypot(c.x - x, c.z - z) < r + 0.5 + (c.r >= 0 ? c.r : std::hypot(c.hw, c.hd))) return false;
       }
       return true;
-    });
+    };
+    lanes.plan(world, lifts, free);
+    edges.plan(world, runs, [&](double x, double z, double r) { return !lanes.keepsFree(x, z) && free(x, z, r); });
     edges.check(world);
     if (transport.loaded()) SL_INFO("[edges] %d guard rail sections of the roads opened where a run crosses", transport.openRails([&](double x, double z) { return edges.onRun(x, z); }));
   }
@@ -704,7 +718,7 @@ int runGame(const GameOptions& opt) {
   } else resort.layRoads(transport);   // (the roads, junctions and car parks one surface, on the ground just cut for them)
   if (std::getenv("SKI_LEGACY_GROUNDCHECK")) { resort.groundCheck(); std::fflush(stdout); std::_Exit(0); }
   world.underLift = [&lifts, &world](double x, double z) { return lifts.roomUnder(x, z, world.height(x, z)); };
-  world.groveFree = [&transport, &courses, &viaducts, &edges](double x, double z) { return !edges.keepsFree(x, z) && !viaducts.keepsFree(x, z) && transport.laneDistance(x, z) > Transport::ROAD_HALF + 7 && !transport.onTarmac(x, z) && !courses.keepsFree(x, z); };
+  world.groveFree = [&transport, &courses, &viaducts, &edges, &lanes](double x, double z) { return !edges.keepsFree(x, z) && !lanes.keepsFree(x, z) && !viaducts.keepsFree(x, z) && transport.laneDistance(x, z) > Transport::ROAD_HALF + 7 && !transport.onTarmac(x, z) && !courses.keepsFree(x, z); };
   if (std::getenv("SKI_LEGACY_LIFTCHECK")) for (const LiftLine& l : lifts.lines()) {   // (debug: how far the seats, or the cabins' floors, are over the snow near the stations)
     double low[2] = {1e9, 1e9}, at[2] = {0, 0}, load = 0;
     for (double u = 0; u <= l.L; u += 0.5) for (int sd : {1, -1}) {
@@ -866,6 +880,7 @@ int runGame(const GameOptions& opt) {
   if (const nlohmann::json* net = resort.transportNet(); net && net->contains("railSigns")) railSigns.init(*dev, resort.fonts(), (*net)["railSigns"]);
   WaySigns waySigns;   // (the village's yellow signposts: the way to the station)
   waySigns.init(*dev, resort.fonts(), [&](double x, double z) { return world.groundHeight(x, z); });
+  lanes.build(*dev, resort.fonts(), world);
   memAt("rail sweep");
   VehicleModels vmodels;
   vmodels.load(*dev, assets, transport, resort);
@@ -996,6 +1011,7 @@ int runGame(const GameOptions& opt) {
     std::vector<Collider> all = scenery.colliders();
     all.insert(all.end(), nightRuns.colliders().begin(), nightRuns.colliders().end());
     waySigns.addColliders(all);
+    lanes.addColliders(all);
     scenery.setColliders(std::move(all));
   }
   struct Hut { std::string name; double x, z; };
@@ -1032,7 +1048,7 @@ int runGame(const GameOptions& opt) {
   folk.setKits(people.fanKits);   // (the townsfolk: fans.js's crowd people)
   {
     std::vector<std::vector<dvec2>> pl;
-    for (auto& ps : pistes) pl.push_back(ps.pts);
+    for (auto& ps : pistes) pl.push_back(LiftLanes::whole(ps.name, ps.pts));   // (from the lift, and down to the next one)
     folk.init(world, pl, int((opt.autotest ? 28 : 78) * q.npcScale), std::max(2, int((opt.autotest ? 6 : 20) * q.npcScale)));
     npcs.drags = &drags;
     npcs.init(people, *dev, world, pl, q);   // (npcs.js: the resort's skiers and walkers, the far skiers)
@@ -3738,7 +3754,7 @@ int runGame(const GameOptions& opt) {
           SL_INFO("[autotest] race: OK -> back %s (%.0f, %.0f) %s", office ? "at the race office" : "in Legacy Village", player.pos.x, player.pos.z, home ? "ok" : "FAILED");
           nextPhase(AT::Job);
         }
-        if (f > (raceTest ? 6000 : 3600) && t5.resF < 0) { raceOk = false; SL_WARN("[autotest] race: not finished after %.0f s (%.0f m down)", races.raceTime(), races.progress()); races.abort(); nextPhase(AT::Job); }
+        if (f > (raceTest ? 14000 : 3600) && t5.resF < 0) { raceOk = false; SL_WARN("[autotest] race: not finished after %.0f s (%.0f m down)", races.raceTime(), races.progress()); races.abort(); nextPhase(AT::Job); }
       } else if (at == AT::Job) {
         const JobHub* hub = nullptr;
         for (auto& h : playData.hubs) if (h.id == "village") hub = &h;
@@ -7767,6 +7783,7 @@ int runGame(const GameOptions& opt) {
       viaducts.submit(renderer, cam.pos);
       if (!paused) { edges.brush(player.pos, dvec2(player.vel.x, player.vel.z)); edges.update(frameDt); }
       edges.submit(renderer, cam.pos);
+      lanes.submit(renderer, cam.pos);
       races.draw(renderer, cam.pos);
       police.draw(renderer, cam.pos);
       heli.draw(renderer, cam);

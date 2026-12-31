@@ -30,7 +30,9 @@ struct Massif {
 
 struct Pad { double x, z, r, blend, h; };
 enum class CorridorKind : uint8_t { Piste = 0, Race = 1, Lift = 2 };
-struct CorridorSeg { double ax, az, bx, bz, w; CorridorKind kind; bool lead = false; };   // (lead: a race lane down from a platform, laid by addSnowWay: no banks of its own)
+struct CorridorSeg { double ax, az, bx, bz, w; CorridorKind kind; bool lead = false, field = false; };   // (lead: a race lane down from a platform, laid by addSnowWay: no banks of its own; field: the round place at a lift station)
+/// a piece of a groomed lane between a lift and a run (world/lift_lanes.h); half its width at both ends
+struct LaneSeg { double ax, az, bx, bz, wa, wb; };
 /// A walkable surface above the terrain (a station's deck and stair): world.addSurface's height(x, z) sampled on a
 /// grid by export_resort.mjs (int16 cm over `base`; -32768 = not over it).
 struct SampledSurface {
@@ -93,6 +95,14 @@ public:
   vec3 groundNormal(double x, double z, double yHint = 1e30);
 
   CorridorHit corridorAt(double x, double z) const;
+  /// what the groomer leaves there: a run or a lane between a run and a lift. The round places at the lift stations are
+  /// not combed, only trodden (fieldAt)
+  CorridorHit runAt(double x, double z) const;
+  /// metres outside the nearest lane between a lift and a run (inside: < 0; none near: 1e9)
+  double laneAt(double x, double z) const;
+  /// metres outside a lift station's round place (inside: < 0; none near: 1e9)
+  double fieldAt(double x, double z) const;
+  void addLane(const std::vector<dvec3>& line);   // (x, z, half its width)
   const std::vector<CorridorSeg>& corridors() const { return corridors_; }
   double padInfluence(double x, double z) const;
   bool nearPad(double x, double z) const;  // vegetation.js nearPad
@@ -172,6 +182,9 @@ private:
   std::vector<RunIsland> islands_;
   std::unordered_map<int64_t, std::vector<int>> islandGrid_;   // 64 m cells
   std::unordered_map<int64_t, std::vector<int>> corridorGrid_;  // 64 m cells
+  std::unordered_map<int64_t, std::vector<int>> fieldGrid_, laneGrid_;   // (64 m cells: the lift stations' round places, the lanes from them to the runs)
+  std::vector<LaneSeg> laneSegs_;
+  CorridorHit nearestRun(double x, double z, bool combed) const;
 
   struct Dem { double x0 = 0, z0 = 0, cell = 32; int nx = 0, nz = 0; std::vector<uint16_t> v; } dem_;   // (decimetres)
   struct Relief { double x0 = 0, cell = 16; int n = 0; std::vector<int16_t> v; std::vector<uint8_t> w; } relief_;   // (decimetres; how much they count, 0.25 m steps from the ground that stays)

@@ -441,7 +441,9 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
   }
   // (in a lane through the forest they swing no wider than it is)
   const dvec2 mid = P[size_t(std::clamp(int(s.u + 6), 0, n - 1))];
-  const double rw = world_->corridorAt(mid.x, mid.y).w, amp = rw > 4 ? std::min(s.amp, std::max(1.5, rw - 4.5)) : s.amp;
+  // (its run goes on to the lift: there it runs out straight and stops behind whoever waits)
+  const double left = dragOf(s.path) < 0 ? n - 1 - s.u : 1e9;
+  const double rw = world_->runAt(mid.x, mid.y).w, amp = (rw > 4 ? std::min(s.amp, std::max(1.5, rw - 4.5)) : s.amp) * clampd((left - 4) / 24, 0, 1);
   auto line = [&](double u, double off) {
     const int i = std::clamp(int(u), 0, n - 2);
     const dvec2 a = P[size_t(i)], b = P[size_t(i + 1)], t = b - a;
@@ -495,17 +497,19 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
   if (k > 0.01) vt = std::min(vt, std::sqrt(LAT * 0.85 / k));
   if (ease > 0) vt = std::min(vt, std::max(2.0, s.v * (1 - 0.55 * ease)));
   if (room < 1e8) vt = std::min(vt, std::sqrt(2 * BRAKE * 0.7 * std::max(0.0, room - 1.0)));
+  if (left < 80) vt = std::min(vt, std::sqrt(2 * 1.9 * std::max(0.0, left - 4)));
   const double sl = (world_->height(s.pos.x - f.x, s.pos.z - f.y) - world_->height(s.pos.x + f.x, s.pos.z + f.y)) / 2;
   const double g = 9.81 * sl / std::sqrt(1 + sl * sl) - 0.04 * 9.81 - 0.0032 * s.v * s.v - 0.012 * s.v * std::fabs(s.rate);
   const double over = clampd((s.v - vt) / 1.5, 0, 1);
   s.brake += clampd(over - s.brake, -2.5 * dt, 4 * dt);
   s.v = std::max(0.0, s.v + (g - s.brake * BRAKE - std::max(0.0, s.brake > 0.5 ? g : 0.0)) * dt);
-  if (s.v < 1.6 && room > 4 && over <= 0) s.v = std::min(1.6, s.v + 1.2 * dt);   // (a push of the poles)
+  if (s.v < 1.6 && room > 4 && over <= 0 && left > 5) s.v = std::min(1.6, s.v + 1.2 * dt);   // (a push of the poles)
   // the skis brake by standing across the way: a little in a turn, far across only to stop. They come round to the other
   // side through flat, never at once (it was brake x the turn's sign: the skis jumped by 90 degrees between two pictures)
   const double hard = s.brake > 0.8 && vt < 2.5 ? 0.45 : 0, side = std::fabs(s.rate) > 0.15 ? sign(s.rate) : s.skidSide;
   if (side != s.skidSide && std::fabs(s.skid) < 0.08) s.skidSide = side;
   const double across = side == s.skidSide ? s.skidSide * s.brake * (0.12 + 0.22 * std::min(1.0, std::fabs(s.rate) / 0.35) + hard) : 0;
+  if (left < 14 && s.v < 0.4) s.stay += dt;
   s.skid += clampd(across - s.skid, -1.6 * dt, 1.6 * dt);
   s.heading += s.rate * dt;
   worstLat = std::max(worstLat, s.v * std::fabs(s.rate));
@@ -634,7 +638,7 @@ void Npcs::spawnSkier(const dvec3& p, bool filling, const Where& w) {
     const bool rest = what < 0.20 && w.room > 1 && w.path < 0, lesson = !rest && what < 0.30 && w.room >= 5 && w.path < 0;
     const int n = std::min(std::max(1, w.room), lesson ? 5 : rest ? 2 + int(rnd() * 2.5) : what < 0.62 ? 1 : what < 0.88 ? 2 : 3);
     const double v = w.pace > 0 ? w.pace * 0.8 : 3 + rnd() * 4, amp = lesson ? 6 : 4 + rnd() * 8, wave = lesson ? 34 : 26 + rnd() * 30, phase = rnd() * 6.28, maxV = w.pace > 0 ? w.pace : lesson ? 5.5 : 7 + rnd() * 9;
-    const double side = rnd() < 0.5 ? -1 : 1, rw = world_->corridorAt(q.x, q.y).w, edge = rw > 4 ? std::max(3.0, rw - 1.4 - rnd() * 1.4) : 9 + rnd() * 3;
+    const double side = rnd() < 0.5 ? -1 : 1, rw = world_->runAt(q.x, q.y).w, edge = rw > 4 ? std::max(3.0, rw - 1.4 - rnd() * 1.4) : 9 + rnd() * 3;
     for (int k = 0; k < n; k++) {
       Skier s;
       s.R = takeRig(int(rnd() * 6), s.gear);
@@ -769,7 +773,9 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
       for (const Skier& o : skiers_) q += o.drag == dl && o.plate < 0;
       if (q < 6) { s.drag = dl; s.plate = -1; s.fall = 0; }
     }
-    if ((s.drag < 0 && iu + 3 >= P.size()) || dP > 520 || (int(skiers_.size()) > want + 4 && dP > 200)) {
+    // (whoever has come down to the lift stands there a while, and is gone when you look away: never before your eyes)
+    const bool unseen = dP > 60 || (glm::length(playerPos - cam_) > 1.5 && glm::dot(s.pos - cam_, playerPos - cam_) < 0);
+    if ((s.drag < 0 && iu + 3 >= P.size()) || (s.stay > 5 && unseen) || s.stay > 120 || dP > 520 || (int(skiers_.size()) > want + 4 && dP > 200)) {
       if (s.drag >= 0 && s.plate >= 0) drags->release(size_t(s.drag), s.plate);
       releaseRig(std::move(s.R));
       skiers_.erase(skiers_.begin() + i);

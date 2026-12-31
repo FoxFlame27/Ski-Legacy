@@ -169,14 +169,17 @@ void BusLine::addPeople(People& people, const dvec3& cam) const {
     }
     if (!own && d > 30) continue;
     const std::vector<int> held = takenOn ? takenOn(int(k)) : std::vector<int>();
+    const std::vector<int> cast = people.riders(uint32_t(k) * 2654435761u + 401u);   // (as in the trains: nobody twice before all have had their turn)
+    size_t nth = 0;
     for (size_t i = 0; i < t_.bus.seats.size(); i++) {
       uint32_t h = uint32_t(k * 7919 + i * 104729 + 17); h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
-      if (h % 100 >= 36 || std::find(held.begin(), held.end(), int(i)) != held.end()) continue;
+      if (h % 100 >= 36) continue;
+      const size_t who = nth++;
+      if (std::find(held.begin(), held.end(), int(i)) != held.end()) continue;
       if (own && mine >= 0 && int(i) / 2 == mine / 2) continue;
       const auto& s = t_.bus.seats[i];
-      const auto& from = (h >> 8) % 5 < 3 ? people.skierKinds : people.fanKinds;
       const double turn = s.window ? -s.side * -1.0 * (0.25 + 0.5 * ((h >> 12) % 10) / 10.0) : (int((h >> 12) % 9) - 4) * 0.12;
-      people.add(sit(from[(h >> 16) % from.size()], dvec3(s.p), int((h >> 20) % 4), turn, ((h >> 5) % 10) / 10.0, s.window ? (s.side < 0 ? 1 : -1) : 0));
+      people.add(sit(cast[who % cast.size()], dvec3(s.p), int((h >> 20) % 4), turn, ((h >> 5) % 10) / 10.0, s.window ? (s.side < 0 ? 1 : -1) : 0));
     }
   }
 }

@@ -27,7 +27,8 @@ const std::vector<CabinSpec>& specs() {
     {"car_vw_golf_gti_full", shape(0.77f, 0.97f, 1.42f, 1.02f, 0.05f, -1.30f, -1.80f, -0.42f, DARK), {{24, F}, {23, F}, {26, F}, {34, F}, {16, P}, {15, P}, {7, G}, {6, G}, {21, L}}, glasses(1, vec3(0.860f, 0.944f, 0.485f), vec3(1.030f, 1.070f, 0.542f), 1, vec3(-0.122f, 1.203f, 0.350f), vec3(0.122f, 1.272f, 0.358f))},
     {"car_tesla_m3", shape(0.81f, 0.92f, 1.40f, 1.45f, 0.28f, -1.20f, -1.90f, -0.40f, vec3(0.30f, 0.30f, 0.295f), 1.0f), {{14, L}, {15, F}, {1, P}, {17, F}, {16, P}, {6, M}, {5, G}}, glasses(5, vec3(0.873f, 0.930f, 0.622f), vec3(1.025f, 1.046f, 0.681f), 5, vec3(-0.106f, 1.207f, 0.325f), vec3(0.106f, 1.262f, 0.331f))},
     {"car_tesla_m3_full", shape(0.81f, 0.92f, 1.40f, 1.45f, 0.28f, -1.20f, -1.90f, -0.40f, vec3(0.30f, 0.30f, 0.295f), 1.0f), {{14, L}, {15, F}, {1, P}, {17, F}, {16, P}, {6, M}, {5, G}}, glasses(5, vec3(0.873f, 0.930f, 0.622f), vec3(1.025f, 1.046f, 0.681f), 5, vec3(-0.106f, 1.207f, 0.325f), vec3(0.106f, 1.262f, 0.331f))},
-    {"car_bmw_x3", shape(0.82f, 1.10f, 1.61f, 1.00f, 0.08f, -1.55f, -1.97f, -0.45f), {{8, P}, {3, P}, {24, F}, {20, L}, {23, L}, {21, P}, {1, P}, {7, P}, {22, P}, {25, P}}, glasses(6, vec3(0.881f, 1.109f, 0.476f), vec3(1.068f, 1.265f, 0.538f), 6, vec3(-0.112f, 1.385f, 0.373f), vec3(0.122f, 1.444f, 0.382f))},
+    {"car_bmw_x3", shape(0.82f, 1.10f, 1.61f, 1.00f, 0.08f, -1.55f, -1.97f, -0.45f), {{8, P}, {3, P}, {24, F}, {20, L}, {23, L}, {21, P}, {1, P}, {7, P}, {22, P}, {25, P}}, glasses(6, vec3(0.881f, 1.109f, 0.476f), vec3(1.068f, 1.265f, 0.538f), 6, vec3(-0.112f, 1.385f, 0.373f), vec3(0.122f, 1.444f, 0.382f)),
+     {}, true, -1, "bmw", 8, vec3(-0.15f, 1.36f, 0.35f), vec3(0.16f, 1.4515f, 0.45f), 0.4271f, 0.1680f, -1, {"_Baked_FrontDoor", "_Baked_BackDoor", "_Baked_FrontSeat", "_Baked_BackSeat", "_Baked_Torpeda", "_Baked_Tonel", "_Baked_Potolok", "_Baked_SideStoyka"}},
     {"car_toyota_gr_yaris", shape(0.75f, 0.90f, 1.37f, 1.05f, 0.05f, -1.25f, -1.65f, -0.50f, DARK), {{14, P}, {9, F}, {4, N}, {5, P}, {21, P}, {10, F}, {23, N}}, glasses(5, vec3(0.803f, 0.983f, 0.439f), vec3(0.966f, 1.115f, 0.531f), 5, vec3(-0.118f, 1.195f, 0.308f), vec3(0.130f, 1.255f, 0.376f))},
     {"car_audi_rs6", shape(0.79f, 0.95f, 1.42f, 1.04f, 0.34f, -1.70f, -2.08f, -0.40f, DARK), {{15, A}, {20, P}, {13, P}, {19, F}, {18, F}, {3, P}}, glasses(15, vec3(0.846f, 0.963f, 0.525f), vec3(1.058f, 1.102f, 0.607f), 15, vec3(-0.121f, 1.199f, 0.468f), vec3(0.124f, 1.264f, 0.505f))},
     {"car_audi_rs6_full", shape(0.79f, 0.95f, 1.42f, 1.04f, 0.34f, -1.70f, -2.08f, -0.40f, DARK), {{15, A}, {20, P}, {13, P}, {19, F}, {18, F}, {3, P}}, glasses(15, vec3(0.846f, 0.963f, 0.525f), vec3(1.058f, 1.102f, 0.607f), 15, vec3(-0.121f, 1.199f, 0.468f), vec3(0.124f, 1.264f, 0.505f))},
@@ -183,7 +184,7 @@ std::shared_ptr<Model> cabinModel(gfx::Device& dev, const Model& src, const std:
     Material& m = out->materials[i];
     const int idx = int(m.cab.y) - 1;
     const CabClass c = cabinClass(spec, m, idx);
-    if (spec->own && c != CabClass::Mirror) continue;
+    if (spec->own && c != CabClass::Mirror && c != CabClass::Glass) continue;   // (its panes too are looked through: as the car's outside glass they mirrored the sky inwards, a grey haze over the road)
     if (c != CabClass::Mirror) m.cabin = sh;
     m.shading = 14;
     if (c == CabClass::Mirror) continue;
@@ -202,6 +203,11 @@ std::shared_ptr<Model> cabinModel(gfx::Device& dev, const Model& src, const std:
   }
   if (spec->inside)
     for (Mesh& me : out->meshes) std::erase_if(me.primitives, [&](const Primitive& p) { return p.material >= 0 && size_t(p.material) < out->materials.size() && out->materials[size_t(p.material)].name == OLD_CABIN; });
+  if (spec->inside && !spec->away.empty())
+    for (Mesh& me : out->meshes) std::erase_if(me.primitives, [&](const Primitive& p) {
+      if (p.material < 0 || size_t(p.material) >= out->materials.size()) return false;
+      return std::any_of(spec->away.begin(), spec->away.end(), [&](const char* a) { return out->materials[size_t(p.material)].name.find(a) != std::string::npos; });
+    });
   return out;
 }
 

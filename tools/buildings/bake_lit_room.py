@@ -180,6 +180,9 @@ alb = bake('DIFFUSE', 2, {'COLOR'}); mask = alb[..., 3] > .5; alb = alb[..., :3]
 emi = np.clip(bake('EMIT', 1)[..., :3], 0, 2.5).copy()   # (screens, small glowing things: they carry their own light)
 nor = bake('NORMAL', 1, low=True); full_mask, mask = mask, nor[..., 3] > .5; nor = nor[..., :3] * 2 - 1; pos = bake('POSITION', 1, low=True)[..., :3].copy()
 irr = bake('DIFFUSE', SPP, {'DIRECT', 'INDIRECT'}, low=True)[..., :3].copy(); glo = bake('GLOSSY', max(6, SPP // 2), {'DIRECT', 'INDIRECT', 'COLOR'}, 'ABOVE_SURFACE' if FULL else 'ACTIVE_CAMERA', low=True)[..., :3].copy()
+# (a pixel without a number, from a sliver of a face: filled in from beside it like the empty ones)
+ok_ = np.isfinite(irr).all(2) & np.isfinite(glo).all(2) & np.isfinite(nor).all(2) & np.isfinite(pos).all(2); say('pixels without a number', int((mask & ~ok_).sum()), int((~np.isfinite(alb)).sum()), int((~np.isfinite(emi)).sum())); mask &= ok_
+irr, glo, nor, pos, alb, emi = (np.nan_to_num(a, nan=0, posinf=0, neginf=0) for a in (irr, glo, nor, pos, alb, emi))
 import numba as nb
 @nb.njit(parallel=True, fastmath=True)
 def atrous(x, nor, pos, mask, step, px, sl):
@@ -221,6 +224,7 @@ if LM > 1:   # (the light spread over the sheet's own pixels)
     fi_ = nd.distance_transform_edt(~mask, return_distances=False, return_indices=True)
     up = lambda a: np.stack([nd.zoom(a[..., k][fi_[0], fi_[1]], LM, order=1, mode='nearest', grid_mode=True) for k in range(3)], 2)
     irr, glo = up(irr), up(glo); mask = full_mask
+irr, glo = np.nan_to_num(irr), np.nan_to_num(glo)
 if FULL: glo = np.minimum(glo, 1.2 * med) * .6
 c = alb * irr + glo * .85 + emi * med * 1.5; L = c[mask] @ np.array([.2126, .7152, .0722], np.float32); k = ST.get('k') or float(os.environ.get('EXPO', '1')) * .30 / max(1e-6, float(np.percentile(L, 72))); c *= k
 if STATE and not os.path.exists(STATE): json.dump({**ST, 'med': med, 'k': k}, open(STATE, 'w'))

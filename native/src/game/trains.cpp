@@ -650,10 +650,7 @@ void seatPassengers(People& people, const Transport::RailData& R, size_t car, co
   // (Dec 30 2026, "why are always the same people in the train": the six skiers were all there was to choose from, four or
   // five of each to a carriage. Everybody there is now, in an order of its own for each carriage, nobody twice before all
   // the others have had their turn; seats next to each other never the same)
-  std::vector<int> cast = people.fanKinds;
-  cast.insert(cast.end(), people.skierKinds.begin(), people.skierKinds.end());
-  uint32_t h = uint32_t(car) * 2654435761u + 977u;
-  for (size_t i = cast.size(); i > 1; i--) { h = h * 1664525u + 1013904223u; std::swap(cast[i - 1], cast[(h >> 16) % i]); }
+  const std::vector<int> cast = people.riders(uint32_t(car) * 2654435761u + 977u);
   size_t nth = 0;
   for (const auto& q : R.passengers[car % R.passengers.size()]) {
     const size_t mine = nth++;

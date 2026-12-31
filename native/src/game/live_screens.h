@@ -42,6 +42,8 @@ private:
 public:
   /// the ones in the rooms you walk into (they stand wherever the room is drawn)
   const class Interiors* inside = nullptr;
+  /// the repair garage's screens: the car in its box
+  const class Werkstatt* garage = nullptr;
 private:
   int room_ = -1;
   std::vector<ScreenSpot> room_spots_;

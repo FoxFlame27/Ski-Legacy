@@ -1,11 +1,14 @@
 #include "game/werkstatt.h"
 #include "game/ui_widgets.h"
+#include "engine/beside_assets.h"
 #include "engine/renderer.h"
 #include "game/drive.h"
 #include "game/economy.h"
+#include "game/kit_look.h"
 #include "game/play_data.h"
 #include "player/player.h"
 #include "world/scenery.h"
+#include "world/screen_spot.h"
 #include <algorithm>
 #include <cmath>
 
@@ -93,12 +96,87 @@ void Werkstatt::update(double dt) {
   }
 }
 
+glm::dmat4 Werkstatt::frame() const {
+  const WerkstattDef& S = c_.data->werkstatt;
+  return glm::dmat4(glm::dvec4(S.ax, 0, S.az, 0), glm::dvec4(0, 1, 0, 0), glm::dvec4(S.fx, 0, S.fz, 0), glm::dvec4(S.x, S.at.y, S.z, 1));
+}
+
+void Werkstatt::prepare(Beside& beside) {
+  if (!available() || !c_.assets) return;
+  const WerkstattDef& S = c_.data->werkstatt;
+  const double yaw = std::atan2(-S.az, S.ax);
+  addScreen("garage:0", dvec3(S.x, S.at.y, S.z), yaw, dvec3(-1.9, 2.35, -5.013), dvec3(0, 0, 1), 1.20f, 0.68f, 40, 0.006);
+  addScreen("garage:1", dvec3(S.x, S.at.y, S.z), yaw, dvec3(3.401, 1.156, -4.779), dvec3(0, 0.238, 0.971), 0.32f, 0.20f, 12, 0.004);
+  for (const char* f : {"rooms/werk_out", "rooms/werk_snow", "rooms/werk_in0", "rooms/werk_in1"}) {
+    const std::string name = f;
+    const bool in = name.find("_in") != std::string::npos;
+    ModelLoadOptions o;
+    o.keepShape = true; o.lodSloppy = false; o.colorTextureSize = 4096; o.capFloor = 2048;
+    if (in) o.maxTextureSize = 4096;
+    auto got = std::make_shared<std::shared_ptr<Model>>();
+    beside.add(name, [game = c_.assets, name, o, got](gfx::DeferDevice& dev) { *got = assetsBeside(*game, dev)->model(name, o); }, [this, in, got] {
+      if (!*got) return;
+      if (in) kitLook(**got);
+      else for (Material& m : (*got)->materials) {
+        if (m.name.rfind("own_lamp", 0) == 0) { m.emissive = hexColor("#ffd29a") * 1.5f; m.emissiveNight = vec2(0.10f, 1.30f); }
+        if (m.name.rfind("own_glass", 0) == 0) m.doubleSided = true;
+      }
+      (in ? hall_ : house_).push_back(*got);
+    });
+  }
+}
+
+void Werkstatt::lights(Renderer& r, const dvec3& cam, float night) const {
+  if (!available() || hall_.empty()) return;
+  const glm::dmat4 F = frame();
+  const double d = glm::length(dvec3(F[3]) - cam);
+  auto put = [&](dvec3 at, vec3 c, float range, float first) { PointLight l; l.pos = dvec3(F * glm::dvec4(at, 1)); l.color = c; l.range = range; l.first = first; r.addLight(l); };
+  // (the hall's battens light who and what stands in it, the hall has its light in its pictures)
+  if (d < 45) for (double x : {-3.5, 3.3}) for (double z : {-2.6, 1.6}) put(dvec3(x, 3.9, z), vec3(1.0f, 0.91f, 0.80f) * 1.15f, 7.5f, d < 14 ? 1e3f : 1.f);
+  if (night > 0.12f && d < 160) {
+    for (double x : {-6.43, -0.62}) put(dvec3(x, 2.75, 6.05), vec3(1.0f, 0.74f, 0.45f) * (1.6f * night), 7.0f, 1.f);
+    put(dvec3(0, 5.25, 7.3), vec3(1.0f, 0.86f, 0.66f) * (4.0f * night), 5.5f, 1.f);   // (the board in the gable)
+    put(dvec3(-3.5, 3.4, 6.4), vec3(1.0f, 0.90f, 0.76f) * (1.8f * night), 9.0f, 1.f);
+  }
+}
+
+bool Werkstatt::dry(const dvec3& cam, glm::dmat4& M, vec3& lo, vec3& hi, bool& in) const {
+  in = false;
+  if (!available() || hall_.empty()) return false;
+  const WerkstattDef& S = c_.data->werkstatt;
+  if (std::hypot(cam.x - S.x, cam.z - S.z) > 40) return false;
+  M = frame(); lo = vec3(-6.95f, -0.3f, -5.45f); hi = vec3(6.95f, 6.6f, 5.45f);
+  const dvec3 q(glm::inverse(M) * glm::dvec4(cam, 1));
+  in = std::fabs(q.x) < 6.9 && std::fabs(q.z) < 5.4 && q.y > -0.3 && q.y < 6.6;
+  return true;
+}
+
+Werkstatt::Board Werkstatt::board() const {
+  Board b;
+  if (!available() || !c_.drive) return b;
+  const Car car = carInBay();
+  if (car.idx < 0) return b;
+  const Drive::Parked& e = c_.drive->parked[size_t(car.idx)];
+  b.car = e.spec ? e.spec->label : std::string("Your car");
+  b.damage = int(std::lround(std::clamp(car.damage, 0.0, 100.0)));
+  b.fee = b.damage > 0 ? fee(car.damage) : 0;
+  if (job_.on) b.done = std::clamp(job_.t / std::max(0.1, c_.data->werkstatt.repairS), 0.01, 1.0);
+  return b;
+}
+
 void Werkstatt::draw(Renderer& r, const dvec3& cam) {
   if (!available()) return;
   if (!model_ && c_.roomModel) model_ = c_.roomModel("werkstatt");
   const dvec3& at = c_.data->werkstatt.at;
   const double d = glm::length(at - cam);
   if (model_ && d < 1800 && r.visible(at - dvec3(16, 3, 16), at + dvec3(16, 10, 16))) r.submitModel(*model_, at, glm::rotate(mat4(1), float(c_.data->werkstatt.atRot), vec3(0, 1, 0)), nullptr, d < 300);
+  const glm::dmat4 F = frame();
+  if (d > 2500 || !r.visible(at - dvec3(10, 3, 10), at + dvec3(10, 9, 10))) return;
+  mat4 turn(F);
+  turn[3] = vec4(0, 0, 0, 1);
+  const dvec3 o(F[3]);
+  for (const auto& m : house_) r.submitModel(*m, o, turn, nullptr, d < 300);
+  if (d < 220) for (const auto& m : hall_) r.submitModel(*m, o, turn, nullptr, false);
 }
 
 void Werkstatt::fillColliders(std::vector<Collider>& out) const {

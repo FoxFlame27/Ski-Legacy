@@ -11,6 +11,7 @@
 #include <glm/gtc/type_ptr.hpp>
 #include <nlohmann/json.hpp>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 
@@ -70,9 +71,66 @@ RigState stateOf(const nlohmann::json& s) {
   if (s.contains("fp")) st.fp = s["fp"].get<bool>() ? 1 : 0;
   return st;
 }
+// `SKI_LEGACY_HEADS=<character,...> ski_legacy --verify-poses`: each of them on every seat of every car (the traffic's
+// figures and the driver's own body), and how far the crown ends up over the lining. Pass: nobody's head in the roof.
+int headCheck(AssetManager& assets, const std::string& who) {
+  SkierRig::Ground ground = [](double, double, double) { return 0.0; };
+  int bad = 0, all = 0;
+  std::stringstream ss(who);
+  for (std::string ch; std::getline(ss, ch, ',');) {
+    Mulberry rnd{12345};
+    ModelLoadOptions oc;
+    oc.maxTextureSize = 64; oc.keepCpu = true;
+    auto body = assets.loadFile(assets.modelPath(ch + "_rigged"), ch + "_rigged#verify", oc);
+    auto anims = assets.model(ch + "_anims", ModelLoadOptions{});
+    auto M = std::make_shared<RigModel>();
+    if (!body || !M->build(body, anims.get(), [&](double x, double z, double y) { return ground(x, z, y); }, [&]() { return rnd(); })) { SL_ERROR("heads: %s could not be built", ch.c_str()); bad++; continue; }
+    auto G = rigGear(assets, "ski_rental", true);
+    for (const char* car : {"car_vw_golf_gti", "car_bmw_x3", "car_audi_rs6", "car_tesla_m3", "car_mercedes_sls", "car_porsche_taycan", "car_lamborghini_huracan", "car_toyota_gr_yaris", "car_audi_etron_gt", "car_mercedes_gls"}) {
+      const CarSeats* S = carSeatsFor(car);
+      if (!S) continue;
+      const CarTemplate T = CarTemplate::of(S, S->size[1]);
+      std::string line;
+      for (int k = 0; k < (S->hasR ? 5 : 3); k++) {   // (the traffic's driver, its passengers, then you at the wheel)
+        const bool me = k == (S->hasR ? 4 : 2);
+        SkierRig rig;
+        rig.random = [&]() { return rnd(); };
+        rig.init(M, G, true, true, ground);
+        RigState st;
+        st.mode = RigMode::Sit; st.hasSeat = true; st.seat = V3(0); st.heading = 0;
+        rig.rootPos = V3(0);
+        double top = -9, low = 9;
+        if (me) {
+          V3 hip;
+          carSeatHip(T, 0.1, 0.42, hip);
+          st.seat = V3(hip.x, S->d[1] - 0.01 + SEAT_LIFT, hip.z);
+          rig.snapPose(); rig.update(0, st);
+          rig.placeDriver(glm::dmat4(1), T, 0, false);
+          for (size_t i = 0, n = rig.skinnedCount(); i < n; i++) { const V3 v = rig.skinnedVertex(i); top = std::max(top, v.y); low = std::min(low, v.y); }
+        } else {
+          rig.snapPose(); rig.update(0, st);
+          CarSeatRef c;
+          c.how = CarSeatRef::Figure; c.car = glm::dmat4(1); c.t = T; c.seat = std::min(k, 2); c.driver = k == 0; c.look = k; c.x = k == 0 ? S->d[0] : k == 1 ? -S->d[0] : k == 2 ? S->r[0] : -S->r[0];
+          rig.poseCarFigure(c);
+          for (size_t i = 0, n = rig.skinnedCount(); i < n; i++) { const V3 v = rig.skinnedVertex(i) + rig.carFig.O; top = std::max(top, v.y); low = std::min(low, v.y); }
+        }
+        const double roof = k < 2 || me ? S->roof[0] : S->roof[1];
+        all++;
+        if (top > roof || low < 0.02) bad++;
+        char b[80];
+        std::snprintf(b, sizeof b, " %s %+.0f/%.0f%s", me ? "you" : k == 0 ? "driver" : k == 1 ? "front" : "rear", (top - roof) * 100, low * 100, top > roof || low < 0.02 ? " BAD" : "");
+        line += b;
+      }
+      SL_INFO("heads: %-16s %-24s crown over the lining / lowest point, cm:%s", ch.c_str(), car, line.c_str());
+    }
+  }
+  SL_INFO("heads: %d of %d %s", bad, all, bad ? "BAD" : "in a roof or through a floor: PASS");
+  return bad ? 1 : 0;
+}
 } // namespace
 
 int verifyPoses(AssetManager& assets, const std::string& refPath) {
+  if (const char* h = std::getenv("SKI_LEGACY_HEADS")) return headCheck(assets, h);
   std::ifstream f(refPath, std::ios::binary);
   if (!f) { SL_ERROR("verify-poses: no reference %s (run: node native/tools/ref_poses.mjs)", refPath.c_str()); return 2; }
   std::stringstream ss;

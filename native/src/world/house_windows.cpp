@@ -12,12 +12,12 @@ const WindowPlan* windowPlan(const std::string& model) {
   using W = WindowPlan;
   static const std::unordered_map<std::string, WindowPlan> P = {
     {"village/apartment_lodge", {W::House, 9.4}}, {"village/apartment_modern", {W::House, 11}}, {"village/bakery", {W::House, 6.85, false, "village/bakery_lit", -4.91}},
-    {"village/bus_terminal", {W::Hall, 11.6, false, "village/bus_terminal_lit", -5.97, 0.48, 3.6}}, {"village/cafe", {W::House, 7.4, false, "village/cafe_lit", -6.08}}, {"village/chalet_classic", {W::House, 1}},
+    {"village/bus_terminal", {W::Hall, 11.6, false, "village/bus_terminal_lit", -5.97, 0.48, 3.6, 0, {{-3.0, -5.45, 2.9, 3.0, -2.05, 3.6}}}}, {"village/cafe", {W::House, 7.4, false, "village/cafe_lit", -6.08}}, {"village/chalet_classic", {W::House, 1}},
     {"village/chalet_modern", {W::House, 6.85}}, {"village/chalet_small", {W::House, 1}}, {"village/chalet_stone", {W::House, 1}},
     {"village/clinic", {W::Office, 1}}, {"village/fire_station", {W::Office, 1}}, {"village/garages", {W::House, 7}},
     {"village/hotel_lodge", {W::House, 18}}, {"village/hotel_tyrol", {W::House, 1}}, {"village/hotel_valais", {W::House, 9}},
-    {"village/lift_hall", {W::Hall, 12.1, false, "village/lift_hall_lit", -5.25, 0.5, 99}}, {"village/restaurant_stube", {W::House, 8.4, false, "village/restaurant_stube_lit", -6.77, 0.8}},
-    {"village/shop_pastel", {W::House, 9.5, false, "village/shop_pastel_lit", -5.26, 0.47}}, {"village/shop_timber", {W::House, 1, true, "village/shop_timber_lit", -0.15, 0.45, 3.0, 0.5, {{-7.2, 0.1, -6.2, 7.2, 3.7, 5.95}, {-7.2, 0.1, 5.90, -1.3, 3.7, 6.168}, {1.3, 0.1, 5.90, 7.2, 3.7, 6.168}}}}, {"village/shop_townhouse", {W::House, 7.8, false, "village/shop_townhouse_lit", -7.41}},
+    {"village/lift_hall", {W::Hall, 12.1, false, "village/lift_hall_lit", -5.25, 0.5, 99, 0, {{-6.75, -4.74, -7.60, -6.45, -0.57, 7.75}, {6.45, -4.74, -7.60, 6.75, -0.57, 7.75}}}}, {"village/restaurant_stube", {W::House, 8.4, false, "village/restaurant_stube_lit", -6.77, 0.8}},
+    {"village/shop_pastel", {W::House, 9.5, false, "village/shop_pastel_lit", -5.26, 0.47}}, {"village/shop_timber", {W::House, 1, true, "village/shop_timber_lit", -0.15, 0.45, 3.0, 0.5, {{-7.2, 0.1, -6.2, 7.2, 3.7, 5.95}, {-7.2, 0.1, 5.90, -1.3, 3.7, 6.168}, {1.3, 0.1, 5.90, 7.2, 3.7, 6.168}, {-5.92, 0.55, 6.15, -2.44, 2.83, 6.1915}, {2.44, 0.55, 6.15, 5.92, 2.83, 6.1915}}}}, {"village/shop_townhouse", {W::House, 7.8, false, "village/shop_townhouse_lit", -7.41}},
     {"village/skischool", {W::House, 1}}, {"village/town_hall", {W::House, 9.5}}};
   const auto it = P.find(model);
   return it == P.end() ? nullptr : &it->second;

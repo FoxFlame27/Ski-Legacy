@@ -371,11 +371,21 @@ void SkierRig::poseCarFigure(const CarSeatRef& c) {
   const bool hasChest = b[RigModel::lArm] >= 0 && b[RigModel::rArm] >= 0;
   const V3 chest = hasChest ? (wpos(b[RigModel::lArm]) + wpos(b[RigModel::rArm])) * 0.5 : V3(0);
   V3 O(0);
-  if (bS) O = originAt(bS->d[0], frontOf(*bS), hip, hasChest ? &chest : nullptr);
+  // (under this car's own roof, whoever it is and whatever seat: leant back and slid down as far as it takes. It used to
+  // sink 5 cm at the most, and in the low cars heads stuck out of the roof)
+  const CarSeats* cS = c.t.S;
+  V3 seatO(0);
+  if (cS) {
+    const S3 s = c.seat == 0 ? frontOf(*cS) : c.seat == 1 ? passOf(*cS) : cS->hasR ? rearOf(*cS) : passOf(*cS);
+    seatO = originAt(c.x, s, hip, hasChest ? &chest : nullptr);
+    const glm::dmat4 G = glm::translate(glm::dmat4(1), glm::dvec3(-seatO.x, -seatO.y, -seatO.z));
+    underRoof(&G, &c.t, c.seat, driver);
+  }
+  if (bS) O = seatO;
   // legs to the floor ahead (knees bent, heels on that model's floor, feet flat; a passenger: an average car's floor,
   // ~0.2 m under the cushion), so no boot pokes out under the car
   SeatLegsOpt lo;
-  lo.driver = driver; lo.hasFloor = true; lo.floor = bS ? bS->floor[0] - O.y : -0.19 - SEAT_LIFT;
+  lo.driver = driver; lo.hasFloor = true; lo.floor = cS ? (c.seat < 2 ? cS->floor[0] : cS->floor[1]) - seatO.y : -0.19 - SEAT_LIFT;
   seatLegs(nullptr, nullptr, driver ? 0 : 1, lo);
   const V3 eye = wpos(b[RigModel::head]) + V3(0, 0.09, 0.08);
   if (driver) {
@@ -401,7 +411,7 @@ void SkierRig::poseCarFigure(const CarSeatRef& c) {
     carFig.key = key;
   }
   carFig.hip = hip; carFig.chest = chest; carFig.hasChest = hasChest; carFig.eye = eye;
-  carFig.O = carFigureOrigin(c);
+  carFig.O = cS ? seatO : carFigureOrigin(c);
 }
 
 // fill(): a figure on its seat, its head under the roof (fillByEye without seat hints: by the driver's eye)

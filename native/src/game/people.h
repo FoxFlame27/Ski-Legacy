@@ -93,6 +93,12 @@ public:
   std::vector<int> fanKinds, skierKinds;
   /// the ski racers in race suits, bibs and helmets: only fetched, beside the game, when somebody comes near a race
   std::vector<int> racerKinds;
+  /// more people for the trains, buses and shops (Dec 30 2026, the user: "always the same people in the train ... all their
+  /// faces should be different"): fetched beside the game right after the start
+  std::vector<int> travellerKinds;
+  void fetchTravellers(class Beside& beside);
+  /// everybody who may sit in a train, a bus or a shop; order: a carriage's own (nobody twice before all have had their turn)
+  std::vector<int> riders(uint32_t order, bool skiers = true) const;
   void fetchRacers(class Beside& beside);
   /// a racer with a start number on the bib (its cloth: material "number")
   static std::shared_ptr<PeopleKind> numbered(const PeopleKind& racer, const gfx::Texture& number);
@@ -127,7 +133,7 @@ public:
 private:
   struct Slot { RigInst R; dvec3 last{0}, move{0}; int seen = -100, gear = 0; double speed = 0; bool used = false; PAnim anim = PAnim::Idle; };
   AssetManager* assets_ = nullptr;
-  bool racersAsked_ = false;
+  bool racersAsked_ = false, travellersAsked_ = false;
   std::vector<PeopleKind> kinds_;
   std::vector<std::shared_ptr<RigGear>> gears_;   // rental / sport / pro skis with their poles (the fourth: rental again)
   std::vector<Person> list_;

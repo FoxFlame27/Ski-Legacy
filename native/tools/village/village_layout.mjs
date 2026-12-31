@@ -455,7 +455,8 @@ building('chalet_modern', -124, -86, facing(0.8, 0.6), 13, { name: 'Chalet Lumi√
 building('chalet_stone', -172, -96, facing(1, 0.3), 11, { name: 'Haus Edelweiss' });
 building('chalet_classic', -158, -66, facing(1, 0.2), 13, { name: 'Chalet Gemsblick' });
 building('hotel_tyrol', -166.9, 5.8, SE, 22, { name: 'Alpengasthof Post', kind: 'hotel', weight: 0.8, snap: false });
-building('restaurant_stube', -190.5, -130, N, 15, { name: 'Bahnhofbeizli', kind: 'shop', snap: false });
+// (Dec 31 2026: it stood in the station house's back wing, you came out of its door into that wall; now beside the street on the way to the station)
+building('restaurant_stube', -151.7, -127.2, facing(-0.78, 0.625), 15, { name: 'Bahnhofbeizli', kind: 'shop', snap: false });
 
 // ---------------------------------------------------------------- clearances (Nov 2026 audit)
 // What every village piece keeps clear of (game/villagecheck.h checks the result in the game): the railways' open

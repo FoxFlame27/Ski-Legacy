@@ -1,4 +1,5 @@
 #include "game/shop_walk.h"
+#include "game/kit_look.h"
 #include "world/screen_spot.h"
 #include "core/log.h"
 #include "engine/beside.h"
@@ -308,11 +309,7 @@ void ShopWalk::bring(const std::string& what) {
         q.came = c_.now;
         if (q.due > 0) q.due--;
         if (!*got) continue;
-        for (auto* mats : {&(*got)->materials, &(*got)->lodMaterials}) for (Material& m : *mats) {
-          m.roughness = 0.9f; m.metallic = 0; m.shading = 7; m.doubleSided = false;
-          if (m.name.rfind("own_lamp", 0) == 0) { m.emissive = hexColor("#ffe3ba") * 1.9f; m.emissiveNight = vec2(0.55f, 0.75f); }
-          else { m.emissiveTex = m.baseTex; m.emissive = vec3(1.0f, 0.98f, 0.95f) * 1.05f; m.emissiveNight = vec2(0.95f, 0.20f); m.baseColor = vec4(0.10f, 0.10f, 0.10f, 1); }
-        }
+        kitLook(**got);
         q.parts.push_back(*got);
       }
     };
@@ -382,11 +379,12 @@ void ShopWalk::addPeople(People& people, const dvec3& cam) const {
     const Site& s = sites_[i];
     if (in_ >= 0 ? int(i) != in_ : std::hypot(cam.x - s.M[3].x, cam.z - s.M[3].z) > 30) continue;
     const std::vector<Who>& W = whoIn(s.what);
+    const std::vector<int> cast = people.riders(uint32_t(i) * 2654435761u + 131u, false);
     for (size_t k = 0; k < W.size(); k++) {
       const Who& w = W[k];
       Person p;
       const dvec3 f(s.M * glm::dvec4(w.fx, 0, -w.fy, 0));
-      p.kind = w.staff && MAN >= 0 && LADY >= 0 ? ((i + k) % 2 ? MAN : LADY) : people.fanKinds[(i * 5 + k * 3 + 1) % people.fanKinds.size()];
+      p.kind = w.staff && MAN >= 0 && LADY >= 0 ? ((i + k) % 2 ? MAN : LADY) : cast[k % cast.size()];
       p.pos = dvec3(s.M * glm::dvec4(w.x, 0, -w.y, 1)); p.yaw = std::atan2(f.x, f.z);
       p.anim = w.sit ? PAnim::Sit : PAnim::Idle; p.speed = 0;
       if (w.sit) {   // (on a chair or bench 0.46 m high, as the bus's and trains' passengers: a small person's legs must not go through the seat)

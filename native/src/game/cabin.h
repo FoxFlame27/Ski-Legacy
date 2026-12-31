@@ -32,6 +32,7 @@ struct CabinSpec {
   vec3 keepLo{0}, keepHi{0};
   float tilt = 0, rimR = 0;
   int lid = -1;   // (a second material whose pieces above the mirror belong to the old roof)
+  std::vector<const char*> away = {};   // (materials, by a part of their names, that are nothing but the old inside)
   bool old(int mat, const vec3& c) const { return inside && mat == lid && c.y > keepHi.y && c.y < keepHi.y + 0.09f && std::fabs(c.x) < 0.27f && c.z > keepLo.z && c.z < keepHi.z + 0.06f ? true : inside && mat == gone && !(c.x > keepLo.x && c.y > keepLo.y && c.z > keepLo.z && c.x < keepHi.x && c.y < keepHi.y && c.z < keepHi.z); }
 };
 inline const char* OLD_CABIN = "old cabin";   // (the name of that material on the split-up body)

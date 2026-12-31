@@ -1121,6 +1121,7 @@ Cockpit::Look Cockpit::build(int kind, const VehicleModel* vm, gfx::Device& dev,
       g.text("-  21.0  +", -0.0500f, -0.0545f, 0.0066f, "#dfe6ee"); g.text("-  21.0  +", 0.1300f, -0.0545f, 0.0066f, "#dfe6ee");
       put(L.s[1], box(-0.1070f, -0.0600f, 0.1812f, 0.0472f, 0.0022f), g);
       L.ambient = {0.30f, 0.58f, 1.0f};
+      if (assets) ownInside(L, "car_bmw_x3", *assets);
       break;
     }
     case Yaris: {

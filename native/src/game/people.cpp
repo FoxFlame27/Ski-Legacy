@@ -159,6 +159,38 @@ void People::fetchRacers(Beside& beside) {
     });
   }
 }
+void People::fetchTravellers(Beside& beside) {
+  if (travellersAsked_ || !assets_) return;
+  travellersAsked_ = true;
+  for (const char* n : {"trav_a", "trav_b", "trav_c", "trav_d", "trav_e", "trav_f", "trav_g", "trav_h"}) {
+    if (!std::ifstream(assets_->modelPath(n)).good()) continue;
+    auto got = std::make_shared<PeopleKind>();
+    got->name = n; got->skier = false;
+    beside.add(got->name, [this, got](gfx::DeferDevice& d) {
+      const std::unique_ptr<AssetManager> assets = assetsBeside(*assets_, d);
+      got->rig = rigModelApart(*assets, got->name, got->name);
+      if (!got->rig) return;
+      auto only = [&](size_t body) {   // (its file: the near body, the middle one, the one for crowds)
+        auto m = std::make_shared<Model>(*got->rig->body);
+        for (Mesh& e : m->meshes) if (e.primitives.size() > body) { const Primitive p = e.primitives[body]; e.primitives.assign(1, p); }
+        return m;
+      };
+      got->draw = only(0); got->step = only(1);
+    }, [this, got] {
+      if (!got->rig || !got->draw) return;
+      kinds_.push_back(*got);
+      travellerKinds.push_back(int(kinds_.size()) - 1);
+    });
+  }
+}
+std::vector<int> People::riders(uint32_t order, bool skiers) const {
+  std::vector<int> cast = travellerKinds;
+  cast.insert(cast.end(), fanKinds.begin(), fanKinds.end());
+  if (skiers) cast.insert(cast.end(), skierKinds.begin(), skierKinds.end());
+  uint32_t h = order;
+  for (size_t i = cast.size(); i > 1; i--) { h = h * 1664525u + 1013904223u; std::swap(cast[i - 1], cast[(h >> 16) % i]); }
+  return cast;
+}
 std::shared_ptr<PeopleKind> People::numbered(const PeopleKind& racer, const gfx::Texture& number) {
   auto k = std::make_shared<PeopleKind>(racer);
   for (std::shared_ptr<Model>* m : {&k->draw, &k->step}) if (*m) {

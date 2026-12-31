@@ -1305,6 +1305,31 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
           // (the parts that cast no shadow in the web room, the shop's walls, floor and ceiling: a model of their own,
           // "<room>:noshadow", drawn without casting; the daylight comes in over the walls as there)
           nlohmann::json cast = nlohmann::json::array(), lit = nlohmann::json::array();
+          // (Dec 31 2026, the user: "make the garage look a lot better its so plane") the Werkstatt is a building of its own
+          // now (game/werkstatt: rooms/werk_*): of the exported one only what lies before its door stays, the ramp, the
+          // forecourt, the sign at the road
+          if (it.key() == "werkstatt" && it.value().contains("site")) {
+            const nlohmann::json& S = it.value()["site"];
+            const double ax = S["ax"], az = S["az"], fx = S["fx"], fz = S["fz"], rot = it.value().value("atRot", 0.0), c = std::cos(rot), s = std::sin(rot);
+            for (auto& p : it.value()["parts"]) {
+              const size_t vOff = p["vOff"], iOff = p["iOff"], tris = p["tris"], w = p.value("i16", false) ? 2 : 4;
+              if (vOff + p["verts"].get<size_t>() * 28 > bin.size() || iOff + tris * 3 * w > bin.size()) continue;
+              size_t kept = 0;
+              for (size_t t = 0; t < tris; t++) {
+                bool stays = true;
+                for (int k = 0; k < 3 && stays; k++) {
+                  uint32_t i = 0;
+                  std::memcpy(&i, bin.data() + iOff + (t * 3 + size_t(k)) * w, w);
+                  vec3 v;
+                  std::memcpy(&v, bin.data() + vOff + size_t(i) * 28, 12);
+                  const double x = v.x * c + v.z * s, z = v.z * c - v.x * s, lx = x * ax + z * az, lz = x * fx + z * fz;
+                  stays = std::hypot(lx - 1.5, lz - 9.1) < 1.6 || (lz > 5.40 && v.y < 0.12 && !(lx > 4.7 && lz < 6.3));
+                }
+                if (stays) { std::memmove(bin.data() + iOff + kept * 3 * w, bin.data() + iOff + t * 3 * w, 3 * w); kept++; }
+              }
+              p["tris"] = kept;
+            }
+          }
           for (auto& p : it.value()["parts"]) (p.value("noShadow", 0) ? lit : cast).push_back(p);
           for (int pass = 0; pass < 2; pass++) {
             const nlohmann::json& parts = pass ? lit : cast;

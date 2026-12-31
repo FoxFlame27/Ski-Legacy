@@ -9,6 +9,8 @@
 #include "game/play_data.h"
 #include "game/trains.h"
 #include "game/weather.h"
+#include "game/economy.h"
+#include "game/werkstatt.h"
 #include "player/player.h"
 #include "world/lifts.h"
 #include "world/transport.h"
@@ -388,6 +390,49 @@ void LiveScreens::show(const std::string& what, Pic& p, float aspect) {
       const size_t row = size_t(w) * 4;
       for (int y = 0; y < h; y++) std::memcpy(&flip[size_t(y) * row], &out[size_t(h - 1 - y) * row], row);
       return flip;
+    };
+  } else if (kind == "garage") {   // (the Werkstatt: the car in its box, what it costs; nobody there: the price list)
+    const Werkstatt::Board b = garage ? garage->board() : Werkstatt::Board{};
+    const bool small = arg(0) == "1";
+    w = small ? 384 : 1024; h = int(float(w) / aspect);
+    const int done = int(b.done * 20) * 5;
+    key += b.car + "|" + std::to_string(b.damage) + "|" + std::to_string(done);
+    const std::string fee = b.fee ? c_.money(b.fee) : std::string("free");
+    std::vector<std::pair<std::string, std::string>> prices;
+    for (int d : {10, 25, 50, 100}) prices.push_back({std::to_string(d) + " % damage", c_.money(repairCost(d / 100.0))});
+    paint = [=, &F] {
+      Canvas2D g(w, h, &F);
+      const float X = float(w), Y = float(h);
+      g.fillStyle("#0e141b"); g.fillRect(0, 0, X, Y);
+      const char* col = b.done > 0 ? AMBER : b.damage > 60 ? RED : b.damage > 0 ? AMBER : GREEN;
+      if (small) {
+        put(g, b.car.empty() ? now : std::to_string(b.damage) + " %", X * 0.5f, Y * 0.62f, Y * 0.50f, X * 0.9f, b.car.empty() ? "#8fa0b5" : "#ffffff", "center", "700 ");
+        put(g, b.car.empty() ? "No car in the box" : b.done > 0 ? "Repair running" : "Damage", X * 0.5f, Y * 0.88f, Y * 0.17f, X * 0.9f, "#8fa0b5", "center", "500 ");
+        g.fillStyle(b.car.empty() ? "#2b3644" : col); g.fillRect(0, 0, X, Y * 0.05f);
+        return upright(g);
+      }
+      g.fillStyle("#18583b"); g.fillRect(0, 0, X, Y * 0.17f);
+      put(g, "Werkstatt", X * 0.04f, Y * 0.125f, Y * 0.12f, X * 0.6f, "#ffffff", "left", "italic 700 ");
+      put(g, now, X * 0.96f, Y * 0.122f, Y * 0.10f, X * 0.3f, "#ffffff", "right", "600 ");
+      if (b.car.empty()) {
+        const float st = Y * 0.15f;
+        for (size_t i = 0; i < prices.size(); i++) {
+          const float y = Y * 0.30f + st * float(i);
+          put(g, prices[i].first, X * 0.04f, y, Y * 0.11f, X * 0.55f, "#dfe6ee", "left", "500 ");
+          put(g, prices[i].second, X * 0.96f, y, Y * 0.115f, X * 0.35f, "#ffffff", "right", "700 ");
+          g.fillStyle("#27323f"); g.fillRect(X * 0.04f, y + st * 0.27f, X * 0.92f, 2);
+        }
+        put(g, "Park in the yellow box", X * 0.04f, Y * 0.93f, Y * 0.085f, X * 0.92f, "#f0c22b", "left", "600 ");
+      } else {
+        put(g, b.car, X * 0.04f, Y * 0.36f, Y * 0.145f, X * 0.92f, "#ffffff", "left", "700 ");
+        const float part = b.done > 0 ? float(b.done) : float(b.damage) / 100.f;
+        put(g, b.done > 0 ? "Repair running" : b.damage > 0 ? "Damage" : "Nothing to repair", X * 0.04f, Y * 0.55f, Y * 0.095f, X * 0.6f, "#aebaca", "left", "500 ");
+        if (b.done > 0 || b.damage > 0) put(g, std::to_string(b.done > 0 ? done : b.damage) + " %", X * 0.96f, Y * 0.55f, Y * 0.12f, X * 0.3f, "#ffffff", "right", "700 ");
+        g.fillStyle("#27323f"); g.fillRect(X * 0.04f, Y * 0.61f, X * 0.92f, Y * 0.055f);
+        g.fillStyle(col); g.fillRect(X * 0.04f, Y * 0.61f, X * 0.92f * (b.damage > 0 || b.done > 0 ? part : 1.f), Y * 0.055f);
+        if (b.done <= 0 && b.damage > 0) { put(g, "Repair", X * 0.04f, Y * 0.89f, Y * 0.13f, X * 0.5f, "#ffffff", "left", "600 "); put(g, fee, X * 0.96f, Y * 0.89f, Y * 0.17f, X * 0.5f, "#ffffff", "right", "700 "); }
+      }
+      return upright(g);
     };
   } else if (kind == "till") {
     w = 256; h = int(256 / aspect);

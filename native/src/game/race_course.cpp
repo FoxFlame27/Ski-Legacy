@@ -999,7 +999,7 @@ void RaceCourses::build(gfx::Device& dev, AssetManager& assets, World& world, co
 // ---------------------------------------------------------------- the blue lines and the ice (Renderer::raceMap)
 void RaceCourses::paint(const dvec3& cam) {
   constexpr int N = 1024;
-  constexpr double NEAR_T = 0.2, FAR_T = 0.8;
+  constexpr double NEAR_T = 0.2, FAR_T = 0.8, DYE_RAMP = 0.6;   // (DYE_RAMP: as in shaders_terrain.h)
   const dvec2 at(std::floor(cam.x / 12.8 + 0.5) * 12.8, std::floor(cam.z / 12.8 + 0.5) * 12.8);
   if (glm::length(at - mapAt_) < 24) return;
   mapAt_ = at;
@@ -1011,7 +1011,8 @@ void RaceCourses::paint(const dvec3& cam) {
   auto stroke = [&](const dvec2& a, const dvec2& b, double full, double edge, int ch, double val) {
     for (int m = 0; m < 2; m++) {
       const double T = m ? FAR_T : NEAR_T, o = N / 2.0;
-      const double ax = (a.x - at.x) / T + o, ay = (a.y - at.y) / T + o, bx = (b.x - at.x) / T + o, by = (b.y - at.y) / T + o, r0 = full / T, r1 = std::max(edge / T, r0 + 0.75);
+      const bool ramp = ch == 0 && m == 0;   // (the blue line close by: how far from its middle, not how blue; the shader cuts a clean edge out of it)
+      const double ax = (a.x - at.x) / T + o, ay = (a.y - at.y) / T + o, bx = (b.x - at.x) / T + o, by = (b.y - at.y) / T + o, r0 = full / T, r1 = ramp ? DYE_RAMP / T : std::max(edge / T, r0 + 0.75);
       const int x0 = std::max(0, int(std::floor(std::min(ax, bx) - r1))), x1 = std::min(N - 1, int(std::ceil(std::max(ax, bx) + r1))), y0 = std::max(0, int(std::floor(std::min(ay, by) - r1))), y1 = std::min(N - 1, int(std::ceil(std::max(ay, by) + r1)));
       if (x0 > x1 || y0 > y1) continue;
       any = true;
@@ -1019,7 +1020,7 @@ void RaceCourses::paint(const dvec3& cam) {
       for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
         const double px = x + 0.5 - ax, py = y + 0.5 - ay, t = clamp((px * ex + py * ey) / l2, 0, 1), d = std::hypot(px - ex * t, py - ey * t);
         if (d >= r1) continue;
-        const int v = int(255 * val * thin * (1 - smoothstep(r0, r1, d)));
+        const int v = ramp ? int(255 * (1 - d / r1)) : int(255 * val * thin * (1 - smoothstep(r0, r1, d)));
         uint8_t& q = px_[(size_t(y) * N + size_t(x)) * 4 + size_t(ch + (m ? 2 : 0))];
         q = uint8_t(std::max(int(q), v));
       }

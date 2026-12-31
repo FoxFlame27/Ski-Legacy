@@ -12,6 +12,7 @@
 // exitFree). The race guide (game/raceguide.js) points you to a race near the stop you got off at. The crowd stands at
 // a course's finish while you are near it (crowds.js).
 #pragma once
+#include "game/race_crash.h"
 #include "game/play.h"
 #include "game/play_data.h"
 #include "game/jobboardui.h"
@@ -25,7 +26,7 @@ namespace sl {
 class Renderer;
 struct Camera;
 struct Person;
-namespace racebots { class Track; }
+namespace racebots { class Track; class BotRacer; }
 
 class Races {
 public:
@@ -88,12 +89,17 @@ public:
   /// allows (m; 0 = continuous), the largest lateral speed seen (m/s), how many racers are drawn
   double botJump = 0, botLatV = 0;
   int botsDrawn = 0, botsFar = 0, botsFx = 0;   // (rigs drawn; farbots.js stand-ins; racers with snow FX this frame)
+  bool botAt(int i, dvec3& pos, double& heading) const;   // (debug: a camera on a racer)
+  class Beside* beside = nullptr;   // (engine/beside: the racers' bodies are fetched with it)
+  racebots::CrashPlace crashPlace;   // (what a falling racer meets)
 private:
   racebots::Track& trackOf(const Course& c);
   void updateBots(double dt);
   void botSeparation();
   void botContact();
   void drawBots(Renderer& r, const dvec3& cam);
+  void dress(racebots::BotRacer& b, int kind);
+  void dressBots();
   void openCard(const Course& c, bool fromStand, bool away = false);
   void openOffice(const RaceCourses::Office& o);
   const RaceCourses::Office* officeAt(const dvec3& p) const;
@@ -123,11 +129,13 @@ private:
   std::vector<std::pair<const Course*, std::unique_ptr<racebots::Track>>> tracks_;
   double animDt_ = 0;
   std::unique_ptr<Session> s_;
+  std::vector<std::pair<int, gfx::Texture>> bibs_;   // (the start numbers' pictures, each made once)
   RaceStandView stand_;
   // the guide
   struct Guide { bool on = false; dvec3 target{0}; std::string label; double t = 0, d0 = 0; } guide_;
   double nearCheckT_ = 0;
   int lastCount_ = 0;
+  int tries_ = 0;   // (races run so far: nobody makes the same mistakes twice)
   const Course* nearCourse_ = nullptr;
 };
 

@@ -1165,7 +1165,8 @@ int runGame(const GameOptions& opt) {
   if (memLog && std::strstr(std::getenv("SKI_LEGACY_DEBUG"), "memquit")) { std::fflush(nullptr); std::_Exit(0); }   // (the load only)
   assets.logLateLoads = hitchTest;
   drive.readyInstruments();   // (what all cars' instruments share: 50 ms, not at the first car's page)
-  vmodels.late = true; vmodels.beside = &beside;
+  vmodels.late = true; vmodels.beside = &beside; races.beside = &beside;
+  races.crashPlace = {&world, &scenery, &solids};
   rooms.prepare(beside); windows.prepare(beside); sfx.beside = &beside; showroom.prepare(beside, sfx);
   dev->gpuTiming(hitchTest || (std::getenv("SKI_LEGACY_DEBUG") && std::strstr(std::getenv("SKI_LEGACY_DEBUG"), "winlive")));   // (,winlive: the GPU's time by pass too)
   assets.onLoaded = nullptr;   // (models loaded later, in play, do not draw the loading screen)
@@ -3754,7 +3755,7 @@ int runGame(const GameOptions& opt) {
           SL_INFO("[autotest] race: OK -> back %s (%.0f, %.0f) %s", office ? "at the race office" : "in Legacy Village", player.pos.x, player.pos.z, home ? "ok" : "FAILED");
           nextPhase(AT::Job);
         }
-        if (f > (raceTest ? 14000 : 3600) && t5.resF < 0) { raceOk = false; SL_WARN("[autotest] race: not finished after %.0f s (%.0f m down)", races.raceTime(), races.progress()); races.abort(); nextPhase(AT::Job); }
+        if (f > (raceTest ? 14000 : 3600 * atSlow) && t5.resF < 0) { raceOk = false; SL_WARN("[autotest] race: not finished after %.0f s (%.0f m down)", races.raceTime(), races.progress()); races.abort(); nextPhase(AT::Job); }
       } else if (at == AT::Job) {
         const JobHub* hub = nullptr;
         for (auto& h : playData.hubs) if (h.id == "village") hub = &h;
@@ -6253,6 +6254,20 @@ int runGame(const GameOptions& opt) {
       cam.fovY = 50; cam.nearZ = 0.2f;
     }
     if (started) races.camera(cam);   // (a race's podium / replay owns the camera: presentation/cinecam.js applyCamera)
+    // (debug: SKI_LEGACY_BOTCAM=<racer>,<deg round it>,<m away>,<m up>[,<from s>,<every n frames>,<how many pictures>]: a race seen from beside one of its racers)
+    if (const char* e = std::getenv("SKI_LEGACY_BOTCAM"); e && opt.autotest && races.active()) {
+      int who = 0, every = 6, count = 0; double deg = 150, away = 5, up = 1.2, from = 1e9, h = 0; dvec3 p;
+      std::sscanf(e, "%d,%lf,%lf,%lf,%lf,%d,%d", &who, &deg, &away, &up, &from, &every, &count);
+      static double hd = 1e9; static int taken = 0, wait = 0;
+      if (races.botAt(who, p, h) && races.cineStage().empty()) {
+        if (hd > 1e8) hd = h; else hd += wrapPi(h - hd) * 0.04;
+        const double a = hd + deg * PI / 180;
+        dvec3 eye = p + dvec3(std::sin(a) * away, up, std::cos(a) * away);
+        eye.y = std::max(eye.y, world.groundHeight(eye.x, eye.z, eye.y + 2) + 0.5);
+        cam.lookAt(eye, p + dvec3(0, 0.8, 0)); cam.fovY = 50;
+        if (races.raceTime() > from && taken < count && pendingPng.empty() && !opt.png.empty() && ++wait >= every) { wait = 0; pendingPng = pngVariant(opt.png, ("bot" + std::to_string(taken++)).c_str()); }
+      }
+    }
     if (mpShowCam) { cam.lookAt(mpShowEye, mpShowAt); cam.fovY = 62; }   // (debug: mpshow, the other player's show from a fixed camera)
     if (off("carside") && started) {
       // (debug: a low side view of your car, else of the nearest traffic car with people in it: the boots under the sill)

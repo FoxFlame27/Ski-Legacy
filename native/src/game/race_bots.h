@@ -18,6 +18,7 @@
 #include "core/noise.h"
 #include "game/people.h"
 #include "game/play_data.h"
+#include "game/race_crash.h"
 #include <functional>
 #include <memory>
 #include <string>
@@ -155,9 +156,20 @@ public:
   bool rigOk = false;
 
   void reset(double s, double lat, int attempt = 0);
+  /// other clothes (the racers' suits are fetched beside the game): the same racer in the same place
+  void rigChanged();
+  std::shared_ptr<PeopleKind> look;   // (with its start number; null: as its kind)
+  int bib = 0;
   void go() { running = true; t = 0; }
   void nudge(double dx, double dz);
   void bump(double dlat, double dv = 0);
+  /// over it goes, with this speed; races on once it is up again (not before the start, nor twice)
+  void fall(const dvec3& vel, double side);
+  bool down() const { return crash != nullptr; }
+  std::unique_ptr<Crash> crash;
+  CrashPlace place;           // what a falling body meets (world null: this one never falls)
+  double fallAt = -1;         // this attempt's caught edge, metres down the course (-1: none)
+  int falls = 0;
   /// per frame: race craft, then the fixed-step physics (animate() afterwards)
   void update(double dt, const std::vector<Racer>& racers);
   void setParking(int rank, const std::vector<double>& avoid, bool hasCross, double cross);
@@ -201,6 +213,10 @@ private:
   void startMistake();
   void step(double h);
   void onLand(double impact);
+  void crashStep(double dt);
+  void crossLine();
+  bool net_[2] = {false, false};   // (where it lies: a net on the left, on the right)
+  double overEdge_ = 0;   // (got up beyond the edge of the course: skis back onto it)
   Mulberry32 rnd_;
   Frame fr_, fr2_;
   AiAnim anim_;

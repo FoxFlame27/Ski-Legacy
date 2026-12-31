@@ -1,4 +1,5 @@
 #include "game/race_bots.h"
+#include "core/log.h"
 #include "world/world.h"
 #include <algorithm>
 #include <cmath>
@@ -596,6 +597,8 @@ void AiAnim::init(SkierRig* rig, const Style& st) {
     rig->hasStyle = true;
     rig->style.sway = st.sway; rig->style.stance = st.stance; rig->style.plantDur = st.plantDur; rig->style.plantReach = st.plantReach;
     rig->style.armF = st.armF; rig->style.armU = st.armU; rig->style.armO = st.armO;
+    static const bool soft = std::getenv("SKI_LEGACY_SOFTRACE") != nullptr;   // (as it was, for comparing)
+    rig->style.race = soft ? 0 : 0.8 + 0.2 * st.agg;
   }
   rnd_ = Mulberry32(st.seed * 31u + 11u);
   st_ = RigState();
@@ -628,7 +631,7 @@ const RigState& AiAnim::update(double dt, const Motion& m) {
   // ---- skid: the caller's (mistakes, finish stops)
   skid_ = m.skidYaw;
   // ---- inclination like the player's, x the style's lean; leaning back against a hockey stop
-  double edgeT = air ? 0 : clampd(-std::atan2(aLat, G) * 0.85 * S.lean + m.edgeAdd, -0.95, 0.95);
+  double edgeT = air ? 0 : clampd(-std::atan2(aLat, G) * 0.95 * S.lean + m.edgeAdd, -1.15, 1.15);
   const double hockey = clampd(std::fabs(skid_) / 1.05, 0, 1);
   if (hockey > 0.05) edgeT += (-sgn(skid_) * 0.45 - edgeT) * hockey;
   edgeT *= 1 - 0.55 * plow_;
@@ -727,6 +730,58 @@ BotRacer::BotRacer(const Spec& sp, const Track& tr) : spec(sp), track(tr), name(
 }
 
 // put the bot on its grid slot (s, lateral left-positive) before the start
+void BotRacer::rigChanged() {
+  if (!rigOk) return;
+  anim_.init(&R.rig, style_); R.rig.rootPos = three::V3(pos); R.rig.snapPose(); R.posed = false;
+}
+
+void BotRacer::fall(const dvec3& at, double side) {
+  if (crash || !place.world || !started || finished) return;
+  const bool seen = rigOk && R.posed && visible && viewDist < 90;
+  crash = std::make_unique<Crash>(place, seen ? &R.rig : nullptr, pos, at, heading, side, rnd_.next(), unsigned(rnd_.next() * 1e6) + 1);
+  // (the safety nets catch it: on the straight piece of course it lies on)
+  crash->net = [this](three::V3& p, double r, three::V3& n) {
+    const double l = (p.x - fr_.x) * fr_.nx + (p.z - fr_.z) * fr_.nz, in = fr_.w + 0.3 - r;
+    if (std::fabs(l) < in || std::fabs(l) > in + 2.5 || !net_[l > 0 ? 0 : 1]) return false;
+    const double back = l > 0 ? in - l : -in - l;
+    n = three::V3(fr_.nx, 0, fr_.nz) * (back > 0 ? 1.0 : -1.0);
+    p += n * std::fabs(back);
+    return true;
+  };
+  falls++;
+  fallAt = -1;
+  mistake.on = false; hasPass = false; passTarget = nullptr;
+  SL_INFO("race: %s crashes at %.0f m, %.0f km/h%s", name.c_str(), s, glm::length(at) * 3.6, seen ? "" : " (out of sight)");
+}
+
+// down, up again, and back into the race from where it stands
+void BotRacer::crashStep(double dt) {
+  t += dt;
+  for (int k = 0; k < 2; k++) net_[k] = place.fenced && place.fenced(k, s);
+  crash->update(dt);
+  pos = crash->pos; vel = crash->vel; y = pos.y; v = crash->v;
+  for (int k = 0; k < 2; k++) {   // (its place on the course)
+    track.frame(s, fr_);
+    s = clampd(s + (pos.x - fr_.x) * std::sin(fr_.h) + (pos.z - fr_.z) * std::cos(fr_.h), 0, track.lineEnd);
+  }
+  track.frame(s, fr_);
+  lat = (pos.x - fr_.x) * fr_.nx + (pos.z - fr_.z) * fr_.nz;
+  sRate = 0; latVel = 0; acc = 0;
+  if (!finished && s >= track.finishS) crossLine();
+  if (!crash->done()) return;
+  crash.reset();
+  if (rigOk) R.rig.setCarry(false);
+  v = V_MIN; vh = vy = tanA = 0; air = false; airT = 0; tuck = false; tuckHold = 2; skidYaw = 0; edge = lean = 0; aLat = 0;
+  hasPrevTravel = false;
+  laneOff = lat - track.sample(spec.plan, s);
+  overEdge_ = std::fabs(lat);
+}
+
+void BotRacer::crossLine() {
+  finishTime = t - (sRate > 0.5 ? (s - track.finishS) / sRate : 0);
+  finished = true;
+  mistake.on = false;
+}
 void BotRacer::reset(double s_, double lat_, int attempt) {
   const Track& tr = track;
   rnd_ = Mulberry32(spec.seed + uint32_t(attempt) * 7919u);   // fresh mistakes on every attempt
@@ -739,6 +794,10 @@ void BotRacer::reset(double s_, double lat_, int attempt) {
   tuck = false; tuckHold = 0; lean = 0; edge = 0; crouchImp = 0; wobble = 0; wob = 0; pushing = false; braking = false;
   skidYaw = 0; skid = 0; sRate = 0; hasPrevTravel = false; aLat = 0;
   acc = 0; animAcc = 1; normalT = 0;
+  if (crash) { crash.reset(); if (rigOk) R.rig.setCarry(false); }
+  overEdge_ = 0;
+  // (somebody catches an edge in most races: about one in fifteen, the steadier racers less often)
+  fallAt = rnd_.next() < 0.02 + 0.03 * spec.severity ? track.finishS * (0.2 + 0.65 * rnd_.next()) : -1;
   parkLat = 0;
   landPending = 0; landImpact = 0; wasAirF = false;
   cpNext = 1; splits.clear(); parked = false; parkRank = 0;
@@ -749,7 +808,7 @@ void BotRacer::reset(double s_, double lat_, int attempt) {
   heading = fr_.h;
   pos = dvec3(x, y, z);
   vel = dvec3(0);
-  if (rigOk) { anim_.init(&R.rig, style_); R.rig.rootPos = three::V3(pos); R.rig.snapPose(); R.posed = false; }
+  rigChanged();
 }
 
 // shift the racer by a world-space offset (contact resolution); converted into course coordinates
@@ -780,7 +839,7 @@ void BotRacer::decide(double dt, const std::vector<Racer>& racers) {
   const Track& tr = track;
   // grid lanes merge onto the racing lines over the first seconds (slower in a big field: it strings out along the
   // course before everyone converges on the line)
-  if (started) laneOff *= std::exp(-dt / (racers.size() > 8 ? 6.0 : 3.5));
+  if (started) laneOff *= std::exp(-dt / (overEdge_ > fr_.w ? 1.4 : racers.size() > 8 ? 6.0 : 3.5));   // (off the course after a fall: straight back onto it)
   // traffic ahead in my lane
   const Racer* block = nullptr;
   double bestDs = 14;
@@ -788,7 +847,8 @@ void BotRacer::decide(double dt, const std::vector<Racer>& racers) {
   for (const Racer& o : racers) {
     if (o.self == this) continue;
     const double ds = o.s - s, dl = std::fabs(o.lat - lat);
-    if (ds > 0.4 && ds < bestDs && dl < 1.5) { block = &o; bestDs = ds; }
+    // (somebody lying there or standing: seen from further off, the faster you come)
+    if (ds > 0.4 && ds < (block ? bestDs : 14 + clampd(v - o.v - 4, 0, 26) * 1.4) && dl < 1.5) { block = &o; bestDs = ds; }
     if (ds > 1.5 && ds < 9 && dl < 1.0) draft = std::max(draft, 1 - (ds - 1.5) / 7.5);
   }
   const double w = std::max(0.0, tr.halfWidth(s + bestDs) - EDGE);
@@ -817,9 +877,10 @@ void BotRacer::decide(double dt, const std::vector<Racer>& racers) {
     }
     if (any) { hasPass = true; passLat = best; passTarget = block->self; passT = 0; }
     else if (bestDs < 6) followCap = block->v + 0.15 + (bestDs - 3) * 0.3;   // tuck in behind and wait for a gap
+    else if (v - block->v > 5) followCap = std::sqrt(block->v * block->v + 12 * (bestDs - 4));   // (no way round yet: brake for it)
   } else if (block && committed && bestDs < 6) {
     followCap = block->v + 0.15 + (bestDs - 3) * 0.3;
-  }
+  } else if (block && committed && v - block->v > 5) followCap = std::sqrt(block->v * block->v + 12 * std::max(0.0, bestDs - 4));
   // never side-by-side closer than ~1.25 m
   double rep = 0;
   for (const Racer& o : racers) {
@@ -834,6 +895,11 @@ void BotRacer::decide(double dt, const std::vector<Racer>& racers) {
     if (mistake.t > mistake.dur) mistake.on = false;
   } else if (started && t > 3 && !air && s < tr.finishS - 60 && rnd_.next() < dt * spec.mistakeRate) {
     startMistake();
+  }
+  // the caught edge: the skis go sideways, and the next moment it is down
+  if (fallAt >= 0 && started && !air && s > fallAt && s < tr.finishS - 80 && v > 11) {
+    if (!(mistake.on && mistake.type == 3)) { mistake = Mistake(); mistake.type = 3; mistake.on = true; mistake.dur = 0.5; mistake.side = aLat > 0 ? 1 : -1; mistakes++; }
+    else if (mistake.t > 0.34) { fall(vel, mistake.side); return; }
   }
   mistakeOff = 0;
   if (mistake.on && mistake.type == 2) {
@@ -874,6 +940,7 @@ void BotRacer::startMistake() {
 }
 
 void BotRacer::update(double dt, const std::vector<Racer>& racers) {
+  if (crash) { crashStep(dt); return; }
   decide(dt, racers);
   acc += dt;
   int k = 0;
@@ -899,7 +966,8 @@ void BotRacer::step(double h) {
   }
   Frame& fr = fr_;
   tr.frame(s, fr);
-  const double wE = std::max(0.0, fr.w - EDGE);
+  overEdge_ = std::max(0.0, overEdge_ - 5 * h);
+  const double wE = std::max({0.0, fr.w - EDGE, overEdge_});
   const bool fin = finished;
   // ---- lateral: follow the plan (feed-forward + correction), passing lanes, spacing, mistakes
   if (!air) {
@@ -1017,10 +1085,7 @@ void BotRacer::step(double h) {
   }
   // ---- finish line
   if (!fin && s >= tr.finishS) {
-    const double over = s - tr.finishS;
-    finishTime = t - (sRate > 0.5 ? over / sRate : 0);
-    finished = true;
-    mistake.on = false;
+    crossLine();
   }
   if (fin && v < 0.05) { v = 0; stopped = true; }
 }
@@ -1063,6 +1128,24 @@ void BotRacer::setParking(int rank, const std::vector<double>& avoid, bool hasCr
 void BotRacer::animate(double dt, double viewD, bool countdown, bool show, double stepT, bool fxOn) {
   fx.due = false;
   viewDist = viewD;
+  visible = show;
+  if (crash) {
+    heading = travel = crash->heading;
+    const double slide = crash->stage == Crash::Stage::Tumble ? crash->v : 0;
+    if (fxOn && viewD < 140 && (fxAcc += dt) >= 1.0 / 30) { fx = {true, slide > 1.5, slide, 1.5, 0, fxAcc}; fxAcc = 0; }
+    if (!show || !rigOk) return;
+    RigState st;
+    crash->pose(st, R.rig);
+    st.hasNormal = true; st.normal = normal = three::normalize(three::V3(track.world.groundNormal(pos.x, pos.z, pos.y + 0.5)));
+    recCrouch = 0.3; recTuck = false;
+    R.rig.rootPos = three::V3(pos);
+    R.rig.update(std::min(dt, 0.25), st);
+    R.rig.fx.clear();
+    R.pose_();
+    R.posed = true;
+    animAcc = 0;
+    return;
+  }
   // travel direction & lateral acceleration (lean)
   const Frame& fr = fr_;
   const double trv = fr.h + std::atan2(latVel, std::max(0.5, sRate * std::max(0.3, 1 - fr.k * lat)));
@@ -1074,6 +1157,7 @@ void BotRacer::animate(double dt, double viewD, bool countdown, bool show, doubl
   aLat += (aLatT - aLat) * std::min(1.0, dt * 9);
   // skid / hockey-stop yaw: skis and legs turned across the travel direction (the rig's `skid`)
   double skidT = 0;
+  if (mistake.on && mistake.type == 3) skidT = 1.0 * mistake.side * std::min(1.0, mistake.t / 0.3);
   if (mistake.on && mistake.type == 0) skidT = 0.45 * mistake.side * std::sin(std::min(1.0, mistake.t / mistake.dur) * PI);
   if (finished && v < 16) skidT = (parkLat >= 0 ? 1 : -1) * clampd((16 - v) / 9, 0, 1) * 1.05;
   if (braking) skidT += clampd(aLat / 30, -0.25, 0.25);

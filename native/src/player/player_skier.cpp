@@ -126,6 +126,18 @@ std::shared_ptr<RigModel> rigModel(AssetManager& assets, const std::string& char
   return m;
 }
 
+std::shared_ptr<RigModel> rigModelApart(AssetManager& assets, const std::string& charId, const std::string& file) {
+  ModelLoadOptions o;
+  o.maxTextureSize = 1024;
+  o.keepCpu = true;
+  auto body = assets.loadFile(assets.modelPath(file), file + "#rig", o);
+  auto m = std::make_shared<RigModel>();
+  if (!body || !m->build(body, nullptr, [](double, double, double) { return 0.0; })) { SL_WARN("rig: %s could not be built", charId.c_str()); return nullptr; }
+  m->bindSkiClips(SkiClips::get(assets));
+  body->images.clear();
+  return m;
+}
+
 std::shared_ptr<RigGear> rigGear(AssetManager& assets, const std::string& skiModel, bool poles) {
   std::string key = skiModel + (poles ? "|poles" : "");
   auto& cache = rigGears();

@@ -1,6 +1,7 @@
 #include "core/flat_map.h"
 #include "game/vehicles.h"
 #include "engine/beside.h"
+#include "engine/beside_assets.h"
 #include "engine/tex_stream.h"
 #include "game/cabin.h"
 #include "core/log.h"
@@ -423,16 +424,7 @@ void VehicleModels::fetchFull(const std::string& baseName, std::function<void(gf
   if (!dev_ || !assets_ || !beside || full_.count(baseName)) return;
   auto vm = std::make_shared<VehicleModel>();
   beside->add("car " + baseName, [this, vm, baseName, also = std::move(also)](gfx::DeferDevice& d) {
-    const std::unique_ptr<AssetManager> assets = assets_->beside(d);
-    TexStream* const st = assets_->stream;
-    assets->streamAdd = [st, dev = &d](const gfx::TextureDesc& td, bool srgb, const std::string& file, const TexFile& t) {
-      const uint32_t id = dev->reserveId();
-      auto q = std::make_shared<TexFile>(t);
-      size_t n = 0;
-      for (const auto& l : t.levels) n += l.size();
-      dev->later(n, [=](gfx::Device& r) { r.nextId(id); st->add(td, srgb, file, *q); });
-      return gfx::Texture{id};
-    };
+    const std::unique_ptr<AssetManager> assets = assetsBeside(*assets_, d);
     *vm = loadFull(d, *assets, baseName);
     if (also) also(d, vm->ok() ? vm.get() : nullptr);
   }, [this, vm, baseName] { full_[baseName] = std::move(*vm); });

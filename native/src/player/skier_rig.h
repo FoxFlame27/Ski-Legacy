@@ -182,7 +182,7 @@ public:
   /// random source (Math.random): the verify mode feeds the JS sequence
   std::function<double()> random;
   /// AI skiers' seeded style (aistate.js makeStyle; null = the player's own stance)
-  struct Style { double sway = 1, stance = 0, plantDur = 1, plantReach = 1, armF = 0, armU = 0, armO = 0; };
+  struct Style { double sway = 1, stance = 0, plantDur = 1, plantReach = 1, armF = 0, armU = 0, armO = 0; double race = 0; };   // (race, 0 .. 1: carves as deep as the animator made them, a racer's; the others ski on longer legs)
   bool hasStyle = false; Style style;
   three::V3 rootPos{0};        // the root (feet) position: set before update (poseFootClips moves it onto the ground)
   double rootHeading = 0;
@@ -540,6 +540,8 @@ private:
 /// charId: skier_red ... (file / anims default to <charId>_rigged / <charId>_anims; anims "" = no clips: fan_*)
 std::shared_ptr<RigModel> rigModel(AssetManager& assets, const std::string& charId, const SkierRig::Ground& ground,
                                    const std::string& file = std::string(), const std::string& anims = std::string("-"));
+/// The same for a worker beside the game (engine/beside.h): made anew, kept nowhere. The hand-animated clips have to be there already
+std::shared_ptr<RigModel> rigModelApart(AssetManager& assets, const std::string& charId, const std::string& file);
 std::shared_ptr<RigGear> rigGear(AssetManager& assets, const std::string& skiModel, bool poles);
 
 /// `ski_legacy --verify-poses [ref.json]`: replays the JS reference timelines and compares bone by bone.

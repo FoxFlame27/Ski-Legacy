@@ -1,6 +1,8 @@
 #include "game/races.h"
 #include "core/log.h"
 #include "core/noise.h"
+#include "engine/beside.h"
+#include "engine/canvas2d.h"
 #include "engine/mesh_kit.h"
 #include "engine/renderer.h"
 #include "engine/ui.h"
@@ -37,6 +39,7 @@ constexpr double STUCK_TIME = 5, STUCK_PROGRESS = 3, OFF_MARGIN = 9, OFF_TIME = 
 constexpr double RESPAWN_SPEED = 8, FINISH_BRAKE = 9, START_R = 24, BOARD_R = 3.0, STAND_R = 3.0;
 constexpr double GRID_BACK = 0.5;   // m from the wand to the racer's boots
 constexpr int FIELD_BOTS = 14;
+constexpr size_t RACERS = 8;   // (People::racerKinds)
 // freeworld.js AI_LEVELS (the prize multipliers); the fields themselves: race_bots (bots.js DIFFICULTY)
 const char* AI_KEY[4] = {"easy", "medium", "hard", "superhard"};
 const char* AI_LABEL[4] = {"Easy", "Medium", "Hard", "Superhard"};
@@ -49,9 +52,10 @@ const double AI_MULT[4] = {0.6, 1, 1.6, 2.5};
 constexpr double GRID_EDGE = 1.2;
 constexpr double LOD_FULL = 30, LOD_HALF = 70, LOD_KEEP = 12, LOD_GONE = 900, BOT_SEP = 1.15;
 constexpr int FX_MAX = 6;                       // snow FX (spray, tracks) for the nearest FX_MAX racers
-constexpr double FAR_IN = 150, FAR_OUT = 135;   // m (farbots.js): rig -> stand-in beyond FAR_IN, back to the rig inside FAR_OUT
+constexpr double FAR_IN = 260, FAR_OUT = 235;   // m (farbots.js): rig -> stand-in beyond FAR_IN, back to the rig inside FAR_OUT
 // farbots.js: suit colours of the racer outfits (the figure's parts times the racer's colour, as the instance colour)
-const std::pair<const char*, const char*> FAR_SUIT[6] = {{"skier_blue", "#1f5ad6"}, {"skier_red", "#d7263d"}, {"skier_green", "#2a9d4f"}, {"skier_orange", "#f08a24"}, {"skier_black", "#22252b"}, {"skier_purple", "#7b2cbf"}};
+const std::pair<const char*, const char*> FAR_SUIT[14] = {{"racer_a", "#1c4fc4"}, {"racer_b", "#c8202a"}, {"racer_c", "#12767c"}, {"racer_d", "#e2b41c"}, {"racer_e", "#8a2a93"}, {"racer_f", "#d9772a"}, {"racer_g", "#e4ebe4"}, {"racer_h", "#5aa7dc"},
+  {"skier_blue", "#1f5ad6"}, {"skier_red", "#d7263d"}, {"skier_green", "#2a9d4f"}, {"skier_orange", "#f08a24"}, {"skier_black", "#22252b"}, {"skier_purple", "#7b2cbf"}};
 const char* FAR_FALLBACK[10] = {"#d7263d", "#1546c8", "#f6ae2d", "#2a9d8f", "#ffffff", "#111111", "#e76f51", "#7b2cbf", "#ff6b9a", "#3a86ff"};
 // farbots.js figure(): a racer in a tuck-ish stance (skis, bent legs, the torso pitched forward, the helmet; facing +Z),
 // six boxes, lit like a MeshLambertMaterial, no shadow
@@ -77,6 +81,16 @@ uint32_t hashStr(const std::string& str) {
   uint32_t h = 2166136261u;
   for (unsigned char ch : str) { h ^= ch; h *= 16777619u; }
   return h;
+}
+// a start number as it is printed on the bib's white field (its cloth's picture runs from the top)
+gfx::Texture bibNumber(gfx::Device& dev, const FontSet* fonts, int n) {
+  Canvas2D g(256, 228, fonts);
+  g.fillStyle("#d9d9d6"); g.fillRect(0, 0, 256, 228);
+  g.fillStyle("#101318"); g.font("700 250px Barlow"); g.textAlign("center"); g.textBaseline("alphabetic");
+  g.fillText(std::to_string(n), 128, 203);
+  gfx::TextureDesc d;
+  d.width = 256; d.height = 228; d.format = gfx::TexFormat::SRGBA8; d.pack = true; d.anisotropy = 4; d.wrap = gfx::Wrap::Clamp;
+  return dev.createTexture(d, g.pixels().data());
 }
 const double PRIZE_SHARE[3] = {1, 0.4, 0.15};
 const double BUS_SHARE[3] = {1, 0.7, 0.5};
@@ -433,22 +447,18 @@ bool Races::start(const Course& co, int ai, bool forMoney, bool practice, bool t
       for (const char* n : BOT_CHARS) { int k = c_.people->kind(n); if (k >= 0 && c_.save->character != n) chars.push_back(k); }
       if (chars.empty()) chars = c_.people->skierKinds;
     }
+    // (the start numbers: 1 to 30, the same rivals wear the same ones on every retry)
+    std::vector<int> numbers(30);
+    for (int n = 0; n < 30; n++) numbers[size_t(n)] = n + 1;
+    { Mulberry32 rnd(hashStr(co.id + ":bibs:" + AI_KEY[s->ai])); for (size_t n = 29; n > 0; n--) std::swap(numbers[n], numbers[std::min(n, size_t(rnd.next() * double(n + 1)))]); }
+    if (c_.people && beside) c_.people->fetchRacers(*beside);
+    tries_++;
     for (size_t i = 0; i < s->field.specs.size(); i++) {
       auto b = std::make_unique<racebots::BotRacer>(*s->field.specs[i], tr);
-      if (!chars.empty()) {
-        b->kind = chars[i % chars.size()];
-        const PeopleKind& K = c_.people->kindOf(b->kind);
-        if (K.rig) {
-          World* w = c_.world;
-          // (main.js: the race field skis with poles, makeRig(c, s, { poles: true, ai: true }))
-          b->R.kind = b->kind; b->R.gear = 3;
-          b->R.rig.init(K.rig, c_.people->gear(3), true, true, [w](double x, double z, double y) { return w->groundHeight(x, z, y); });
-          b->R.rig.setCarry(false);
-          b->R.rig.setSkisVisible(true);
-          b->rigOk = true;
-        }
-      }
-      b->reset(slots[i + 1].s, slots[i + 1].lat, 0);
+      b->bib = numbers[i];
+      if (c_.people && i % RACERS < c_.people->racerKinds.size()) dress(*b, c_.people->racerKinds[i % RACERS]);
+      else if (!chars.empty()) dress(*b, chars[i % chars.size()]);
+      b->reset(slots[i + 1].s, slots[i + 1].lat, tries_);
       SL_INFO("race: field %2zu %-18s target %.2f s, clean run %.2f s, pace %.4f, grid s %.1f lat %+.2f", i, b->name.c_str(), b->spec.targetTime, b->spec.cleanTime, b->spec.P.pace, b->s, b->lat);
       // (farbots.js: SUIT[char] || FALLBACK[i % 10])
       {
@@ -486,6 +496,46 @@ bool Races::start(const Course& co, int ai, bool forMoney, bool practice, bool t
   return true;
 }
 
+// a racer of the field gets a body: its rig, race skis and poles
+void Races::dress(racebots::BotRacer& b, int kind) {
+  const PeopleKind& K = c_.people->kindOf(kind);
+  if (!K.rig) return;
+  b.kind = kind; b.look.reset();
+  World* w = c_.world;
+  // (main.js: the race field skis with poles, makeRig(c, s, { poles: true, ai: true }))
+  b.R.rig = SkierRig();
+  b.R.kind = kind; b.R.gear = 3;
+  b.R.rig.init(K.rig, c_.people->gear(3), true, true, [w](double x, double z, double y) { return w->groundHeight(x, z, y); });
+  b.R.rig.setCarry(false);
+  b.R.rig.setSkisVisible(true);
+  b.rigOk = true;
+}
+
+// one racer in a frame: the race suit, if it was not there yet as the field lined up, and the start number
+void Races::dressBots() {
+  Session& s = *s_;
+  if (!c_.people || !c_.dev || (s.st != Session::St::Grid && s.st != Session::St::Race)) return;
+  const std::vector<int>& suits = c_.people->racerKinds;
+  for (size_t i = 0; i < s.bots.size(); i++) {
+    racebots::BotRacer& b = *s.bots[i];
+    if (b.look || b.down() || i % RACERS >= suits.size()) continue;
+    if (s.st == Session::St::Race && (b.R.posed && b.visible && b.viewDist < 120)) continue;   // (the intro skipped before the suits were here: changed where nobody looks)
+    if (b.kind != suits[i % RACERS]) {
+      dress(b, suits[i % RACERS]); b.rigChanged();
+      if (i < s.farModel.size()) for (const auto& [n, h] : FAR_SUIT) if (c_.people->kindOf(b.kind).name == n) s.farModel[i] = farFigure(*c_.dev, hexColor(h));
+    }
+    auto it = std::find_if(bibs_.begin(), bibs_.end(), [&](const auto& q) { return q.first == b.bib; });
+    if (it == bibs_.end()) it = bibs_.insert(bibs_.end(), {b.bib, bibNumber(*c_.dev, c_.fonts, b.bib)});
+    b.look = People::numbered(c_.people->kindOf(b.kind), it->second);
+    return;
+  }
+}
+
+bool Races::botAt(int i, dvec3& pos, double& heading) const {
+  if (!s_ || i < 0 || size_t(i) >= s_->bots.size()) return false;
+  pos = s_->bots[size_t(i)]->pos; heading = s_->bots[size_t(i)]->heading;
+  return true;
+}
 bool Races::mpRace() const { return s_ && s_->mp; }
 
 void Races::debugSkip(double toFinish) {
@@ -702,7 +752,9 @@ void Races::recordReplay() {
     racecine::Sample q;
     q.heading = b.heading; q.speed = b.v; q.crouch = b.recCrouch; q.lean = b.lean; q.edge = b.edge;
     q.skid = b.skidYaw; q.tuck = b.recTuck; q.air = b.air && b.airT > 0.1; q.plow = 0;
-    s.rep->write(int(i) + 1, b.pos, q, false);
+    const bool lies = b.down() && b.crash->stage != racebots::Crash::Stage::Fetch;
+    if (lies) { q.fallT = b.crash->stage == racebots::Crash::Stage::Tumble ? b.crash->t : 3; q.fallSide = b.crash->side > 0 ? 1 : -1; }
+    s.rep->write(int(i) + 1, b.pos, q, lies);
   }
 }
 
@@ -1056,9 +1108,18 @@ void Races::update(double dt) {
     nearCourse_ = nullptr;
     double bd = 700;
     for (const Course& c : c_.data->courses) { double d = std::hypot(c_.player->pos.x - c.finish.x, c_.player->pos.z - c.finish.z); if (d < bd) { bd = d; nearCourse_ = &c; } }
+    // (the racers' bodies come before you do)
+    if (beside && c_.people && c_.people->racerKinds.empty()) {
+      auto near = [&](double x, double z) { return std::hypot(c_.player->pos.x - x, c_.player->pos.z - z) < 160; };
+      bool any = false;
+      for (const auto* list : {&c_.data->courses, &c_.data->busRaces}) for (const Course& c : *list) any = any || near(c.start.x, c.start.z);
+      if (c_.courses) for (const RaceCourses::Office& o : c_.courses->offices()) any = any || near(o.at.x, o.at.z);
+      if (any) c_.people->fetchRacers(*beside);
+    }
   }
   if (!s_) return;
   Session& s = *s_;
+  dressBots();
   const int respawned = s.respawns;
   // (session.js raceResult) finished before the others: the server's prize comes with its result, once everyone is in
   // (or out); the results screen shows it as it arrives
@@ -1219,9 +1280,17 @@ void Races::updateBots(double dt) {
   for (auto& b : s.bots) {
     const dvec3 p0 = b->pos;
     const double lat0 = b->lat;
+    if (c_.skier && !mpRace()) {
+      if (!b->place.world) { b->place = crashPlace; if (c_.courses) b->place.fenced = [this, &c](int side, double at) { return c_.courses->fenced(c, side, at); }; }
+    } else b->place.world = nullptr;
+    const bool wasDown = b->down();
+    if (static const char* e = std::getenv("SKI_LEGACY_BOTFALL"); e && s.clock > 0 && s.clock < 1) {   // (debug: <racer>,<metres>: this one catches an edge there)
+      int who = 0; double at = 0;
+      if (std::sscanf(e, "%d,%lf", &who, &at) == 2) b->fallAt = b == s.bots[size_t(std::clamp(who, 0, int(s.bots.size()) - 1))] ? at : -1;
+    }
     b->update(dt, s.racers);
     // (autotest) continuity: no racer moves sideways faster than its edges allow (12 m/s at most, bots.js step)
-    if (dt > 1e-3 && b->started) {
+    if (dt > 1e-3 && b->started && !wasDown && !b->down()) {
       const double dl = std::fabs(b->lat - lat0);
       botLatV = std::max(botLatV, dl / dt);
       botJump = std::max(botJump, std::max(0.0, dl - 12.5 * std::max(dt, racebots::SIM_H * 14)));
@@ -1262,10 +1331,10 @@ void Races::botSeparation() {
   const double R = BOT_SEP;
   for (size_t i = 0; i < B.size(); i++) {
     racebots::BotRacer& a = *B[i];
-    if (!a.started) continue;
+    if (!a.started || a.down()) continue;
     for (size_t j = i + 1; j < B.size(); j++) {
       racebots::BotRacer& b = *B[j];
-      if (!b.started) continue;
+      if (!b.started || b.down()) continue;
       const double ds = b.s - a.s;
       if (ds > R || ds < -R) continue;
       const double dl = b.lat - a.lat;
@@ -1275,6 +1344,8 @@ void Races::botSeparation() {
       const double sg = dl > 0.01 ? 1 : dl < -0.01 ? -1 : (i + j) % 2 ? 1 : -1;
       // (sideways only while either is in the air: a hop over a roller keeps its speed)
       racebots::BotRacer& back = a.s < b.s ? a : b;
+      // (one runs into another at real speed: over it goes)
+      if (std::fabs(a.v - b.v) > 7 && !a.finished && !b.finished) { back.fall(back.vel * 0.75 + dvec3(0, 1.2, 0), sg); continue; }
       const double cutV = (a.finished && b.finished) || a.air || b.air ? 0 : 0.25;
       a.bump(-sg * need * 0.5, &back == &a ? cutV : 0);
       b.bump(sg * need * 0.5, &back == &b ? cutV : 0);
@@ -1290,10 +1361,25 @@ void Races::botContact() {
   if (pl.mode != PlayerMode::Ski) return;
   const double R = 0.9;
   const bool playerHome = s.st >= Session::St::Finished;
+  static const bool aim = std::getenv("SKI_LEGACY_HITBOT") != nullptr;   // (debug: you ski straight into whoever lies there)
   for (auto& bp : s.bots) {
+    if (aim && bp->down() && bp->crash->lying() && !bp->crash->met) {
+      const dvec3 to = bp->pos - pl.pos;
+      const double l = std::hypot(to.x, to.z), sp = std::hypot(pl.vel.x, pl.vel.z);
+      if (l > 0.3 && l < 30 && sp > 1) {
+        const double ux = pl.vel.x / sp, uz = pl.vel.z / sp, on = to.x * ux + to.z * uz;
+        if (on > 0) { pl.pos.x += (to.x - ux * on) * 0.25; pl.pos.z += (to.z - uz * on) * 0.25; }
+      }
+    }
     racebots::BotRacer& b = *bp;
     const double dx = pl.pos.x - b.pos.x, dz = pl.pos.z - b.pos.z, d2 = dx * dx + dz * dz;
     if (d2 > R * R || std::fabs(pl.pos.y - b.pos.y) > 1.6) continue;
+    if (b.down()) {
+      // (a racer lying on the course is in your way as well: at speed you go over them and down, once)
+      const double sp = std::hypot(pl.vel.x, pl.vel.z);
+      if (b.crash->lying() && !b.crash->met && sp > 4 && !playerHome) { b.crash->met = true; if (aim) SL_INFO("race: you ski into %s at %.0f km/h", b.name.c_str(), sp * 3.6); pl.bumped(dvec3(-pl.vel.x * 0.35, 1.0, -pl.vel.z * 0.35), sp); }
+      continue;
+    }
     const double d0 = std::sqrt(d2), d = d0 > 0 ? d0 : 0.01, nx = dx / d, nz = dz / d;
     if (playerHome && b.finished) {
       b.nudge(-nx * (R - d), -nz * (R - d));
@@ -1304,8 +1390,12 @@ void Races::botContact() {
     pl.pos.x = b.pos.x + nx * R; pl.pos.z = b.pos.z + nz * R;
     const double vn = (pl.vel.x - b.vel.x) * nx + (pl.vel.z - b.vel.z) * nz;
     if (vn < 0) {
-      pl.vel.x -= nx * vn * 1.2; pl.vel.z -= nz * vn * 1.2;
-      b.v = std::max(0.0, b.v - std::min(2.0, -vn * 0.3));
+      // (a brush of the shoulders, a knock that costs balance, or a real crash: you may go over as well as with any
+      // other skier; the racer does from 4.5 m/s, and a glancing touch never throws anybody)
+      const dvec3 was = b.vel;
+      pl.bumped(dvec3(-nx * vn * 1.2, 0, -nz * vn * 1.2), -vn);
+      if (-vn > 4.5 && s.st != Session::St::Grid) b.fall(was + dvec3(nx * vn * 0.6, 1.0, nz * vn * 0.6), (nx * std::cos(b.heading) - nz * std::sin(b.heading)) > 0 ? -1 : 1);
+      else b.v = std::max(0.0, b.v - std::min(2.0, -vn * 0.3));
     }
   }
 }
@@ -1328,7 +1418,7 @@ void Races::drawBots(Renderer& r, const dvec3& cam) {
   std::vector<size_t> near;
   for (size_t i = 0; i < s.bots.size(); i++) {
     racebots::BotRacer& b = *s.bots[i];
-    if (b.cinePlace >= 0) continue;
+    if (b.cinePlace >= 0) { if (b.crash) { b.crash.reset(); if (b.rigOk) b.R.rig.setCarry(false); } continue; }
     Lod& L = lod[i];
     L.d = glm::length(b.pos - cam);
     b.lodFar = i < s.farModel.size() && s.farModel[i] && L.d > (b.lodFar ? farOut : farIn);
@@ -1341,7 +1431,7 @@ void Races::drawBots(Renderer& r, const dvec3& cam) {
   for (size_t i = 0; i < s.bots.size(); i++) {
     racebots::BotRacer& b = *s.bots[i];
     if (b.cinePlace >= 0) {   // (a podium or a replay poses the rigs itself: updateCine; no stand-ins)
-      if (b.cinePlace == 1 && b.rigOk && b.R.posed) { drawRig(r, b.R, c_.people->kindOf(b.kind), c_.people->gear(3).get(), 1, true); botsDrawn++; }
+      if (b.cinePlace == 1 && b.rigOk && b.R.posed) { drawRig(r, b.R, b.look ? *b.look : c_.people->kindOf(b.kind), c_.people->gear(3).get(), 1, true); botsDrawn++; }
       continue;
     }
     const Lod& L = lod[i];
@@ -1353,12 +1443,12 @@ void Races::drawBots(Renderer& r, const dvec3& cam) {
     else if (L.fx) botsFx++;
     if (b.lodFar && L.view && d < LOD_GONE) {
       // farbots.js put(): facing the heading, leaning -lean * 0.45 about the travel direction
-      const glm::dquat q = glm::angleAxis(-b.lean * 0.45, dvec3(std::sin(b.heading), 0, std::cos(b.heading))) * glm::angleAxis(b.heading, dvec3(0, 1, 0));
+      const glm::dquat q = glm::angleAxis(b.down() && b.crash->lying() ? 1.4 * b.crash->side : -b.lean * 0.45, dvec3(std::sin(b.heading), 0, std::cos(b.heading))) * glm::angleAxis(b.heading, dvec3(0, 1, 0));
       r.submitModel(*s.farModel[i], b.pos, mat4(glm::mat4_cast(q)), nullptr, false);
       botsFar++;
     }
     if (!L.show || !b.rigOk) continue;
-    drawRig(r, b.R, c_.people->kindOf(b.kind), c_.people->gear(3).get(), 1, d < 40, d);
+    drawRig(r, b.R, b.look ? *b.look : c_.people->kindOf(b.kind), c_.people->gear(3).get(), 1, d < 40, d);
     botsDrawn++;
   }
 }

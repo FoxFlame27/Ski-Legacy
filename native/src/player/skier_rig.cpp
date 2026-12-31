@@ -1350,7 +1350,7 @@ void SkierRig::poseSki(double dt, const RigState& st, const V3& fwd, const V3& r
   // (the skis are on edge because the legs lean, and by hardly more than they lean: knees and ankles add a few degrees.
   // They stood at 60 degrees under legs at 25, and read as skis tipped over instead of a carve)
   const bool carveLive = live() && R.ski;
-  const double legLean = 0.86 * std::tanh(edgeIn / 0.86);
+  const double leanMax = 0.86 + (hasStyle ? 0.3 * style.race : 0), legLean = leanMax * std::tanh(edgeIn / leanMax);
   const double edge = carveLive ? legLean + 0.13 * std::tanh(edgeIn * 4) : clamp(edgeIn * 1.15, -1.15, 1.15);
   // (native) in the air the skis tip over with the hill below, and by the touch-down they lie along it: landing them
   // level on a slope, they snapped down to it on the snow

@@ -121,7 +121,8 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
     if (sd != 0 && sd != K.cSideWas) { K.cSideWas = sd; K.cVarT = 0.8 + 0.36 * rnd(); }
     K.cVar += (K.cVarT - K.cVar) * ek(h, 4);
   }
-  const double depth = (0.6 + 0.3 * smoothT(in.spd, 9, 27)) * K.cVar;
+  const double race = hasStyle ? style.race : 0;
+  const double depth = lerp(0.6 + 0.3 * smoothT(in.spd, 9, 27), 0.86 + 0.14 * smoothT(in.spd, 9, 20), race) * lerp(K.cVar, 1, 0.5 * race);
   auto carve = [&](double inc, double uu, double outW, F& o) {
     const double sw = smoothT(inc, -0.09, 0.09);   // (lean > 0: to the right)
     if (sw >= 0.999) C.sampleTurn(1, uu, outW, o);
@@ -210,7 +211,7 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
     // (running straight he rides low and springy over his boots, ready; the deeper a turn already has him, the less
     // of this comes on top)
     const double inTurn = clamp((0.9 - r) / 0.25, 0, 1), sinkS = (0.07 * ath + 0.055 * fastS + 0.05 * K.low) * (1 - 0.75 * inTurn);
-    const double hi = 0.94 - 0.02 * fast - sinkS + 0.007 * live * ath, kq = 0.4 + 0.17 * fast;
+    const double hi = 0.94 - 0.02 * fast - 0.035 * race * ath - sinkS + 0.007 * live * ath, kq = lerp(0.4 + 0.17 * fast, 0.86, race);
     const double rr = r < 0.9 ? hi - (0.9 - r) * kq : r + (hi - 0.9) * (1 - smoothT(r, 0.9, 1.0));
     if (r > 1e-3 && gw > 0) P.hip *= 1 + (rr / r - 1) * gw;
     // (the snowplough has no clip of the animator's: the straight run's stance, sunk into the knees and pressed
@@ -238,7 +239,7 @@ void SkierRig::skiClipLayer(const RigState& st, const SkiLayerIn& in) {
       if (r1 > 1e-3) P.hip *= 1 + (clamp(K.rS, 0.5, 0.98) / r1 - 1) * jw * (1 - 0.5 * K.cSpin);
     }
     const V3 up = applyQ(V3(0, 1, 0), P.d[RigModel::spine2]);
-    sit = 0.75 * std::max(0.0, std::atan2(up.z, up.y) - 0.45) * gw - clamp(in.plow, 0, 1) * (0.16 + 0.02 * live2) * gw
+    sit = lerp(0.75, 0.25, race) * std::max(0.0, std::atan2(up.z, up.y) - 0.45) * gw - clamp(in.plow, 0, 1) * (0.16 + 0.02 * live2) * gw
       - ((0.07 * ath + 0.1 * fastS + 0.07 * K.low) * (1 - smoothT(u, 0.08, 0.5) * 0.8) + 0.8 * std::max(0.0, -K.ab)) * gw;
   }
   // (the slope under the skis: the body stays square to it, as poseSki's flex does)

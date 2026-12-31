@@ -628,7 +628,10 @@ void main() {
       if (rm < 408.0) {
         float rw = max(length(tDx.xz), length(tDy.xz));
         float rf = max(smoothstep(90.0, 100.0, rm), smoothstep(0.35, 0.8, rw));
-        vec2 rc = mix(textureLod(uRaceMap, rd / 204.8 + 0.5, 0.0).rg, textureLod(uRaceMap, rd / 819.2 + 0.5, 0.0).ba, rf) * (1.0 - smoothstep(370.0, 408.0, rm)) * (1.0 - tRock);
+        vec2 rcN = textureLod(uRaceMap, rd / 204.8 + 0.5, 0.0).rg;
+        float rcW = min(rw * 0.8, 0.3);   // (the line's edge: one pixel wide, never narrower than sprayed dye runs)
+        rcN.x = smoothstep(0.50 - rcW, 0.72 + rcW, rcN.x);   // (0.6 m of distance from the line's middle: RaceCourses::paint)
+        vec2 rc = mix(rcN, textureLod(uRaceMap, rd / 819.2 + 0.5, 0.0).ba, rf) * (1.0 - smoothstep(370.0, 408.0, rm)) * (1.0 - tRock);
         if (rc.x + rc.y > 0.004) {
           vec4 rn = nTexG(vWPos.xz * 0.62, tDx.xz * 0.62, tDy.xz * 0.62);
           float dye = saturate(rc.x * (0.70 + 0.75 * rn.r) + (rn.a - 0.5) * 0.35 * step(0.02, rc.x));

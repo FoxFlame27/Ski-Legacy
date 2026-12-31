@@ -3,6 +3,8 @@
 #include "player/fans_rig.h"
 #include "core/log.h"
 #include "engine/asset_manager.h"
+#include "engine/beside.h"
+#include "engine/beside_assets.h"
 #include "engine/mesh_kit.h"
 #include "engine/quality.h"
 #include "engine/renderer.h"
@@ -47,7 +49,7 @@ void drawRig(Renderer& r, const RigInst& R, const PeopleKind& K, const RigGear* 
 // ---------------------------------------------------------------- People
 bool People::load(AssetManager& assets, World& world) {
   world_ = &world; assets_ = &assets;
-  kinds_.reserve(32);
+  kinds_.reserve(48);
   auto flat = [](double, double, double) { return 0.0; };
   gears_ = {rigGear(assets, "ski_rental", true), rigGear(assets, "ski_sport", true), rigGear(assets, "ski_pro", true), rigGear(assets, "ski_rental", true)};
   auto addKind = [&](const std::string& name, const std::string& file, const std::string& anims, bool skier) {
@@ -122,6 +124,40 @@ int People::own(const std::string& character) {
   k.draw = k.rig->body;
   kinds_.push_back(std::move(k));
   return int(kinds_.size()) - 1;
+}
+void People::fetchRacers(Beside& beside) {
+  if (racersAsked_ || !assets_) return;
+  racersAsked_ = true;
+  for (const char* n : {"racer_a", "racer_b", "racer_c", "racer_d", "racer_e", "racer_f", "racer_g", "racer_h"}) {
+    if (!std::ifstream(assets_->modelPath(n)).good()) continue;
+    auto got = std::make_shared<PeopleKind>();
+    got->name = n; got->skier = true;
+    beside.add(got->name, [this, got](gfx::DeferDevice& d) {
+      const std::unique_ptr<AssetManager> assets = assetsBeside(*assets_, d);
+      got->rig = rigModelApart(*assets, got->name, got->name);
+      if (!got->rig) return;
+      // (its file: the near body, the middle one, the one for crowds, the number's cloth on the near body and on the middle one)
+      auto only = [&](size_t body, size_t cloth) {
+        auto m = std::make_shared<Model>(*got->rig->body);
+        for (Mesh& e : m->meshes) if (e.primitives.size() > cloth) e.primitives = std::vector<Primitive>{e.primitives[body], e.primitives[cloth]};
+        return m;
+      };
+      got->draw = only(0, 3); got->step = only(1, 4);
+    }, [this, got] {
+      if (!got->rig || !got->draw) return;
+      kinds_.push_back(*got);
+      racerKinds.push_back(int(kinds_.size()) - 1);
+    });
+  }
+}
+std::shared_ptr<PeopleKind> People::numbered(const PeopleKind& racer, const gfx::Texture& number) {
+  auto k = std::make_shared<PeopleKind>(racer);
+  for (std::shared_ptr<Model>* m : {&k->draw, &k->step}) if (*m) {
+    auto c = std::make_shared<Model>(**m);
+    for (Material& q : c->materials) if (q.name == "number") { q.baseTex = number; q.baseColor = vec4(1); }
+    *m = c;
+  }
+  return k;
 }
 int People::kind(const std::string& name) const {
   for (size_t i = 0; i < kinds_.size(); i++) if (kinds_[i].name == name) return int(i);

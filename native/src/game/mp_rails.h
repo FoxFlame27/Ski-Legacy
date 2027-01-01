@@ -18,17 +18,24 @@ class MpRails {
 public:
   struct Hit { bool on = false; dvec3 at{0}; double deep = 0, speed = 0; };   // (a rail pushed hard this moment: heard near by)
   /// once a frame. spec(id): a car's measures
-  template <class Spec> Hit step(const Multiplayer& mp, Drive& drive, Spec&& spec, double now) {
+  template <class Spec> Hit step(Multiplayer& mp, Drive& drive, Spec&& spec, double now) {
     Hit out;
     for (auto it = seen_.begin(); it != seen_.end();) { if (!mp.players.count(it->first)) it = seen_.erase(it); else ++it; }
     const double clock = mp.net.serverNow();
-    for (const auto& [id, r] : mp.players) {
+    for (auto& [id, r] : mp.players) {
       Seen& s = seen_[id];
       Hit h;
       const double shown = clock - r.dly;   // (up to the moment their car is drawn at)
-      for (int k = r.count - 1; k >= 0; k--) {
-        const RemotePlayer::Snap& q = r.slot(k);
-        if (q.v[0] <= s.ts || q.v[0] > shown) continue;
+      if (static const bool tell = std::getenv("SKI_LEGACY_RAILLOG") != nullptr; tell && std::fabs(now - told_) > 1) {
+        told_ = now;
+        SL_INFO("[mprail] %d waiting %zu, seen %d, first %+.0f ms, newest %+.0f ms against what is shown; delay %.0f, line %.0f ms, flags %.0f", id, r.way.size(), r.count, r.way.empty() ? 0 : r.way.front().v[0] - shown,
+                r.count ? r.slot(0).v[0] - shown : 0, r.dly, r.lag, r.count ? r.slot(0).v[11] : 0);
+      }
+      // (row by row from the long list, not from the 1.3 s ring: after a pause the whole way is still driven; 80 a frame at most)
+      for (int k = 0; k < 80 && !r.way.empty() && r.way.front().v[0] <= shown; k++) {
+        const RemotePlayer::Snap q = std::move(r.way.front());
+        r.way.pop_front();
+        if (q.v[0] <= s.ts) continue;
         const bool drives = (uint32_t(int64_t(q.v[11])) & net::F::car) && q.interior.empty() && q.veh.empty();
         const Row row{q.v[1], q.v[2], q.v[3], q.v[4]};
         if (drives) {
@@ -63,6 +70,7 @@ private:
   struct Row { double x = 0, y = 0, z = 0, yaw = 0; };
   struct Seen { double ts = 0, quiet = 0; bool on = false; Row last; };
   std::unordered_map<int, Seen> seen_;
+  double told_ = -10;
 };
 
 } // namespace sl

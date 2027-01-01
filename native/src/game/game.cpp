@@ -1677,6 +1677,7 @@ int runGame(const GameOptions& opt) {
       SL_INFO("[mplive] me at (%.2f, %.2f, %.2f) yaw %.2f, eye (%.2f, %.2f, %.2f) looking %.2f, first %d;%s", player.pos.x, player.pos.y, player.pos.z, player.heading, cam.pos.x, cam.pos.y, cam.pos.z, std::atan2(f.x, f.z), int(player.view == Player::View::First), mpv.seatsLog().c_str());
     }
     if (c[0] == "buslog") SL_INFO("[mplive] buses %.0f ride %d bus %d seat %d '%s':%s", mp.net.serverNow(), int(buses.riding()), buses.rideBus(), mpSeatNo, mp.rideInfo.c_str(), buses.debugFleet().c_str());
+    if (c[0] == "stall" && c.size() > 1) std::this_thread::sleep_for(std::chrono::milliseconds(int(1000 * std::atof(c[1].c_str()))));   // (a game that hangs while the others drive on)
     if (c[0].rfind("rail", 0) == 0 && c[0].size() > 4) mpRailAsk = c;   // (a guard rail: to where you see it, or a car into it; how far which ones are bent here)
     if (c[0] == "helirent") { heli.debugRent(c.size() > 1 ? std::atoi(c[1].c_str()) : 0); SL_INFO("[mplive] heli rent asked"); }
     // races: "racejoin <id>" (the queue with the others), "racesolo <id>" (alone against the AI field, for money),
@@ -3083,6 +3084,11 @@ int runGame(const GameOptions& opt) {
     // (Phase 6) the network: events, presence out, the other players, the shared clock, the money guard
     mp.interiorOffset = rooms.inside() ? rooms.toWorld(0, 0, 0) : dvec3(0);
     mp.update(std::min(0.25, frameDt), paused);
+    // (here, not with the drawing: a window that is minimised draws nothing, but the rails the others bend must be bent when it is back)
+    if (mp.active()) {
+      if (const auto h = mpRails.step(mp, drive, [&](const std::string& n) { return transport.car(n); }, simTime); h.on && !paused)
+        audio.impact("rail", float(std::clamp(0.25 + h.deep, 0.0, 1.0)), &h.at);
+    } else mpRails.clear();
     if (mp.active()) {
       // (main.js mpQueueWatch) queued and walked off (150 m from where you joined) or into a vehicle / a building: out
       // of the queue, so you never stay stuck in it
@@ -8177,10 +8183,6 @@ int runGame(const GameOptions& opt) {
     breakFx.net = mp.active();   // (multiplayer: your knocks to the world, breakables.js send)
     for (const BreakFx::NetKnock& k : breakFx.outbox) mp.sendBrk(k.k, k.id, k.v);
     breakFx.outbox.clear();
-    if (mp.active()) {
-      if (const auto h = mpRails.step(mp, drive, [&](const std::string& n) { return transport.car(n); }, simTime); h.on && !paused)
-        audio.impact("rail", float(std::clamp(0.25 + h.deep, 0.0, 1.0)), &h.at);
-    } else mpRails.clear();
     drive.bend.mend(transport, simTime, cam.pos, dvec3(cam.forward()));
     sweep.guardrails(transport, simTime);   // (the sections pushed out of line, and the ones torn away: back after 90 s)
     for (const Drive::Bits& b : drive.bits) crashFx.hit(b, drive.paint(), trails);

@@ -69,6 +69,8 @@ struct RemotePlayer {
   static constexpr int RING = 16;
   Snap ring[RING];
   int count = 0, head = -1;
+  std::deque<Snap> way;   // every row since the guard rails were last looked at (mp_rails.h): the ring holds 1.3 s, a game that loads or whose line hangs for longer would never hear of a crash
+  static constexpr size_t WAY = 900;
   double lastTs = 0, lag = -1, lagDev = 0, gap = 90, dly = -1;
   // the drawn state (update)
   bool ok = false;

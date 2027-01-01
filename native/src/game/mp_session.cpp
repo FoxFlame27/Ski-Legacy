@@ -48,6 +48,8 @@ void RemotePlayer::push(const Json& row, double now) {
   s.veh = row.size() > 13 && row[13].is_string() ? row[13].get<std::string>() : "";
   s.interior = row.size() > 14 && row[14].is_string() ? row[14].get<std::string>() : "";
   if (count < RING) count++;
+  way.push_back(s);
+  if (way.size() > WAY) way.pop_front();
 }
 
 // ---------------------------------------------------------------- lifecycle

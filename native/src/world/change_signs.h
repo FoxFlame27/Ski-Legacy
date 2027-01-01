@@ -21,7 +21,7 @@ public:
   void init(gfx::Device& dev, const FontSet& fonts, const std::function<double(double, double)>& ground);
   void submit(Renderer& r, const dvec3& cam) const;
   void addColliders(std::vector<Collider>& out) const;
-  /// the board you stand in front of (-1: none), and the train it takes you to
+  /// the board you stand at, on either side (-1: none), and the train it takes you to
   int at(const dvec3& p) const;
   const char* train(int i) const;
   /// where you come out: beside the other train's board (not in front of it: it would stand between you and the camera), looking at

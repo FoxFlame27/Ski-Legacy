@@ -20,7 +20,7 @@ const Site SITE[N_SITE] = {
     {-214.6, -152.3, PI, {-211.5, -154.7, PI}, false, "Wolkenspitzbahn", "Bergbahn \xC2\xB7 Mountain train", "Wolkensee  \xC2\xB7  Adlerwald  \xC2\xB7  Wolkenplatt", "12 min", true},
     {275.9, 131.5, 0.62, {279.6, 131.9, 0.62}, false, "Legacy Express", "Fernzug \xC2\xB7 Train to the races", "Black Forest  \xC2\xB7  Ice Canyon  \xC2\xB7  Glacier", "12 min", false},
 };
-constexpr int W = 1536, H = 2048, PH = 1024;   // the sheet: a board each, one over the other
+constexpr int W = 1536, H = 4096, PH = 1024;   // the sheet: both sides of a board each, one over the other
 constexpr float WIDE = 1.74f, HIGH = WIDE * PH / W, THICK = 0.035f, FOOT = 1.02f, POST = 0.032f;
 const char *BLUE = "#14418b", *PALE = "#f6f7f4", *YELLOW = "#f3c300", *INK = "#15161a";
 
@@ -98,7 +98,12 @@ Geo cap(float half, float w, float h) {
 
 void ChangeSigns::init(gfx::Device& dev, const FontSet& fonts, const std::function<double(double, double)>& ground) {
   Canvas2D g(W, H, &fonts);
-  for (int i = 0; i < 2; i++) letter(g, float(i * PH), SITE[i * 2]);
+  for (int i = 0; i < 2; i++) {
+    Site s = SITE[i * 2];
+    letter(g, float(2 * i * PH), s);
+    s.right = !s.right;   // (its other side: the same way is the other hand there)
+    letter(g, float((2 * i + 1) * PH), s);
+  }
   const auto& px = g.pixels();
   std::vector<uint8_t> f(px.size());
   for (int y = 0; y < H; y++) std::copy_n(&px[size_t(H - 1 - y) * size_t(W) * 4], size_t(W) * 4, &f[size_t(y) * size_t(W) * 4]);
@@ -111,22 +116,23 @@ void ChangeSigns::init(gfx::Device& dev, const FontSet& fonts, const std::functi
   const vec3 zinc = hexColor("#8f969c"), dark = hexColor("#565d64"), snowy(0.93f, 0.95f, 0.98f);
   for (int i = 0; i < N_SITE; i++) {
     const Site& s = SITE[i];
-    const int sheet = s.rack ? 0 : 1;
+    const int sheet = s.rack ? 0 : 2;
     Geo a, m, w;
-    const float hw = WIDE / 2, y0 = FOOT, y1 = FOOT + HIGH, px0 = hw - 0.16f, t = THICK;
-    // the board, lettered on its face; the back in plain blue; an aluminium frame round it
+    const float hw = WIDE / 2, y0 = FOOT, y1 = FOOT + HIGH, px0 = hw + 0.022f + POST, t = THICK;
+    // the board, lettered on both sides: you come to it from the train and from the village; an aluminium frame round it
     const float v0 = float(sheet * PH) + 1, v1 = float((sheet + 1) * PH) - 1;
     quad(a, {vec3(-hw, y0, t), vec3(hw, y0, t), vec3(hw, y1, t), vec3(-hw, y1, t)}, {uv(1, v1), uv(W - 1, v1), uv(W - 1, v0), uv(1, v0)}, vec3(1));
-    const vec2 B = uv(24, v0 + 620);
-    quad(a, {vec3(hw, y0, -t), vec3(-hw, y0, -t), vec3(-hw, y1, -t), vec3(hw, y1, -t)}, {B, B, B, B}, vec3(1));
+    const float b0 = v0 + PH, b1 = v1 + PH;
+    quad(a, {vec3(hw, y0, -t), vec3(-hw, y0, -t), vec3(-hw, y1, -t), vec3(hw, y1, -t)}, {uv(1, b1), uv(W - 1, b1), uv(W - 1, b0), uv(1, b0)}, vec3(1));
     const float fr = 0.022f, z = t + 0.010f;
     for (float y : {y0 - fr / 2, y1 + fr / 2}) add(m, boxGeo(WIDE + 2 * fr, fr, 2 * z).translate(0, y, 0), zinc);
     for (float x : {-hw - fr / 2, hw + fr / 2}) add(m, boxGeo(fr, HIGH, 2 * z).translate(x, (y0 + y1) / 2, 0), zinc);
-    for (float x : {-px0, px0}) {   // the two posts behind it, a foot plate each, the clamps
-      add(m, cylinderGeo(POST, POST, y1 + 0.5f, 20).translate(x, (y1 - 0.5f) / 2 + 0.03f, -t - POST - 0.006f), zinc);
-      add(m, cylinderGeo(0.05f, 0.09f, 0.10f, 20).translate(x, 0.03f, -t - POST - 0.006f), dark);
-      for (float y : {y0 + 0.16f, y1 - 0.16f}) add(m, boxGeo(0.13f, 0.045f, 0.03f).translate(x, y, -t - 0.012f), dark);
-      Geo q = cylinderGeo(0.07f, 0.34f, 0.08f, 20); add(w, q.translate(x, 0.015f, -t - POST), snowy);
+    for (float x : {-px0, px0}) {   // the two posts at its ends, a foot plate each, the clamps
+      add(m, cylinderGeo(POST, POST, y1 + 0.5f, 20).translate(x, (y1 - 0.5f) / 2 + 0.03f, 0), zinc);
+      add(w, cylinderGeo(POST * 0.45f, POST * 1.05f, 0.032f, 20).translate(x, y1 + 0.044f, 0), snowy);
+      add(m, cylinderGeo(0.05f, 0.09f, 0.10f, 20).translate(x, 0.03f, 0), dark);
+      for (float y : {y0 + 0.16f, y1 - 0.16f}) add(m, boxGeo(2 * POST + 0.014f, 0.045f, 2 * POST + 0.014f).translate(x, y, 0), dark);
+      Geo q = cylinderGeo(0.07f, 0.34f, 0.08f, 20); add(w, q.translate(x, 0.015f, 0), snowy);
     }
     add(w, cap(hw + 0.012f, 2 * z + 0.05f, 0.060f).translate(0, y1 + fr, 0), snowy);
     Board b; b.at = dvec3(s.x, ground(s.x, s.z), s.z); b.yaw = s.yaw;
@@ -150,7 +156,7 @@ int ChangeSigns::at(const dvec3& p) const {
   for (size_t i = 0; i < boards_.size(); i++) {
     const Board& b = boards_[i];
     const double dx = p.x - b.at.x, dz = p.z - b.at.z, out = dx * std::sin(b.yaw) + dz * std::cos(b.yaw), side = dx * std::cos(b.yaw) - dz * std::sin(b.yaw);
-    if (out > 0.2 && out < 3.6 && std::fabs(side) < 1.7 && std::fabs(p.y - b.at.y) < 2) return int(i);
+    if (std::fabs(out) > 0.2 && std::fabs(out) < 3.6 && std::fabs(side) < 1.7 && std::fabs(p.y - b.at.y) < 2) return int(i);
   }
   return -1;
 }

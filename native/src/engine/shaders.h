@@ -958,6 +958,8 @@ void main() {
     }
     // (turned: no hole anywhere: what a cut opens is closed again, seen as cloth lying across it)
     if (uCutJ.z > 0.2) { capped = !gl_FrontFacing; inNeck = false; inJacket = 0.0; }
+    // (an arm folded into its shoulder lies there inside out: that is the cloth over the armhole, not the jacket's dark)
+    if (uCutJ.w > 0.5 && vCutEye.w > 0.002) { capped = !gl_FrontFacing; inNeck = false; inJacket = 0.0; }
   }
 #endif
   if (uFanBase.w < -0.5) {   // fans.js blobMaterial: the soft contact shade under a crowd person (multiplied onto the snow)
@@ -1272,11 +1274,11 @@ void main() {
     // the asphalt goes on as the road has it, over the road's own snowy edge and line.
     // vUV: x metres inside the paving's edge, y half the way's width; vColor: x how much of it is kept clear, y metres to
     // the road's edge (< 0 on it), z metres along that edge (1000: a road's free end, no row there).
-    // A forecourt (vUV.y 100): only the snow on it; vColor: x metres to the road's edge, y across, z towards the road. A car
+    // A forecourt (vUV.y 100: only the snow on it; 120: its asphalt too); vColor: x metres to the road's edge, y across, z towards the road. A car
     // park (vUV.y 200 + where its bays begin, out from the middle): all of it, its lines too, a bay every 2.6 m of z
     vec2 Wp = vRel.xz + uCamPos.xz;
     float px = max(length(dFdx(Wp)), length(dFdy(Wp))), inside = vUV.x, broad = clamp(vUV.y, 0.6, 3.2);
-    bool yard = vUV.y > 50.0, open = !yard && vColor.z > 500.0;
+    bool yard = vUV.y > 50.0, fore = yard && vUV.y > 110.0 && vUV.y < 150.0, open = !yard && vColor.z > 500.0;
     float rd = yard ? vColor.x : vColor.y;
     vec4 a = texture(uNoise, Wp * 0.029 + 0.21), b = texture(uNoise, mat2(0.8, -0.6, 0.6, 0.8) * Wp * 0.113 + 0.4);
     vec4 c = texture(uNoise, Wp * 0.67), f = texture(uNoise, mat2(0.6, -0.8, 0.8, 0.6) * Wp * 2.3 + 0.1), e = texture(uNoise, Wp.yx * 6.3 + 0.57);
@@ -1287,7 +1289,7 @@ void main() {
     if (yard || rd < 0.5) {
       vec2 tl;
       tarSnow = roadLook(Wp, yard ? inside + 0.3 : 3.0, -rd, 9.0, 0.0, 0.0, open ? 0.0 : 1.0, 1.0 - 0.6 * core * smoothstep(-2.4, -0.3, rd), dist, tar, wetTar, tl);
-      tarred = yard ? 1.0 - smoothstep(0.1, 1.5, rd + wob) : open ? 1.0 - smoothstep(-1.7, -0.3, rd + wob * 0.6) : 1.0 - smoothstep(-0.175 - px, -0.165, rd);
+      tarred = fore ? 1.0 : yard ? 1.0 - smoothstep(0.1, 1.5, rd + wob) : open ? 1.0 - smoothstep(-1.7, -0.3, rd + wob * 0.6) : 1.0 - smoothstep(-0.175 - px, -0.165, rd);
     }
     float onto = smoothstep(-2.6, -1.4, rd + wob * 0.5);
     // (trodden snow: a little dirty, grey where it is only a film; the ground's tone comes through it)
@@ -1314,7 +1316,7 @@ void main() {
       lying = max(left * 0.80, smoothstep(0.20, 0.80, side + (c.r - 0.5) * 0.7));
       packedS *= mix(vec3(0.70, 0.705, 0.72), vec3(1.0), smoothstep(0.1, 0.85, lying));
       tarred *= smoothstep(0.1, 1.7, inside + wob * 0.6);
-      base = vec4(mix(packedS, tar, tarred), mix(lying * 0.92, 1.0, tarred) * onto);
+      base = vec4(mix(packedS, tar, tarred), (fore ? smoothstep(0.0, 0.9, inside + wob * 0.35) : mix(lying * 0.92, 1.0, tarred)) * onto);
       rough = 0.74;
       lying = mix(lying, tarSnow, tarred);
     } else {

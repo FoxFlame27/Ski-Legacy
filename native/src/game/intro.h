@@ -8,7 +8,7 @@
 //   0.5 s to black, then the ident (3.2 s, 0.55 s out): ICECOLD STUDIO stamped into snow, filmed close and low in cold
 //       side light; a gust blows the loose snow off it from left to right (its sound: Audio::iceHit). The pictures of
 //       it, public/intro/studio, come from tools/intro/studio
-// Any key, a click or a controller button skips. Then the screen passed as `after` fades up from black (0.5 s).
+// It always plays to its end: no key, click or button skips it (only closing the window ends it). Then the screen passed as `after` fades up from black (0.5 s).
 #pragma once
 #include <functional>
 #include <string>
@@ -25,7 +25,7 @@ struct IntroOptions {
   /// nothing else; the times (ms) come from SKI_LEGACY_INTRO_TIMES ("50,150,...") or a default list
   std::string testPng;
   /// what shows once the intro is over (the loading screen): draws its frame, calls `over` (the intro's black veil
-  /// lifting, the skip hint) last and presents it
+  /// lifting) last and presents it
   std::function<void(const std::function<void()>& over)> after;
 };
 

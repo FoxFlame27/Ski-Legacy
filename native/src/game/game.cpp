@@ -13,6 +13,7 @@
 #include "game/hittest.h"
 #include "game/bot_rescue.h"
 #include "game/mp_contact.h"
+#include "game/mp_rails.h"
 #include "game/people_bump.h"
 #include "game/pageexport.h"
 #include "game/peaktest.h"
@@ -244,6 +245,20 @@ int verifyHeights(platform::Platform& p, const AssetPaths& paths, World& world) 
         if (FILE* f = std::fopen(all.substr(a, c - a).c_str(), "wb")) { std::fwrite(o.data(), 4, o.size(), f); std::fclose(f); }
       }
       a = e + 1;
+    }
+    return 0;
+  }
+  if (const char* q = std::getenv("SKI_LEGACY_LANES")) {   // (dev: "file,x0,z0,step,nx,nz": what lane each place belongs to, for the groomed snow's edges)
+    LiftLanes::lay(world);
+    char name[400] = {}; double x0 = 0, z0 = 0, st = 1; int nx = 0, nz = 0;
+    if (std::sscanf(q, "%399[^,],%lf,%lf,%lf,%d,%d", name, &x0, &z0, &st, &nx, &nz) == 6) {
+      std::vector<float> o;
+      for (int jz = 0; jz < nz; jz++) for (int ix = 0; ix < nx; ix++) {
+        const double x = x0 + ix * st, z = z0 + jz * st;
+        const CorridorHit k = world.runAt(x, z), c = world.corridorAt(x, z);
+        for (double v : {k.any ? k.d : 99.0, k.groomed ? 1.0 : 0.0, c.any ? c.d : 99.0, c.groomed ? 1.0 : 0.0, world.laneAt(x, z), world.padInfluence(x, z), world.fieldAt(x, z), world.height(x, z)}) o.push_back(float(v));
+      }
+      if (FILE* f = std::fopen(name, "wb")) { std::fwrite(o.data(), 4, o.size(), f); std::fclose(f); }
     }
     return 0;
   }
@@ -1157,6 +1172,8 @@ int runGame(const GameOptions& opt) {
   Heli heli(pc, ward);
   PeopleBump peopleBump;       // (walking into people: you slide round them)
   MpContact mpContact;         // (online: who ran into you)
+  MpRails mpRails;             // (online: the guard rails the others bend)
+  std::vector<std::string> mpRailAsk;   // (debug: mplive) "railsee|railhit <deg> <km/h>", "raillog"
   BotRescue botRescue(heli);   // (the helicopter for a skier you ran into at over 100 km/h)
   botRescue.who = {[&](int id, dvec3& at, bool& down) { return npcs.lies(id, at, down); }, [&](int id) { npcs.helpUp(id); }, [&](int id) { return npcs.stands(id); },
                    [&](int id, const dvec3& seat, double yaw) { npcs.hang(id, seat, yaw); }, [&](int id) { npcs.taken(id); }};
@@ -1660,6 +1677,7 @@ int runGame(const GameOptions& opt) {
       SL_INFO("[mplive] me at (%.2f, %.2f, %.2f) yaw %.2f, eye (%.2f, %.2f, %.2f) looking %.2f, first %d;%s", player.pos.x, player.pos.y, player.pos.z, player.heading, cam.pos.x, cam.pos.y, cam.pos.z, std::atan2(f.x, f.z), int(player.view == Player::View::First), mpv.seatsLog().c_str());
     }
     if (c[0] == "buslog") SL_INFO("[mplive] buses %.0f ride %d bus %d seat %d '%s':%s", mp.net.serverNow(), int(buses.riding()), buses.rideBus(), mpSeatNo, mp.rideInfo.c_str(), buses.debugFleet().c_str());
+    if (c[0].rfind("rail", 0) == 0 && c[0].size() > 4) mpRailAsk = c;   // (a guard rail: to where you see it, or a car into it; how far which ones are bent here)
     if (c[0] == "helirent") { heli.debugRent(c.size() > 1 ? std::atoi(c[1].c_str()) : 0); SL_INFO("[mplive] heli rent asked"); }
     // races: "racejoin <id>" (the queue with the others), "racesolo <id>" (alone against the AI field, for money),
     // "raceskip <m>" (on to <m> before the finish), "racelog"; "wxlog": the clock, the weather and its intensities
@@ -6755,6 +6773,7 @@ int runGame(const GameOptions& opt) {
         t0 = simTime; next = 1;
         if (const char* e = std::getenv("SKI_LEGACY_DRAG")) li = std::atoi(e) % int(drags.lines().size());
         const auto& l = drags.lines()[size_t(li)];
+        if (const char* e = std::getenv("SKI_LEGACY_CHAR")) { save.character = e; rig.load(assets, rigColour()); }
         if (save.skis.empty()) save.skis = "rental";
         player.hasSkis = true; player.view = Player::View::Third; player.setSkisOn(true);
         player.teleport(l.b.x - l.dir.x * 11 + l.side.x * 2.5, l.b.y - l.dir.y * 11 + l.side.y * 2.5, std::atan2(l.dir.x, l.dir.y));
@@ -7428,10 +7447,7 @@ int runGame(const GameOptions& opt) {
         if (++tf > 130 || (shot == 8 && after > 40)) { tf = 0; if (++leg >= int(legs.size())) running = false; }
       }
     }
-    if (opt.autotest && at == AT::Ski && off("railtest")) {   // (debug: a car into guard rails and walls at many angles and speeds: game/railtest.h)
-      static RailTest rt;
-      if (rt.hits.empty()) {
-        rt.init();
+    auto railSeat = [&](RailTest& rt) {
         rt.seat = [&](const dvec3& p, double yaw) {
           if (drive.active()) { drive.stopNow(); dvec3 ex; if (drive.exit(ex)) standOff(ex, "Parked"); else if (drive.wreckOut(ex)) standOff(ex, "Wrecked"); }
           const char* car = std::getenv("SKI_LEGACY_RAILCAR");
@@ -7448,6 +7464,33 @@ int runGame(const GameOptions& opt) {
         };
         rt.photo = [&](const std::string& nm) { if (!opt.png.empty() && pendingPng.empty()) pendingPng = pngVariant(opt.png, nm.c_str()); };
         rt.clear = [&](const dvec3& p) { traffic.clearNear(p, 90, 30); };
+    };
+    if (!mpRailAsk.empty()) {   // (debug: mplive, two games in one world: the rail one of them runs into, seen by both)
+      static RailTest rt;
+      static bool runs = false;
+      const auto c = mpRailAsk;
+      if (!runs && c[0] != "raillog" && c.size() > 2) {
+        rt.hits = {{std::atof(c[1].c_str()), std::atof(c[2].c_str()), false}}; rt.at = 0; rt.f = 0; rt.own = true;
+        railSeat(rt);
+        if (c[0] == "railsee") {
+          const bool ok = rt.spot(transport, world, scenery, rt.hits[0]);
+          const dvec3 p = rt.T - rt.out * 6.5 + rt.along * 3.0;
+          if (ok) { player.setSkisOn(false); player.teleport(p.x, p.z, std::atan2(rt.T.x - p.x, rt.T.z - p.z)); }
+          SL_INFO("[mplive] the rail at (%.1f, %.1f) found %d, seen from (%.1f, %.1f)", rt.T.x, rt.T.z, int(ok), p.x, p.z);
+        } else runs = true;
+      }
+      if (c[0] == "raillog") for (size_t r = 0; r < transport.rails.size(); r++) {
+        double b = 0; for (int j = 0; j <= 8; j++) b = std::max(b, std::fabs(drive.bend.at(int(r), j / 8.0)));
+        if (b > 0.01 || transport.rails[r].offUntil > simTime) SL_INFO("[mplive] rail %zu at (%.1f, %.1f) bent %.3f m, torn %d", r, (transport.rails[r].ax + transport.rails[r].bx) / 2, (transport.rails[r].az + transport.rails[r].bz) / 2, b, int(transport.rails[r].offUntil > simTime));
+      }
+      if (!runs) mpRailAsk.clear();
+      else if (!rt.frame(drive, transport, world, scenery, simTime)) { runs = false; mpRailAsk.clear(); SL_INFO("[mplive] the car has hit the rail"); }
+    }
+    if (opt.autotest && at == AT::Ski && off("railtest")) {   // (debug: a car into guard rails and walls at many angles and speeds: game/railtest.h)
+      static RailTest rt;
+      if (rt.hits.empty()) {
+        rt.init();
+        railSeat(rt);
         rt.cam = &cam;
       }
       const bool first = rt.f == 0;
@@ -7953,10 +7996,11 @@ int runGame(const GameOptions& opt) {
       paving.plan(world.village(), [&transport](double x, double z) {
         return !transport.loaded() || transport.overTunnel(x, z) ? 1e9 : transport.asphaltGap(x, z);
       }, std::move(stops), spots);
-      // (the village's own road lies higher over the ground than the exported ones, which roadSurface goes by)
+      // (the village's own road lies higher over the ground than the exported ones, which roadSurface goes by: 20 cm, twice that
+      // over a hollow. Held to 12 once, and a stretch of it stuck out of the garage's forecourt and the cobbles)
       auto roadTop = [&](double x, double z) {
         const double m = world.meshHeight(x, z), t = transport.loaded() ? transport.roadSurface(world, x, z, m, m) : std::nan(""), v = world.village().roadTop(x, z);
-        return std::isnan(v) || std::isnan(t) ? t : std::max(t, std::min(v, t + 0.12));
+        return std::isnan(v) || std::isnan(t) ? t : std::max(t, std::min(v, t + 0.45));
       };
       if (transport.loaded()) paving.rounding = [&transport](double x, double z) { return std::max(0.0, transport.laneDistance(x, z) - Transport::ROAD_HALF - transport.asphaltGap(x, z)); };
       paving.build(*dev, *plat, paths, world, roadTop);
@@ -8133,6 +8177,10 @@ int runGame(const GameOptions& opt) {
     breakFx.net = mp.active();   // (multiplayer: your knocks to the world, breakables.js send)
     for (const BreakFx::NetKnock& k : breakFx.outbox) mp.sendBrk(k.k, k.id, k.v);
     breakFx.outbox.clear();
+    if (mp.active()) {
+      if (const auto h = mpRails.step(mp, drive, [&](const std::string& n) { return transport.car(n); }, simTime); h.on && !paused)
+        audio.impact("rail", float(std::clamp(0.25 + h.deep, 0.0, 1.0)), &h.at);
+    } else mpRails.clear();
     drive.bend.mend(transport, simTime, cam.pos, dvec3(cam.forward()));
     sweep.guardrails(transport, simTime);   // (the sections pushed out of line, and the ones torn away: back after 90 s)
     for (const Drive::Bits& b : drive.bits) crashFx.hit(b, drive.paint(), trails);

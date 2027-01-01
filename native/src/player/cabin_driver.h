@@ -19,8 +19,8 @@ public:
   bool load(gfx::Device& dev, AssetManager& assets);
   bool loaded() const { return tried_; }
   bool ok() const { return glove_[0] && glove_[1] && body_; }
-  /// linear colours: the jacket, the trousers, the gloves
-  void setColours(const vec3& jacket, const vec3& trousers, const vec3& glove);
+  /// linear colours: the jacket, the trousers, the gloves (no darker and no lighter than that)
+  void setColours(const vec3& jacket, const vec3& trousers, const vec3& glove, float least = 0.145f, float most = 0.19f);
   /// g: the car's frame, turn: the steering wheel's angle about its column (as drawn)
   void pose(double dt, const glm::dmat4& g, const CarTemplate& t, double turn, double lat);
   /// at the controls of a helicopter: g its frame, the hips, the two grips (left first: the middle of the fist, the rod's
@@ -28,6 +28,14 @@ public:
   struct Grip { dvec3 at{0}, along{0, 1, 0}, ahead{0, 0, 1}; };
   void posePilot(double dt, const glm::dmat4& g, const std::shared_ptr<CabinShape>& cabin, const dvec3& hip, const Grip (&grip)[2], const dvec3 (&ball)[2]);
   void submit(Renderer& r, bool inside) const;
+  /// out of doors, only the two arms of it (`from` has loaded them): on your own body, where it is seen from half a metre
+  /// (on a button lift: Jan 1 2027, the user: "your sleeve looks a bit blocky"). o: where they are drawn from, the joints
+  /// and the grips from there; up: the way from the hips to the neck
+  bool takeArms(const CabinDriver& from);
+  struct Arm { dvec3 shoulder{0}, pole{0, -1, 0}; Grip grip; };
+  void poseArms(double dt, const dvec3& o, const dvec3& up, const Arm (&a)[2]);
+  void hide() { shown_ = set_ = false; }
+  bool shown() const { return shown_; }
 
 private:
   void hand(int i, const dvec3& sh, const dvec3& grip, const glm::dmat3& B, const dvec3& pole, double dt, std::vector<glm::dmat4>& J);
@@ -35,7 +43,8 @@ private:
   void dress(const CabinShape& c);
   void finish(const std::vector<glm::dmat4>& J, const glm::dmat4& g);
   bool tried_ = false, set_ = false, shown_ = false;
-  std::shared_ptr<Model> glove_[2], body_;
+  std::shared_ptr<Model> glove_[2], body_, sleeves_, thin_[2];   // (sleeves_: the jacket's two arms alone, for takeArms; thin_: the gloves closed on a thin stick)
+  bool outdoors_ = false;
   std::shared_ptr<CabinShape> shape_;   // (the cabin round it, with the place of its hips)
   std::string car_;
   glm::dmat4 g_{1}, gloveM_[2] = {glm::dmat4(1), glm::dmat4(1)};

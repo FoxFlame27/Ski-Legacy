@@ -112,7 +112,7 @@ three files as the rolling `latest-native` release.
 |---|---|
 | `--quality switch\|super\|performance\|balanced\|high\|ultra` (and the old `low` / `medium`) | graphics preset (Phase 8: the look, see "Graphics overhaul"; default `auto`: Balanced) (terrain LOD, shadow map, tree distances, render scale; Phase 7: texture cap / compression, triangle budget, LOD scale, NPC density, lights, simplified shaders, dynamic resolution); else the SETTINGS preset of the save. `switch` = the Nintendo Switch budget |
 | `--no-menu` | straight into the game (no main menu) |
-| `--no-intro` | no boot intro (the SKI LEGACY logo clip, Icecold Studio: `game/intro.cpp`, a port of `src/ui/intro.js`, `introclip.js`, `studioident.js`; any key, a click or a controller button skips it). It plays before the world loads (loading holds the main thread for seconds at a time), then the black loading screen fades up; never with `--no-menu`, `--autotest`, `--mptest`, `--verify-*`, `--rig-shots` |
+| `--no-intro` | no boot intro (the SKI LEGACY logo clip, Icecold Studio: `game/intro.cpp`, a port of `src/ui/intro.js`, `introclip.js`, `studioident.js`; it always plays to its end, nothing skips it). It plays before the world loads (loading holds the main thread for seconds at a time), then the black loading screen fades up; never with `--no-menu`, `--autotest`, `--mptest`, `--verify-*`, `--rig-shots` |
 | `--save name.json` | another save slot (default `ski-legacy-save-v1.json` in the platform's save directory) |
 | `--spawn village\|piste` | start on the village plaza (as the web game) or at the top of a run |
 | `--size 1600x900`, `--fullscreen`, `--no-vsync` | window |

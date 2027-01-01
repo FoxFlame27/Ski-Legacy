@@ -25,6 +25,9 @@ public:
   /// at the wheel of a car: the arms, lap and legs of its own (set by PlayerSkier::updateFpView)
   CabinDriver driver;
   bool driving = false;
+  /// pulled up by a button lift: the same arms on your own body (PlayerSkier::updateFpView poses them)
+  CabinDriver arms;
+  std::string armsKey;
   std::string driverKey;
 
 private:

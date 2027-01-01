@@ -190,6 +190,9 @@ public:
   three::V3 rootPos{0};        // the root (feet) position: set before update (poseFootClips moves it onto the ground)
   double rootHeading = 0;
   three::V3 bonePos(RigModel::B k) const { return wpos(M_->b[k]); }
+  /// a closed hand (0 left) as it stands: the middle of what it holds, the way that runs through it to the thumb's end, the
+  /// way the knuckles look
+  bool fist(int i, three::V3& at, three::V3& along, three::V3& ahead) const;
 
   // ---- results
   three::V3 eyeStable{0};
@@ -540,6 +543,9 @@ private:
   OutfitLook look_;
   std::shared_ptr<class FpHands> fpHands_;
   bool fpTow_ = false;    // (first person on a button lift: your own whole body)
+  bool fpArms_ = false;   // (... its arms drawn by FpHands::arms; the body's own folded away)
+  mutable Pose armless_;
+  const Pose& armless() const;
   bool fpFoot_ = false;   // (first person on foot, looking ahead: only your shadow is drawn)
   bool footEyes_ = false, footBody_ = false;   // (first person on foot; looking down, so that your own body is there)
   double fpBack_ = 0, towW_ = 0;

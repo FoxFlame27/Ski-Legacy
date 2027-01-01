@@ -942,16 +942,13 @@ void Village::addRentalPark(nlohmann::json& j, std::vector<uint8_t>& bin, World&
   const double cy = world.height(cx, cz);
   // the bays: as Drive::freeBay lays them on a lot without its own (two rows along the long sides, 2.6 m apart, their
   // backs 0.25 m in from the edge, backed in: the nose out to the aisle)
-  constexpr double BAY_W = 2.6, BAY_D = 5.7;
+  constexpr double BAY_W = 2.6;
   nlohmann::json bays = nlohmann::json::array();
-  std::vector<std::array<double, 4>> lines;   // u0, v0, u1, v1
   for (double side : {-1.0, 1.0}) {
-    double last = -1e9;
     for (double u = -hw + 1.6; u <= hw - 1.6; u += BAY_W) {
       const double v = side * (hd - 2.85);
       const dvec2 p = at(u, v);
       bays.push_back({p.x, p.y, -vx * side, -vz * side});
-      for (double e : {u - BAY_W / 2, u + BAY_W / 2}) if (e > last + 0.01) { lines.push_back({e, side * (hd - 0.05), e, side * (hd - 0.05 - BAY_D)}); last = e; }
     }
   }
   const dvec2 mouth = at(hw + 2, 0);
@@ -959,7 +956,7 @@ void Village::addRentalPark(nlohmann::json& j, std::vector<uint8_t>& bin, World&
   (*lot)["x"] = cx; (*lot)["z"] = cz; (*lot)["y"] = cy; (*lot)["ux"] = ux; (*lot)["uz"] = uz; (*lot)["vx"] = vx; (*lot)["vz"] = vz;
   (*lot)["hw"] = hw; (*lot)["hd"] = hd; (*lot)["ex"] = mouth.x; (*lot)["ez"] = mouth.y; (*lot)["dirx"] = P.value("dirx", ux); (*lot)["dirz"] = P.value("dirz", uz);
   (*lot)["bays"] = bays;
-  // ---- the meshes: the asphalt (1 m grid over the lot and its mouth, 5 cm over the ground) and the lines (2 cm over it)
+  // ---- the mesh: the asphalt (1 m grid over the lot and its mouth, 5 cm over the ground)
   int lotMat = -1;
   for (size_t k = 0; k < j["materials"].size(); k++)
     if (j["materials"][k].value("tag", std::string()) == "roadsnow-lot") { lotMat = int(k); break; }
@@ -968,10 +965,6 @@ void Village::addRentalPark(nlohmann::json& j, std::vector<uint8_t>& bin, World&
   j["materials"].push_back(j["materials"][size_t(lotMat)]);
   lotMat = int(j["materials"].size()) - 1;
   j["materials"][size_t(lotMat)]["alphaTest"] = 0.5f;
-  const int paintMat = int(j["materials"].size());
-  j["materials"].push_back({{"color", {0.87, 0.875, 0.85}}, {"opacity", 1}, {"transparent", false}, {"double", false}, {"rough", 0.92}, {"metal", 0}, {"vc", false},
-                            {"emissive", {0, 0, 0}}, {"map", nullptr}, {"emissiveMap", nullptr}, {"alphaTest", 0}, {"glow", 0}, {"glb", nullptr}, {"nightEmissive", 0},
-                            {"night", nullptr}, {"basic", false}, {"tag", "rentalpark-paint"}});
   auto put = [&](const void* data, size_t bytes) {
     while (bin.size() % 4) bin.push_back(0);
     const size_t off = bin.size();
@@ -1013,7 +1006,10 @@ void Village::addRentalPark(nlohmann::json& j, std::vector<uint8_t>& bin, World&
         else for (uint16_t k : {p0, p2, p1, p1, p2, p3}) ib.push_back(k);
       }
   };
-  patch(-hw, hw, -hd, hd, 0.05);
+  // (all of it is drawn anew on top, its snow and its lines too, and runs out under the snow beside it (village_paving's
+  // LOT): this slab only as far as that is closed. It went right up to its corners, and lay there as a ruled edge)
+  constexpr double IN = 2.4;
+  patch(-hw + IN, hw - IN, -hd + IN, hd - IN, 0.05);
   // (you stand on the asphalt, not 5 cm under it: boots and skis sank into the car park)
   world.addDeck([=, &world](double x, double z) {
     const double dx = x - cx, dz = z - cz, det = ux * vz - uz * vx;
@@ -1025,17 +1021,11 @@ void Village::addRentalPark(nlohmann::json& j, std::vector<uint8_t>& bin, World&
   // the mouth: from the lot's end to the road (its edge under the road's ribbon)
   {
     const double uEnd = std::fabs(uz) > 0.5 ? std::max(hw + 0.5, (mouthTo - cz) / uz) : hw + 4;
-    patch(hw, uEnd, -mouthW / 2, mouthW / 2, 0.045);
+    patch(hw - IN, uEnd, -mouthW / 2 + 1.6, mouthW / 2 - 1.6, 0.045);
   }
   const size_t lotTris = ib.size() / 3;
   mesh(lotMat, vb, ib);
-  vb.clear(); ib.clear();
-  for (const auto& L : lines) {
-    const double w = 0.06;
-    patch(L[0] - w, L[0] + w, std::min(L[1], L[3]), std::max(L[1], L[3]), 0.07);
-  }
-  mesh(paintMat, vb, ib);
-  SL_INFO("village: the Autohaus car park at (%.0f, %.0f): %zu bays, %zu asphalt triangles, %zu lines", cx, cz, bays.size(), lotTris, lines.size());
+  SL_INFO("village: the Autohaus car park at (%.0f, %.0f): %zu bays, %zu asphalt triangles", cx, cz, bays.size(), lotTris);
 }
 
 // (Dec 30 2026, the user: "why is the ski shop still looking so bad it doesnt look the same as inside remake that") The old

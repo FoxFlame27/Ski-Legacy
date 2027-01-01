@@ -35,7 +35,22 @@ glm::dmat3 frame(const dvec3& along, const dvec3& side) {
 glm::dmat4 carry(const dvec3& restAt, const glm::dmat3& rest, const dvec3& at, const glm::dmat3& now) {
   return glm::translate(glm::dmat4(1), at) * glm::dmat4(now * glm::transpose(rest)) * glm::translate(glm::dmat4(1), -restAt);
 }
-std::shared_ptr<Model> gloveModel(gfx::Device& dev, const Model& src, int side) {
+// The glove was modelled round a steering wheel's rim, 41 mm thick: round anything thinner (a button lift's stick, 25 mm) it
+// stood open. Palm and fingers come in to `rod`, and the fingers go on round it by as much as they have left over; the
+// thumb, which lies along it, only comes in
+void gripOn(vec3& p, vec3& n, double rod) {
+  const double r = std::hypot(p.x, p.z);
+  if (r < 1e-4) return;
+  double th = glm::degrees(std::atan2(double(p.z), double(p.x)));
+  if (th < -75) th += 360;
+  const double in = r - (0.0207 - rod) * (1 - smoothstep(0.050, 0.100, r));
+  const double turn = th > 40 && th < 225 - 35 * smoothstep(0.022, 0.036, p.y) ? (th - 40) * (r / in - 1) * 1.15 * smoothstep(0, 40, th - 40) : 0;
+  const double a = glm::radians(th + turn), c = std::cos(glm::radians(turn)), s = std::sin(glm::radians(turn));
+  p.x = float(in * std::cos(a)); p.z = float(in * std::sin(a));
+  n = vec3(float(n.x * c - n.z * s), n.y, float(n.x * s + n.z * c));
+}
+// rod: how thick what it holds is, half of it (0: the steering wheel it was made round)
+std::shared_ptr<Model> gloveModel(gfx::Device& dev, const Model& src, int side, double rod = 0) {
   const float mx = side ? -1.f : 1.f;
   std::vector<std::pair<Geo, Material>> parts;
   for (const Mesh& me : src.meshes) for (const Primitive& P : me.primitives) {
@@ -44,9 +59,11 @@ std::shared_ptr<Model> gloveModel(gfx::Device& dev, const Model& src, int side) 
     const std::vector<float>& V = *P.cpuVerts;
     for (size_t i = 0, n = V.size() / 8; i < n; i++) {
       const float* q = &V[i * 8];
-      const vec3 nn(q[3] * mx, q[4], q[5]);
+      vec3 at(q[0], q[1], q[2]), nn(q[3], q[4], q[5]);
+      if (rod > 0) gripOn(at, nn, rod);
+      nn.x *= mx;
       const float ao = glm::length(nn);
-      g.pos.push_back(vec3(q[0] * mx, q[1], q[2])); g.nor.push_back(ao > 1e-4f ? nn / ao : vec3(0, 1, 0)); g.col.push_back(vec3(std::clamp(ao, 0.f, 1.f))); g.uv.push_back(vec2(q[6], q[7]));
+      g.pos.push_back(vec3(at.x * mx, at.y, at.z)); g.nor.push_back(ao > 1e-4f ? nn / ao : vec3(0, 1, 0)); g.col.push_back(vec3(std::clamp(ao, 0.f, 1.f))); g.uv.push_back(vec2(q[6], q[7]));
     }
     g.idx.assign(P.cpuIdx->begin(), P.cpuIdx->end());
     if (side) for (size_t i = 0; i + 2 < g.idx.size(); i += 3) std::swap(g.idx[i + 1], g.idx[i + 2]);
@@ -63,23 +80,68 @@ bool CabinDriver::load(gfx::Device& dev, AssetManager& assets) {
   ModelLoadOptions o;
   o.keepCpu = true; o.whole = true; o.maxTextureSize = 1024;
   auto g = assets.loadFile(assets.modelPath("drive_glove"), "drive_glove#cab", o);
-  o.keepCpu = false; o.maxTextureSize = 512;
+  o.maxTextureSize = 512;
   auto b = assets.loadFile(assets.modelPath("drive_body"), "drive_body#cab", o);
   if (!g || !b || b->skins.empty()) { SL_WARN("the driver's own body: drive_glove / drive_body missing"); return false; }
-  for (int s = 0; s < 2; s++) glove_[s] = gloveModel(dev, *g, s);
+  for (int s = 0; s < 2; s++) { glove_[s] = gloveModel(dev, *g, s); thin_[s] = gloveModel(dev, *g, s, 0.0133); }
   body_ = std::make_shared<Model>(*b);
   for (Material& m : body_->materials) { m.metallic = 0; m.shading = 7; }
+  // (the jacket's arms by themselves: the same vertices, only the triangles that hang on an arm; then the vertices here go)
+  auto S = std::make_shared<Model>(*body_);
+  for (Mesh& me : S->meshes) {
+    std::vector<Primitive> kept;
+    for (Primitive& P : me.primitives) {
+      if (P.material < 0 || S->materials[size_t(P.material)].name != "jacket" || !P.cpuVerts || !P.cpuIdx) continue;
+      const std::vector<float>& V = *P.cpuVerts;
+      auto arm = [&](uint32_t v) { double w = 0; for (int k = 0; k < 4; k++) { const int j = int(V[size_t(v) * 16 + 8 + size_t(k)]); if (j >= 1 && j <= 4) w += V[size_t(v) * 16 + 12 + size_t(k)]; } return w; };
+      std::vector<uint32_t> idx;
+      const std::vector<uint32_t>& I = *P.cpuIdx;
+      for (size_t t = 0; t + 2 < I.size(); t += 3) if (arm(I[t]) + arm(I[t + 1]) + arm(I[t + 2]) > 1.5) idx.insert(idx.end(), {I[t], I[t + 1], I[t + 2]});
+      if (idx.empty()) continue;
+      Primitive q = P;
+      q.ibo = dev.createIndices(idx.data(), idx.size());
+      q.input = dev.createVertexInput(q.layout, {q.vbo}, q.ibo);
+      q.lods.assign(1, {0, uint32_t(idx.size())}); q.light = nullptr;
+      kept.push_back(std::move(q));
+    }
+    me.primitives = std::move(kept);
+  }
+  for (Model* m : {b.get(), body_.get(), S.get()}) for (Mesh& me : m->meshes) for (Primitive& P : me.primitives) { P.cpuVerts.reset(); P.cpuIdx.reset(); }
+  for (const Mesh& me : S->meshes) if (!me.primitives.empty()) sleeves_ = S;
   return ok();
 }
 
-void CabinDriver::setColours(const vec3& jacket, const vec3& trousers, const vec3& glove) {
+bool CabinDriver::takeArms(const CabinDriver& from) {
+  tried_ = true;
+  if (!from.ok() || !from.sleeves_ || !from.thin_[0] || !from.thin_[1]) return false;
+  body_ = from.sleeves_;
+  for (int s = 0; s < 2; s++) { glove_[s] = std::make_shared<Model>(*from.thin_[s]); for (Material& m : glove_[s]->materials) { m.shading = 7; m.cabin = nullptr; } }
+  outdoors_ = true;
+  return true;
+}
+
+void CabinDriver::poseArms(double dt, const dvec3& o, const dvec3& up, const Arm (&a)[2]) {
+  if (!ok()) { shown_ = false; return; }
+  shown_ = true;
+  g_ = glm::translate(glm::dmat4(1), o);
+  // (the chest between the two shoulders: the sleeves are set into it)
+  const dvec3 m0 = (SH[0] + SH[1]) * 0.5, m1 = (a[0].shoulder + a[1].shoulder) * 0.5;
+  std::vector<glm::dmat4> J(9, carry(m0, frame(dvec3(0, 1, 0), SH[0] - SH[1]), m1, frame(up, a[0].shoulder - a[1].shoulder)));
+  for (int i = 0; i < 2; i++) {
+    const dvec3 y = glm::normalize(a[i].grip.along), z = glm::normalize(a[i].grip.ahead - y * glm::dot(a[i].grip.ahead, y));
+    hand(i, a[i].shoulder, a[i].grip.at, glm::dmat3(glm::cross(y, z), y, z), glm::normalize(a[i].pole), dt, J);
+  }
+  finish(J, g_);
+}
+
+void CabinDriver::setColours(const vec3& jacket, const vec3& trousers, const vec3& glove, float least, float most) {
   if (!ok()) return;
   auto lum = [](const vec3& c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; };
   vec3 g = glove;
   // (a dark leather glove, but lighter than the black rim it holds, so that you see your fingers; its picture holds the
   // leather at 0.62 and the thread of the seams at 1)
-  if (lum(g) > 0.19f) g *= 0.19f / lum(g);
-  g = glm::max(glm::mix(g, vec3(lum(g)), 0.5f), vec3(0.150f, 0.144f, 0.139f));
+  if (lum(g) > most) g *= most / lum(g);
+  g = glm::max(glm::mix(g, vec3(lum(g)), 0.5f), vec3(1.034f, 0.993f, 0.959f) * least);
   for (auto& h : glove_) for (Material& m : h->materials) if (m.name == "glove") m.baseColor = vec4(g, 1);
   for (Material& m : body_->materials) {
     if (m.name == "jacket") m.baseColor = vec4(glm::clamp(jacket, vec3(0.02f), vec3(0.72f)), 1);
@@ -232,8 +294,8 @@ void CabinDriver::submit(Renderer& r, bool inside) const {
   (void)inside;
   const dvec3 o(g_[3]);
   const glm::dmat4 L = glm::translate(glm::dmat4(1), -o) * g_;
-  r.submitModel(*body_, o, mat4(L), &pose_, false);
-  for (int i = 0; i < 2; i++) r.submitModel(*glove_[i], o, mat4(L * gloveM_[i]), nullptr, false);
+  r.submitModel(*body_, o, mat4(L), &pose_, outdoors_);
+  for (int i = 0; i < 2; i++) r.submitModel(*glove_[i], o, mat4(L * gloveM_[i]), nullptr, outdoors_);
 }
 
 } // namespace sl

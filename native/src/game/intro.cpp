@@ -36,7 +36,7 @@ constexpr double STUDIO_S = 3.2;         // the ident: the gust until about 1.7,
 constexpr double STUDIO_LEAVE_S = 0.55;
 constexpr float STUDIO_HIT_S = 0.95f;    // the gust is over the middle of the name (the sound's loudest)
 constexpr double STUDIO_PREPARE_S = 0.9; // so long before its end the clip hardly moves any more (0.05 px a frame): time for the ident's pictures and programs
-constexpr double DONE_S = 0.5;           // #intro.done: opacity 0.5 s (cut after 0.25 s when skipped)
+constexpr double DONE_S = 0.5;           // #intro.done: opacity 0.5 s
 
 double clamp01(double v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 double lerp(double a, double b, double t) { return a + (b - a) * t; }
@@ -57,13 +57,6 @@ double bezier(double x1, double y1, double x2, double y2, double x) {
   return B(y1, y2, t);
 }
 double ease(double x) { return bezier(0.25, 0.1, 0.25, 1, x); }
-
-// The letter-spacing that makes the Ui's run of `s` as wide as the browser lays it out (em, the trailing space
-// included): Inter's advances differ by a few hundredths of an em from Chrome's at these sizes and weights.
-float fitTracking(const Ui& ui, const std::string& s, UiFont f, float tracking, float targetEm) {
-  size_t n = utf8Decode(s).size();
-  return n ? tracking + (targetEm - ui.textWidth(s, 100, f, tracking) / 100) / float(n) : tracking;
-}
 
 // a 2D affine transform, composed as the canvas does (translate / rotate / scale multiply on the right)
 struct M2 {
@@ -865,22 +858,6 @@ private:
   int step_ = 0, w_ = 0, h_ = 0;
 };
 
-// .intro-skip: 12 px, white at 50 % (over the ident's snow, 0 to 1 of it there: dark), letter-spacing 0.08em, right 26 px,
-// bottom 22 px; fadeIn 1 s after 1 s
-void drawSkipHint(Ui& ui, int W, int H, double T, bool pad, float alpha, float snow = 0) {
-  float op = float(ease((T - 1) / 1.0)) * alpha;
-  if (op <= 0.002f) return;
-  const float D = ui.dpr(), fs = 12 * D;
-  const char* s = pad ? "Press any button to skip" : "Press any key to skip";
-  float asc = ui.ascent(UiFont::Body), desc = ui.descent(UiFont::Body);
-  float boxH = std::round(asc * 12) + std::round(-desc * 12);   // line-height: normal
-  float base = float(H) - (22 + boxH) * D + std::round(asc * 12) * D;
-  float y = base - asc * fs - (ui.lineHeight(fs, UiFont::Body) - (asc - desc) * fs) * 0.5f;
-  ui.setBlend(UiBlend::Normal);
-  const float tr = fitTracking(ui, "Press any key to skip", UiFont::Body, 0.08f, 11.6419f);   // (139.70 px at 12 px in Chrome)
-  ui.text(float(W) - 26 * D - ui.textWidth(s, fs, UiFont::Body, tr), y, fs, UiFont::Body, vec4(glm::mix(vec3(1), vec3(0.03f, 0.08f, 0.17f), snow), (0.5f + 0.15f * snow) * op), s, UiAlign::Left, tr);
-}
-
 void writeFrame(gfx::Device& dev, int W, int H, const std::string& path) {
   std::vector<uint8_t> px, flipped;
   dev.readPixels(W, H, px);
@@ -926,16 +903,14 @@ bool playIntro(platform::Platform& plat, gfx::Device& dev, Ui& ui, Audio& audio,
 
   // the clock: T seconds from the first frame; the clip runs 0 .. CLIP_S (none: the ident starts at once)
   const double clipEnd = haveClip ? CLIP_S : 0, studioAt = haveClip ? STUDIO_AT : 0.5, total = studioAt + STUDIO_S;
-  double skipT = -1;   // skipped at
-  bool usingPad = false, iceStarted = false;
+  bool iceStarted = false;
   auto frame = [&](double T) {
     plat.drawableSize(W, H);
     const float dpr = std::clamp(plat.pixelRatio(), 0.5f, 4.f);   // (as Ui::begin takes it)
-    const bool skipped = skipT >= 0;
-    if (!skipped && T > clipEnd - STUDIO_PREPARE_S) studio.prepare(W, H, T >= studioAt);
+    if (T > clipEnd - STUDIO_PREPARE_S) studio.prepare(W, H, T >= studioAt);
     bool open = false;
     // 1 -- the logo clip, its 0.5 s fade to black
-    if (haveClip && !skipped && T < clipEnd + CLIP_OUT_S) {
+    if (haveClip && T < clipEnd + CLIP_OUT_S) {
       clip.render(std::min(T, clipEnd + 1), W, H, dpr);
       open = true;
       float out = float(ease((T - clipEnd) / CLIP_OUT_S));
@@ -946,14 +921,12 @@ bool playIntro(platform::Platform& plat, gfx::Device& dev, Ui& ui, Audio& audio,
       dev.clear(0, 0, 0, 1, true, true);
       ui.begin(W, H);
     }
-    // 2 -- Icecold Studio over it: in from the clip's end, out after STUDIO_S (a skip: out at once; black if it had not begun)
-    const double upTo = skipped ? skipT : T, out = skipped ? skipT : total;
-    float op = upTo < studioAt ? 0.f : float(ease((upTo - studioAt) / STUDIO_IN_S) * (1 - ease((T - out) / STUDIO_LEAVE_S)));
+    // 2 -- Icecold Studio over it: in from the clip's end, out after STUDIO_S
+    float op = T < studioAt ? 0.f : float(ease((T - studioAt) / STUDIO_IN_S) * (1 - ease((T - total) / STUDIO_LEAVE_S)));
     if (op > 0.001f) {
       studio.render(T - studioAt, W, H);   // (under all the Ui draws: that is issued at ui.end())
       if (op < 1) ui.rect(0, 0, float(W), float(H), vec4(0, 0, 0, 1 - op));
     }
-    drawSkipHint(ui, W, H, T, usingPad, 1, op);
     ui.end();
   };
 
@@ -993,41 +966,36 @@ bool playIntro(platform::Platform& plat, gfx::Device& dev, Ui& ui, Audio& audio,
     const double now = plat.timeSeconds(), T = now - t0;
     if (frames > 2) worst = std::max(worst, now - last);
     last = now;
-    if (!ev.padPressed.empty()) usingPad = true;
-    if (skipT < 0 && (!ev.pressed.empty() || ev.mousePressed || !ev.padPressed.empty())) {
-      skipT = T;
-      audio.stopIceHit(0.35f);
-    }
+    // (Jan 1 2027, the user: "you shouldn't be able to skip the intro") no key, click or button ends it
     if (T >= studioAt && studio.missing()) break;
-    if (skipT < 0) {
+    {
       if (haveClip) clip.cues(T, [&](const char* name) { if (std::strcmp(name, "announce") == 0) audio.announce("ski_legacy"); else audio.play(name); });
       if (!iceStarted && T >= studioAt) {
         iceStarted = true;
         if (!audio.iceHit(STUDIO_HIT_S) && audio.running()) SL_WARN("intro: the ident's sound was not rendered in time");
       }
     }
-    if (skipT >= 0 ? T >= skipT + STUDIO_LEAVE_S : T >= total + STUDIO_LEAVE_S) break;
+    if (T >= total + STUDIO_LEAVE_S) break;
     frame(T);
     plat.swapBuffers();
     audio.update(1.0 / 60);
     frames++;
   }
   const double Tend = plat.timeSeconds() - t0;
-  SL_INFO("intro: %s after %.2f s, %d frames (%.1f fps, the longest %.1f ms)", skipT >= 0 ? "skipped" : "played", Tend, frames, frames / std::max(0.001, Tend), worst * 1000);
-  // #intro.done: the intro's black lifts off what is under it (0.5 s; gone after 0.25 s when it was skipped)
+  SL_INFO("intro: played after %.2f s, %d frames (%.1f fps, the longest %.1f ms)", Tend, frames, frames / std::max(0.001, Tend), worst * 1000);
+  // #intro.done: the intro's black lifts off what is under it (0.5 s)
   if (opt.after) {
-    const double f0 = plat.timeSeconds(), dur = skipT >= 0 ? 0.25 : DONE_S;
+    const double f0 = plat.timeSeconds();
     for (;;) {
       platform::Events ev;
       plat.pollEvents(ev);
       if (ev.quit) return false;
       double x = (plat.timeSeconds() - f0) / DONE_S;
-      if (x * DONE_S >= dur) break;
+      if (x >= 1) break;
       float veil = float(1 - ease(x));
       opt.after([&] {
         ui.setBlend(UiBlend::Normal);
         ui.rect(0, 0, float(ui.width()), float(ui.height()), vec4(0, 0, 0, veil));
-        drawSkipHint(ui, ui.width(), ui.height(), Tend + x * DONE_S, usingPad, veil);
       });
     }
   }

@@ -566,11 +566,11 @@ void VillagePaving::addCell(gfx::Device& dev, const Material& m, Cell c, const s
 
 // The forecourts of the halls along the Dorfstrasse: a sheet over each that draws only what the plough left on it, and the
 // asphalt that carries it on into the road over the road's snowy edge and line (shaders.h: vUV.y YARD; vColor the metres to
-// the road, across the yard, towards the road). The Autohaus car park the same way, but all of it is drawn anew: the drive
+// the road, across the yard, towards the road; FORE: all of it asphalt). The Autohaus car park the same way, but all of it is drawn anew: the drive
 // between its bays, the bays a car has left lately, its lines and the snow over the rest (vUV.y LOT plus where the bays begin)
 void VillagePaving::addYards(gfx::Device& dev, const Material& m, World& world, const At& roadTop) {
   constexpr double E = 0.5;
-  constexpr float YARD = 100, LOT = 200;
+  constexpr float YARD = 100, FORE = 120, LOT = 200;
   auto sheet = [&](const dvec2& o, const dvec2& side, const dvec2& dir, double w, double z0, double z1, const std::function<Vert(double, double, const dvec2&, double)>& at) {
     Cell c;
     c.at = dvec3(o.x, world.meshHeight(o.x, o.y), o.y);
@@ -601,7 +601,20 @@ void VillagePaving::addYards(gfx::Device& dev, const Material& m, World& world, 
     const double top = rd < 1.0 ? roadTop(q.x, q.y) : std::nan("");
     return float((std::isnan(top) ? g : std::max(g, top - 0.008)) + 0.026 + 0.02 * (1 - smoothstep(-0.5, 0.2, rd)));
   };
-  for (const auto& y : world.village().yards()) if (!y.m->plot) {
+  // (Jan 1 2027, the user: "hard-edged snow patches, for example in front of the garage at night") the Werkstatt's forecourt
+  // was the exported slab: one grey plane with straight sides, the snow under it coming up through it in a white tongue.
+  // Asphalt like the road's now, on the ground as it lies there and up its ramp to the door, opening towards the road in a
+  // quarter circle each side; the snow lies in over its sides
+  for (const auto& y : world.village().yards()) if (!y.m->plot && y.shop) {
+    const double z0 = 5.46, w = y.hw - 1.0;
+    sheet(y.m->to, y.side, y.dir, w + MOUTH, z0, y.z1 + ONTO + 0.3, [&](double lx, double lz, const dvec2& q, double rd) {
+      const double g = world.village().yardFloor(q.x, q.y, world.meshHeight(q.x, q.y));
+      const double u = std::max(0.0, MOUTH - std::max(0.0, rd)), wide = w + MOUTH - std::sqrt(MOUTH * MOUTH - u * u);
+      const double in = std::min(wide - std::fabs(lx) - (0.45 + 0.6 * drifted(q.x, q.y)) * smoothstep(0.0, 3.5, rd) * smoothstep(0.0, 3.0, lz - z0), lz - z0 + 1.5);   // (faded out by the foot of the ploughed ridge, or that had a line drawn along it)
+      return Vert{vec3(0, height(q, g, rd), 0), vec3(0, 1, 0), vec2(float(in), FORE), vec3(float(clamp(rd, -4.0, 30.0)), float(lx), float(lz - z0))};
+    });
+  }
+  for (const auto& y : world.village().yards()) if (!y.m->plot && !y.shop) {
     const double z0 = y.hall + 0.2, w = y.hw;
     sheet(y.m->to, y.side, y.dir, w, z0, y.z1 + ONTO + 0.3, [&](double lx, double lz, const dvec2& q, double rd) {
       const double g = world.village().yardFloor(q.x, q.y, world.meshHeight(q.x, q.y));

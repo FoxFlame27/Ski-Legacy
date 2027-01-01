@@ -394,6 +394,27 @@ void PlayerSkier::readyHands(gfx::Device& dev, AssetManager& assets) {
   if (!fpHands_) fpHands_ = std::make_shared<FpHands>();
   fpColourKey_.clear();
   fpHands_->load(dev, assets);
+  if (!fpHands_->driver.loaded()) fpHands_->driver.load(dev, assets);
+  fpHands_->arms.takeArms(fpHands_->driver);
+}
+
+// your own body without its arms: each folded into its shoulder
+const Pose& PlayerSkier::armless() const {
+  armless_ = pose_;
+  armless_.cut[2].w = 1;   // (the holes they leave are closed with the jacket's cloth: engine/shaders.h, uCutJ)
+  const Skin& sk = model_->body->skins[0];
+  for (RigModel::B k : {RigModel::lArm, RigModel::rArm}) {
+    const int b = model_->b[k];
+    size_t at = sk.joints.size();
+    for (size_t j = 0; j < sk.joints.size(); j++) if (sk.joints[j] == b) at = j;
+    if (b < 0 || at >= pose_.joints.size()) continue;
+    const vec3 c(pose_.joints[at] * glm::inverse(sk.inverseBind[at])[3]);
+    const mat4 F = glm::translate(mat4(1), c) * glm::scale(mat4(1), vec3(0.002f)) * glm::translate(mat4(1), -c);
+    const auto& low = model_->below[size_t(b)];
+    for (size_t j = 0; j < sk.joints.size() && j < pose_.joints.size(); j++)
+      if (j == at || std::find(low.begin(), low.end(), sk.joints[j]) != low.end()) armless_.joints[j] = F * pose_.joints[j];
+  }
+  return armless_;
 }
 
 // player.js fpViewState + skier.js updateFpView / syncFpArms
@@ -431,6 +452,33 @@ void PlayerSkier::updateFpView(double dt, const Camera& cam, const Player& p, gf
       fpHands_->setColours(glove, sleeve);
     }
   }
+  // pulled up by a button lift, seen through your own eyes: the sleeves and gloves of the driver (player/cabin_driver.h) on
+  // your own body. Its own arms are made for a few metres away: from half a metre the sleeve was all corners
+  fpArms_ = fpTow_ && p.mode == PlayerMode::Ski && (state.tow > 0.02 || state.reach > 0.02) && fpHands_ && fpHands_->arms.ok();
+  if (fpArms_) {
+    CabinDriver::Arm a[2];
+    const V3 fwd(std::sin(state.heading), 0, std::cos(state.heading)), right = normalize(glm::cross(fwd, UP));
+    for (int i = 0; i < 2 && fpArms_; i++) {
+      V3 at, along, ahead;
+      fpArms_ = rig.fist(i, at, along, ahead);
+      const V3 sh = rig.bonePos(i ? RigModel::rArm : RigModel::lArm), el = rig.bonePos(i ? RigModel::rFore : RigModel::lFore), wr = rig.bonePos(i ? RigModel::rHand : RigModel::lHand);
+      a[i].shoulder = dvec3(sh - rig.rootPos);
+      a[i].grip = {dvec3(at - rig.rootPos), dvec3(along), dvec3(ahead)};
+      const V3 out = el - (sh + wr) * 0.5;   // (the elbow where the body has it)
+      a[i].pole = dvec3(glm::length(out) > 0.02 ? normalize(out) : UP * -0.9 + right * (i ? 0.55 : -0.55));
+    }
+    const std::string key = std::to_string(gen_) + "|" + wornKey_;
+    if (key != fpHands_->armsKey) {
+      fpHands_->armsKey = key;
+      vec3 glove = hexColor("#2a2d33"), jacket = hexColor("#1f6fd1"), c;
+      if (fpRigColour(*model_, model_->b[RigModel::lHand], c)) glove = c;
+      if (look_.jacket) { char hx[8]; std::snprintf(hx, sizeof hx, "#%06x", unsigned(look_.jBase & 0xffffff)); jacket = hexColor(hx); }
+      else if (fpRigColour(*model_, model_->b[RigModel::lFore], c)) jacket = c;
+      fpHands_->arms.setColours(jacket, vec3(0.03f), glove, 0.030f, 0.055f);
+    }
+    if (fpArms_) fpHands_->arms.poseArms(dt, dvec3(rig.rootPos), dvec3(rig.cutsHead() ? rig.bonePos(RigModel::neck) - rig.bonePos(RigModel::hips) : UP), a);
+  }
+  if (!fpArms_ && fpHands_) fpHands_->arms.hide();
   // at the wheel of your car, seen from its seat: your own arms, lap and legs (player/cabin_driver.h), in your outfit
   const bool fly = pilot.on && p.mode == PlayerMode::Sit, drv = fly || (car.on && !car.passenger && car.inside && p.mode == PlayerMode::Sit);
   if (drv && !fpHands_) { fpHands_ = std::make_shared<FpHands>(); fpColourKey_.clear(); }
@@ -486,7 +534,8 @@ void PlayerSkier::submit(Renderer& r, bool hideBody) const {
   // (at the wheel, seen from the seat: player/cabin_driver.h is the body you see)
   const bool driving = fpHands_ && fpHands_->driving && !hideBody;
   const bool shadowOnly = fpBack_ > 0.14 || fpFoot_ || seatBodyHidden || driving || pilot.on;
-  if (!hideBody && !(bed.on && bed.hideBody) && rig.bodyVisible && (!car.on || car.passenger || carFrames_ > 3)) r.submitModel(body, o, B, &pose_, true, 0, !shadowOnly);
+  if (!hideBody && !(bed.on && bed.hideBody) && rig.bodyVisible && (!car.on || car.passenger || carFrames_ > 3)) r.submitModel(body, o, B, fpArms_ ? &armless() : &pose_, true, 0, !shadowOnly);
+  if (fpArms_ && !hideBody && rig.bodyVisible) fpHands_->arms.submit(r, false);
   if (std::getenv("SKI_LEGACY_RIGDUMP")) {
     mat4 S[2], P[2];
     for (int s = 0; s < 2; s++) {

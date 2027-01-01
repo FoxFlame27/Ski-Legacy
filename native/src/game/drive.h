@@ -159,6 +159,8 @@ public:
   std::vector<Knocked> knocked;
   /// the guard rails this car has bent (drawn so by world/rail_sweep)
   RailBend bend;
+  /// (online) another player's car of this width and half length stands at (x, z): what it presses gives; returns how much further, m, and where
+  double pressRails(double x, double z, double yaw, double w, double half, double now, dvec2& at);
   /// where a blow throws off glass, plastic and snow (game/crash_fx shows it; drained each frame): `away` from what was
   /// hit; end: 1 at the nose, -1 at the tail, 0 on a side
   struct Bits { dvec3 at, vel, away; double hard; VehicleEvent::On on; int end; };
@@ -207,7 +209,7 @@ private:
   void terrainHit(double g1);
   void collide(double now, double dt);
   void strike(const Touch* t, int n);
-  bool railAt(double cx, double cz, double R, double now, RailTouch& best) const;
+  bool railAt(double cx, double cz, double R, const dvec2& mid, double now, RailTouch& best) const;   // (mid: the car's middle: its side of the rail)
   void railHit(const RailTouch& T, double cx, double cz, double R, double now, double dt);
   void tear(double x, double z, double now);
   void bash();

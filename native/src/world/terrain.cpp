@@ -168,7 +168,11 @@ void Terrain::build(const Key& k, CpuNode& out) const {
           forest *= 1 - trod;
           made = std::max(made, 1 - smoothstep(16, 28, field));   // (the banks round it)
           if (dx == 0 && dz == 0) dx = 1;
-        } else if (pad > 0.02 && pad > g) { g = std::min(1.0, pad * 1.5); forest = 0; if (dx == 0 && dz == 0) dx = 1; }
+        } else if (pad > 0.02) {   // (levelled ground is groomed too, out to where it fades. Both together, not the one or the other: switching over put a tooth into the groomed snow's edge)
+          if (pad > g) forest = 0;
+          g = 1 - (1 - g) * (1 - std::min(1.0, pad * 1.5));
+          if (dx == 0 && dz == 0) dx = 1;
+        }
       }
       o[6] = float(forest); o[7] = float(g); o[8] = float(dx); o[9] = float(dz);
       {

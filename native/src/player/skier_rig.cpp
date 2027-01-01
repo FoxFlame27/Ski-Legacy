@@ -1863,6 +1863,19 @@ static const std::array<double, 2>& fistHold() {
   return k;
 }
 
+bool SkierRig::fist(int i, V3& at, V3& along, V3& ahead) const {
+  const RigModel::Hand& hg = M_->hand[i];
+  const int h = M_->b[i == 0 ? RigModel::lHand : RigModel::rHand];
+  if (!hg.ok || h < 0) return false;
+  const Q q = wquat(h);
+  ahead = normalize(applyQ(hg.dir, q));
+  V3 palm = applyQ(hg.normal, q);
+  palm = normalize(palm - ahead * glm::dot(palm, ahead));
+  at = wpos(h) + ahead * fistHold()[0] + palm * fistHold()[1];
+  along = normalize(glm::cross(ahead, i == 0 ? palm * -1.0 : palm));
+  return true;
+}
+
 // pulled up a button lift: standing on the skis, leaning back a little against the plate, the knees soft, one hand on the
 // stick, in the other both poles
 void SkierRig::towLayer(const RigState& st, const V3& fwd, const V3& right) {

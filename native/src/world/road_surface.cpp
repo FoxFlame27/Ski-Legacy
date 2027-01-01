@@ -147,6 +147,15 @@ void Resort::layRoads(const Transport& T) {
         }
       }
     }
+    if (const char* e = std::getenv("SKI_LEGACY_ROADDUMP")) {   // (debug: x,z,r: how high the road's pieces lie there over the line the paving joins)
+      double q[3] = {};
+      std::sscanf(e, "%lf,%lf,%lf", q, q + 1, q + 2);
+      for (size_t i = 0; i < c.verts; i++) {
+        const double x = c.origin.x + v[i].p[0], z = c.origin.z + v[i].p[2];
+        if (std::hypot(x - q[0], z - q[1]) < q[2]) SL_INFO("[road] piece %zu (%s) alpha %d %s %d (%.2f, %.2f) cover %d inside %.2f: %.3f over its line, %.3f over the ground, %.3f over where you stand", keep.size(), c.what.c_str(), int(c.mat.alpha), c.mat.name.c_str(), int(c.mat.roadSnow), x, z, int(v[i].c[1]), T.inside(x, z), c.origin.y + v[i].p[1] - world_.village().roadTop(x, z), c.origin.y + v[i].p[1] - world_.meshHeight(x, z),
+          c.origin.y + v[i].p[1] - (world_.roadSurface ? world_.roadSurface(x, z, world_.meshHeight(x, z), c.origin.y + v[i].p[1] + 1) : world_.height(x, z)));
+      }
+    }
     dvec3 lo(1e30), hi(-1e30);
     for (size_t i = 0; i < c.verts; i++) { const dvec3 q = c.origin + dvec3(v[i].p[0], v[i].p[1], v[i].p[2]); lo = glm::min(lo, q); hi = glm::max(hi, q); }
     c.bmin = lo; c.bmax = hi;

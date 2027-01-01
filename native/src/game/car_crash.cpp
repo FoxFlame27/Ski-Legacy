@@ -116,7 +116,7 @@ void Drive::collide(double now, double dt) {
       if (l < 1e-6) { l = 1; dx = 1; }
       if (const double o = R + r->r - l; o > 0) touch(cx, cz, dx / l, dz / l, o, R, On::Rock, 0.5, 1);
     }
-    if (railAt(cx, cz, R, now, rail[i]) && rail[i].stiff) {   // (a tunnel's wall)
+    if (railAt(cx, cz, R, dvec2(d.x, d.z), now, rail[i]) && rail[i].stiff) {   // (a tunnel's wall)
       touch(cx, cz, rail[i].nx, rail[i].nz, rail[i].pen, R, On::Wall, 0.35, 1);
       rail[i].rail = -1;
     }
@@ -210,8 +210,7 @@ void Drive::strike(const Touch* t, int n) {
 }
 
 /// the guard rail one of the car's circles presses most
-bool Drive::railAt(double cx, double cz, double R, double now, RailTouch& best) const {
-  const D& d = d_;
+bool Drive::railAt(double cx, double cz, double R, const dvec2& mid, double now, RailTouch& best) const {
   for (int gx = int(std::floor((cx - 2.4) / 16)); gx <= int(std::floor((cx + 2.4) / 16)); gx++)
     for (int gz = int(std::floor((cz - 2.4) / 16)); gz <= int(std::floor((cz + 2.4) / 16)); gz++) {
       const auto* cell = t_.railsNear(gx * 16 + 1, gz * 16 + 1);
@@ -227,8 +226,8 @@ bool Drive::railAt(double cx, double cz, double R, double now, RailTouch& best) 
         const bool stiff = g.tunnel || g.seg < 0;
         const double bent = stiff ? 0 : bend.at(ri, t);
         // the side the car is on: its middle's, against the beam as it stands now
-        const double um = clamp(((d.x - g.ax) * ex + (d.z - g.az) * ez) / (l * l), 0, 1);
-        const double side = (d.x - g.ax) * ox + (d.z - g.az) * oz - (stiff ? 0 : bend.at(ri, um)) < 0 ? -1 : 1;
+        const double um = clamp(((mid.x - g.ax) * ex + (mid.y - g.az) * ez) / (l * l), 0, 1);
+        const double side = (mid.x - g.ax) * ox + (mid.y - g.az) * oz - (stiff ? 0 : bend.at(ri, um)) < 0 ? -1 : 1;
         double nx = ox * side, nz = oz * side, dist = (off - bent) * side;
         if (u < 0 || u > 1) {   // (past its end: the end itself; where the next section goes on, that one is nearer)
           const double qx = cx - (g.ax + ex * t + ox * bent), qz = cz - (g.az + ez * t + oz * bent), q = std::hypot(qx, qz);
@@ -241,6 +240,22 @@ bool Drive::railAt(double cx, double cz, double R, double now, RailTouch& best) 
       }
     }
   return best.rail >= 0;
+}
+
+// online: another player's car, as it stands (game/mp_rails.h): the rails it presses give here as they gave there
+double Drive::pressRails(double x, double z, double yaw, double w, double half, double now, dvec2& at) {
+  const double R = w / 2, fx = std::sin(yaw), fz = std::cos(yaw);
+  double more = 0;
+  for (double a : {half - R, 0.0, -(half - R)}) {
+    const double cx = x + fx * a, cz = z + fz * a;
+    RailTouch T;
+    if (!railAt(cx, cz, R, dvec2(x, z), now, T) || T.stiff || T.pen <= GIVES) continue;
+    const double way = -T.out * T.bent, deep = std::min(HOLDS + 0.1, way + T.pen - GIVES);
+    const dvec2 p(cx - T.nx * R, cz - T.nz * R);
+    if (deep < way + 0.004 || !bend.push(t_, p.x, p.y, -T.nx, -T.nz, deep, now)) continue;
+    if (deep - way > more) { more = deep - way; at = p; }
+  }
+  return more;
 }
 
 // a guard rail, one step of it: how far it is pushed, how hard it pushes back

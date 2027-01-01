@@ -453,7 +453,7 @@ void Jobs::update(double dt) {
         dvec3 door = cp + dvec3(std::cos(dr.yaw()) * -1.4, 0, -std::sin(dr.yaw()) * -1.4);
         dvec3 d = door - fare_.walkPos;
         double L = glm::length(dvec2(d.x, d.z));
-        if (L > 0.4) { fare_.walkPos += d / std::max(L, 1e-6) * std::min(L, 1.5 * dt); fare_.walkPos.y = c_.world->groundHeight(fare_.walkPos.x, fare_.walkPos.z, fare_.walkPos.y + 1); }
+        if (L > 0.4) { fare_.walkYaw = std::atan2(d.x, d.z); fare_.walkPos += d / std::max(L, 1e-6) * std::min(L, 1.5 * dt); fare_.walkPos.y = c_.world->groundHeight(fare_.walkPos.x, fare_.walkPos.z, fare_.walkPos.y + 1); }
         if (L <= 0.4 || fare_.t > 12) {
           fare_.stage = Fare::Stage::Aboard; fare_.rideT = 0; fare_.startY = cp.y;
           double km = std::hypot(A.x - B.x, A.z - B.z) * 1.3 / 1000;
@@ -488,11 +488,12 @@ void Jobs::update(double dt) {
           SL_INFO("taxi: fare %s -> %s, %.1f km, %.0f s: $%d", A.name.c_str(), B.name.c_str(), fare_.km, fare_.rideT, total);
           fare_.stage = Fare::Stage::Leaving; fare_.t = 0;
           fare_.walkPos = cp + dvec3(std::cos(dr.yaw()) * -1.4, 0, -std::sin(dr.yaw()) * -1.4);
+          fare_.walkYaw = std::atan2(-std::cos(dr.yaw()), std::sin(dr.yaw()));
           nextFareT_ = c_.now + 6;
           if (c_.unmark) c_.unmark();
         }
       } else if (fare_.stage == Fare::Stage::Leaving) {
-        fare_.walkPos.x += std::sin(fare_.t) * 0.0 + 1.2 * dt;
+        fare_.walkPos.x += std::sin(fare_.walkYaw) * 1.2 * dt; fare_.walkPos.z += std::cos(fare_.walkYaw) * 1.2 * dt;
         fare_.walkPos.y = c_.world->groundHeight(fare_.walkPos.x, fare_.walkPos.z, fare_.walkPos.y + 1);
         if (fare_.t > 8) fare_ = Fare{};
       }
@@ -583,7 +584,7 @@ void Jobs::addPeople(People& people, const dvec3& cam) const {
     Person p; p.kind = people.fanKinds[size_t(fare_.from + 3) % people.fanKinds.size()];
     p.pos = fare_.walkPos;
     p.anim = fare_.stage == Fare::Stage::Waiting ? PAnim::Wave : PAnim::Walk; p.phase = c_.now * 1.3;
-    p.yaw = fare_.stage == Fare::Stage::Waiting ? std::atan2(c_.player->pos.x - p.pos.x, c_.player->pos.z - p.pos.z) : 0;
+    p.yaw = fare_.stage == Fare::Stage::Waiting ? std::atan2(c_.player->pos.x - p.pos.x, c_.player->pos.z - p.pos.z) : fare_.walkYaw;
     people.add(p);
   }
 }

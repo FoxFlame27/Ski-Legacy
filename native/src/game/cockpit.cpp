@@ -817,7 +817,9 @@ void Cockpit::draw(Renderer& r, const glm::dmat4& M, double wheelTurn, bool from
   if (L.insideWheel) {   // (made with its rake: it turns about its own column)
     const float tilt = cabinOf(car_) ? cabinOf(car_)->tilt : 0.4f;
     for (Material& q : L.insideWheel->materials) q.fanBase = vec4(glm::normalize(vec3(M[2])), 1);   // (its light comes from the car's windows, however far it is turned)
-    r.submitModel(*L.insideWheel, at0, local * glm::translate(mat4(1), L.steerC) * glm::rotate(mat4(1), float(wheelTurn), vec3(0, -std::sin(tilt), std::cos(tilt))), nullptr, false);
+    const mat4 W = local * glm::translate(mat4(1), L.steerC) * glm::rotate(mat4(1), float(wheelTurn), vec3(0, -std::sin(tilt), std::cos(tilt)));
+    r.submitModel(*L.insideWheel, at0, W, nullptr, false);
+    if (L.badge) r.submitModel(*L.badge, at0, W, nullptr, false);
   }
   if (L.trim) r.submitModel(*L.trim, at0, local, nullptr, false);
   if (L.wheelTrim) r.submitModel(*L.wheelTrim, at0, local * glm::translate(mat4(1), L.steerC) * glm::rotate(mat4(1), float(wheelTurn), L.steerAxis), nullptr, false);
@@ -927,6 +929,11 @@ void Cockpit::ownInside(Look& L, const char* car, AssetManager& assets) const {
   const std::string dir = "cabin/" + std::string(spec->inside) + "_";
   for (const char* part : {"dash", "console", "doors", "seats", "shell"}) if (auto m = get(dir + part, vec4(0))) L.inside.push_back(m);
   if (const VehicleModel* vm = models_.car(car)) L.insideWheel = get(dir + "wheel", vec4(vm->steerC, 0));
+  // (the maker's crest on the hub, a badge of its own: Jan 1 2027, the user: "make sure that the Porsche has its actual logo")
+  if (L.insideWheel && std::string(spec->inside) == "taycan") if (const auto src = assets.model("cabin/taycan_crest", o)) {
+    L.badge = std::make_shared<Model>(*src);
+    for (Material& q : L.badge->materials) { q.shading = 7; q.doubleSided = true; }
+  }
 }
 
 Cockpit::Look Cockpit::build(int kind, const VehicleModel* vm, gfx::Device& dev, AssetManager* assets) const {
@@ -1393,17 +1400,51 @@ Cockpit::Look Cockpit::build(int kind, const VehicleModel* vm, gfx::Device& dev,
   return L;
 }
 
+// the hub's face under a badge `w` x `h` (half sizes) round (0, y): a smooth bowl through VehicleModel::steerHub, lifted until
+// nothing of what is moulded there stands out of it
+struct HubFace {
+  float k[5] = {0.02f, 0, 0, 0, 0};
+  HubFace(const VehicleModel& vm, float y, float w, float h) {
+    if (vm.steerHub.size() != 17 * 17) return;
+    double A[5][6] = {};
+    auto each = [&](auto&& f) {
+      for (int j = 0; j < 17; j++) for (int i = 0; i < 17; i++) {
+        const double px = (i - 8) * 0.045 / 8, py = (j - 8) * 0.045 / 8, z = vm.steerHub[size_t(j * 17 + i)];
+        if (z > 0 && std::fabs(px) <= w && std::fabs(py - y) <= h) f(px, py, z);
+      }
+    };
+    int n = 0;
+    each([&](double px, double py, double z) { const double b[5] = {1, px, py, px * px, py * py}; for (int r = 0; r < 5; r++) { for (int c = 0; c < 5; c++) A[r][c] += b[r] * b[c]; A[r][5] += b[r] * z; } n++; });
+    if (n < 12) return;
+    for (int c = 0; c < 5; c++) {   // (least squares, by elimination)
+      int p = c;
+      for (int r = c + 1; r < 5; r++) if (std::fabs(A[r][c]) > std::fabs(A[p][c])) p = r;
+      std::swap(A[c], A[p]);
+      if (std::fabs(A[c][c]) < 1e-18) return;
+      for (int r = 0; r < 5; r++) if (r != c) { const double q = A[r][c] / A[c][c]; for (int e = c; e < 6; e++) A[r][e] -= q * A[c][e]; }
+    }
+    for (int c = 0; c < 5; c++) k[c] = float(A[c][5] / A[c][c]);
+    double up = 0;
+    each([&](double px, double py, double z) { up = std::max(up, z - double(at(float(px), float(py)))); });
+    k[0] += float(up);
+  }
+  float at(float x, float y) const { return k[0] + k[1] * x + k[2] * y + k[3] * x * x + k[4] * y * y; }
+};
+
 // the RS 6's four rings in polished metal on the hub (its own badge is black on black there: it could not be read),
-// following the badge's slight curve; they turn with the wheel
+// each exactly on the ring moulded into the hub (Jan 1 2027, the user: "the audi logo here is not aligned": they had been
+// set by eye from the driver's place, two centimetres too low and half inside it); they turn with the wheel
 void Cockpit::rings(Look& L, const VehicleModel& vm, gfx::Device& dev) const {
   const vec3 n = -glm::normalize(vm.steerAxis), a = vec3(-1, 0, 0);
   vec3 u = glm::cross(n, a);
   if (u.y < 0) u = -u;
+  constexpr float RING_R = 0.0092f, RING_STEP = 0.01313f, RING_Y = -0.0028f;
+  const HubFace face(vm, RING_Y, 0.033f, 0.014f);
   Geo g;
   for (int k = 0; k < 4; k++) {
-    Geo t = torusArcGeo(0.0092f, 0.0009f, 14, 72, float(TAU));
-    const float x0 = (float(k) - 1.5f) * 0.01313f;
-    for (vec3& p : t.pos) { const float x = p.x + x0; p = a * x + u * (p.y - 0.0189f) + n * (0.0220f - 0.040f * std::fabs(x) + p.z * 0.8f); }
+    Geo t = torusArcGeo(RING_R, 0.00125f, 14, 72, float(TAU));
+    const float x0 = (float(k) - 1.5f) * RING_STEP - 0.0003f;
+    for (vec3& p : t.pos) { const float x = p.x + x0, y = p.y + RING_Y; p = a * x + u * y + n * (face.at(x, y) + p.z * 0.8f); }
     for (vec3& q : t.nor) q = glm::normalize(a * q.x + u * q.y + n * q.z);
     t.col.assign(t.pos.size(), vec3(1));
     g.append(t);

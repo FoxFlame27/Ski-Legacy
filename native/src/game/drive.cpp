@@ -13,7 +13,9 @@ namespace sl {
 namespace {
 constexpr double G = 9.81;
 constexpr double UNSTUCK_V = 5 / 3.6, UNSTUCK_CD = 10, REST_SLACK = 0.15;
-constexpr double WHEEL_TURN = 1.75;    // rad the steering wheel turns at full lock (carpeople.js: as far as the hands follow it)
+// the steering wheel turns this many times as far as the front wheels: a good turn and a quarter to full lock, as in a real
+// car (until Jan 1 2027 it stopped after 100 degrees; the user: "the steering wheel doesn't turn realistic")
+constexpr double STEER_RATIO = 12.0, WHEEL_FAST = 7.4;   // (rad/s: as fast as two hands turn it)
 
 } // namespace
 
@@ -165,6 +167,7 @@ bool Drive::enter(int idx) {
   topF = std::min(topF, e.spec->mass * e.spec->accel) - 0.015 * e.spec->mass * G;
   d_.dragC = std::max(200.0, topF) / (e.spec->top * e.spec->top);
   camReady_ = false; camPlaced_ = false; lookYaw_ = 0; lookPitch_ = -0.05;
+  wheelA_ = wheelV_ = 0;
   settle();
   return true;
 }
@@ -320,7 +323,7 @@ CarTemplate Drive::carTemplate() const {
   const CabinSpec* own = view_ == View::Cockpit ? cabinOf(e.name) : nullptr;   // (from its seat: the wheel of its new inside)
   if (own && !own->inside) own = nullptr;
   if (vm && vm->steerKnown) T.wheel(three::V3(vm->steerC.x, vm->steerC.y, vm->steerC.z), own ? own->tilt : vm->steerTilt, own ? own->rimR : vm->steerRimR);
-  if (vm && !own && vm->steerGrip.x > 0) { T.gripR = vm->steerGrip.x; T.gripA = vm->steerGrip.y; T.gripT = vm->steerGrip.z; }
+  if (vm && !own && vm->steerGrip.x > 0) { T.gripR = vm->steerGrip.x; T.gripA = vm->steerGrip.y; T.gripT = vm->steerGrip.z; T.rim = vm->steerRim; }
   return T;
 }
 
@@ -650,7 +653,7 @@ void Drive::effects(double dt, const dvec3& cam, double windX, double windZ) {
 
 void Drive::addFx(Renderer& r) const {
   for (const Parked& e : parked) if (e.smoke && e.smoke->any()) e.smoke->draw(r);
-  if (d_.on && cockpit_) cockpit_->draw(r, carMatrix(), clamp(-at_.steer * 3, -WHEEL_TURN, WHEEL_TURN), view_ == View::Cockpit);
+  if (d_.on && cockpit_) cockpit_->draw(r, carMatrix(), wheelA_, view_ == View::Cockpit);
 }
 
 // ---------------------------------------------------------------- per frame: springs, keys, the camera
@@ -670,6 +673,13 @@ void Drive::frame(double dt, const DriveFrameInput& in) {
     at_.yaw = was_.yaw + wrapPi(is_.yaw - was_.yaw) * k;
     at_.pitch = was_.pitch * m + is_.pitch * k; at_.roll = was_.roll * m + is_.roll * k; at_.over = was_.over * m + is_.over * k; at_.steer = was_.steer * m + is_.steer * k;
     for (int i = 0; i < 4; i++) at_.wheel[i] = was_.wheel[i] * m + is_.wheel[i] * k;
+  }
+  // the steering wheel follows, hands turn it: it starts and ends softly and never spins faster than they can
+  for (double left = std::min(dt, 0.1); left > 1e-6; left -= 1 / 240.0) {
+    const double h = std::min(left, 1 / 240.0), want = -at_.steer * STEER_RATIO;
+    const double v = clamp((want - wheelA_) * 11, -WHEEL_FAST, WHEEL_FAST);
+    wheelV_ += (v - wheelV_) * (1 - std::exp(-h * 26));
+    wheelA_ += wheelV_ * h;
   }
   wheelSpin_ = std::fmod(wheelSpin_ + (d.vx * std::sin(d.yaw) + d.vz * std::cos(d.yaw)) * dt / 0.34, 2 * PI);   // (Phase 7: the wheels roll, r ~0.34 m)
   placeCamera(dt, in);
@@ -824,8 +834,7 @@ void Drive::addDraw(VehicleDraw& draw, const dvec3& cam) const {
     if (mine) models_.readyToDent(vm);
     if (!e.dents.empty() && dist < 70) vm = models_.dented(vm, e.uid, e.dents);
     if (mine && view_ == View::Cockpit) vm = models_.cabinView(vm, e.name);
-    // (drive.js updateBody: the steering wheel ~100 degrees either way at full lock: -steer x 3 about its column)
-    draw.addCar(*vm, M, dist < 70 ? 0 : 1, e.paint, mine ? wheelSpin_ : 0, mine ? at_.steer : 0, mine ? clamp(-at_.steer * 3, -WHEEL_TURN, WHEEL_TURN) : 0, vec4(1, 1, 1, 0), mine ? at_.wheel : nullptr);
+    draw.addCar(*vm, M, dist < 70 ? 0 : 1, e.paint, mine ? wheelSpin_ : 0, mine ? at_.steer : 0, mine ? wheelA_ : 0, vec4(1, 1, 1, 0), mine ? at_.wheel : nullptr);
   }
 }
 

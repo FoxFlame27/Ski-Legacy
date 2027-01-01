@@ -4,6 +4,7 @@
 #include "engine/mesh_kit.h"
 #include "engine/renderer.h"
 #include "engine/vertex_pack.h"
+#include "world/village_ends.h"
 #include "world/world.h"
 #include <algorithm>
 #include <array>
@@ -19,9 +20,9 @@ constexpr Site SITES[] = {{"Hasenweg", 2190, 2242}, {"Lärchenweg", 2398, 2484}}
 constexpr double WALL = 5.6, UNDER = 5.05, HAUNCH = 0.85, FOOT = -0.95, WALK = 4.8;
 constexpr double PORTAL = 0.6, PARAPET = 0.5, FENCE = 1.05, SIDE = 15.4;   // the portal: its thickness, its parapet over the snow, the fence on it, half its width
 constexpr double WIDE = 20;                                                // how far out the snow is kept
-// the crossing (tools/pistes/ends.py: the same two points): the lane comes in and goes out here, 16 m off the line
-constexpr double LANE_S0 = 201, LANE_S1 = 217, LANE_OFF = 16, LANE_HALF = 10.0, LID = 1.6, LID_WIDE = 14;   // (LID: how much wider than the lane the lid is)
-constexpr int EVEN_X = -94, EVEN_Z = -252, EVEN_NX = 78, EVEN_NZ = 82;   // (the four runs' new ends, on every second metre: where the ground is evened out)
+// at the village (tools/pistes/ends.py): the gallery from 20 m in front of the tunnel to its mouth, the snow on it and on over the hill
+constexpr double REACH = 20, BEHIND = 18, CUTTING = 21, FREE = 30;   // (CUTTING: this far out lies the ground nobody dug in; FREE: the snow is kept as far as this)
+constexpr int RUN_X = -94, RUN_Z = -254, RUN_NX = 92, RUN_NZ = 104;   // (the four runs' new ends, on every second metre)
 constexpr int RING = 4;                                                    // (points past the cut's edge the deck reaches over the ground)
 double ease(double a, double b, double x) { const double t = std::clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3 - 2 * t); }
 float dice(int i, int j) { const uint32_t h = (uint32_t(i) * 374761393u + uint32_t(j) * 668265263u) * 1274126177u; return float((h ^ (h >> 15)) & 0xffff) / 65535.f; }
@@ -47,68 +48,69 @@ double SkiBridges::snow(double x, double z) const {
 bool SkiBridges::keepsFree(double x, double z) const {
   for (const Bridge& b : all_) {
     const dvec2 d = dvec2(x, z) - b.mid;
-    if (std::fabs(glm::dot(d, b.a)) < b.half + 7 && std::fabs(glm::dot(d, b.r)) < b.wide + (b.level ? 18 : -1)) return true;
+    if (std::fabs(glm::dot(d, b.a)) < b.half + 7 && std::fabs(glm::dot(d, b.r)) < (b.mouth ? 20 : b.wide - 1)) return true;
   }
   return false;
 }
 
 std::vector<Span> SkiBridges::spans() const {
   std::vector<Span> out;
-  for (const Bridge& b : all_) if (!b.level) out.push_back({b.s0 - PORTAL, b.s1 + PORTAL});
+  for (const Bridge& b : all_) out.push_back({b.s0 - PORTAL, b.end + (b.mouth ? 0 : PORTAL)});
   return out;
 }
 
-void SkiBridges::findLane(const Transport& t, const World& world) {
-  lane_ = {}; line_ = nullptr; smooth_.clear();
+bool SkiBridges::mouth(dvec3& p, dvec2& out) const {
+  for (const Bridge& b : all_) if (b.mouth && line_) { const Line::P q = line_->at(b.s0 - PORTAL); p = {q.x, q.y, q.z}; out = -b.a; return true; }
+  return false;
+}
+
+void SkiBridges::findRuns(const Transport& t) {
+  line_ = nullptr; runs_.clear();
   if (!t.express.ok) return;
-  const Line& L = t.express.line;
-  auto P = [&](double s, double l) { const Line::P p = L.at(s); return dvec2(p.x - p.dz * l, p.z + p.dx * l); };
-  const dvec2 in = P(LANE_S0, -LANE_OFF), way = P(LANE_S1, LANE_OFF) - in, d = way / glm::length(way);
-  double s = (LANE_S0 + LANE_S1) / 2;   // (where the lane's middle line meets the track's)
-  for (int i = 0; i < 40; i++) { const Line::P p = L.at(s); const dvec2 q = dvec2(p.x, p.z) - in, a(p.dx, p.dz); s -= (q.x * d.y - q.y * d.x) / (a.x * d.y - a.y * d.x); }
-  const Line::P m = L.at(s);
-  lane_ = {true, {m.x, m.z}, d, {-d.y, d.x}, s, LANE_HALF};
-  line_ = &L; trackY_ = m.y;
-  // (four runs ended here one after the other: humps and steps of up to half a metre had stayed in the snow where each of
-  // them stopped. Evened out along their new ends, on the ground's own 2 m points)
-  constexpr int R = 7, WR = EVEN_NX + 2 * R, HR = EVEN_NZ + 2 * R;
-  std::vector<double> h(size_t(WR) * size_t(HR)), b(h.size()), k(size_t(2 * R + 1));
-  for (int j = 0; j < HR; j++) for (int i = 0; i < WR; i++) h[size_t(j) * WR + size_t(i)] = world.height(EVEN_X + (i - R) * 2, EVEN_Z + (j - R) * 2);
-  double sum = 0;
-  for (int i = -R; i <= R; i++) sum += k[size_t(i + R)] = std::exp(-double(i * i) / (2 * 2.3 * 2.3));
-  for (int j = 0; j < HR; j++) for (int i = R; i < WR - R; i++) { double v = 0; for (int q = -R; q <= R; q++) v += h[size_t(j) * WR + size_t(i + q)] * k[size_t(q + R)]; b[size_t(j) * WR + size_t(i)] = v / sum; }
-  smooth_.resize(size_t(EVEN_NX) * size_t(EVEN_NZ));
-  for (int j = 0; j < EVEN_NZ; j++) for (int i = 0; i < EVEN_NX; i++) {
-    double v = 0;
-    for (int q = -R; q <= R; q++) v += b[size_t(j + R + q) * WR + size_t(i + R)] * k[size_t(q + R)];
-    const CorridorHit c = world.runAt(EVEN_X + i * 2, EVEN_Z + j * 2);
-    const double edge = 2.0 * std::min({i, j, EVEN_NX - 1 - i, EVEN_NZ - 1 - j});
-    const double w = c.any && c.groomed ? (1 - ease(-1, 8, c.d)) * ease(0, 16, edge) : 0;
-    smooth_[size_t(j) * EVEN_NX + size_t(i)] = float((v / sum - h[size_t(j + R) * WR + size_t(i + R)]) * w);
+  line_ = &t.express.line;
+  const std::vector<std::vector<glm::dvec4>> runs = villageEnds();
+  runs_.assign(size_t(RUN_NX) * size_t(RUN_NZ), vec2(0));
+  for (int j = 0; j < RUN_NZ; j++) for (int i = 0; i < RUN_NX; i++) {
+    const dvec2 p(RUN_X + i * 2, RUN_Z + j * 2);
+    double most = 0, sum = 0, y = 0;
+    for (const auto& q : runs) {
+      double d = 1e9, h = 0, half = 0, along = 0, gone = 0;
+      for (size_t k = 0; k + 1 < q.size(); k++) {
+        const dvec2 a(q[k].x, q[k].y), e = dvec2(q[k + 1].x, q[k + 1].y) - a;
+        const double L = glm::length(e), u = std::clamp(glm::dot(p - a, e) / (L * L), 0.0, 1.0), D = glm::length(a + e * u - p);
+        if (D < d) { d = D; h = q[k].z + (q[k + 1].z - q[k].z) * u; half = q[k].w + (q[k + 1].w - q[k].w) * u; along = gone + L * u; }
+        gone += L;
+      }
+      const double w = (1 - ease(half - 1, half + 13, d)) * ease(0, 24, along) * (1 - ease(gone - 14, gone, along));   // (out of the run as it was, into the field at the gondola)
+      most = std::max(most, w); sum += w * w; y += w * w * h;
+    }
+    if (most > 0.001) runs_[size_t(j) * RUN_NX + size_t(i)] = vec2(float(most), float(most * y / sum));
   }
 }
 
+bool SkiBridges::runAt(double x, double z, double& w, double& y) const {
+  const double gx = (x - RUN_X) / 2, gz = (z - RUN_Z) / 2;
+  if (runs_.empty() || !(gx >= 0 && gz >= 0 && gx < RUN_NX - 1 && gz < RUN_NZ - 1)) return false;
+  const int i = int(gx), j = int(gz);
+  const float fx = float(gx - i), fz = float(gz - j);
+  auto at = [&](int a, int b) { return runs_[size_t(b) * size_t(RUN_NX) + size_t(a)]; };
+  const vec2 v = glm::mix(glm::mix(at(i, j), at(i + 1, j), fx), glm::mix(at(i, j + 1), at(i + 1, j + 1), fx), fz);
+  w = v.x; y = v.y;
+  return w > 0.002;
+}
+
 double SkiBridges::level(double x, double z, double h) const {
-  if (!lane_.ok || !line_) return h;
-  if (const double gx = (x - EVEN_X) / 2, gz = (z - EVEN_Z) / 2; !smooth_.empty() && gx >= 0 && gz >= 0 && gx < EVEN_NX - 1 && gz < EVEN_NZ - 1) {
-    const int i = int(gx), j = int(gz);
-    const double fx = gx - i, fz = gz - j;
-    auto at = [&](int a, int c) { return double(smooth_[size_t(c) * size_t(EVEN_NX) + size_t(a)]); };
-    h += (at(i, j) * (1 - fx) + at(i + 1, j) * fx) * (1 - fz) + (at(i, j + 1) * (1 - fx) + at(i + 1, j + 1) * fx) * fz;
-  }
-  const dvec2 d = dvec2(x, z) - lane_.mid;
-  const double u = std::fabs(glm::dot(d, lane_.side)), v = std::fabs(glm::dot(d, lane_.dir));
-  if (u > 26 || v > 44) return h;
-  const Line::Near n = line_->nearest(x, z, 60);
-  if (n.d > 30) return h;
-  // (the rails' heads stand 3 cm out of it. To either side of the tracks it runs out over 24 m: never a step)
-  const double w = (1 - ease(LANE_HALF + LID + 0.6, LANE_HALF + LID + 11, u)) * (1 - ease(6.4, 30, n.d));
-  return h + (line_->at(n.s).y - 0.055 - h) * w;
+  double w = 0, y = 0;
+  if (!line_ || !runAt(x, z, w, y)) return h;
+  const Line::Near n = line_->nearest(x, z, CUTTING);
+  double own = 1;   // (not in the cutting: over it the snow lies on the gallery)
+  if (n.d < 18 && n.s < VILLAGE_MOUTH + 8) own = ease(14, 18, n.d);
+  return h + (y - h * w) * own;
 }
 
 void SkiBridges::plan(const Transport& t, const World& world) {
   all_.clear();
-  if (!t.express.ok) { lane_ = {}; return; }
+  if (!t.express.ok) return;
   const Line& L = t.express.line;
   auto keep = [&](Bridge& b) {
     const double R = std::hypot(b.half + 4, b.wide + 4);
@@ -117,18 +119,39 @@ void SkiBridges::plan(const Transport& t, const World& world) {
     b.h.resize(size_t(b.nx) * size_t(b.nz));
     for (int j = 0; j < b.nz; j++) for (int i = 0; i < b.nx; i++) b.h[size_t(j) * size_t(b.nx) + size_t(i)] = float(world.height((b.i0 + i) * 2.0, (b.j0 + j) * 2.0));
   };
-  {
-    const double s = lane_.s;
+  for (const Span& tn : t.express.tunnels) {
+    if (std::fabs(tn.s0 - VILLAGE_MOUTH) > 2 || runs_.empty()) continue;
     Bridge b;
-    b.level = true; b.mid = lane_.mid; b.r = lane_.dir; b.a = lane_.side; b.half = LANE_HALF + LID; b.wide = LID_WIDE; b.rail = trackY_; b.s0 = s - b.half; b.s1 = s + b.half;
-    double off = 0;
-    for (double u = -LANE_HALF; u <= LANE_HALF; u += 2) for (double o = -4; o <= 4; o += 2) { const Line::P p = L.at(s + u); off = std::max(off, std::fabs(world.height(p.x - p.dz * o, p.z + p.dx * o) - p.y)); }
-    if (lane_.ok && off < 0.35) { keep(b); all_.push_back(std::move(b)); } else lane_.ok = false;
-    SL_INFO("ski crossing at the village: s %.1f, the snow within %.2f m of the rails%s", s, off, lane_.ok ? "" : ": none built");
+    b.mouth = true; b.s0 = tn.s0 - REACH; b.end = tn.s0 + 0.5; b.s1 = tn.s0 + BEHIND; b.half = (b.s1 - b.s0) / 2; b.wide = FREE;
+    // (square to the line where the portal stands: the line bends a little, square to its middle the portal's one end stood outside)
+    const Line::P m = L.at(b.s0);
+    b.a = {m.dx, m.dz}; b.r = {-m.dz, m.dx}; b.mid = dvec2(m.x, m.z) + b.a * b.half; b.rail = L.at((b.s0 + b.s1) / 2).y;
+    keep(b);
+    // (the cutting was dug into the snow before: filled up again from one side to the other, the lane laid over it)
+    double low = 1e9, most = 0;
+    std::vector<float> full = b.h;
+    for (int j = 0; j < b.nz; j++) for (int i = 0; i < b.nx; i++) {
+      const double x = (b.i0 + i) * 2.0, z = (b.j0 + j) * 2.0;
+      const Line::Near n = L.nearest(x, z, CUTTING);
+      if (n.d >= CUTTING || n.s < b.s0 - 9 || n.s > tn.s0 + 14) continue;
+      const Line::P p = L.at(n.s);
+      const double lat = (x - p.x) * -p.dz + (z - p.z) * p.dx;
+      const double left = world.height(p.x + p.dz * CUTTING, p.z - p.dx * CUTTING), right = world.height(p.x - p.dz * CUTTING, p.z + p.dx * CUTTING);
+      float& h = full[size_t(j) * size_t(b.nx) + size_t(i)];
+      double y = std::max(double(h), left + (right - left) * (lat + CUTTING) / (2 * CUTTING)), w = 0, lane = 0;
+      if (runAt(x, z, w, lane)) y += lane - y * w;
+      if (n.d < WALL + 2) { y = std::max(y, p.y + UNDER + 0.5 + 2.4 * ease(tn.s0, tn.s0 + 2, n.s)); if (n.s > b.s0 && n.s < b.end) low = std::min(low, y - p.y); }
+      const double at = 1 - ease(tn.s0 + 8, tn.s0 + 14, n.s);   // (from there on the hill is as it was)
+      most = std::max(most, std::fabs(y - h) * at);
+      h = float(h + (y - h) * at);
+    }
+    b.h = std::move(full);
+    SL_INFO("ski bridge at the village's tunnel: %.0f m of the line, the snow %.1f m over the rails, %.1f m filled up", b.end - b.s0, low, most);
+    all_.push_back(std::move(b));
   }
   for (const Site& site : SITES) {
     Bridge b;
-    b.s0 = site.s0; b.s1 = site.s1; b.half = (site.s1 - site.s0) / 2; b.wide = WIDE;
+    b.s0 = site.s0; b.s1 = b.end = site.s1; b.half = (site.s1 - site.s0) / 2; b.wide = WIDE;
     const Line::P m = L.at((site.s0 + site.s1) / 2);
     b.mid = {m.x, m.z}; b.a = {m.dx, m.dz}; b.r = {-m.dz, m.dx}; b.rail = m.y;
     double low = 1e9;
@@ -140,52 +163,6 @@ void SkiBridges::plan(const Transport& t, const World& world) {
     keep(b);
     SL_INFO("ski bridge on the %s: %.0f m of the line, the snow %.1f m over the rails", site.run, site.s1 - site.s0, low);
     all_.push_back(std::move(b));
-  }
-}
-
-// The lid's two edges along the track: planks down to the ballast; beside each rail the groove its wheels run in, and a
-// timber on the outside, as real crossings have them.
-void SkiBridges::lidEdges(const Bridge& B, const Line& L, const dvec3& o, Geo& wood, Geo& dark) {
-  auto box = [](Geo& g, const dvec3& p, const dvec3& q, const dvec3& w, double h, const vec3& c) {   // (p, q: its ends' middles on top; w: half its width sideways; h: how deep)
-    const dvec3 u(0, h, 0), n = glm::normalize(w), e = glm::normalize(q - p);
-    auto quad = [&](const dvec3& a, const dvec3& b, const dvec3& cc, const dvec3& d, const dvec3& out, float k) {
-      const uint32_t v = uint32_t(g.pos.size());
-      const bool turn = glm::dot(glm::cross(b - a, d - a), out) < 0;
-      for (const dvec3& x : {a, b, cc, d}) { g.pos.push_back(vec3(x)); g.nor.push_back(vec3(glm::normalize(out))); g.uv.push_back(vec2(0)); g.col.push_back(c * k); }
-      for (uint32_t i : turn ? std::array<uint32_t, 6>{0, 2, 1, 0, 3, 2} : std::array<uint32_t, 6>{0, 1, 2, 0, 2, 3}) g.idx.push_back(v + i);
-    };
-    quad(p - w, q - w, q + w, p + w, dvec3(0, 1, 0), 1);
-    quad(p - w - u, q - w - u, q - w, p - w, -n, 0.8f); quad(p + w - u, q + w - u, q + w, p + w, n, 0.8f);
-    quad(p - w - u, p + w - u, p + w, p - w, -e, 0.75f); quad(q - w - u, q + w - u, q + w, q - w, e, 0.75f);
-  };
-  const vec3 larch = hexColor("#6f5742"), tar = hexColor("#3a3129"), groove = hexColor("#23211f");
-  // (where a line `off` beside the track's middle comes to `u` across the lane)
-  auto meet = [&](double off, double u) {
-    double s = (B.s0 + B.s1) / 2;
-    for (int i = 0; i < 24; i++) { const Line::P p = L.at(s); const dvec2 q = dvec2(p.x - p.dz * off, p.z + p.dx * off) - B.mid; s -= (glm::dot(q, B.a) - u) / glm::dot(dvec2(p.dx, p.dz), B.a); }
-    return s;
-  };
-  auto P = [&](double s, double off, double y) { const Line::P p = L.at(s); return dvec3(p.x - p.dz * off, p.y + y, p.z + p.dx * off) - o; };
-  for (int tr : {-1, 1}) for (int side : {-1, 1}) {
-    const double rail = tr * 2.3 + side * 0.7535;
-    for (const auto& [off, half, y, deep, col] : {std::tuple<double, double, double, double, vec3>{rail - side * 0.082, 0.040, -0.016, 0.03, groove}, {rail + side * 0.165, 0.10, -0.012, 0.05, tar}}) {
-      const double a = meet(off, -B.half + 0.05), b = meet(off, B.half - 0.05);
-      const int n = std::max(2, int(std::ceil(std::fabs(b - a) / 2.4)));
-      for (int i = 0; i < n; i++) {
-        const double u = a + (b - a) * i / n, v = a + (b - a) * (i + 1) / n - (deep > 0.04 ? 0.015 * (b > a ? 1 : -1) : 0);
-        const dvec3 p = P(u, off, y), q = P(v, off, y), e = glm::normalize(q - p);
-        box(deep > 0.04 ? wood : dark, p, q, dvec3(-e.z, 0, e.x) * half, deep, deep > 0.04 ? col * (0.85f + 0.3f * dice(i, int(off * 40))) : col);
-      }
-    }
-  }
-  for (int e : {-1, 1}) {
-    const double u = e * (B.half - 0.06);
-    for (int k = 0; k < 4; k++) for (double a = -7.0; a < 6.99; a += 3.5) {   // (four planks one above the other)
-      auto at = [&](double v) { const dvec2 g = B.mid + B.a * u + B.r * v; return dvec3(g.x, B.at(g.x, g.y) + 0.03 - 0.185 * k, g.y) - o; };
-      const dvec3 p = at(a + 0.01), q = at(a + 3.49);
-      if (std::isnan(p.y) || std::isnan(q.y)) continue;
-      box(wood, p, q, dvec3(B.a.x, 0, B.a.y) * 0.045, 0.178, larch * (0.82f + 0.36f * dice(int(a * 2) + 40, k + 5 * (e + 1))));
-    }
   }
 }
 
@@ -229,15 +206,13 @@ void SkiBridges::build(gfx::Device& dev, const Transport& t, const World& world,
     };
     auto P = [&](double s, double lat, double y) { const Line::P p = L.at(s); return dvec3(p.x - p.dz * lat, p.y + y, p.z + p.dx * lat) - o; };
     auto A = [&](double s, double lat, double y) { const Line::P p = L.at(s); return dvec3(p.x - p.dz * lat, y, p.z + p.dx * lat) - o; };   // (y: a height of the world)
-    if (B.level) lidEdges(B, L, o, boards, front);
-    else {
-    const double sa = B.s0 - PORTAL, sb = B.s1 + PORTAL;
+    const double sa = B.s0 - PORTAL, sb = B.end + (B.mouth ? 0 : PORTAL);
 
     // ---- the gallery: walls, haunches and slab, a frame every few metres; darker the further in (no sky there)
     const std::array<dvec2, 6> pro = {dvec2(-WALL, FOOT), dvec2(-WALL, UNDER - HAUNCH), dvec2(-WALL + HAUNCH, UNDER), dvec2(WALL - HAUNCH, UNDER), dvec2(WALL, UNDER - HAUNCH), dvec2(WALL, FOOT)};
     const std::array<dvec2, 6> rib = {dvec2(-WALL + 0.18, FOOT), dvec2(-WALL + 0.18, UNDER - HAUNCH - 0.08), dvec2(-WALL + HAUNCH + 0.08, UNDER - 0.2), dvec2(WALL - HAUNCH - 0.08, UNDER - 0.2), dvec2(WALL - 0.18, UNDER - HAUNCH - 0.08), dvec2(WALL - 0.18, FOOT)};
     const std::array<vec3, 6> tone = {cLow * 0.72f, cCon * 0.95f, cUnder, cUnder, cCon * 0.95f, cLow * 0.72f};
-    auto dim = [&](double s) { return float(1 - 0.62 * ease(0, 15, std::min(s - sa, sb - s))); };
+    auto dim = [&](double s) { return float(1 - 0.62 * ease(0, 15, B.mouth ? s - sa : std::min(s - sa, sb - s))); };
     const int N = std::max(4, int(std::lround((sb - sa) / 2.65)));
     for (int i = 0; i < N; i++) {
       const double u = sa + (sb - sa) * i / N, v = sa + (sb - sa) * (i + 1) / N, k = (u + v) / 2;
@@ -260,14 +235,22 @@ void SkiBridges::build(gfx::Device& dev, const Transport& t, const World& world,
       }
     }
 
-    // ---- a portal at either end: a wall across the cutting with the opening in it, the parapet over the snow, a board fence
+    if (B.mouth) {
+      // (a floor level with the tunnel's slabs over the join: the snowy ground showed through between them, bright white in the dark)
+      for (int i = 0; i < 6; i++) { const double u = B.end - 5.5 + i * 2.5, v = u + 2.5; face(body, P(u, -5.68, -0.27), P(v, -5.68, -0.27), P(v, 5.68, -0.27), P(u, 5.68, -0.27), up, cBed * (dim(u) * 0.8f), cBed * (dim(u) * 0.8f)); }
+      // (the tunnel is wider and higher than the gallery: what you see of its end from in there)
+      const std::array<dvec2, 6> tube = {dvec2(-WALL - 0.8, FOOT), dvec2(-WALL - 0.8, 7.8), dvec2(-WALL + HAUNCH, 7.8), dvec2(WALL - HAUNCH, 7.8), dvec2(WALL + 0.8, 7.8), dvec2(WALL + 0.8, FOOT)};
+      for (size_t e = 0; e + 1 < pro.size(); e++) face(body, P(sb, pro[e].x, pro[e].y), P(sb, pro[e + 1].x, pro[e + 1].y), P(sb, tube[e + 1].x, tube[e + 1].y), P(sb, tube[e].x, tube[e].y), a3, cCon * 0.5f, cLow * 0.45f);
+    }
+
+    // ---- a portal at either open end: a wall across the cutting with the opening in it, the parapet over the snow, a board fence
     std::vector<double> lat;
     for (double x : {-SIDE, -WALL, -WALL + HAUNCH, WALL - HAUNCH, WALL, SIDE}) {
       if (!lat.empty()) { const double p = lat.back(); const int n = std::max(1, int(std::ceil((x - p) / 1.02))); for (int i = 1; i < n; i++) lat.push_back(p + (x - p) * i / n); }
       lat.push_back(x);
     }
     double fenceTop[2] = {0, 0};
-    for (int e = 0; e < 2; e++) {
+    for (int e = 0; e < (B.mouth ? 1 : 2); e++) {
       const double sd = e ? 1 : -1, si = e ? B.s1 : B.s0, so = si + sd * PORTAL, sm = si + sd * PORTAL / 2;   // (its inner and its outer face, its middle)
       const dvec3 out = a3 * sd;
       // the parapet's line: straight, over all of the snow behind it
@@ -335,19 +318,22 @@ void SkiBridges::build(gfx::Device& dev, const Transport& t, const World& world,
       block(-SIDE, -WALL, -1e30); block(WALL, SIDE, -1e30); block(-WALL, WALL, rail + UNDER);
     }
     for (int sd : {-1, 1}) {   // (its walls, for somebody down on the line)
-      const dvec2 c = B.mid + B.r * (sd * (WALL + 0.4));
-      Collider q;
-      q.x = c.x; q.z = c.y; q.hw = 0.4; q.hd = B.half + PORTAL; q.rot = -std::atan2(B.a.x, B.a.y); q.top = std::min(L.at(B.s0).y, L.at(B.s1).y) + UNDER;
-      cols_.push_back(q);
-    }
+      const int parts = B.mouth ? 5 : 1;   // (in front of the tunnel the line goes down: in steps)
+      for (int k = 0; k < parts; k++) {
+        const double u = sa + (sb - sa) * k / parts, v = sa + (sb - sa) * (k + 1) / parts;
+        const dvec3 c = P((u + v) / 2, sd * (WALL + 0.4), 0) + o;
+        Collider q;
+        q.x = c.x; q.z = c.z; q.hw = 0.4; q.hd = (v - u) / 2; q.rot = -std::atan2(B.a.x, B.a.y); q.top = std::min(L.at(u).y, L.at(v).y) + UNDER;
+        cols_.push_back(q);
+      }
     }
     Part p;
     std::vector<std::pair<Geo, Material>> kinds;
     for (auto& [g, m] : std::initializer_list<std::pair<Geo*, const Material*>>{{&body, &con}, {&front, &con}, {&boards, &wood}, {&caps, &white}}) if (!g->empty()) kinds.push_back({std::move(*g), *m});
     p.body = buildModel(dev, kinds, "ski bridge");
     p.origin = o;
-    const double R = std::hypot(B.half + 2, B.level ? B.wide : SIDE + 1);
-    p.bmin = o - dvec3(R, 4, R); p.bmax = o + dvec3(R, 12, R);
+    const double R = std::hypot(B.half + 2, SIDE + 1);
+    p.bmin = o - dvec3(R, 4, R); p.bmax = o + dvec3(R, B.mouth ? 16 : 12, R);
     parts_.push_back(std::move(p));
 
     // ---- the deck's snow: the ground's own triangles where the cut has taken them away and a few points past its edge (the

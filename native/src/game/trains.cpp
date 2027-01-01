@@ -882,17 +882,6 @@ int Express::stationNear(const dvec3& p) const {
   return -1;
 }
 
-bool Express::comes(double s0, double s1, double ahead) const {
-  const double L = t_.express.line.length, half = 2 * (t_.rail.car.len + t_.rail.car.gap) + (s1 - s0) / 2, mid = (s0 + s1) / 2;
-  ahead *= timeScale_;
-  for (size_t k = 0; k < trains_.size(); k++) {
-    const Train& tr = trains_[k];
-    if (std::fabs(std::remainder(tr.st.s - mid, L)) > half + ahead * 70) continue;
-    for (double t = 0; t <= ahead; t += 1) if (std::fabs(std::remainder(trainState(way(tr.dir), u(int(k)) + t).s - mid, L)) < half) return true;
-  }
-  return false;
-}
-
 // board: the quicker way round; the next train that way is brought in to stand at the platform (express.js serve /
 // NUDGE: that direction's timetable shifted, its trains keep their spacing), you take a seat in its first car
 bool Express::trainReady(int from, int to) const {

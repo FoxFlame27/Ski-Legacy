@@ -27,6 +27,8 @@ struct RailTest {
   std::function<void(const std::string&)> photo;
   std::function<void(const dvec3&)> clear;                         // no traffic round here
   Camera* cam = nullptr;
+  const bool push = std::getenv("SKI_LEGACY_RAILPUSH") != nullptr;   // (the accelerator held down against it for ten seconds more)
+  bool pushing() const { return push && hitAt >= 0 && f - hitAt > 50; }
   bool own = std::getenv("SKI_LEGACY_RAILOWN") != nullptr;         // (as the player sees it)
 
   void init() {
@@ -159,7 +161,8 @@ struct RailTest {
       if (q <= 45) turned = std::remainder(drive.yaw() - yaw0, 2 * PI);   // (nobody steers: what comes after says nothing about the rail)
       if (q == 45) { v1 = drive.speed(); hurt = drive.damage(); leaves = std::remainder(std::atan2(drive.vel().x, drive.vel().y) - yaw0, 2 * PI); }
       if (q == 3 || q == 12 || q == 30 || q == 200) photo(std::string("railtest_") + nm + (q == 3 ? "a" : q == 12 ? "b" : q == 30 ? "c" : "d"));
-      if (q == 205) {
+      if (push && q % 100 == 0) SL_INFO("[railtest]   pushing for %.1f s: damage %.0f %%, %.1f km/h", (q - 50) / 60.0, drive.damage(), drive.speed() * 3.6);
+      if (q == (push ? 655 : 205)) {
         int gone = 0;
         for (int k = -4; k <= 4 && rail >= 0; k++) { const int r = rail + k; if (r >= 0 && size_t(r) < t.rails.size() && t.rails[size_t(r)].offUntil > now) gone++; }
         SL_INFO("[railtest] %s: %.0f km/h -> %.0f km/h after 0.75 s, turned %.0f deg, going %.0f deg, rail pushed out %.0f cm, %d sections torn away, damage %.0f %% (then %.0f %%)%s", nm, v0 * 3.6, v1 * 3.6, turned * 180 / PI, leaves * 180 / PI, worst * 100, gone, hurt, drive.damage(), drive.active() ? "" : ", WRECKED");

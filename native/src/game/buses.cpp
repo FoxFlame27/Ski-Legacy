@@ -234,7 +234,7 @@ void BusLine::gather(const dvec3& player, double dt, Drive* you, Traffic* traffi
   }
   if (!(you && you->active()) && !ride_.on) add(player.x, player.y, player.z, playerV_ > 0.2 ? playerYaw_ : 0, 0.35, 0.35, playerV_, Ob::Ped);
   // (multiplayer) the other players about on foot / on skis, and their cars
-  for (const ExtraOb& e : extraObs) add(e.x, e.y, e.z, e.yaw, e.hw, e.hd, e.v, e.ped ? Ob::Ped : Ob::Car);
+  for (const ExtraOb& e : extraObs) add(e.x, e.y, e.z, e.yaw, e.hw, e.hd, e.v, e.ped ? Ob::Ped : Ob::Car).gate = e.gate;
 }
 
 // clearAhead: the speed (m/s) the bus may drive at so it stops short of whatever stands in its lane ahead, along the
@@ -284,6 +284,7 @@ double BusLine::clearAhead(const Leg& t, Bus& r, double dt, double want, int sel
     if (bj < 0) continue;
     const size_t J = size_t(bj);
     const double hx = t.X[J + 1] - t.X[J], hz = t.Z[J + 1] - t.Z[J], hl0 = std::hypot(hx, hz), hl = hl0 > 0 ? hl0 : 1, ux = hx / hl, uz = hz / hl;
+    if (o.gate && std::sin(o.yaw) * ux + std::cos(o.yaw) * uz > 0) continue;   // (the other way's line: nothing to this bus, it may overtake past it)
     const double dx = o.x - t.X[J], dz = o.z - t.Z[J], s = t.S[J] + dx * ux + dz * uz;
     const double latC = -dx * uz + dz * ux;   // (right of the heading (ux, uz) is (-uz, ux))
     const double ca = std::fabs(std::sin(o.yaw) * ux + std::cos(o.yaw) * uz), sa = std::sqrt(std::max(0.0, 1 - ca * ca));
@@ -337,7 +338,7 @@ double BusLine::clearAhead(const Leg& t, Bus& r, double dt, double want, int sel
   if (!r.passing && sh < 0.05) r.passV = INF;
   if (r.passV < INF) lim = std::min(lim, r.passV);   // (out round something standing: slowly, and back in)
   // held up: the horn after HORN_T (not at another bus), RAM_T in all (waiting to pull out included)
-  const bool held = blocker && r.v < 1 && lim < 2;
+  const bool held = blocker && !blocker->gate && r.v < 1 && lim < 2;   // (at a gate it waits quietly, and never pushes through)
   r.heldT = held ? r.heldT + dt : 0;
   r.blockT = held || (r.passing && r.v < 2) ? r.blockT + dt : std::max(0.0, r.blockT - dt * 0.5);
   if (r.heldT > (blocker && blocker->uturn ? 15 : 3) && blocker && blocker->car >= 0 && traffic_ && !r.ram) { traffic_->takeOff(blocker->car); r.heldT = 0; }   // (a traffic car: off the road)
@@ -365,7 +366,7 @@ void BusLine::ramContact(const Bus& b, int self, double dt) {
   const dvec3& g = b.pose.pos;
   const double fx = std::sin(b.pose.yaw), fz = std::cos(b.pose.yaw), v = b.v;
   for (const Ob& o : obs_) {
-    if (o.fleet == self || o.kind == Ob::BusK || o.kind == Ob::Ped) continue;
+    if (o.fleet == self || o.gate || o.kind == Ob::BusK || o.kind == Ob::Ped) continue;
     const double dx = o.x - g.x, dz = o.z - g.z;
     if (std::fabs(dx) > 16 || std::fabs(dz) > 16) continue;
     if (o.hasY && std::fabs(o.y - g.y) > 4) continue;

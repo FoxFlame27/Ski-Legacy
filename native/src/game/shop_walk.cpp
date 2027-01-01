@@ -198,6 +198,17 @@ bool ShopWalk::outAt(const Site& s, size_t door, dvec3& p, double& yaw) const {
   return false;
 }
 
+/// you walk that way: the stick or the keys push you along `way`, for a moment already (not just past it)
+bool ShopWalk::pushes(const dvec3& way) {
+  const Player& pl = *c_.player;
+  const dvec2 w = pl.walkWish();
+  const double k = w.x * way.x + w.y * way.z;
+  if (c_.now - pushAt_ > 0.25) pushT_ = 0;
+  pushT_ = k > 0.55 && c_.now - moved_ > 0.9 ? pushT_ + std::min(0.1, c_.now - pushAt_) : 0;
+  pushAt_ = c_.now;
+  return pushT_ > 0.16;
+}
+
 bool ShopWalk::interact(std::string& prompt, bool pressed) {
   const Player& pl = *c_.player;
   if (in_ >= 0) {
@@ -205,9 +216,12 @@ bool ShopWalk::interact(std::string& prompt, bool pressed) {
     const dvec3 l(s.inv * glm::dvec4(pl.pos, 1));
     for (size_t k = 0; k < s.plan->doors.size(); k++) {
       const Plan::Door& d = s.plan->doors[k];
-      if (std::hypot(l.x - d.x, -l.z - d.y) > 1.35) continue;
+      const double r = std::hypot(l.x - d.x, -l.z - d.y);
+      if (r > 1.9) continue;
       prompt = "Leave";
-      if (!pressed) return false;
+      // (walked into the door: out you go, as through any door)
+      const dvec3 out = glm::normalize(dvec3(s.M * glm::dvec4(0, 0, -d.side, 0)));
+      if (!pressed && !(r < 1.35 && pushes(out))) return false;
       door_ = int(k);
       leave(true);
       return true;
@@ -215,28 +229,38 @@ bool ShopWalk::interact(std::string& prompt, bool pressed) {
     return false;
   }
   if (pl.mode != PlayerMode::Walk && pl.mode != PlayerMode::Ski) return false;
+  // (the door you are nearest to: two of a shop's doors can lie less than two metres apart)
+  size_t site = 0, door = 0; double best = 2.8; dvec3 p(0), at(0);
   for (size_t i = 0; i < sites_.size(); i++) {
     const Site& s = sites_[i];
     if (std::hypot(pl.pos.x - s.M[3].x, pl.pos.z - s.M[3].z) > 18) continue;
     for (size_t k = 0; k < s.plan->doors.size(); k++) {
-      dvec3 p; double yaw;
       const Plan::Door& d = s.plan->doors[k];
-      const dvec3 at(s.M * glm::dvec4(d.x, 0, -d.y, 1));
-      if (std::hypot(pl.pos.x - at.x, pl.pos.z - at.z) > 5) continue;
-      outAt(s, k, p, yaw);
-      if (std::hypot(pl.pos.x - p.x, pl.pos.z - p.z) > 1.5) continue;
-      prompt = s.name;
-      if (!pressed) return false;
-      enterNow(i, k);
-      return true;
+      const dvec3 a(s.M * glm::dvec4(d.x, 0, -d.y, 1));
+      if (std::hypot(pl.pos.x - a.x, pl.pos.z - a.z) > 6) continue;
+      dvec3 q; double yaw;
+      outAt(s, k, q, yaw);
+      const double r = std::hypot(pl.pos.x - q.x, pl.pos.z - q.z);
+      if (r < best) { best = r; site = i; door = k; p = q; at = a; }
     }
   }
-  return false;
+  if (best >= 2.8) return false;
+  const Site& s = sites_[site];
+  const Plan::Door& d = s.plan->doors[door];
+  prompt = "Go into " + s.name;
+  // (Jan 1 2027, the user: "you can't walk inside the new buildings": there was only the shop's name to press a key at, a step
+  // and a half from the door. You walk against the door now and are in)
+  const dvec3 in = glm::normalize(dvec3(s.M * glm::dvec4(0, 0, d.side, 0))), rel = pl.pos - at;
+  const double before = -(rel.x * in.x + rel.z * in.z), aside = std::fabs(rel.x * in.z - rel.z * in.x), first = -((p.x - at.x) * in.x + (p.z - at.z) * in.z);
+  if (!pressed && !(pl.mode == PlayerMode::Walk && aside < 1.0 && before < std::max(1.15, first + 0.3) && pushes(in))) return false;
+  enterNow(site, door);
+  return true;
 }
 
 void ShopWalk::enterNow(size_t site, size_t door) {
   Player& pl = *c_.player;
   if (c_.fade) c_.fade();
+  moved_ = c_.now; pushT_ = 0;
   bring(sites_[site].what);
   if (in_ < 0) prevView_ = int(pl.view);
   in_ = int(site); door_ = int(door);
@@ -258,6 +282,7 @@ void ShopWalk::leave(bool walked) {
   in_ = -1;
   pl.noWalls = false;
   pl.view = Player::View(prevView_);
+  moved_ = c_.now; pushT_ = 0;
   if (!walked) return;
   if (c_.fade) c_.fade();
   dvec3 p; double yaw;
@@ -447,6 +472,8 @@ bool ShopWalk::dry(glm::dmat4& M, vec3& lo, vec3& hi) const {
 }
 
 // ---------------------------------------------------------------- tests
+bool ShopWalk::debugDoor(size_t i, size_t door, dvec3& p, double& yaw) const { return door < sites_[i].plan->doors.size() && outAt(sites_[i], door, p, yaw); }
+
 void ShopWalk::debugEnter(size_t i, size_t door) { if (in_ >= 0) leave(false); enterNow(i, std::min(door, sites_[i].plan->doors.size() - 1)); }
 bool ShopWalk::debugReady() const { if (in_ < 0) return false; const Kit* k = kit(sites_[size_t(in_)].what); return k && k->due == 0; }
 

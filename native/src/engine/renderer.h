@@ -234,7 +234,7 @@ public:
   /// camera; cascade < 0: the lit picture, else cast into this shadow area
   /// the tunnel mouths near the camera, the nearest first (two count): behind them the day goes down (shaders.h slDay).
   /// `in`: the eye is in the tunnel they belong to; `light`: what is left deep inside. For every frame until set anew.
-  struct Cave { dvec3 p; vec3 out; float half; };   // (out: x, z out of the tunnel, y its rise)
+  struct Cave { dvec3 p; vec3 out; float half; bool low = false; };   // (out: x, z out of the tunnel, y its rise; low: under a flat roof with snow on it)
   /// what the houses' windows mirror: our own village photographed all round from up to three spots, a row by day and a row by
   /// night each (textures/street_mirror.webp, tools/street_mirror.py). spot: where it was taken, w: how far off the houses stand
   void setStreetMirror(gfx::Texture t, const std::array<vec4, 3>& spots) { street_ = t; streetAt_ = spots; }

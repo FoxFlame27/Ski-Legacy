@@ -10,6 +10,8 @@
 // (PlayerSkier: drive.js placeRig), the taxi's fare and the other players in cars (CarSeatRef::Seated: taxi.js posePax,
 // remote.js carLegs).
 #pragma once
+#include <vector>
+#include <memory>
 #include "player/three_math.h"
 #include <glm/glm.hpp>
 #include <string>
@@ -48,6 +50,7 @@ struct CarTemplate {
   three::V3 steerC{0};
   double tilt = 0.38, rimR = 0.185;
   double gripR = 0, gripA = 0, gripT = 0;   // (the rim where your own hands hold it: out from the hub, along the column, half its thickness; 0: go by rimR)
+  std::shared_ptr<const std::vector<float>> rim;   // (the same all the way round, for a wheel with a flat bottom: 72 places clockwise from its own top, how far out the rim's outer edge is)
   /// from the seat hints (the steering wheel at the driver's x)
   static CarTemplate of(const CarSeats* S, double sizeY);
   /// the steering wheel as measured on the model (cars.js t.steering: carpeople.js and drive.js go by it, the seat hints'

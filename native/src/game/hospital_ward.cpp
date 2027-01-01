@@ -16,6 +16,7 @@
 namespace sl {
 
 namespace {
+constexpr double BED_LOOK = -0.12, BED_LOW = -0.20, BED_YAW = 1.15;   // (in bed: the look at first, the lowest, to the sides)
 // hospitalroom.js: the inside of the walls (the house is 15 x 12 m outside, its walls 0.2 m thick), the ceiling; the
 // way out; the beds (their heads to the back wall), the cabinet / chair side of each; a patient's hips
 constexpr struct { double x0 = -7.3, x1 = 7.3, z0 = -5.8, z1 = 5.8, H = 3.1; } IN;
@@ -242,7 +243,7 @@ void HospitalWard::enterNow() {
       blanketProp_ = int(rooms_.props.size());
       rooms_.props.push_back({blanket_, glm::translate(mat4(1), vec3(float(beds_[size_t(bed_)]), float(bedTops_[size_t(bed_)]), float(HIPS_Z))), dvec3(0), 0, false, vec2(0), false});
     }
-    yaw_ = 0; pitch_ = -0.3; tpYaw_ = PI; tpPitch_ = -0.45;   // (looking down along yourself to your feet)
+    yaw_ = 0; pitch_ = BED_LOOK; tpYaw_ = PI; tpPitch_ = -0.45;   // (looking down along yourself to your feet)
     wakeT_ = 0; flashT_ = 1.6; hasEye_ = false;
     update(0, false);
     SL_INFO("hospital ward: admitted to bed %d for %.0f s", bed_ + 1, left_);
@@ -328,9 +329,10 @@ void HospitalWard::update(double dt, bool input) {
         tpYaw_ = clamp(tpYaw_ - in.lookX() * sens, PI - 1.5, PI + 1.5);
         tpPitch_ = clamp(tpPitch_ - in.lookY() * sens, -1.2, -0.08);
       } else {
-        // lying back on the pillow: the head turns, the body stays; down far enough to see yourself
-        yaw_ = clamp(yaw_ - in.lookX() * sens, -1.35, 1.35);
-        pitch_ = clamp(pitch_ - in.lookY() * sens, -1.1, 0.95);
+        // lying back on the pillow: the head turns, the body stays (Jan 1 2027, the user: "when you look down you see your
+        // cushion when you're lying in the hospital bed, you shouldn't be able to look down")
+        yaw_ = clamp(yaw_ - in.lookX() * sens, -BED_YAW, BED_YAW);
+        pitch_ = clamp(pitch_ - in.lookY() * sens, BED_LOW, 0.95);
       }
     }
     // your own body lying in your bed: flat on the back, the head on the pillow toward the wall (poseBody)

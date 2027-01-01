@@ -269,8 +269,8 @@ void People::submit(Renderer& r, const dvec3& cam, int maxDraw, double view) {
     rig.setSkisVisible(p.skis || p.pack);
     switch (p.anim) {
       case PAnim::Idle: case PAnim::Wave: st.mode = RigMode::Idle; st.wave = p.anim == PAnim::Wave; break;
-      case PAnim::Walk: st.mode = RigMode::Walk; st.speed = S.speed > 0.2 ? S.speed : 1.3; break;
-      case PAnim::Run: st.mode = RigMode::Walk; st.speed = S.speed > 0.2 ? S.speed : 3.6; break;
+      case PAnim::Walk: case PAnim::Run:   // (the legs go as fast as the person does; not getting anywhere: it stands)
+        st.mode = S.speed > 0.12 ? RigMode::Walk : RigMode::Idle; st.speed = S.speed > 0.12 ? S.speed : 0; break;
       case PAnim::Ski: case PAnim::Tuck:
         st.mode = RigMode::Ski; st.speed = p.speed >= 0 ? p.speed : S.speed > 0.2 ? S.speed : 8;
         st.lean = p.lean; st.crouch = p.anim == PAnim::Tuck ? 0.21 : 0.3 + std::fabs(p.lean) * 0.25; st.tuck = p.anim == PAnim::Tuck;
@@ -593,7 +593,6 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
       if (const auto* T = scenery->treeAt(q.x, q.y, 1.0, false)) avoid(dvec2(T->x, T->z), dvec2(0), 1.0);
     }
   // (the crossing's red lamps: who can still stop does)
-  if (halt) if (const double h = halt(p, f); h < 1e8 && s.v * s.v < 2 * BRAKE * 0.9 * (std::max(0.0, h) + 1.5)) room = std::min(room, std::max(0.0, h) + 1.0);
   // the way to a point of its line a second or so ahead
   const double L = clampd(s.v * 1.0, 4.5, 15);
   const dvec2 to = line(std::min(double(n - 2), s.u + L), 0) - p;

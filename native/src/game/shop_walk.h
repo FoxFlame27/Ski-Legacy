@@ -45,6 +45,7 @@ public:
   // (tests)
   size_t count() const { return sites_.size(); }
   void debugEnter(size_t i, size_t door);
+  bool debugDoor(size_t i, size_t door, dvec3& p, double& yaw) const;   // (where you stand in front of it, looking away from it)
   void debugLeave() { door_ = 0; leave(true); }
   bool debugReady() const;
   const std::string& debugWhat(size_t i) const { return sites_[i].what; }
@@ -57,6 +58,7 @@ private:
   static const std::vector<Plan>& plans();
   double room(const Plan& p, double x, double y, dvec2* away) const;   // how far the nearest solid thing is (plan coordinates)
   bool outAt(const Site& s, size_t door, dvec3& p, double& yaw) const;
+  bool pushes(const dvec3& way);
   void enterNow(size_t site, size_t door);
   void leave(bool walked);
   void bring(const std::string& what);
@@ -70,6 +72,7 @@ private:
   int in_ = -1, door_ = 0;
   int64_t hidden_ = -1;
   int prevView_ = 0;
+  double pushT_ = 0, pushAt_ = -1, moved_ = -10;   // (pushing against a door: how long, last asked, when you last went through one)
 };
 
 } // namespace sl

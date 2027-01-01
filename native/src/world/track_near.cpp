@@ -58,7 +58,6 @@ double RailSweep::bedHeight(const Way& w, double s, double u, bool mid, double c
   if (!mid && !br) snow = std::max(snow, 0.075 * sm(1.75, 2.45, a) * (0.4 + 0.6 * std::min(1.0, c * 2)) * (1 - roofed(w, s)));
   if (mid) snow += c * 0.05 * sm(1.2, 1.9, a);
   snow = std::max(0.0, snow);
-  if (w.lane1 > w.lane0 && s > w.lane0 - 0.3 && s < w.lane1 + 0.3) { y = std::min(y, -0.20); snow = std::min(snow, 0.05); }   // (the runs' packed snow lies over it there)
   return y + snow;
 }
 
@@ -86,7 +85,7 @@ void RailSweep::initNear(gfx::Device& dev, const Transport& t, AssetManager& ass
     w.loop = true; w.seed = 17; ways_.push_back(w);
   }
   if (t.express.ok) {
-    Way w; w.line = &t.express.line; w.tunnels = &t.express.tunnels; w.bridges = &t.express.bridges; w.roofs = &t.express.covered; w.lane0 = t.express.lane.s0; w.lane1 = t.express.lane.s1; w.t = &t; w.seed = 29; w.to = t.express.trackOff;
+    Way w; w.line = &t.express.line; w.tunnels = &t.express.tunnels; w.bridges = &t.express.bridges; w.roofs = &t.express.covered; w.t = &t; w.seed = 29; w.to = t.express.trackOff;
     for (const Transport::Station& s : t.express.stations) w.stops.push_back({s.s - 104, s.s + 104});   // (their platforms are 240 m long)
     ways_.push_back(w);
   }

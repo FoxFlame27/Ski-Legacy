@@ -182,6 +182,8 @@ public:
   bool dollOn() const { return hadDoll_; }
   bool armsFolded() const { return s_[size_t(M_->b[RigModel::lArm])].x < 0.5; }
   bool polesHidden = false;
+  vec4 coatEdge{0};        // (engine/own_limbs.h coat)
+  bool legsOnly = false;   // (your own eyes, on skis: engine/own_limbs.h)
   /// random source (Math.random): the verify mode feeds the JS sequence
   std::function<double()> random;
   /// AI skiers' seeded style (aistate.js makeStyle; null = the player's own stance)
@@ -481,7 +483,7 @@ public:
   /// at the helicopter's controls, seen through your own eyes (game/heli_cockpit): your arms, lap and legs
   /// (shown: seen from outside through its panes instead, your whole figure in that seat)
   struct PilotSeat { bool on = false, shown = false; glm::dmat4 g{1}; std::shared_ptr<CabinShape> cabin; glm::dvec3 hip{0}, at[2] = {{0, 0, 0}, {0, 0, 0}}, along[2] = {{0, 1, 0}, {0, 1, 0}}, ahead[2] = {{0, 0, 1}, {0, 0, 1}}, ball[2] = {{0, 0, 0}, {0, 0, 0}}; } pilot;
-  struct CarSeat { bool on = false, inside = false, passenger = false; glm::dmat4 g{1}; CarTemplate t; double steer = 0; int seat = 1; } car;
+  struct CarSeat { bool on = false, inside = false, passenger = false; glm::dmat4 g{1}; CarTemplate t; double steer = 0, wheel = 0; int seat = 1; } car;   // (steer: the front wheels; wheel: the steering wheel itself)
   bool eyeRigOk = false;
   three::V3 eyeRig{0};
   bool loaded() const { return rig.ready(); }
@@ -523,6 +525,7 @@ public:
   RigState::Sled sledShape{three::V3(0.4, 0.67, 0.49), three::V3(0.33, -0.21, 0.27), 0.46, 0.2, 0};   // (snowmobile.js RIDER)
 private:
   std::shared_ptr<RigModel> model_;
+  bool woman_ = false;   // (which of the two characters: her jacket is the shorter one)
   std::shared_ptr<RigGear> gear_;
   std::shared_ptr<Model> dressed_;
   const Model& ownView(const Model& whole) const;

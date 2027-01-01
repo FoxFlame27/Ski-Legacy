@@ -125,15 +125,15 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-native
-          name: Ski Legacy native (latest build)
+          name: Ski Legacy (latest version, Mac + Windows + Linux)
           body: |
-            Latest native C++ build of Ski Legacy (commit ${{ github.sha }}): the port in native/ (see native/README.md).
+            The newest Ski Legacy for everyone to download (commit ${{ github.sha }}; the source is in native/).
             - **Ski-Legacy-Native-Mac.dmg**: open it and drag Ski Legacy into Applications (Apple silicon: M1 and newer,
               macOS 11+). Not signed: the first time right-click the app, Open, Open (or `xattr -cr "/Applications/Ski Legacy.app"`).
             - **Ski-Legacy-Native-Windows.zip**: unzip and run SkiLegacy.exe (Windows 10+, OpenGL 4.1).
             - **Ski-Legacy-Native-Linux.tar.gz**: untar and run ./ski-legacy.sh (x86_64, OpenGL 4.1).
-          prerelease: true
-          make_latest: false
+          prerelease: false
+          make_latest: true # (the release GitHub shows first; the old JS builds keep make_latest: false)
           files: |
             dist/Ski-Legacy-Native-Mac.dmg
             dist/Ski-Legacy-Native-Windows.zip

@@ -24,7 +24,7 @@ class RailBend;
 namespace platform { class Platform; }
 
 /// a tunnel's mouth: on the line's middle at the portal's plane, top of the rail; (fx, fz) points out of the tunnel
-struct TunnelMouth { dvec3 p; double fx, fz; bool express; double rise = 0; };   // (rise: metres up per metre out of it)
+struct TunnelMouth { dvec3 p; double fx, fz; bool express; double rise = 0, s = 0; bool low = false; };   // (rise: metres up per metre out of it; s: along the line; low: under a flat roof, world/ski_bridges)
 std::vector<TunnelMouth> tunnelMouths(const Line& L, const std::vector<Span>& tunnels, bool express);
 
 class RailSweep {
@@ -65,7 +65,7 @@ private:
   struct Chunk { std::shared_ptr<Model> bed, slab, detail, lining; dvec3 origin; dvec3 bmin, bmax; };
   struct Sleeper { dvec3 p; double yaw, pitch; bool concrete; float snow; };
   // ---- the track from close by (world/track_near.cpp): one way = one bed (the Express's two tracks lie on one)
-  struct Way { const Line* line = nullptr; const std::vector<Span>*tunnels = nullptr, *bridges = nullptr, *roofs = nullptr; double lane0 = 0, lane1 = 0; std::vector<Span> stops;   // (lane: where the runs cross it level)
+  struct Way { const Line* line = nullptr; const std::vector<Span>*tunnels = nullptr, *bridges = nullptr, *roofs = nullptr; std::vector<Span> stops;
     const Transport* t = nullptr; double to = 0, seed = 0; bool loop = false; };
   /// a piece's shape as it is worked out beside the game (0.4 s of work when a train sets off: it held up the picture)
   struct NearShape { Geo bed, top, body; dvec3 origin{0}; };

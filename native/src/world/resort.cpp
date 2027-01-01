@@ -13,6 +13,7 @@
 #include "world/gondola_station.h"
 #include "world/house_windows.h"
 #include "world/transport.h"
+#include "world/village_ends.h"
 #include "world/world.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -1053,7 +1054,7 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
           const dvec3 d = g - t.p;
           const double z = d.x * t.fx + d.z * t.fz, x = d.x * t.fz - d.z * t.fx;
           if (std::fabs(z) > 0.6 || std::fabs(x) > 7 || d.y < -3 || d.y > 12) continue;
-          if (dark) q = vec3(t.p - c.origin); else if (!t.express) q.y += 0.35f;
+          if (dark || (t.express && std::fabs(t.s - VILLAGE_MOUTH) < 2)) q = vec3(t.p - c.origin); else if (!t.express) q.y += 0.35f;
           std::memcpy(rawb.data() + i * 28, &q, 12);
           break;
         }

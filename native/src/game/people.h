@@ -209,7 +209,6 @@ public:
   /// they keep clear of each other, of you and of the trees, fall when they are hit, and get up again)
   const Scenery* scenery = nullptr;
   const SolidMap* solids = nullptr;
-  std::function<double(const dvec2&, const dvec2&)> halt;   // (somebody at p going that way: the metres to a closed barrier, 1e9: none)
   dvec3 playerVel{0};
   bool playerSkis = false;
   struct Bump { bool on = false; dvec3 push{0}; double speed = 0; } bump;   // this frame: somebody and you ran into each other

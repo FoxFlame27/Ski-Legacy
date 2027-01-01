@@ -69,6 +69,7 @@ struct VehicleModel {
   // off: where the driver's seat slides to and where the hands hold it (drive.js placeRig, carpeople.js)
   bool steerKnown = false;
   float steerTilt = 0.38f, steerRimR = 0.185f;
+  std::shared_ptr<const std::vector<float>> steerRim;   // (player/car_seat.h CarTemplate::rim)
   vec3 steerGrip{0};   // (the rim cut at a quarter to three, felt on its own triangles: its middle out from the hub and along the column, half its thickness)
   vec3 lampF{0.7f, 0.68f, 2.3f}, lampR{0.68f, 0.85f, -2.3f};   // a headlamp / tail lamp (right side; mirrored in x)
   const CarSpec* spec = nullptr;          // (the exported lamps: world/transport)

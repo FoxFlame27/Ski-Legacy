@@ -73,8 +73,9 @@ float slDay(vec3 rel, bool lining) {
     if (mode > 1.5) { day = max(day, falls * falls); continue; }
     if (lining) { falls = 1.0 - smoothstep(0.4, 17.0, max(deep, length(d) - uMouth[i].w - 3.0)); day = max(day, falls * falls); continue; }
     if (deep <= 0.4 || deep > 320.0) continue;
-    float y = d.y + deep * o.y;
-    if (abs(d.x * o.z - d.z * o.x) < uMouth[i].w + 0.3 + min(deep * 0.35, 20.0) && y > -1.2 - min(deep * 0.04, 5.0) && y < 7.4 + min(deep * 0.04, 5.0)) day = min(day, falls * falls);
+    float y = d.y + deep * o.y, crown = 7.4 + min(deep * 0.04, 5.0);
+    if (fract(uMouth[i + 1].w) > 0.1) crown = min(crown, 5.3 + 0.1 * deep);   // (a gallery with snow on its roof)
+    if (abs(d.x * o.z - d.z * o.x) < uMouth[i].w + 0.3 + min(deep * 0.35, 20.0) && y > -1.2 - min(deep * 0.04, 5.0) && y < crown) day = min(day, falls * falls);
   }
   return day;
 }
@@ -438,6 +439,7 @@ uniform mat4 uJoints[64];
 out vec4 vCutEye;                      // (the eye itself, there); w: how much it hangs on an arm (over 0) or a leg (under 0)
 uniform vec4 uCutArm, uCutLeg;         // (which joints those are: one bit each, sixteen to a number)
 uniform vec4 uCutShL, uCutShR, uCutUpL, uCutUpR;   // (each arm's shoulder, and its way down to the elbow)
+uniform float uCutArms;                // (1: no arms at all, folded away into the lid at the waist with the trunk)
 float limbOf(float joint) {
   int j = int(joint), w = j / 16, b = 1 << (j - w * 16);
   if (w > 3) return 0.0;
@@ -541,14 +543,15 @@ void main() {
     vCutEye.w = dot(aWeights, vec4(limbOf(aJoints.x), limbOf(aJoints.y), limbOf(aJoints.z), limbOf(aJoints.w)));
     // (your head turned: chest, shoulders and collar are folded flat into a lid at the waist. You look at a closed jacket
     // with your legs before it, never into one)
-    float k = vCutEye.w < -0.5 ? 0.0 : 1.0 - smoothstep(0.39, 0.41, vCutEye.w), lid = mix(0.02, -0.46, uCutJ.z), c = dot(vCut.xyz, uCutB.xyz);
+    float k = vCutEye.w < -0.5 ? 0.0 : uCutArms > 0.5 ? 1.0 : 1.0 - smoothstep(0.39, 0.41, vCutEye.w), lid = mix(0.02, -0.46, uCutJ.z), c = dot(vCut.xyz, uCutB.xyz);
     if (uCutJ.z > 0.0 && k > 0.0 && c > lid) {
       float t = clamp((c - lid) / max(-0.04 - lid, 0.02), 0.0, 1.0);
       p.xyz = uCutA.xyz + mix(vCut.xyz, (vCut.xyz - uCutB.xyz * c) * (1.0 - t) * (1.0 - t) + uCutB.xyz * (lid + 0.05 * t), k);
       n = mix(n, uCutB.xyz, k * min(1.0, t * 3.0));
     }
     // (and each sleeve is closed at the shoulder)
-    if (uCutJ.z > 0.0 && vCutEye.w > 0.39) {
+    if (uCutArms > 0.5 && vCutEye.w > 0.1) { p.xyz = uCutA.xyz + uCutB.xyz * (lid - 0.02); vCutEye.w = 1.0; }
+    else if (uCutJ.z > 0.0 && vCutEye.w > 0.39) {
       vec3 q = vCut.xyz + uCutA.xyz;
       bool r = distance(q, uCutShR.xyz) < distance(q, uCutShL.xyz);
       vec3 sh = r ? uCutShR.xyz : uCutShL.xyz, dn = r ? uCutUpR.xyz : uCutUpL.xyz;
@@ -714,6 +717,7 @@ in float vRkHG;
 in vec4 vCut;
 in vec4 vCutEye;
 uniform vec4 uCutA, uCutB, uCutJ;
+uniform vec4 uCutCoat;                 // (on skis, through your own eyes: x where the jacket ends on the body, yz a spot of its picture that is trousers)
 in vec4 vSnowOn;
 in vec3 vSnowP;
 #endif
@@ -1045,6 +1049,11 @@ void main() {
   if (vTint.a > 0.0 && uFlags3.x > 0.5 && uFlags3.x < 1.5) base.rgb = vTint.rgb;
   vec3 texel = vec3(1.0);
   if (uFlags.x > 0.5) { vec4 t = texture(uBase, vUV, uMisc3.x); texel = t.rgb; base *= t; }
+#ifdef SKINNED
+  // (Jan 1 2027, the user: "when you turn while skiing you still kinda see your jacket in 1st person mode": its lower edge lay
+  // over the boots as a bright strip. What is left of it there is the trousers' colour)
+  if (uCutCoat.x > 0.0 && vObj.y > uCutCoat.x) { texel = textureLod(uBase, uCutCoat.yz, 4.0).rgb; base.rgb = uBaseColor.rgb * texel; }
+#endif
   if (vTint.a > 0.0 && uFlags3.x > 2.5) base.rgb *= vTint.rgb;   // (3: a wheel's metal, the rim colour multiplied over it)
   else if (vTint.a > 0.0 && uFlags3.x > 1.5) {
     float red = smoothstep(0.04, 0.2, base.r - max(base.g, base.b) * 1.1);

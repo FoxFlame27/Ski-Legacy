@@ -165,7 +165,7 @@ bool PlayerSkier::load(AssetManager& assets, const std::string& colour, const st
   // (measured at the village plaza, like the JS's first rig at the origin)
   auto m = rigModel(assets, "skier_" + colour, [](double, double, double) { return 0.0; });
   if (!m) return false;
-  model_ = m;
+  model_ = m; woman_ = colour == "blue";
   gear_ = rigGear(assets, skiModel, true);
   rig = SkierRig();
   rig.init(model_, gear_, true, true, [](double, double, double) { return 0.0; });
@@ -499,8 +499,13 @@ void PlayerSkier::updateFpView(double dt, const Camera& cam, const Player& p, gf
       CabinDriver::Grip h[2];
       for (int i = 0; i < 2; i++) h[i] = {pilot.at[i], pilot.along[i], pilot.ahead[i]};
       fpHands_->driver.posePilot(dt, pilot.g, pilot.cabin, pilot.hip, h, pilot.ball);
-    } else fpHands_->driver.pose(dt, car.g, car.t, std::clamp(-car.steer * 3, -1.75, 1.75), 0);
+    } else fpHands_->driver.pose(dt, car.g, car.t, car.wheel, 0);
   }
+  // (Jan 1 2027, the user: "when you turn while skiing you still kinda see your jacket in first person mode": low in a turn the
+  // eye comes forward over the boots, and with the boots the whole jacket was drawn. On skis there are legs, boots and hands)
+  // (where the jacket ends on either of your two characters, and a spot of their pictures that is trousers: tools' measure)
+  rig.coatEdge = woman_ ? vec4(0.645f, 0.4176f, 0.4673f, 0) : vec4(0.865f, 0.7178f, 0.4917f, 0);
+  rig.legsOnly = o.skiing && !o.tow && state.change < 0 && state.reach <= 0.02;
   const glm::dquat cq = glm::dquat(glm::quat_cast(cam.basis));
   rig.updateFpView(dt, V3(cam.pos), cq, o, fpHands_ && fpHands_->armsLoaded());
 }

@@ -56,4 +56,45 @@ private:
   double t_ = 0, yaw_ = 0;
   dvec3 at_{0};
 };
+
+// SKI_LEGACY_DEBUG=shopdoor: the same doors on your own feet, with nothing but the key for walking: from 4 m in front of each
+// one straight in, turned round, and out again.
+class ShopDoorTest {
+public:
+  bool done = false;
+  std::string photo;
+  float forward = 0;   // (the walking key)
+  void frame(ShopWalk& s, Player& pl, double dt) {
+    photo.clear(); forward = 0;
+    if (done) return;
+    t_ += dt;
+    const std::string id = i_ < int(s.count()) ? s.debugWhat(size_t(i_)) + "_" + std::to_string(i_) + "d" + std::to_string(door_) : "";
+    auto next = [&]() { step_ = 0; t_ = 0; door_++; dvec3 p; double y; if (!s.debugDoor(size_t(i_), size_t(door_), p, y)) { door_ = 0; i_++; } };
+    if (i_ >= int(s.count())) { SL_INFO("[shopdoor] done, %d doors, %d bad", n_, bad_); done = true; return; }
+    switch (step_) {
+      case 0: {
+        if (!s.debugDoor(size_t(i_), size_t(door_), at_, yaw_)) { SL_INFO("[shopdoor] %s: BAD no place in front of it", id.c_str()); bad_++; next(); return; }
+        const dvec3 o(std::sin(yaw_), 0, std::cos(yaw_));
+        pl.setSkisOn(false); pl.teleport(at_.x + o.x * 3, at_.z + o.z * 3, yaw_ + PI); step_ = 1; t_ = 0; break;
+      }
+      case 1: if (t_ > 1.2) { std::string p; s.interact(p, false); photo = id + "_1"; say_ = p; step_ = 2; t_ = 0; } break;
+      case 2:
+        forward = 1;
+        if (s.inside()) { n_++; SL_INFO("[shopdoor] %s: '%s' walked in after %.1f s (prompt before: '%s')", id.c_str(), s.name().c_str(), t_, say_.c_str()); step_ = 3; t_ = 0; }
+        else if (t_ > 7) { n_++; bad_++; SL_INFO("[shopdoor] %s: BAD not in after 7 s, standing at %.2f, %.2f, %.2f, %.2f m from the door", id.c_str(), pl.pos.x, pl.pos.y, pl.pos.z, std::hypot(pl.pos.x - at_.x, pl.pos.z - at_.z)); photo = id + "_stuck"; next(); }
+        break;
+      case 3: if (t_ > 1.4) { photo = id + "_2"; pl.teleport(pl.pos.x, pl.pos.z, yaw_); step_ = 4; t_ = 0; } break;
+      case 4:
+        forward = t_ > 0.3 ? 1.f : 0.f;
+        if (!s.inside()) { SL_INFO("[shopdoor] %s: out again after %.1f s at %.1f, %.2f, %.1f", id.c_str(), t_, pl.pos.x, pl.pos.y, pl.pos.z); next(); }
+        else if (t_ > 7) { bad_++; SL_INFO("[shopdoor] %s: BAD not out after 7 s, standing at %.2f, %.2f, %.2f", id.c_str(), pl.pos.x, pl.pos.y, pl.pos.z); photo = id + "_stuckin"; s.debugLeave(); next(); }
+        break;
+    }
+  }
+private:
+  int i_ = 0, door_ = 0, step_ = 0, n_ = 0, bad_ = 0;
+  double t_ = 0, yaw_ = 0;
+  dvec3 at_{0};
+  std::string say_;
+};
 } // namespace sl

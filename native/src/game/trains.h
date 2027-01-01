@@ -233,8 +233,6 @@ public:
   std::string doorsLog() const { if (!ride_.on) return "not riding"; const Train& t = trains_[size_t(ride_.train)]; return "at " + std::to_string(t.st.at) + ", doors " + std::to_string(t.doors).substr(0, 4) + ", " + std::to_string(int(t.st.speed * 3.6)) + " km/h"; }
   /// (multiplayer) a train for `to` stands at `from` for 4 s more: check before paying
   bool trainReady(int from, int to) const;
-  /// a train is between s0 and s1 of the line, or will be in so many seconds (the crossing at the village)
-  bool comes(double s0, double s1, double ahead) const;
   /// express.js drawInfo(): the cabin's info screens (over the cab door and on the rear wall) show the trip you ride:
   /// LEGACY EXPRESS -> the destination, the speed, NEXT STOP / NOW / DEPARTING, the line with its stops (the part
   /// behind you red). A 512 x 128 canvas redrawn when the next stop, the speed (5 km/h steps) or the stop changes.

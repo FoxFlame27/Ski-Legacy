@@ -147,6 +147,8 @@ public:
   bool shifting() const { return d_.shiftT > 0; }
   bool hornOn() const { return d_.horn; }
   double steerAngle() const { return d_.on ? at_.steer : d_.steer; }
+  /// how far the steering wheel itself is turned (clockwise from the seat, whole turns too)
+  double wheelAngle() const { return wheelA_; }
   std::string carName() const { return d_.on ? parked[size_t(d_.e)].name : std::string(); }
   /// the wheels' roll angle (rad), integrated from the speed along the car (drive.js wheel spin)
   double wheelSpin() const { return wheelSpin_; }
@@ -199,6 +201,7 @@ public:
     uint64_t uid = 0;                  // (its dented model's key)
   };
   std::vector<Parked> parked;
+  glm::dmat4 parkedMatrix(const Parked& e) const;   // (car -> world, as it stands)
   /// (Phase 5, impound.js lockReason) a car of yours that doesn't let you in: the reason shown, "" when free
   std::function<std::string(const Parked&)> locked;
 
@@ -222,7 +225,6 @@ private:
   void springs(double dt);
   void wheelsAt(dvec2 at[4], double ground[4], double* line = nullptr) const;
   void settle();
-  glm::dmat4 parkedMatrix(const Parked& e) const;
   void placeCamera(double dt, const DriveFrameInput& in);
   void unstuck();
   void unflip();
@@ -265,6 +267,7 @@ private:
   CarSprings body_;            // the body over its wheels
   /// where it is after a step, and (at_) in this picture: between the last two
   struct Pose { double x = 0, y = 0, z = 0, yaw = 0, pitch = 0, roll = 0, over = 0, steer = 0; double wheel[4] = {0, 0, 0, 0}; } was_, is_, at_;
+  double wheelA_ = 0, wheelV_ = 0;   // (the steering wheel)
   Pose now() const;
   void snap() { was_ = is_ = at_ = now(); }
   double icy_ = 0, hour_ = 12;
@@ -275,7 +278,7 @@ private:
   bool camPlaced_ = false, camReady_ = false, lookBackPrev_ = false, eyeRigOk_ = false;
   dvec3 eyeRig_{0};
   double wheelSpin_ = 0;
-  struct Blow { double t = -1e9, dv = 0, paid = 0, dent = -1e9, bang = -1e9; } blow_;   // (the blow it is in: a rail's comes in many steps)
+  struct Blow { double t0 = 0, in = 0; double t = -1e9, dv = 0, paid = 0, dent = -1e9, bang = -1e9; } blow_;   // (the blow it is in: a rail's comes in many steps)
   /// the ground under the car at (x, z): pressed against a guard rail, the road beside it, not the bank of snow behind the beam
   double footing(double x, double z, double y) const;
   dvec3 scrapeAt_{0}, scrapeN_{0};

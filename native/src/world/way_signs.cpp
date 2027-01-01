@@ -17,13 +17,13 @@ struct Place { const char* name; double x, z; std::vector<Arm> arms; };
 const std::vector<Place>& places() {
   static const std::vector<Place> P = {
       {"Dorfplatz", -13.0, -4.0, {{Train, -112, 3}, {Gondola, 153, 1}, {Rack, 13, 9}}},
-      {"Westzeile", -24.8, -10.0, {{Train, -92, 3}, {Square, 66, 1}, {Gondola, 180, 1}}},
+      {"Westzeile", -24.8, -10.0, {{Train, -92, 3}, {Rack, 66, 10}, {Gondola, 180, 1}}},
       {"Bahnhofstiege", -12.2, -45.9, {{Train, -163, 3}, {Gondola, 117, 1}, {Square, 123, 1}}},
       {"Dorfstrasse", 7.5, 38.0, {{Train, -157, 4}, {Square, -157, 1}, {Gondola, -157, 2}, {Rack, 18, 8}}},
-      {"Sonnenhang", -105.1, -28.9, {{Train, -146, 2}, {Square, 62, 1}}},
-      {"Hangweg", -125.2, -55.4, {{Train, -159, 1}, {Square, 45, 2}}},
-      {"Bahnhofweg", -152.2, -105.3, {{Train, -149, 1}, {Square, 45, 3}}},
-      {"Bahnhof", -185.1, -136.9, {{Square, 65, 3}, {Gondola, 65, 4}}},
+      {"Sonnenhang", -105.1, -28.9, {{Train, -146, 2}, {Square, 62, 1}, {Rack, 62, 10}}},
+      {"Hangweg", -125.2, -55.4, {{Train, -159, 1}, {Square, 45, 2}, {Rack, 45, 11}}},
+      {"Bahnhofweg", -152.2, -105.3, {{Train, -149, 1}, {Square, 45, 3}, {Rack, 45, 12}}},
+      {"Bahnhof", -185.1, -136.9, {{Rack, 65, 12}, {Square, 65, 3}, {Gondola, 65, 4}}},
       {"Marktgasse", 25.6, -0.1, {{Train, -110, 4}, {Square, -103, 1}, {Rack, -74, 9}}},
       {"Adlerhornweg", 88.7, 16.9, {{Square, -83, 2}, {Train, -83, 5}, {Rack, -83, 10}}},
   };

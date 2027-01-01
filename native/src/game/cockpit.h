@@ -63,6 +63,7 @@ private:
     std::shared_ptr<Model> insideWheel;           // its steering wheel, round its centre
     Screen s[20];
     std::shared_ptr<Model> panels;            // the glass and the painted faces
+    std::shared_ptr<Model> badge;   // (on insideWheel's hub)
     std::shared_ptr<Model> trim, wheelTrim;   // (the Model 3: vents, seams, the steering wheel's scroll wheels; the RS 6: the rings on its hub)
     std::array<vec3, NCOL> col;
     vec3 ambient{0};

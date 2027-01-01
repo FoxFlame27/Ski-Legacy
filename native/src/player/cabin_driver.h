@@ -5,6 +5,7 @@
 #include "core/math.h"
 #include "engine/model.h"
 #include "player/car_seat.h"
+#include "player/wheel_hands.h"
 #include <memory>
 #include <string>
 #include <vector>
@@ -21,7 +22,7 @@ public:
   bool ok() const { return glove_[0] && glove_[1] && body_; }
   /// linear colours: the jacket, the trousers, the gloves (no darker and no lighter than that)
   void setColours(const vec3& jacket, const vec3& trousers, const vec3& glove, float least = 0.145f, float most = 0.19f);
-  /// g: the car's frame, turn: the steering wheel's angle about its column (as drawn)
+  /// g: the car's frame, turn: the steering wheel's angle about its column (as drawn: clockwise from the seat, whole turns too)
   void pose(double dt, const glm::dmat4& g, const CarTemplate& t, double turn, double lat);
   /// at the controls of a helicopter: g its frame, the hips, the two grips (left first: the middle of the fist, the rod's
   /// way through it with the thumb's end up, the way the knuckles look), the balls of the feet
@@ -38,17 +39,20 @@ public:
   bool shown() const { return shown_; }
 
 private:
-  void hand(int i, const dvec3& sh, const dvec3& grip, const glm::dmat3& B, const dvec3& pole, double dt, std::vector<glm::dmat4>& J);
+  void hand(int i, const dvec3& sh, const dvec3& grip, const glm::dmat3& B, const dvec3& pole, double dt, std::vector<glm::dmat4>& J, double quick = 12, double wrist = 0.7);
   void leg(int i, const dvec3& H, const dvec3& ankle, const dvec3& pole, std::vector<glm::dmat4>& J) const;
   void dress(const CabinShape& c);
   void finish(const std::vector<glm::dmat4>& J, const glm::dmat4& g);
   bool tried_ = false, set_ = false, shown_ = false;
+  std::shared_ptr<Model> open_[2][2];   // (the gloves half open and open: on their way from one place of the rim to the next)
+  int opened_[2] = {0, 0};
+  WheelHands hands_;
   std::shared_ptr<Model> glove_[2], body_, sleeves_, thin_[2];   // (sleeves_: the jacket's two arms alone, for takeArms; thin_: the gloves closed on a thin stick)
   bool outdoors_ = false;
   std::shared_ptr<CabinShape> shape_;   // (the cabin round it, with the place of its hips)
   std::string car_;
   glm::dmat4 g_{1}, gloveM_[2] = {glm::dmat4(1), glm::dmat4(1)};
-  double phi_[2] = {0, 0}, alpha_[2] = {0, 0};
+  double alpha_[2] = {0, 0};
   Pose pose_;
 };
 

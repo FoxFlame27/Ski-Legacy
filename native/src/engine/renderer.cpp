@@ -1197,7 +1197,7 @@ void Renderer::beginFrame(const Camera& cam, const Lighting& L, const dvec3& foc
   for (int i = 0; i < 4; i++) fb.mouth[i] = vec4(0);
   for (int i = 0; i < std::min(2, int(caves_.size())); i++) {
     fb.mouth[i * 2] = vec4(vec3(caves_[size_t(i)].p - cam_.pos), caves_[size_t(i)].half);
-    fb.mouth[i * 2 + 1] = vec4(caves_[size_t(i)].out, caveIn_ ? 2.f : 1.f);
+    fb.mouth[i * 2 + 1] = vec4(caves_[size_t(i)].out, (caveIn_ ? 2.f : 1.f) + (caves_[size_t(i)].low ? 0.25f : 0.f));   // (a quarter more: a low roof, the gallery's)
   }
   fb.cave = vec4(caveLight_, 0);
   dev_->updateBuffer(frameUbo_, &fb, sizeof fb);
@@ -1710,11 +1710,13 @@ void Renderer::drawItem(const Item& it, bool shadowPass, gfx::PipelineState& ps,
     if (it.cut) {   // (how far your head is turned to the side, 0..1: engine/shaders.h, your own shoulders)
       const vec3 f = cam_.forward(), b(it.model[2]);
       const float t = std::fabs(std::atan2(f.x * b.z - f.z * b.x, f.x * b.x + f.z * b.z));
-      j.z = glm::smoothstep(0.5f, 0.95f, t);
+      j.z = std::max(glm::smoothstep(0.5f, 0.95f, t), ownLimbs.legsOnly);
     }
     dev_->setVec4("uCutA", glm::value_ptr(c[0])); dev_->setVec4("uCutB", glm::value_ptr(c[1])); dev_->setVec4("uCutJ", glm::value_ptr(j));
     dev_->setVec4("uCutArm", glm::value_ptr(ownLimbs.arms)); dev_->setVec4("uCutLeg", glm::value_ptr(ownLimbs.legs));
     dev_->setVec4("uCutShL", glm::value_ptr(ownLimbs.shoulder[0])); dev_->setVec4("uCutShR", glm::value_ptr(ownLimbs.shoulder[1]));
+    dev_->setVec4("uCutCoat", glm::value_ptr(it.cut && ownLimbs.legsOnly > 0.5f ? ownLimbs.coat : none[0]));
+    dev_->setFloat("uCutArms", it.cut && ownLimbs.legsOnly > 0.5f ? 1.f : 0.f);
     dev_->setVec4("uCutUpL", glm::value_ptr(ownLimbs.along[0])); dev_->setVec4("uCutUpR", glm::value_ptr(ownLimbs.along[1]));
   }
   if (it.skinned && it.joints) dev_->setMat4("uJoints[0]", glm::value_ptr((*it.joints)[0]), int(std::min<size_t>(64, it.joints->size())));

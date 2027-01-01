@@ -93,6 +93,7 @@ private:
     int knocks = 0;
     bool crash = false, late = false;
     dvec3 walkPos{0};
+    double walkYaw = 0;   // (the way the guest walks: round to the door, away from the car)
   } fare_;
   double nextFareT_ = 0;
   std::string say_;

@@ -167,6 +167,8 @@ public:
   bool liftSeat = false;  // (on a chairlift or in a gondola: the first-person eye clear of your own collar, your whole body in view)
   double liftPitch = 0;   // (how far down you look when you look ahead there: the safety bar and your hands on it in the picture)
   bool towed = false;  // (on a button lift: the first-person eye stays over the boots)
+  /// where the stick or the keys push you on foot (world x, z; its length how hard)
+  dvec2 walkWish() const { return mode == PlayerMode::Walk ? walkWish_ : dvec2(0); }
   double fpBack = 0;   // (first person) how far the eye sits behind the posed head on skis
   double speed() const { return glm::length(vel); }
   // (the skier rig's feed, player.js update(): skier_rig / player_skier.cpp)
@@ -261,6 +263,7 @@ private:
   bool steepWarned_ = false;
   bool fallAir_ = false;
   // camera
+  dvec2 walkWish_{0};
   double camYaw_ = 0, camPitch_ = -0.12, camDist_ = 4.6, lookYaw_ = 0, lookPitch_ = 0, camRoll_ = 0;
   dvec3 camPos_{0, 3, 6}, camLook_{0}, camFocus_{0};
   double camFocusY_ = 0;

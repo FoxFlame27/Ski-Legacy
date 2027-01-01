@@ -21,6 +21,26 @@
 
 namespace sl {
 
+// how far out a steering wheel's rim reaches, all the way round (72 places clockwise from its top): p in the wheel's own frame,
+// round its centre; only what lies near `along` the column counts
+std::shared_ptr<const std::vector<float>> rimRound(const std::vector<std::pair<const vec3*, size_t>>& parts, float tilt, float along) {
+  const vec3 A(0, -std::sin(tilt), std::cos(tilt)), U = glm::normalize(glm::cross(A, vec3(1, 0, 0)));
+  std::vector<float> out(72, 0.f);
+  for (const auto& [p, n] : parts) for (size_t i = 0; i < n; i++) {
+    const float a = glm::dot(p[i], A);
+    if (std::fabs(a - along) > 0.03f) continue;
+    const float x = -p[i].x, y = glm::dot(p[i], U), r = std::hypot(x, y);
+    if (r < 0.11f || r > 0.25f) continue;
+    const int k = int(std::lround(std::atan2(x, y) / float(2 * PI) * 72)) + 72;
+    for (int q = -1; q <= 1; q++) { float& o = out[size_t((k + q) % 72)]; o = std::max(o, r); }
+  }
+  for (float v : out) if (v < 0.11f) return nullptr;
+  std::vector<float> even(72);
+  for (size_t k = 0; k < 72; k++) even[k] = (out[(k + 71) % 72] + 2 * out[k] + out[(k + 1) % 72]) / 4;
+  return std::make_shared<const std::vector<float>>(std::move(even));
+}
+
+
 namespace {
 // cars.js carTemplate: real glass turned plain tinted glass (no transmission pass), tail-light glass red, lamps clear
 Material glassMat(bool red, bool clear) {
@@ -1277,6 +1297,9 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
       if (out > 0.13f && out < 0.24f && hi - lo > 0.015f && hi - lo < 0.075f) {
         const float half = std::clamp((hi - lo) / 2, 0.013f, 0.024f);
         vm.steerGrip = vec3(out - half, (lo + hi) / 2, half);
+        std::vector<std::pair<const vec3*, size_t>> all;
+        for (const Geo& g : parts[5]) all.push_back({g.pos.data(), g.pos.size()});
+        vm.steerRim = rimRound(all, sp->steerTilt, vm.steerGrip.y);
       }
       SL_INFO("vehicles: %s: the rim's middle %.1f cm out (said to be %.1f), %.1f cm along the column, %.0f mm thick", m.name.c_str(), double(vm.steerGrip.x) * 100, double(sp->steerRimR) * 100, double(vm.steerGrip.y) * 100, double(hi - lo) * 1000);
     }

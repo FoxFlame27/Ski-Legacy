@@ -1039,7 +1039,8 @@ void SkierRig::poseFootClassic(double dt, const RigState& st, const V3& fwd, con
     along *= move; up *= move; pitch *= move;
     const double fr = std::max(0.0, -side * w);
     along += 0.07 * fr; pitch -= 0.06 * fr;
-    if (lv && ges_.type == Stamp) up += 0.055 * ges_.w * std::max(0.0, std::sin(ges_.t * 9 + i * PI));   // (stamping the cold out)
+    // (Jan 1 2027, the user: "at some places people also walk on the spot, like in the hospital": people standing about stamped
+    // the cold out of their feet, left, right, left: that looked like walking without getting anywhere. They stand now)
     const double lateral = side * lerp(0.085, 0.045, run) * lerp(1.18, 1.0, move) + side * (0.015 + 0.02 * fr) * (1 - move);
     if (g.stepUp > 0.001) up += 0.045 * g.stepUp * std::max(0.0, std::sin(g.turn * 5.2 + i * PI));   // (stepping round on the spot)
     V3 fp = root + lf * along + lr * lateral;
@@ -2595,6 +2596,8 @@ void SkierRig::writePose(Pose& out) const {
     const auto& J = md.skins[0].joints;
     for (size_t j = 0; j < J.size(); j++) { if (J[j] == nk) out.cut[2].x = float(j); if (J[j] == hd) out.cut[2].y = float(j); }
     ownLimbs = {};
+    ownLimbs.legsOnly = legsOnly ? 1.f : 0.f;
+    ownLimbs.coat = coatEdge;
     for (int s = 0; s < 2; s++) {
       const int a0 = M_->b[s ? RigModel::rArm : RigModel::lArm], a1 = M_->b[s ? RigModel::rFore : RigModel::lFore];
       if (a0 < 0 || a1 < 0) continue;

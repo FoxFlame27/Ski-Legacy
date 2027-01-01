@@ -5,6 +5,7 @@
 #include "engine/asset_manager.h"
 #include "world/rail_sweep.h"
 #include "world/transport.h"
+#include "world/village_ends.h"
 #include <algorithm>
 #include <cmath>
 
@@ -17,7 +18,7 @@ std::vector<TunnelMouth> tunnelMouths(const Line& L, const std::vector<Span>& tu
     const Line::P p = L.at(e ? t.s1 : t.s0);
     const double k = e ? 1 : -1, n = std::hypot(p.dx, p.dz);
     const double s = e ? t.s1 : t.s0, q = L.at(s + k * 6).y;
-    out.push_back({dvec3(p.x, p.y, p.z), p.dx / n * k, p.dz / n * k, express, std::clamp((q - p.y) / 6, -0.4, 0.4)});
+    out.push_back({dvec3(p.x, p.y, p.z), p.dx / n * k, p.dz / n * k, express, std::clamp((q - p.y) / 6, -0.4, 0.4), s});
   }
   return out;
 }
@@ -30,6 +31,7 @@ void RailSweep::buildPortals(const Transport& t, AssetManager& assets) {
     auto m = assets.model(k ? "rail/portal_two" : "rail/portal_one", o);
     if (!m) continue;
     for (const TunnelMouth& w : k ? tunnelMouths(t.express.line, t.express.tunnels, true) : tunnelMouths(t.rail.line, t.rail.tunnels, false)) {
+      if (w.express && std::fabs(w.s - VILLAGE_MOUTH) < 2) continue;   // (a gallery stands in front of it: world/ski_bridges)
       // (its frame: z out of the tunnel, y up, x = y x z)
       mat4 R(1);
       R[0] = vec4(float(w.fz), 0, float(-w.fx), 0); R[2] = vec4(float(w.fx), 0, float(w.fz), 0);

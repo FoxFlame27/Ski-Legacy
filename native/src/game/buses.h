@@ -108,7 +108,8 @@ public:
   std::string debugFleet() const;
   std::string debugRide() const;
   /// (multiplayer) the others about, on foot / on skis (ped) or in their cars: the buses stop for them too
-  struct ExtraOb { double x, y, z, yaw, hw, hd, v; bool ped; };
+  /// (gate: not a thing but a line to wait at, only for those who come towards its yaw)
+  struct ExtraOb { double x, y, z, yaw, hw, hd, v; bool ped; bool gate = false; };
   std::vector<ExtraOb> extraObs;
   struct RideState { dvec3 seat{0}, fwd{0, 0, 1}; std::string hint; bool arrived = false; dvec3 exit{0}; };   // exit: x, z, heading
   RideState rideState() const;
@@ -152,7 +153,7 @@ private:
   struct Pose { dvec3 pos; double yaw, pitch; };
   struct Bus;
   /// everything a bus must not drive through (bus.js obstacles()), gathered once per update
-  struct Ob { double x, y, z, yaw, hw, hd, v; enum Kind : uint8_t { Car, You, Ped, BusK } kind; int fleet, car, park; bool hasY, drive; bool uturn = false; };
+  struct Ob { double x, y, z, yaw, hw, hd, v; enum Kind : uint8_t { Car, You, Ped, BusK } kind; int fleet, car, park; bool hasY, drive; bool uturn = false, gate = false; };
   void gather(const dvec3& player, double dt, Drive* you, Traffic* traffic);
   Pose place(const Leg& t, double s, double shift = 0, double shiftV = 0, double v = 0) const;
   double clearAhead(const Leg& t, Bus& r, double dt, double want, int self, bool probe = false);

@@ -83,12 +83,12 @@ void SkierRig::gestureLayer(const V3& fwd, const V3& right) {
       rotateWorld(b[RigModel::spine1], UP, 0.22 * std::sin((t / G.dur) * PI * 2) * w);
       rotateWorld(b[RigModel::head], UP, 0.6 * std::sin((t / G.dur) * PI * 2) * w);
       break;
-    case Stamp:   // (the feet are poseFootClassic's; the shoulders come up against the cold)
+    case Stamp:   // (the shoulders come up against the cold, the feet stand)
       for (int i = 0; i < 2; i++) {
         const double s = i == 0 ? -1 : 1;
         rotateWorld(b[i == 0 ? RigModel::lSh : RigModel::rSh], fwd, s * -0.1 * w);
         const V3 sh = wpos(b[i == 0 ? RigModel::lArm : RigModel::rArm]);
-        arm(i, sh + UP * (-R.armLen * 0.8) + fwd * (0.12 + 0.05 * std::sin(t * 9 + i * PI)) + right * (s * 0.12), right * s * 0.4 + fwd * (-1.0), fwd * 0.5 + UP * (-0.8), right * (-s));
+        arm(i, sh + UP * (-R.armLen * 0.8) + fwd * 0.12 + right * (s * 0.12), right * s * 0.4 + fwd * (-1.0), fwd * 0.5 + UP * (-0.8), right * (-s));
       }
       break;
     case Wave: {

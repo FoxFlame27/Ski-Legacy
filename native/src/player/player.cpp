@@ -747,6 +747,7 @@ void Player::walkTick(double dt, const PlayerControls& c) {
   dvec3 cf = view == View::First ? dvec3(std::sin(yaw), 0, std::cos(yaw)) : dvec3(-std::sin(yaw), 0, -std::cos(yaw));
   dvec3 cr = glm::cross(cf, dvec3(0, 1, 0));
   dvec3 dir = cf * fw + cr * sd;
+  walkWish_ = dvec2(dir.x, dir.z);
   dvec3& p = pos;
   double feetY = p.y - footJumpY;
   const dvec3 was = p;

@@ -52,7 +52,8 @@ bool boxesTouch(const Obb& A, const Obb& B, BoxHit& h) {
 
 /// per cent of the car a blow costs that changes its speed by dv m/s at once
 double costs(double dv) {
-  static const double T[][2] = {{0, 0}, {10, 0}, {20, 1}, {35, 4}, {50, 9}, {70, 19}, {100, 40}, {130, 72}, {150, 100}};
+  // (Jan 1 2027, the user: "cars break way too early": a good deal tougher, a blow at 100 km/h takes a fifth of it)
+  static const double T[][2] = {{0, 0}, {18, 0}, {35, 1}, {50, 3}, {70, 8}, {100, 20}, {130, 38}, {160, 60}, {200, 100}};
   const double k = dv * 3.6;
   for (size_t i = 1; i < sizeof T / sizeof T[0]; i++) if (k < T[i][0]) return T[i - 1][1] + (T[i][1] - T[i - 1][1]) * (k - T[i - 1][0]) / (T[i][0] - T[i - 1][0]);
   return 100;
@@ -377,10 +378,15 @@ void Drive::blow(double dvx, double dvz, double into, double x, double z, Vehicl
   body_.vRoll += clamp((dvx * fz - dvz * fx) * 0.11, -2.2, 2.2);
   shake_ = std::max(shake_, std::min(1.0, dv / 13));
   const bool fresh = now_ - blow_.t > 0.35;
-  if (fresh) blow_ = Blow{};
+  if (fresh) { blow_ = Blow{}; blow_.t0 = now_; }
   blow_.t = now_;
-  blow_.dv += std::max(0.0, dv - 0.12) * harm;   // (under ~1.5 g it is only pressed against something)
-  const double c = costs(blow_.dv);
+  // only the impact itself: the speed it came in with, never more than that, and nothing at all from a car that stands
+  // against something or is driven along it (Jan 1 2027, the user: "I crashed into the guard rails and stayed there and the
+  // damage kept going up": every push of the bent rail had been counted as a blow of its own)
+  blow_.in = std::max(blow_.in, into);
+  if (into > 1.5 && (fresh || now_ - blow_.t0 < 1.2)) blow_.dv += std::max(0.0, dv - 0.12) * harm;
+  // (a rail gives way in steps too small to count one by one: there it is the speed it was met with, a little less than a wall's)
+  const double c = costs(std::min(on == On::Rail ? std::max(blow_.dv, blow_.in * 0.85) : blow_.dv, blow_.in * 1.15 * harm));
   if (c > blow_.paid) { e.damage = std::min(100.0, e.damage + c - blow_.paid); blow_.paid = c; }
   // how hard it feels: what stands fast stops it at once, a rail over a few tenths of a second
   const double hard = (on == On::Rail ? into * 0.8 : dv) * 3.6;

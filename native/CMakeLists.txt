@@ -46,7 +46,7 @@ target_compile_definitions(ski_legacy PRIVATE
   GLM_FORCE_XYZW_ONLY GLM_ENABLE_EXPERIMENTAL
   $<$<BOOL:${WIN32}>:NOMINMAX _CRT_SECURE_NO_WARNINGS>)
 if(MSVC)
-  target_compile_options(ski_legacy PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8 /wd4100 /wd4244 /wd4267 /wd4305)
+  target_compile_options(ski_legacy PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8 /bigobj /wd4100 /wd4244 /wd4267 /wd4305)
 else()
   target_compile_options(ski_legacy PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
 endif()

@@ -571,7 +571,7 @@ std::vector<SledSeen> MpView::sleds(const Multiplayer& mp) const {
 void MpView::addDraw(const Multiplayer& mp, VehicleDraw& vd, const VehicleModels& vm, const Model* sled, const glm::mat4& sledFit,
                      const dvec3& cam, const std::string& interior) const {
   if (!interior.empty()) return;   // (cars and sleds are outdoors)
-  auto car = [&](const Json& cfg, const dvec3& p, double yaw, double roll, bool wreck, uint64_t key) {
+  auto car = [&](const Json& cfg, const dvec3& p, double yaw, double roll, bool wreck, uint64_t key, Roll* at = nullptr) {
     const VehicleModel* m = vm.car(str(cfg, "id"));
     if (!m || !m->ok()) return;
     double d = std::hypot(p.x - cam.x, p.z - cam.z);
@@ -586,7 +586,20 @@ void MpView::addDraw(const Multiplayer& mp, VehicleDraw& vd, const VehicleModels
       else if (cfg.contains("dents")) dents = unpackDents(cfg["dents"]);
       if (!dents.empty()) m = vm.dented(m, key ^ (wreck ? 0x5752ull : 0), dents);
     }
-    vd.addCar(*m, M, d < 70 ? 0 : 1, paintColor(str(cfg, "paint")), 0, 0, 0, rimColor(str(cfg, "rims")));   // (Phase 7: their paint)
+    if (at) {   // (Jan 2 2027: driven: its wheels roll and steer the way it really goes, and its wipers run when it snows)
+      const dvec3 go = p - at->p;
+      const double ds = go.x * std::sin(yaw) + go.z * std::cos(yaw);
+      if (glm::dot(go, go) > 8 * 8) at->steer = 0;   // (just got in, or a jump)
+      else if (std::fabs(ds) > 0.004) {
+        const double want = std::clamp(std::atan(2.7 * std::remainder(yaw - at->yaw, 2 * PI) / ds), -0.6, 0.6);
+        at->run += ds;
+        at->steer += (want - at->steer) * (1 - std::exp(-std::fabs(ds) / 0.9));
+      }
+      if (std::fabs(ds) > 0.004 || glm::dot(go, go) > 0.01) { at->p = p; at->yaw = yaw; }
+    }
+    vd.driven = at && !wreck;
+    vd.addCar(*m, M, d < 70 ? 0 : 1, paintColor(str(cfg, "paint")), at ? at->run / 0.34 : 0, at ? at->steer : 0, 0, rimColor(str(cfg, "rims")));   // (Phase 7: their paint)
+    vd.driven = false;
   };
   for (const auto& [id, r] : mp.players) {
     // their car: driven (the presence row is its pose) or parked where they left it
@@ -597,7 +610,7 @@ void MpView::addDraw(const Multiplayer& mp, VehicleDraw& vd, const VehicleModels
       double yaw;
       const uint64_t key = std::hash<std::string>()(std::to_string(id) + "|" + str(cfg, "plate"));
       const bool wreck = v.value("wreck", false) || (r.ok && (r.flags & net::F::wreck));
-      if (r.ok && (r.flags & net::F::car) && r.interior.empty()) car(cfg, r.sm, r.smYaw, std::clamp(r.lean, -3.2, 3.2), wreck, key);
+      if (r.ok && (r.flags & net::F::car) && r.interior.empty()) car(cfg, r.sm, r.smYaw, std::clamp(r.lean, -3.2, 3.2), wreck, key, &rolls_[int(id)]);
       else if (atOf(v, p, yaw)) car(cfg, p, yaw, 0, wreck, key);
     }
     // their other cars parked in the world

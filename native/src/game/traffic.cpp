@@ -894,7 +894,9 @@ void Traffic::addDraw(VehicleDraw& draw, const dvec3& cam) const {
     double d = std::hypot(c.x - cam.x, c.z - cam.z);
     if (d > SHOW_R) continue;
     glm::dmat4 M = glm::translate(glm::dmat4(1), dvec3(c.x, c.y, c.z)) * glm::rotate(glm::dmat4(1), c.yaw, dvec3(0, 1, 0)) * glm::rotate(glm::dmat4(1), c.pitch, dvec3(1, 0, 0));
+    draw.driven = c.mode != Car::Mode::Parked && c.mode != Car::Mode::Wreck;
     draw.addCar(*c.vm, M, d < LOD_R ? 0 : 1, paintForIndex(uint32_t(&c - list.data())), c.odo / 0.34, c.steer);
+    draw.driven = false;
   }
 }
 

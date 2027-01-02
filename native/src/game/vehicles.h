@@ -203,6 +203,7 @@ public:
   /// how thick the snow falls, the time and where you look from: the wipers of the cars round you (game/wipers)
   struct Falling { double snow = 0, t = 0; dvec3 eye{1e9}; } falling;
   bool ownWipers = false;   // (the car you drive: it draws its own, game/drive)
+  bool driven = false;      // (the cars given now have somebody at the wheel: their wipers run)
 private:
   struct Batch { std::vector<std::pair<glm::dmat4, vec4>> inst[3]; MatrixInstanceBatch gpu[3]; uint32_t cap[3] = {0, 0, 0}; uint64_t id = 0; int idle = 0; };
   std::unordered_map<const Model*, Batch> batches_;

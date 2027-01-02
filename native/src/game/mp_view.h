@@ -98,6 +98,8 @@ public:
 private:
   struct Anim { double phase = 0; };
   mutable std::vector<std::pair<int, double>> phases_;
+  struct Roll { dvec3 p{1e9}; double yaw = 0, run = 0, steer = 0; };
+  mutable std::unordered_map<int, Roll> rolls_;   // (how far a friend's car has rolled and which way its front wheels point)
   struct Doll { Ragdoll d; BodySolids b; double acc = 0, t = 0; };
   struct Av { std::string skiId, outfitKey; std::shared_ptr<class DressJob> dressing; std::shared_ptr<Model> dressed; std::vector<gfx::Texture> tex; std::shared_ptr<RigGear> gear;
               RigInst R; int kind = -1, skis = -1, carry = -1; bool built = false, snap = true, mHas = false, lamp = false; std::shared_ptr<Doll> doll; double restY = 0, restT = 0, airY = 0; bool stands = false; double animAcc = 0, mx = 0, mz = 0, mspd = 0, dist = 0; uint64_t frame = 0; RigState st; };

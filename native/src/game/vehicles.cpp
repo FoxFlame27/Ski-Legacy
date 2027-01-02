@@ -800,7 +800,7 @@ void VehicleDraw::addCar(const VehicleModel& vm, const glm::dmat4& M, int lod, c
     if (glm::dot(d, d) < 30 * 30) {
       // (the wipers of the cars round you, each in its own time: those that are driven, while it snows)
       double k = 0;
-      if (falling.snow > 0.02 && steer != 0) {
+      if (falling.snow > 0.02 && driven) {
         const double turn = 1.15, rest = 4.0 * (1 - smoothstep(0.04, 0.6, falling.snow)), q = std::fmod(falling.t + double(tint.x * 31 + tint.y * 17 + tint.z * 7), turn + rest);
         if (q < turn) k = 0.5 - 0.5 * std::cos(2 * PI * q / turn);
       }

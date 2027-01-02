@@ -21,6 +21,7 @@
 #include <cstring>
 
 namespace sl {
+Lighting timeOfDay(double hour, const Lighting& day);   // (game/game.cpp)
 
 int carShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, AssetManager& assets, const AssetPaths& paths, const std::string& png) {
   std::vector<uint8_t> jb, bin;
@@ -113,6 +114,15 @@ int carShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
       }
       cam.fovY = float(w.fov); cam.nearZ = out ? 0.1f : 0.05f; cam.aspect = float(dw) / float(std::max(1, dh));
       Lighting L;
+      if (const char* e = std::getenv("SKI_LEGACY_HOUR")) L = timeOfDay(std::atof(e), L);
+      // (SKI_LEGACY_WIPE=0.6,0.4: how thick it snows, how far into a stroke the wipers are)
+      static const char* wipe = std::getenv("SKI_LEGACY_WIPE");
+      Wipers wipers;
+      if (float ws = 0, wp = 0; wipe && std::sscanf(wipe, "%f,%f", &ws, &wp) == 2) {
+        wipers.settle(double(ws));
+        for (int k = 0, was = wipers.strokes(); k < 2000 && wipers.strokes() == was; k++) wipers.update(1 / 100.0, double(ws), 50, true);
+        for (int k = 0; k < int(wp * 120); k++) wipers.update(1 / 100.0, double(ws), 50, true);
+      }
       if (const char* sd = std::getenv("SKI_LEGACY_SUN")) { float a = 0, h = 0; if (std::sscanf(sd, "%f,%f", &a, &h) == 2) L.sunDir = glm::normalize(vec3(std::sin(a) * std::cos(h), std::sin(h), std::cos(a) * std::cos(h))); }
       if (w.out == 12) { driver.hide(); driver.pose(1 / 30.0, G, T, 0, 0); }
       for (int sq = 0; sq < (w.out == 12 ? 34 : 1); sq++) {
@@ -131,6 +141,7 @@ int carShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
         draw.addCar(*dv, G, 0, out == 2 ? vec4(1, 1, 1, 0) : paintColor(colour), out > 2 ? 1.9 : 0, w.steer, turn);
         draw.submit(renderer, dev, cam.pos);
         cockpit.draw(renderer, G, turn, !out);
+        if (vm->wipers) wipers.draw(renderer, *vm->wipers, G);
         if (!raw && out < 3 && w.out != 11) { if (w.out != 12) { driver.hide(); driver.pose(1 / 30.0, G, T, turn, 0); } driver.submit(renderer, out == 0); }
         renderer.endFrame();
       }

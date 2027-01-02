@@ -6,6 +6,7 @@
 #include "game/car_dyn.h"
 #include "game/cockpit.h"
 #include "game/vehicles.h"
+#include "game/wipers.h"
 #include "player/car_seat.h"
 #include "world/rail_bend.h"
 #include "world/scenery.h"
@@ -135,6 +136,9 @@ public:
   double squeal() const { return d_.squeal; }
   /// (weather.h icy, 0..1) the roads iced over
   void setIcy(double k) { icy_ = k; }
+  /// how thick the snow falls on your car (0 under a roof, in a tunnel): its wipers start by themselves
+  void setSnowfall(double k) { snowfall_ = k; }
+  const Wipers& wipers() const { return wipers_; }
   /// (the clocks on the dashboards) the time of day
   void setHour(double h) { hour_ = h; }
   /// what the car's screen tells beside its own (the weather up here), and the key that turns its pages
@@ -271,6 +275,8 @@ private:
   Pose now() const;
   void snap() { was_ = is_ = at_ = now(); }
   double icy_ = 0, hour_ = 12;
+  Wipers wipers_;
+  double snowfall_ = 0;
   std::unique_ptr<Cockpit> cockpit_;       // its instruments (none in the car that brings its own)
   enum class View : uint8_t { Chase, Cockpit } view_ = View::Chase;
   dvec3 camPos_{0}, camLook_{0}, camWant_{0};

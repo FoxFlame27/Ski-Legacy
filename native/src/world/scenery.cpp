@@ -103,6 +103,7 @@ void Scenery::genCell(const World& wd, const RailBedFn& rb, int64_t cx, int64_t 
       double r1 = hash2(gx, gz, 1), r2 = hash2(gx, gz, 2), r3 = hash2(gx, gz, 3);
       double x = (gx + r1) * SPACING, z = (gz + r2) * SPACING;
       double h = wd.height(x, z);
+      if (wd.inTunnel && wd.inTunnel(x, z, h)) continue;
       double hx = wd.height(x + 1, z) - h, hz = wd.height(x, z + 1) - h;
       double slope = std::hypot(hx, hz);
       double f = wd.forest(x, z, h, slope);

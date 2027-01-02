@@ -372,7 +372,7 @@ vec3 localLights(vec3 albedo, vec3 n, vec3 rel, vec3 v, float rough, vec3 f0) {
 #ifdef SL_LOW
     sum += e * albedo * RECIPROCAL_PI;
 #else
-    sum += e * (albedo * RECIPROCAL_PI + BRDF_GGX(l, v, n, f0, max(rough, 0.15)));
+    sum += e * (albedo * RECIPROCAL_PI + BRDF_GGX(l, v, n, f0, max(rough, c.w < -3.0 ? 0.75 : 0.15)));   // (-4: a frosted lamp, PointLight::soft)
 #endif
   }
   return sum;
@@ -748,6 +748,69 @@ uniform vec4 uCabB;      // z of the windscreen at the belt / roof, of the rear 
 uniform vec4 uCabC;      // the headlining's colour, z of the pillar behind the front doors
 uniform vec4 uCabD;      // the steering wheel's middle, w: a glass roof
 uniform vec4 uCabE;      // class, grain repeats per m, grain strength, 1: the steering wheel
+#ifndef SL_PREZ
+// ---- the snow on a windscreen (kind 20; game/wipers.cpp). vUV: metres across and up the pane. uCabA, uCabB: the two
+// wipers (where they turn, the blade from .. to), uCabC: their angle lying, their sweep, s since this stroke began and
+// since the one before; uCabD: how long these take, the flakes' clock, how many; uCabE.x: the snow pushed to the side.
+// Every flake lands, melts to a drop and dries, unless a blade has passed since it landed
+vec4 paneHash(vec2 p) {
+  vec4 q = fract(vec4(p.xyxy) * vec4(0.1031, 0.1030, 0.0973, 0.1099));
+  q += dot(q, q.wzxy + 33.33);
+  return fract((q.xxyz + q.yzzw) * q.zywx);
+}
+vec4 snowyScreen(vec3 nOut, vec3 v) {
+  vec2 p = vUV;
+  float T = uCabD.z, amt = uCabD.w, fw = max(length(dFdx(p)), length(dFdy(p)));
+  float since = 1e3, away = 1e3, film = 0.0;
+  for (int i = 0; i < 2; i++) {
+    vec4 arm = i == 0 ? uCabA : uCabB;
+    vec2 q = p - arm.xy;
+    float r = length(q), f = (atan(q.y, -q.x) - uCabC.x) / uCabC.y;
+    float d = max(max(arm.z - r, r - arm.w), max(-f, f - 1.0) * uCabC.y * r);
+    away = min(away, d);
+    if (d < 0.0) {
+      float up = acos(1.0 - 2.0 * clamp(f, 0.0, 1.0)) / 6.2831853, s = uCabC.z, D = uCabD.x;
+      float t = s >= D * (1.0 - up) ? s - D * (1.0 - up) : s >= D * up ? s - D * up : uCabC.w - uCabD.y * (1.0 - up);
+      if (t < since) { since = max(t, 0.0); film = exp(-since * 7.0) * (0.25 + 0.75 * texture(uNoise, vec2(r * 9.0, f * 0.15 + float(i) * 0.4)).r); }
+    }
+  }
+  float white = 0.0, drop = 0.0, low = 0.0;
+  for (int k = 0; k < 3; k++) {
+    float cell = k == 0 ? 0.021 : k == 1 ? 0.0135 : 0.0085;
+    vec2 g = p / cell + vec2(13.7, 41.3) * float(k + 1), c = floor(g), l = fract(g) - 0.5;
+    vec4 h = paneHash(c + 71.0 * float(k));
+    float P = 4.5 + 4.5 * h.x, at = T / P + h.y, age = fract(at) * P;
+    vec4 w = paneHash(c + 17.0 * mod(floor(at), 61.0) + 7.0 * float(k));
+    float e = fw / cell, far = smoothstep(0.30, 0.80, e), here = step(w.z, amt * 0.80) * step(age, since);
+    vec2 d = l - (w.xy - 0.5) * 0.46;
+    float th = atan(d.y, d.x), R = 0.13 + 0.15 * w.w;
+    float rim = R * (1.0 + 0.20 * sin(th * 3.0 + w.x * 40.0) + 0.13 * sin(th * 7.0 + w.y * 60.0) + 0.10 * sin(th * 13.0 + w.x * 90.0));
+    float melt = smoothstep(0.30, 1.0, age / (1.5 + 2.4 * w.w)), rr = mix(rim, R * 0.40, melt), len = length(d);
+    float m = (1.0 - smoothstep(rr - max(0.05, e), rr + max(0.02, e), len)) * here;
+    white += mix(m * (1.0 - melt) * (0.62 + 0.38 * smoothstep(rr, rr * 0.3, len)), amt * 0.055 * step(0.6, since), far);
+    float wet = mix(m * melt, 0.0, far);
+    if (wet > drop) { drop = wet; low = d.y / max(rr, 1e-3); }
+  }
+  // beside the wiped part it lies where the blades pushed it, thickest along their edge and at the foot
+  vec2 nq = p * vec2(2.3, 2.9);
+  float nz = texture(uNoise, nq).r * 0.6 + texture(uNoise, nq * 4.3).a * 0.4;
+  float lay = uCabE.x * (0.62 * exp(-away * away / 0.0011) + 0.52 * smoothstep(0.0, 0.14, away) * mix(1.0, 0.35, smoothstep(0.10, 0.60, p.y))) * step(0.0, away);
+  float side = smoothstep(0.0, 0.30, lay - nz * 0.62);
+  // lit by the sky and the sun from outside; from the seat you see it from behind, the light coming through
+  vec3 n = normalize(nOut);
+  bool seat = dot(n, v) < 0.0;
+  vec3 E = envIrradiance(n) + uSunColor.rgb * saturate(dot(n, uSunDir.xyz)) * shadowAt(vRel + n * 0.05, n);
+  vec3 lit = E * RECIPROCAL_PI * vec3(0.84, 0.88, 0.93) + localLights(vec3(0.75), seat ? -n : n, vRel, v, 0.9, vec3(0.02)) * 0.6;
+  vec3 snow = lit * (seat ? 0.60 : 1.0), pile = lit * (seat ? 0.34 + 0.16 * nz : 0.95);
+  vec3 water = lit * mix(1.05, 0.22, smoothstep(-0.9, 0.9, low));   // (a drop shows the world upside down: the ground's dark above, the sky below)
+  float aw = saturate(white) * 0.90, ad = drop * 0.34, af = film * 0.10, as = side * 0.93;
+  vec3 c = mix(lit * 0.55 * af, water, ad);
+  float a = 1.0 - (1.0 - af) * (1.0 - ad);
+  c = mix(c, snow, aw); a = 1.0 - (1.0 - a) * (1.0 - aw);
+  c = mix(c, pile, as); a = 1.0 - (1.0 - a) * (1.0 - as);
+  return vec4(c / max(a, 1e-3), a);
+}
+#endif
 float cabOpen(vec3 P, vec3 d, float s) {
   float hy = uCabA.z - uCabA.y;
   float kf = (uCabB.x - uCabB.y) / hy, kr = (uCabB.z - uCabB.w) / hy;
@@ -1123,6 +1186,9 @@ void main() {
   }
   vec3 n = gn;
   int kind = int(SHK + 0.5);
+#if !defined(SL_PINE) && !defined(SL_PREZ)
+  if (kind == 20) { oColor = snowyScreen(normalize(vNormal), v); return; }
+#endif
 #ifdef SL_LOW
   if (uFlags.z > 0.5 && dist < 30.0) {   // (simplified shaders: no normal maps past 30 m)
 #else
@@ -1610,8 +1676,8 @@ void main() {
       k *= vec4(0.62 / (1.0 + max(zf - P.z, 0.0) * 0.55), 0.50 / (1.0 + max(uCabA.x - P.x, 0.0) * 1.3), 0.50 / (1.0 + max(uCabA.x + P.x, 0.0) * 1.3), 0.30 / (1.0 + max(P.z - uCabB.w, 0.0) * 0.5));
       vec3 E = (Ef * k.x + El * k.y + Er * k.z + Eb * k.w) * hi;
       vec3 Em = (Ef + El + Er + Eb) * 0.25;
-      E += Em * (0.15 + 0.045 * uCabD.w * saturate(no.y));
-      E *= uCabA.w * selfAo;
+      E += Em * (0.26 + 0.045 * uCabD.w * saturate(no.y));   // (0.15: "a bit more light inside the car", Jan 2 2027)
+      E *= uCabA.w * selfAo * 1.18;
       // the sun through the windows, its edge soft; what stands between the car and the sun from the shadow map above the car
       vec3 sl3 = vec3(dot(uSunDir.xyz, aX), dot(uSunDir.xyz, aY), dot(uSunDir.xyz, aZ));
       float sunIn = saturate(dot(n, uSunDir.xyz)) * smoothstep(-0.02, 0.12, dot(gn, uSunDir.xyz));

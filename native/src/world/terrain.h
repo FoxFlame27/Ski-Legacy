@@ -39,6 +39,10 @@ public:
   /// opening, over the rail. Before the first update.
   struct Opening { dvec3 p; double fx, fz, rise, half, crown, wall, crest; };   // (wall: half the portal's width, crest: its top)
   void openAt(std::vector<Opening> v) { openings_ = std::move(v); }
+  /// A tube through the hill (a road tunnel): its floor's line, half its width, its crown over the floor. No ground is
+  /// drawn inside it, from one end to the other.
+  struct Tube { std::vector<dvec3> pts; double half, crown; };
+  void clearIn(std::vector<Tube> v) { tubes_ = std::move(v); }
 
 private:
   struct Key { int64_t x, z, size; bool operator==(const Key& o) const { return x == o.x && z == o.z && size == o.size; } };
@@ -49,6 +53,7 @@ private:
   // a slot of their own, draw what is left of them)
   struct GpuNode { int page = 0, slot = 0; float minY = 0, maxY = 0, off = 0; std::vector<float> h; std::vector<uint32_t> open; uint32_t patch = 0; int patchPage = 0, patchSlot = 0; };
   std::vector<Opening> openings_;
+  std::vector<Tube> tubes_;
   uint32_t patchFirst_ = 0;
   void cut(CpuNode& n) const;
   void bank(CpuNode& n) const;

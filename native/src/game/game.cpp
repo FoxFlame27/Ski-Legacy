@@ -376,6 +376,7 @@ int verifyHeights(platform::Platform& p, const AssetPaths& paths, World& world) 
 // a winter sun, as in the Alps in December: 23 degrees up at noon, so the trees' shadows lie long over the runs all day
 // (sunrise, sunset and the night as sky.js has them)
 double sunElev(double hour) { const double c = std::cos((hour - 12) / 12 * PI); return (c > -1.0 / 7 ? 20.2 * c + 2.886 : 28 * c + 4) * DEG; }
+} // namespace
 Lighting timeOfDay(double hour, const Lighting& day) {
   static const double KEYS[7] = {-0.35, -0.16, -0.05, 0.02, 0.10, 0.24, 0.45};
   static const vec3 ZEN[7] = {{0.0140f, 0.0260f, 0.0750f}, {0.0125f, 0.0226f, 0.0634f}, {0.0175f, 0.0309f, 0.1006f}, {0.0225f, 0.0430f, 0.1477f}, {0.0273f, 0.0529f, 0.1691f}, {0.0313f, 0.0587f, 0.1947f}, {0.0313f, 0.0583f, 0.2011f}};
@@ -420,6 +421,7 @@ Lighting timeOfDay(double hour, const Lighting& day) {
   L.exposure = day.exposure * float(1 + 0.45 * smoothstep(-0.11, 0.02, h) * (1 - smoothstep(0.09, 0.24, h)));
   return L;
 }
+namespace {
 
 // the boarding prompt for a station (main.js interaction())
 std::string stationLabel(const Lifts::Station& st) {
@@ -711,6 +713,7 @@ int runGame(const GameOptions& opt) {
   if (transport.loaded()) world.roadLevel = [&transport](double x, double z, double& d, double& y) { return transport.roadLevel(x, z, d, y); };
   if (transport.loaded() && transport.rail.ok) world.railCut = [&transport](double x, double z, double h) { return transport.railCut(x, z, h); };
   if (transport.loaded()) world.overTunnel = [&transport](double x, double z) { return transport.overTunnel(x, z); };
+  if (transport.loaded()) world.inTunnel = [&transport](double x, double z, double y) { return transport.tunnelFloor(x, z, y); };
   if (transport.loaded()) { world.roadGap = [&transport](double x, double z) { double d = transport.laneDistance(x, z);
     if (d > 5 && transport.onTarmac(x, z)) return 5.0;
     if (d > 11 && transport.rail.ok) d = std::min(d, transport.rail.line.nearest(x, z, 12).d);
@@ -952,6 +955,18 @@ int runGame(const GameOptions& opt) {
     if (transport.express.ok) for (const TunnelMouth& t : tunnelMouths(transport.express.line, transport.express.tunnels, true)) mouths.push_back(t);
     std::vector<Terrain::Opening> open;
     for (const TunnelMouth& t : mouths) open.push_back({t.p, t.fx, t.fz, t.rise, t.express ? 6.0 : 2.8, t.express ? 7.3 : 6.45, t.express ? 12.4 : 7.9, t.express ? 11.5 : 9.45});
+    // (Jan 2 2027, seen on a test drive: the roads' tunnels never had one. The hill's first steep step stood right in the
+    // mouth, a wall of rock with white teeth, and the camera behind your car looked into it as you drove in. Their front
+    // face is the first point of the tube, 3 m out of the hill; the headwall's own ground is fine as it is: no wall given)
+    std::vector<Terrain::Tube> tubes;
+    for (const RoadTunnel& t : transport.tunnels) tubes.push_back({t.pts, t.wi + 0.05, t.hc - 0.2});
+    terrain.clearIn(std::move(tubes));
+    for (const RoadTunnel& t : transport.tunnels)
+      for (const bool end : {false, true}) {
+        const dvec3 a = end ? t.pts.back() : t.pts.front(), b = end ? t.pts[t.pts.size() - 2] : t.pts[1];
+        const double l = std::hypot(a.x - b.x, a.z - b.z);
+        if (l > 0.1) open.push_back({a + dvec3(0, 0.25, 0), (a.x - b.x) / l, (a.z - b.z) / l, (a.y - b.y) / l, t.wi + 0.05, t.hc - 0.2, -1, 0});
+      }
     terrain.openAt(std::move(open));
     if (dvec3 p; true) if (dvec2 out; skiBridges.mouth(p, out)) for (TunnelMouth& t : mouths) if (t.express && std::fabs(t.s - VILLAGE_MOUTH) < 2) { t.p = p; t.fx = out.x; t.fz = out.y; t.low = true; }   // (the dark begins where the gallery does)
   }
@@ -1801,6 +1816,7 @@ int runGame(const GameOptions& opt) {
   struct TravelPick { int kind = 0, from = -1, to = -1; bool up = true; } travelPick;
   double rideCamYaw = 0, rideCamPitch = 0.15, rideLookT = -1e9, seatYaw = 0, seatPitch = -0.05;
   double roadTunnelDark = 0;   // (tunnelview.js dark: the camera deep in a road tunnel)
+  double fallT = 0;            // (the wipers' clock)
   bool seatView = true;   // riding the bus / a train: the seat view (bus.js / railway.js / express.js default), R: outside
   double trainFov = -1;   // (railway.js this.fov) the trains' seat camera, eased
   dvec3 trainFrom{0};    // (where you stood on the platform)
@@ -4290,7 +4306,7 @@ int runGame(const GameOptions& opt) {
     }
 
     // autotest pilot: tuck down the run, steering toward a point 35 m ahead on its line
-    if (opt.autotest && run && onPiste && at == AT::Ski && !off("autoin") && !off("buswalk") && !off("dragtest")) {   // (the way-in, the bus and the button lift test hold the keys themselves)
+    if (opt.autotest && run && onPiste && at == AT::Ski && !off("autoin") && !off("buswalk") && !off("dragtest") && !off("fastdrive")) {   // (the way-in, the bus and the button lift test hold the keys themselves)
       size_t best = 0;
       double bd = 1e18;
       for (size_t i = 0; i < run->pts.size(); i++) {
@@ -4997,6 +5013,9 @@ int runGame(const GameOptions& opt) {
       si.key = prompts::K(input, Action::Skis);
       for (char& ch : si.key) if (static_cast<unsigned char>(ch) > 126) { si.key = ">"; break; }   // (a pad's sign: the screen's letters don't have it)
     }
+    const double onCars = roadTunnelDark > 0.25 ? 0 : std::min(1.0, std::max(weather.snow, weather.localSnow));   // (what falls on the cars' windscreens: none in a tunnel, under a roof)
+    drive.setSnowfall(onCars);
+    fallT += vdt; vdraw.falling = {onCars, fallT, cam.pos};
     drive.setIcy(weather.icy); drive.setHour(hour); traffic.setIcy(weather.icy);   // (icy roads: the same grip for you and the traffic)
     // (the villagers and the cars know of each other: a car brakes for somebody in its way, they step aside for it)
     traffic.onFoot.clear();
@@ -6831,6 +6850,12 @@ int runGame(const GameOptions& opt) {
       if (!st.photo.empty() && !opt.png.empty() && pendingPng.empty()) pendingPng = pngVariant(opt.png, st.photo.c_str());
       if (st.done) at = AT::Done;
     }
+    if (off("shopstroll") && opt.autotest && at == AT::Ski) {   // (debug: all over every shop's rooms, by the walking key alone)
+      static ShopStrollTest st;
+      st.frame(shops, player, frameDt); doorKey = st.forward;
+      if (!st.photo.empty() && !opt.png.empty() && pendingPng.empty()) pendingPng = pngVariant(opt.png, st.photo.c_str());
+      if (st.done) at = AT::Done;
+    }
     if (off("changetest") && opt.autotest && at == AT::Ski) {   // (debug: one press in front of each change board, there and back)
       static int f = 0, leg = 0;
       const auto tell = [&](const char* what) {
@@ -8054,11 +8079,20 @@ int runGame(const GameOptions& opt) {
       }
       if (glm::dmat4 dm; true) { vec3 lo, hi; bool in = false; if (werk.dry(cam.pos, dm, lo, hi, in) && in) renderer.setDry(dm, lo, hi); }   // (in the garage, in your car too)
     }
-    if (roadTunnelDark > 0.05 && !camUnderground && transport.loaded()) {   // (a road tunnel's ceiling lamps light the tube: warm pools every 20 m)
+    // (a road tunnel's ceiling lamps light the tube: warm pools every 20 m. Jan 2 2027: after dark from its mouth on, and as
+    // bright as such a tunnel is: the walls were black under burning lamps. Seen from outside they shine down only, not
+    // through the vault onto the snow over it)
+    const double tubeNight = smoothstep(0.25, 0.7, double(light.night));
+    if (const double on = std::max(roadTunnelDark, tubeNight); on > 0.05 && !camUnderground && transport.loaded()) {
       static std::vector<dvec3> lamps;
+      static const float tubeK = std::getenv("SKI_LEGACY_TUBE") ? float(std::atof(std::getenv("SKI_LEGACY_TUBE"))) : 2.5f;
+      const bool in = transport.roadTunnelDepth(cam.pos.x, cam.pos.y, cam.pos.z) > 0;
       transport.roadTunnelLamps(cam.pos, 20, 6, lamps);
+      static const bool tubeLog = std::getenv("SKI_LEGACY_TUBELOG") != nullptr;
+      if (tubeLog) SL_INFO("[tube] %zu lamps, on %.2f, night %.2f, in %d, first %.1f %.1f %.1f, camera %.1f %.1f %.1f", lamps.size(), on, double(light.night), int(in), lamps.empty() ? 0 : lamps[0].x, lamps.empty() ? 0 : lamps[0].y, lamps.empty() ? 0 : lamps[0].z, cam.pos.x, cam.pos.y, cam.pos.z);
       for (const dvec3& q : lamps) {
-        PointLight l; l.pos = q; l.color = vec3(1.0f, 0.86f, 0.62f) * 30.f * float(roadTunnelDark); l.range = 26.f;
+        PointLight l; l.pos = q; l.color = vec3(1.0f, 0.86f, 0.62f) * 30.f * float(on) * (1 + (tubeK - 1) * float(tubeNight)); l.range = 26.f;
+        if (!in) { l.cosOuter = -0.10f; l.cosInner = 0.25f; }
         renderer.addLight(l);
       }
     }
@@ -8416,7 +8450,7 @@ int runGame(const GameOptions& opt) {
     }
     if (mirrorDone && pass == 1) shopRoom.drawGlass(renderer);
     if (pass == 0 || !viewOut) { HitchScope hs(hitch, "skiers drawn"); npcs.submit(renderer, cam.pos); }
-    (summit ? summitSky : weather).drawSnow(renderer, snowDraw, *dev, shapes, cam, pass == 0 || !viewOut ? frameDt : 0, indoor || camUnderground || roadTunnelDark > 0.3);
+    (summit ? summitSky : weather).drawSnow(renderer, snowDraw, *dev, shapes, cam, pass == 0 || !viewOut ? frameDt : 0, indoor || camUnderground || roadTunnelDark > 0.1);
     if (pass == 0) {   // (the view out is drawn: now the room)
       const double t1 = perfMs();
       windows.endOutdoors(renderer);

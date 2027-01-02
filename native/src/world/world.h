@@ -129,6 +129,7 @@ public:
   std::function<double(double, double, double)> laneLevel;   // (world/ski_bridges.h level: how the snow lies along the runs' last metres at the village)
   std::function<double(double, double, double)> railCut;   // (world/transport.h railCut: the ground over the railway's line cut back)
   std::function<bool(double, double)> overTunnel;   // (over a road tunnel: the mountain stays)
+  std::function<bool(double, double, double)> inTunnel;   // (x, z, ground there: nothing grows in a road tunnel or right in its mouth, it would stand on the road with its crown out of the hill)
   double groves(double x, double z, double h, double slope, const CorridorHit& c) const;
   double cragAllow(double x, double z) const;
   double thinned(double x, double z, double f) const;

@@ -73,6 +73,7 @@ struct VehicleModel {
   vec3 steerGrip{0};   // (the rim cut at a quarter to three, felt on its own triangles: its middle out from the hub and along the column, half its thickness)
   vec3 lampF{0.7f, 0.68f, 2.3f}, lampR{0.68f, 0.85f, -2.3f};   // a headlamp / tail lamp (right side; mirrored in x)
   const CarSpec* spec = nullptr;          // (the exported lamps: world/transport)
+  std::shared_ptr<struct WiperSet> wipers;   // its windscreen and its wipers (game/wipers)
   std::vector<gfx::Texture> matTex;       // the GLB materials' base colour maps (the lamps glow through them)
 };
 
@@ -199,6 +200,9 @@ public:
   void addCar(const VehicleModel& vm, const glm::dmat4& M, int lod, const vec4& tint, double spin = 0, double steer = 0, double wheelTurn = 0,
               const vec4& rim = vec4(1, 1, 1, 0), const double* up = nullptr);
   void submit(Renderer& r, gfx::Device& dev, const dvec3& cam);
+  /// how thick the snow falls, the time and where you look from: the wipers of the cars round you (game/wipers)
+  struct Falling { double snow = 0, t = 0; dvec3 eye{1e9}; } falling;
+  bool ownWipers = false;   // (the car you drive: it draws its own, game/drive)
 private:
   struct Batch { std::vector<std::pair<glm::dmat4, vec4>> inst[3]; MatrixInstanceBatch gpu[3]; uint32_t cap[3] = {0, 0, 0}; uint64_t id = 0; int idle = 0; };
   std::unordered_map<const Model*, Batch> batches_;

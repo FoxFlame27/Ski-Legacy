@@ -49,6 +49,11 @@ public:
   void debugLeave() { door_ = 0; leave(true); }
   bool debugReady() const;
   const std::string& debugWhat(size_t i) const { return sites_[i].what; }
+  std::vector<dvec3> debugFar(size_t i, size_t door, int n) const;   // (places all over the room behind that door, each far from the others)
+  std::vector<dvec3> debugWay(size_t i, const dvec3& from, const dvec3& to) const;   // (the way there on foot, round the furniture)
+  double debugAhead(size_t i, const dvec3& from, double yaw, double most) const;   // (how far one gets straight on)
+  double debugRoom(size_t i, const dvec3& p) const;
+  bool debugWho(size_t i, const dvec3& near, dvec3& at) const;   // (the person nearest to a place)
   int debugWalk(size_t i, double seconds, double* worst);   // (random walking: the least room ever left round you, m)
 
 private:
@@ -58,7 +63,8 @@ private:
   static const std::vector<Plan>& plans();
   double room(const Plan& p, double x, double y, dvec2* away) const;   // how far the nearest solid thing is (plan coordinates)
   bool outAt(const Site& s, size_t door, dvec3& p, double& yaw) const;
-  bool pushes(const dvec3& way);
+  bool pushes(const dvec3& way, double straight = 0.55);
+  void flood(const Site& s, const dvec2& a, std::vector<float>& d, std::vector<int>& from) const;
   void enterNow(size_t site, size_t door);
   void leave(bool walked);
   void bring(const std::string& what);

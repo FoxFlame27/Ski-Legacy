@@ -264,9 +264,8 @@ void Terrain::cut(CpuNode& n) const {
   constexpr double FRONT = 2.9, BACK = 16, FLOOR = -0.32;
   using P = std::array<float, FLOATS>;
   std::vector<P> tris;
-  for (const Opening& o : openings_) {
-    const double R = BACK + o.half + 2;
-    if (o.p.x < x0 - R || o.p.x > x0 + MIN_SIZE + R || o.p.z < z0 - R || o.p.z > z0 + MIN_SIZE + R) continue;
+  // (tube: the cell lies in a tunnel's middle; nothing is level in front there, all of it goes)
+  auto cell = [&](const Opening& o, int i, int j, bool tube) {
     // (a corner in the opening's own frame: out of the tunnel, across, over the rail)
     auto own = [&](const P& p) {
       const double dx = p[0] - o.p.x, dz = p[2] - o.p.z, a = dx * o.fx + dz * o.fz;
@@ -274,12 +273,10 @@ void Terrain::cut(CpuNode& n) const {
     };
     // (its six sides: positive outside)
     auto side = [&](int k, const dvec3& q) {
-      switch (k) { case 0: return q.x - FRONT; case 1: return -BACK - q.x; case 2: return q.y - o.half; case 3: return -o.half - q.y; case 4: return q.z - o.crown; default: return FLOOR - q.z; }
+      switch (k) { case 0: return tube ? -1.0 : q.x - FRONT; case 1: return tube ? -1.0 : -BACK - q.x; case 2: return q.y - o.half; case 3: return -o.half - q.y; case 4: return q.z - o.crown; default: return FLOOR - q.z; }
     };
     auto mix = [](const P& a, const P& b, double t) { P r; for (int i = 0; i < FLOATS; i++) r[size_t(i)] = float(a[size_t(i)] + (double(b[size_t(i)]) - a[size_t(i)]) * t); return r; };
-    const int i0 = std::max(0, int(std::floor((o.p.x - R - x0) / st))), i1 = std::min(SEG - 1, int(std::floor((o.p.x + R - x0) / st)));
-    const int j0 = std::max(0, int(std::floor((o.p.z - R - z0) / st))), j1 = std::min(SEG - 1, int(std::floor((o.p.z + R - z0) / st)));
-    for (int j = j0; j <= j1; j++) for (int i = i0; i <= i1; i++) {
+    {
       P c[4];
       for (int k = 0; k < 4; k++) std::copy_n(&n.verts[(size_t(j + (k >> 1)) * V + size_t(i + (k & 1))) * FLOATS], FLOATS, c[k].begin());
       std::vector<P> kept;
@@ -303,6 +300,7 @@ void Terrain::cut(CpuNode& n) const {
         if (in.size() < 3) { for (const P& p : whole) kept.push_back(p); continue; }   // (it does not reach into the opening)
         hit = true;
         kept.insert(kept.end(), mine.begin(), mine.end());
+        if (tube) continue;
         // (the snow in front of the portal goes on level to its foot)
         std::vector<P> f;
         for (size_t e = 0; e < in.size(); e++) {
@@ -314,12 +312,78 @@ void Terrain::cut(CpuNode& n) const {
         for (P& p : f) { const dvec3 q = own(p); p[1] = float(o.p.y + q.x * o.rise + FLOOR); p[3] = 0; p[4] = 1; p[5] = 0; }
         if (f.size() > 2) for (size_t k = 1; k + 1 < f.size(); k++) { kept.push_back(f[0]); kept.push_back(f[k]); kept.push_back(f[k + 1]); }
       }
-      if (!hit || tris.size() + kept.size() > (size_t(V) * V + ring_.size()) / 3 * 3) continue;
-      const uint32_t cell = cellAt(uint32_t(i), uint32_t(j));
-      if (std::find(n.open.begin(), n.open.end(), cell) != n.open.end()) continue;
-      n.open.push_back(cell);
+      if (!hit || tris.size() + kept.size() > (size_t(V) * V + ring_.size()) / 3 * 3) return;
+      const uint32_t at = cellAt(uint32_t(i), uint32_t(j));
+      if (std::find(n.open.begin(), n.open.end(), at) != n.open.end()) return;
+      n.open.push_back(at);
       tris.insert(tris.end(), kept.begin(), kept.end());
     }
+  };
+  for (const Opening& o : openings_) {
+    const double R = BACK + o.half + 2;
+    if (o.p.x < x0 - R || o.p.x > x0 + MIN_SIZE + R || o.p.z < z0 - R || o.p.z > z0 + MIN_SIZE + R) continue;
+    const int i0 = std::max(0, int(std::floor((o.p.x - R - x0) / st))), i1 = std::min(SEG - 1, int(std::floor((o.p.x + R - x0) / st)));
+    const int j0 = std::max(0, int(std::floor((o.p.z - R - z0) / st))), j1 = std::min(SEG - 1, int(std::floor((o.p.z + R - z0) / st)));
+    for (int j = j0; j <= j1; j++) for (int i = i0; i <= i1; i++) cell(o, i, j, false);
+  }
+  // (Jan 2 2027: a splinter of rock stood in the Schrofen tunnel, 20 m in. Between its two mouths a tube is cleared cell by
+  // cell, each in the frame of the piece of the line nearest to it)
+  for (const Tube& t : tubes_) {
+    const double R = t.half + st * 1.5;
+    std::vector<size_t> near;
+    for (size_t k = 0; k + 1 < t.pts.size(); k++) {
+      const dvec3 &a = t.pts[k], &b = t.pts[k + 1];
+      if (std::max(a.x, b.x) > x0 - R && std::min(a.x, b.x) < x0 + MIN_SIZE + R && std::max(a.z, b.z) > z0 - R && std::min(a.z, b.z) < z0 + MIN_SIZE + R) near.push_back(k);
+    }
+    if (near.empty()) continue;
+    for (int j = 0; j < SEG; j++) for (int i = 0; i < SEG; i++) {
+      const double cx = x0 + (i + 0.5) * st, cz = z0 + (j + 0.5) * st;
+      double best = R * R;
+      Opening o{};
+      for (const size_t k : near) {
+        const dvec3 &a = t.pts[k], &b = t.pts[k + 1];
+        const double ex = b.x - a.x, ez = b.z - a.z, l2 = ex * ex + ez * ez;
+        if (l2 < 1e-6) continue;
+        const double u = ((cx - a.x) * ex + (cz - a.z) * ez) / l2, v = std::clamp(u, 0.0, 1.0);
+        if ((k == 0 && u < 0) || (k + 2 == t.pts.size() && u > 1)) continue;   // (out in front of a mouth)
+        const double qx = a.x + ex * v - cx, qz = a.z + ez * v - cz, d = qx * qx + qz * qz, l = std::sqrt(l2);
+        if (d < best) { best = d; o = {a + (b - a) * v + dvec3(0, 0.25, 0), ex / l, ez / l, (b.y - a.y) / l, t.half, t.crown, -1, 0}; }
+      }
+      if (best < R * R) cell(o, i, j, true);
+    }
+  }
+  // (and no skirt hangs in there: on a steep hillside the tile's edge climbs right through a tube, and its skirt with it, a
+  // splinter of rock from the road up into the vault)
+  std::vector<const Tube*> near;
+  for (const Tube& t : tubes_)
+    for (const dvec3& q : t.pts) if (q.x > x0 - 30 && q.x < x0 + MIN_SIZE + 30 && q.z > z0 - 30 && q.z < z0 + MIN_SIZE + 30) { near.push_back(&t); break; }
+  std::vector<const Opening*> mouths;
+  for (const Opening& o : openings_) if (const double w = BACK + o.half; o.p.x > x0 - w && o.p.x < x0 + MIN_SIZE + w && o.p.z > z0 - w && o.p.z < z0 + MIN_SIZE + w) mouths.push_back(&o);
+  const auto open = [&](const dvec3& q) {
+    for (const Opening* m : mouths) {
+      const Opening& o = *m;
+      const double dx = q.x - o.p.x, dz = q.z - o.p.z, a = dx * o.fx + dz * o.fz, b = dx * -o.fz + dz * o.fx, h = q.y - o.p.y - a * o.rise;
+      if (a < FRONT && a > -BACK && std::fabs(b) < o.half && h < o.crown && h > FLOOR) return true;
+    }
+    for (const Tube* t : near)
+      for (size_t k = 0; k + 1 < t->pts.size(); k++) {
+        const dvec3 &a = t->pts[k], &b = t->pts[k + 1];
+        const double ex = b.x - a.x, ez = b.z - a.z, l2 = std::max(1e-9, ex * ex + ez * ez), u = std::clamp(((q.x - a.x) * ex + (q.z - a.z) * ez) / l2, 0.0, 1.0);
+        if (std::hypot(a.x + ex * u - q.x, a.z + ez * u - q.z) > t->half) continue;
+        if (const double h = q.y - (a.y + (b.y - a.y) * u); h > -0.1 && h < t->crown + 0.25) return true;
+      }
+    return false;
+  };
+  const size_t R = ring_.size();
+  if (!near.empty() || !mouths.empty()) for (size_t r = 0; r < R; r++) {
+    const float *a = &n.verts[size_t(ring_[r]) * FLOATS], *b = &n.verts[size_t(ring_[(r + 1) % R]) * FLOATS];
+    const float drop = std::max(2.f, float(MIN_SIZE * 0.02));
+    bool in = false;
+    for (int k = 0; k <= 12 && !in; k++) for (int d = 0; d <= 2 && !in; d++) {
+      const double u = k / 12.0;
+      in = open(dvec3(a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u - drop * d / 2.0, a[2] + (b[2] - a[2]) * u));
+    }
+    if (in) for (size_t k = r + R - 1; k <= r + R + 2; k++) n.verts[(size_t(V) * V + k % R) * FLOATS + 1] = n.verts[size_t(ring_[k % R]) * FLOATS + 1];
   }
   std::sort(n.open.begin(), n.open.end());
   n.patch.reserve(tris.size() * FLOATS);

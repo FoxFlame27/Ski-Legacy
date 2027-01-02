@@ -1548,6 +1548,11 @@ void Renderer::setMaterial(const Material& m, bool pine, float height) {
     if (m.emissiveTex || !m.detailTex) e.z = 0;
     dev_->setVec4("uCabE", glm::value_ptr(e));
   }
+  else if (m.shading == 20 && m.cabin) {   // (the snow on a windscreen and what its wipers left of it: game/wipers)
+    kind = 20;
+    dev_->setVec4("uCabA", glm::value_ptr(m.cabin->a)); dev_->setVec4("uCabB", glm::value_ptr(m.cabin->b)); dev_->setVec4("uCabC", glm::value_ptr(m.cabin->c)); dev_->setVec4("uCabD", glm::value_ptr(m.cabin->d));
+    dev_->setVec4("uCabE", glm::value_ptr(m.cab));
+  }
   else if (m.shading == 15) kind = 15;   // (icicles)
   else if (m.shading == 17) kind = 17;   // (the stations' paving and the snow on it: world/platforms)
   else if (m.shading == 16) kind = 16;   // (the railways' ballast and the snow in it: world/track_near)

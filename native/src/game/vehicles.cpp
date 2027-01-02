@@ -6,6 +6,7 @@
 #include "engine/tex_stream.h"
 #include "engine/vertex_pack.h"
 #include "game/cabin.h"
+#include "game/wipers.h"
 #include "core/log.h"
 #include "engine/asset_manager.h"
 #include "engine/mesh_kit.h"
@@ -794,6 +795,19 @@ vec4 rimColor(const std::string& id) {
 
 void VehicleDraw::addCar(const VehicleModel& vm, const glm::dmat4& M, int lod, const vec4& tint, double spin, double steer, double wheelTurn, const vec4& rim, const double* up) {
   if (!vm.ok()) return;
+  if (vm.wipers && lod == 0 && !ownWipers) {
+    const dvec3 d = dvec3(M[3]) - falling.eye;
+    if (glm::dot(d, d) < 30 * 30) {
+      // (the wipers of the cars round you, each in its own time: those that are driven, while it snows)
+      double k = 0;
+      if (falling.snow > 0.02 && steer != 0) {
+        const double turn = 1.15, rest = 4.0 * (1 - smoothstep(0.04, 0.6, falling.snow)), q = std::fmod(falling.t + double(tint.x * 31 + tint.y * 17 + tint.z * 7), turn + rest);
+        if (q < turn) k = 0.5 - 0.5 * std::cos(2 * PI * q / turn);
+      }
+      const int i = int(std::lround(k * (WiperSet::POSES - 1)));
+      for (const auto& p : vm.wipers->pose) add(p[size_t(i)].get(), M);
+    }
+  }
   if (lod > 0 && vm.far) { add(vm.far.get(), M, 1, tint); return; }
   if (lod > 0 || !vm.split()) { add(vm.model.get(), M * glm::dmat4(vm.fit), lod, tint); return; }
   add(vm.body.get(), M, 0, tint);
@@ -1075,6 +1089,17 @@ static void splitWheels(gfx::Device& dev, VehicleModel& vm, const CarSpec* steer
     }
   }
   if (tris.empty()) return;
+  if (const CabinSpec* cab = steerSpec ? cabinOf(steerSpec->name) : nullptr) {   // (its windscreen, for the wipers: game/wipers)
+    std::vector<ScreenTri> near;
+    const CabinShape& c = cab->shape;
+    for (const Tri& t : tris) {
+      const float y1 = std::max({t.p[0].y, t.p[1].y, t.p[2].y}), z1 = std::max({t.p[0].z, t.p[1].z, t.p[2].z}), z0 = std::min({t.p[0].z, t.p[1].z, t.p[2].z});
+      if (y1 < c.a.y - 0.25f || z1 < c.b.y - 0.10f || z0 > c.b.x + 0.45f || size_t(t.mat) >= m.materials.size()) continue;
+      const Material& q = m.materials[size_t(t.mat)];
+      near.push_back({{t.p[0], t.p[1], t.p[2]}, q.alpha == Material::Alpha::Blend});
+    }
+    vm.wipers = measureWipers(dev, near, c, steerSpec->name);
+  }
   float W = vm.size.x, L = vm.size.z;
   Wh q[4];
   std::vector<int8_t> of;

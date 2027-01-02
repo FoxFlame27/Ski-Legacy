@@ -89,6 +89,8 @@ struct PointLight {
   float range = 15;
   vec3 dir{0, -1, 0};
   float cosOuter = -2, cosInner = -2;
+  /// light without a bright spot of it on a screen or a polished edge (the lamps in a car's headlining)
+  void soft() { cosOuter = -2; cosInner = -4; }
   float first = 1;   // (> 1: before the others where only a few lamps are lit: those of the bus or train you sit in)
 };
 /// (SETTINGS: screen effects) the post pass's extras

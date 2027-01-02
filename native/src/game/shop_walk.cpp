@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <queue>
 
 namespace sl {
 
@@ -199,12 +200,12 @@ bool ShopWalk::outAt(const Site& s, size_t door, dvec3& p, double& yaw) const {
 }
 
 /// you walk that way: the stick or the keys push you along `way`, for a moment already (not just past it)
-bool ShopWalk::pushes(const dvec3& way) {
+bool ShopWalk::pushes(const dvec3& way, double straight) {
   const Player& pl = *c_.player;
   const dvec2 w = pl.walkWish();
   const double k = w.x * way.x + w.y * way.z;
   if (c_.now - pushAt_ > 0.25) pushT_ = 0;
-  pushT_ = k > 0.55 && c_.now - moved_ > 0.9 ? pushT_ + std::min(0.1, c_.now - pushAt_) : 0;
+  pushT_ = k > straight && c_.now - moved_ > 0.9 ? pushT_ + std::min(0.1, c_.now - pushAt_) : 0;
   pushAt_ = c_.now;
   return pushT_ > 0.16;
 }
@@ -219,9 +220,11 @@ bool ShopWalk::interact(std::string& prompt, bool pressed) {
       const double r = std::hypot(l.x - d.x, -l.z - d.y);
       if (r > 1.9) continue;
       prompt = "Leave";
-      // (walked into the door: out you go, as through any door)
+      // (walked into the door: out you go, as through any door. Only really into it, Jan 2 2027: passing it at a slant, or
+      // going up to the window beside it, put you out on the street)
       const dvec3 out = glm::normalize(dvec3(s.M * glm::dvec4(0, 0, -d.side, 0)));
-      if (!pressed && !(r < 1.35 && pushes(out))) return false;
+      const double size = glm::length(dvec3(s.M[0])), aside = std::fabs(l.x - d.x) * size, before = std::fabs(-l.z - d.y) * size;
+      if (!pressed && !(aside < 0.55 && before < 1.05 && pushes(out, 0.82))) return false;
       door_ = int(k);
       leave(true);
       return true;
@@ -422,6 +425,16 @@ void ShopWalk::addPeople(People& people, const dvec3& cam) const {
   }
 }
 
+bool ShopWalk::debugWho(size_t i, const dvec3& near, dvec3& at) const {
+  const Site& s = sites_[i];
+  double best = 1e9;
+  for (const Who& w : whoIn(s.what)) {
+    const dvec3 p(s.M * glm::dvec4(w.x, 0, -w.y, 1));
+    if (const double d = std::hypot(p.x - near.x, p.z - near.z); d < best) { best = d; at = p; }
+  }
+  return best < 1e8;
+}
+
 void ShopWalk::lights(Renderer& r, const dvec3& cam) const {
   for (size_t i = 0; i < sites_.size(); i++) {
     const Site& s = sites_[i];
@@ -445,10 +458,13 @@ void ShopWalk::lights(Renderer& r, const dvec3& cam) const {
       const G& g = gs[k];
       PointLight l;
       l.pos = dvec3(s.M * glm::dvec4(g.at.x / g.w, std::min(g.at.z / g.w, 2.6), -g.at.y / g.w, 1));
-      l.color = glm::mix(vec3(1.0f, 0.86f, 0.70f), g.c / float(g.w), 0.35f) * float(clamp(g.w / sum * double(gs.size()), 0.5, 1.6)) * 1.5f;
+      l.color = glm::mix(vec3(1.0f, 0.86f, 0.70f), g.c / float(g.w), 0.35f) * float(clamp(g.w / sum * double(gs.size()), 0.5, 1.6)) * (here ? 3.4f : 1.9f);
       l.range = 6.5f; l.first = here ? 1e4f : 1.f;
       r.addLight(l);
     }
+    // (the light walls and the counter throw the lamps' light back: faces and jackets turned to you aren't black against
+    // the bright room; Jan 2 2027)
+    if (here) { PointLight l; l.pos = cam + dvec3(0, 0.45, 0); l.color = vec3(1.0f, 0.90f, 0.78f) * 1.5f; l.range = 6.0f; l.first = 1e4f; r.addLight(l); }
   }
 }
 
@@ -476,6 +492,89 @@ bool ShopWalk::debugDoor(size_t i, size_t door, dvec3& p, double& yaw) const { r
 
 void ShopWalk::debugEnter(size_t i, size_t door) { if (in_ >= 0) leave(false); enterNow(i, std::min(door, sites_[i].plan->doors.size() - 1)); }
 bool ShopWalk::debugReady() const { if (in_ < 0) return false; const Kit* k = kit(sites_[size_t(in_)].what); return k && k->due == 0; }
+
+// how far every square is on foot from `a` (plan coordinates), and the square before it on the way; round people where it can
+void ShopWalk::flood(const Site& s, const dvec2& a, std::vector<float>& d, std::vector<int>& from) const {
+  const Plan& p = *s.plan;
+  const int W = p.W, H = p.H;
+  d.assign(size_t(W) * size_t(H), 1e9f); from.assign(d.size(), -1);
+  auto mid = [&](int c, int r) { return dvec2(p.x0 + (c + 0.5) * CELL, p.y0 + (r + 0.5) * CELL); };
+  const int c0 = std::clamp(int((a.x - p.x0) / CELL), 0, W - 1), r0 = std::clamp(int((a.y - p.y0) / CELL), 0, H - 1);
+  using Q = std::pair<float, int>;
+  std::priority_queue<Q, std::vector<Q>, std::greater<Q>> q;
+  d[size_t(r0 * W + c0)] = 0; q.push({0.f, r0 * W + c0});
+  while (!q.empty()) {
+    const auto [g, k] = q.top(); q.pop();
+    if (g > d[size_t(k)]) continue;
+    const int c = k % W, r = k / W;
+    for (int dr = -1; dr <= 1; dr++) for (int dc = -1; dc <= 1; dc++) {
+      const int c1 = c + dc, r1 = r + dr;
+      if ((!dr && !dc) || c1 < 0 || r1 < 0 || c1 >= W || r1 >= H) continue;
+      const dvec2 m = mid(c1, r1);
+      const double free = room(p, m.x, m.y, nullptr);
+      if (free < BODY + 0.02) continue;
+      double cost = (dr && dc ? 1.41421 : 1.0) * CELL * (free < BODY + 0.10 ? 1.6 : 1.0);
+      for (const Who& w : whoIn(s.what)) if (std::hypot(w.x - m.x, w.y - m.y) < 0.55) cost *= 8;
+      const float n = g + float(cost);
+      if (n < d[size_t(r1 * W + c1)]) { d[size_t(r1 * W + c1)] = n; from[size_t(r1 * W + c1)] = k; q.push({n, r1 * W + c1}); }
+    }
+  }
+}
+
+std::vector<dvec3> ShopWalk::debugFar(size_t i, size_t door, int n) const {
+  const Site& s = sites_[i]; const Plan& p = *s.plan; const Plan::Door& e = p.doors[door];
+  std::vector<float> d; std::vector<int> from;
+  flood(s, dvec2(e.sx, e.sy), d, from);
+  std::vector<dvec2> got{dvec2(e.sx, e.sy)};
+  while (int(got.size()) <= n) {
+    double best = 0.9; dvec2 at(0); bool any = false;
+    for (size_t k = 0; k < d.size(); k++) {
+      if (d[k] > 1e8f) continue;
+      const dvec2 m(p.x0 + (double(k % size_t(p.W)) + 0.5) * CELL, p.y0 + (double(k / size_t(p.W)) + 0.5) * CELL);
+      double r = 1e9;
+      for (const dvec2& g : got) r = std::min(r, glm::length(g - m));
+      if (r <= best) continue;
+      bool ok = true;
+      for (const Who& w : whoIn(s.what)) ok = ok && std::hypot(w.x - m.x, w.y - m.y) > 0.6;
+      for (const Plan::Door& o : p.doors) ok = ok && std::hypot(o.x - m.x, o.y - m.y) > 1.6;
+      if (ok) { best = r; at = m; any = true; }
+    }
+    if (!any) break;
+    got.push_back(at);
+  }
+  std::vector<dvec3> out;
+  for (size_t k = 1; k < got.size(); k++) out.push_back(dvec3(s.M * glm::dvec4(got[k].x, 0, -got[k].y, 1)));
+  return out;
+}
+
+std::vector<dvec3> ShopWalk::debugWay(size_t i, const dvec3& from, const dvec3& to) const {
+  const Site& s = sites_[i]; const Plan& p = *s.plan;
+  const dvec3 a(s.inv * glm::dvec4(from, 1)), b(s.inv * glm::dvec4(to, 1));
+  std::vector<float> d; std::vector<int> back;
+  flood(s, dvec2(a.x, -a.z), d, back);
+  std::vector<dvec3> way;
+  int k = std::clamp(int((-b.z - p.y0) / CELL), 0, p.H - 1) * p.W + std::clamp(int((b.x - p.x0) / CELL), 0, p.W - 1);
+  if (d[size_t(k)] > 1e8f) return way;
+  for (; k >= 0; k = back[size_t(k)]) way.push_back(dvec3(s.M * glm::dvec4(p.x0 + (k % p.W + 0.5) * CELL, 0, -(p.y0 + (k / p.W + 0.5) * CELL), 1)));
+  std::reverse(way.begin(), way.end());
+  return way;
+}
+
+double ShopWalk::debugRoom(size_t i, const dvec3& w) const { const dvec3 l(sites_[i].inv * glm::dvec4(w, 1)); return room(*sites_[i].plan, l.x, -l.z, nullptr); }
+
+double ShopWalk::debugAhead(size_t i, const dvec3& from, double yaw, double most) const {
+  const Site& s = sites_[i];
+  double l = 0;
+  for (; l < most; l += 0.05) {
+    const dvec3 w = from + dvec3(std::sin(yaw), 0, std::cos(yaw)) * l;
+    if (debugRoom(i, w) < BODY) break;
+    const dvec3 q(s.inv * glm::dvec4(w, 1));
+    bool who = false;
+    for (const Who& o : whoIn(s.what)) who = who || std::hypot(o.x - q.x, o.y + q.z) < 0.5;
+    if (who) break;
+  }
+  return l;
+}
 
 int ShopWalk::debugWalk(size_t i, double seconds, double* worst) {
   debugEnter(i, 0);

@@ -539,8 +539,10 @@ void Transport::roadTunnelLamps(const dvec3& p, double every, int n, std::vector
       }
       run += l;
     }
-    if (all.empty() || all.front().first > 400) continue;
+    // (the nearest first, and only then: is this tube near at all? Asked before, a tube of more than 400 m had no light in
+    // its second half)
     std::sort(all.begin(), all.end(), [](const auto& A, const auto& B) { return A.first < B.first; });
+    if (all.empty() || all.front().first > 400) continue;
     for (int k = 0; k < n && k < int(all.size()); k++) out.push_back(all[size_t(k)].second);
     return;
   }
@@ -797,6 +799,18 @@ double Transport::ownLane(int ri, double x, double z) const {
     k = std::min(k, smoothstep(9.0, 15.0, onRoad(j.host, x, z).d));
   }
   return k;
+}
+bool Transport::tunnelFloor(double x, double z, double y) const {
+  constexpr double PAD = 2.2;
+  for (const RoadTunnel& t : tunnels) {
+    if (x < t.bmin.x - PAD - t.wi || x > t.bmax.x + PAD + t.wi || z < t.bmin.y - PAD - t.wi || z > t.bmax.y + PAD + t.wi) continue;
+    for (size_t i = 0; i + 1 < t.pts.size(); i++) {
+      const dvec3 &a = t.pts[i], &b = t.pts[i + 1];
+      const double ex = b.x - a.x, ez = b.z - a.z, l2 = std::max(1e-9, ex * ex + ez * ez), u = clamp(((x - a.x) * ex + (z - a.z) * ez) / l2, 0, 1);
+      if (std::hypot(a.x + ex * u - x, a.z + ez * u - z) < t.wi + PAD && y < a.y + (b.y - a.y) * u + t.hc + 0.5) return true;
+    }
+  }
+  return false;
 }
 bool Transport::overTunnel(double x, double z, double pad) const {
   for (const RoadTunnel& t : tunnels) {

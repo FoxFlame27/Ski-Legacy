@@ -869,12 +869,23 @@ void Cockpit::draw(Renderer& r, const glm::dmat4& M, double wheelTurn, bool from
   if (night < 0.95f) {
     const float d = (1 - night) * lit;
     PointLight l;
-    l.pos = dvec3(M * glm::dvec4(L.eye.x * 0.35, L.eye.y + 0.02, L.eye.z + 0.42, 1)); l.color = vec3(0.92f, 0.96f, 1.0f) * (0.16f * d); l.range = 1.9f; r.addLight(l);
-    l.pos = dvec3(M * glm::dvec4(L.eye.x + 0.30, L.eye.y - 0.04, L.eye.z + 0.10, 1)); l.color = vec3(0.90f, 0.95f, 1.0f) * (0.09f * d); l.range = 1.4f; r.addLight(l);
+    l.soft();
+    l.pos = dvec3(M * glm::dvec4(L.eye.x * 0.35, L.eye.y + 0.02, L.eye.z + 0.42, 1)); l.color = vec3(0.92f, 0.96f, 1.0f) * (0.22f * d); l.range = 1.9f; r.addLight(l);
+    l.pos = dvec3(M * glm::dvec4(L.eye.x + 0.30, L.eye.y - 0.04, L.eye.z + 0.10, 1)); l.color = vec3(0.90f, 0.95f, 1.0f) * (0.13f * d); l.range = 1.4f; r.addLight(l);
   }
   // the ambient light's faint wash over the footwells and the console after dark
   if (night > 0.05f && glm::length(L.ambient) > 0)
-    for (const dvec3& p : {L.lampA, L.lampB}) { PointLight l; l.pos = dvec3(M * glm::dvec4(p, 1)); l.color = L.ambient * (0.05f * night * lit); l.range = 1.3f; r.addLight(l); }
+    for (const dvec3& p : {L.lampA, L.lampB}) { PointLight l; l.pos = dvec3(M * glm::dvec4(p, 1)); l.color = L.ambient * (0.08f * night * lit); l.range = 1.3f; r.addLight(l); }
+  // (Jan 2 2027, the user: "a bit more light inside the car": at night all you saw were the screens. Two soft warm lamps
+  // in the headlining, one over the front seats, one over the back: dash, seats and your hands show, the road stays darker
+  // than the glass lets through)
+  if (night > 0.05f) {
+    static const float k = std::getenv("SKI_LEGACY_DOME") ? float(std::atof(std::getenv("SKI_LEGACY_DOME"))) : 1.f;
+    PointLight l;
+    l.soft();
+    l.pos = dvec3(M * glm::dvec4(0, L.eye.y + 0.02, L.eye.z + 0.16, 1)); l.color = vec3(1.0f, 0.87f, 0.72f) * (4.1f * k * night * lit); l.range = 1.8f; r.addLight(l);
+    l.pos = dvec3(M * glm::dvec4(0, L.eye.y + 0.02, L.eye.z - 0.75, 1)); l.color = vec3(1.0f, 0.87f, 0.72f) * (2.7f * k * night * lit); l.range = 1.6f; r.addLight(l);
+  }
 }
 
 // ---------------------------------------------------------------- the cars

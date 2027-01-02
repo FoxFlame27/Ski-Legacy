@@ -111,6 +111,8 @@ public:
   /// distance from (x, z) to the nearest road centre line (Infinity beyond ~16 m)
   double laneDistance(double x, double z) const;
   /// (x, z) lies over one of the road tunnels
+  /// ground at y that lies in a road tunnel (not on the hill over it), or close in front of one of its mouths
+  bool tunnelFloor(double x, double z, double y) const;
   bool overTunnel(double x, double z, double pad = 3) const;
   /// nearest point on any road: road index, arc length, distance, and which side
   struct RoadHit { int road = -1; double s = 0, d = 1e18; };

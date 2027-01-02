@@ -751,8 +751,8 @@ void Player::walkTick(double dt, const PlayerControls& c) {
   dvec3& p = pos;
   double feetY = p.y - footJumpY;
   const dvec3 was = p;
-  double gx = (world_.pisteHeight(p.x + 1, p.z) - world_.pisteHeight(p.x - 1, p.z)) / 2;
-  double gz = (world_.pisteHeight(p.x, p.z + 1) - world_.pisteHeight(p.x, p.z - 1)) / 2;
+  double gx = noWalls ? 0 : (world_.pisteHeight(p.x + 1, p.z) - world_.pisteHeight(p.x - 1, p.z)) / 2;   // (a room's floor is level)
+  double gz = noWalls ? 0 : (world_.pisteHeight(p.x, p.z + 1) - world_.pisteHeight(p.x, p.z - 1)) / 2;
   double slope = std::hypot(gx, gz);
   double ux = slope > 1e-6 ? gx / slope : 0, uz = slope > 1e-6 ? gz / slope : 0;
   bool blocked = false;
@@ -840,7 +840,9 @@ void Player::wallsOnFoot(const dvec3& was) {
 
 // how deep the body (35 cm round) is in the deepest collider box or post
 double Player::inBoxes(double x, double z, double feetY) const {
-  if (!scenery_) return 0;
+  // (Jan 2 2027, the user: "you still cant walk inside there is like an invisble barrier": the shop's own house was still a
+  // solid block to this one, and every step deeper into it was taken back)
+  if (!scenery_ || noWalls) return 0;
   constexpr double R = 0.35;
   const std::vector<int>* near = scenery_->hasResort() ? scenery_->collidersNear(x, z) : nullptr;
   const size_t n = scenery_->hasResort() ? (near ? near->size() : 0) : scenery_->colliders().size();

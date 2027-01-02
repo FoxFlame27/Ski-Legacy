@@ -654,6 +654,7 @@ void Drive::effects(double dt, const dvec3& cam, double windX, double windZ) {
 void Drive::addFx(Renderer& r) const {
   for (const Parked& e : parked) if (e.smoke && e.smoke->any()) e.smoke->draw(r);
   if (d_.on && cockpit_) cockpit_->draw(r, carMatrix(), wheelA_, view_ == View::Cockpit);
+  if (d_.on) if (const VehicleModel* vm = fullVm_ ? fullVm_ : parked[size_t(d_.e)].vm; vm && vm->wipers) wipers_.draw(r, *vm->wipers, carMatrix());
 }
 
 // ---------------------------------------------------------------- per frame: springs, keys, the camera
@@ -683,6 +684,7 @@ void Drive::frame(double dt, const DriveFrameInput& in) {
   }
   wheelSpin_ = std::fmod(wheelSpin_ + (d.vx * std::sin(d.yaw) + d.vz * std::cos(d.yaw)) * dt / 0.34, 2 * PI);   // (Phase 7: the wheels roll, r ~0.34 m)
   placeCamera(dt, in);
+  wipers_.update(dt, snowfall_, std::fabs(speed()) * 3.6, !d.crash);
   if (cockpit_) {
     Cockpit::State s;
     s.pos = pos(); s.yaw = at_.yaw; s.speed = speed(); s.rpm = d.rpm; s.load = d.load; s.brake = d.brkP; s.lat = d.lat; s.along = d.la;
@@ -834,7 +836,9 @@ void Drive::addDraw(VehicleDraw& draw, const dvec3& cam) const {
     if (mine) models_.readyToDent(vm);
     if (!e.dents.empty() && dist < 70) vm = models_.dented(vm, e.uid, e.dents);
     if (mine && view_ == View::Cockpit) vm = models_.cabinView(vm, e.name);
+    draw.ownWipers = mine;
     draw.addCar(*vm, M, dist < 70 ? 0 : 1, e.paint, mine ? wheelSpin_ : 0, mine ? at_.steer : 0, mine ? wheelA_ : 0, vec4(1, 1, 1, 0), mine ? at_.wheel : nullptr);
+    draw.ownWipers = false;
   }
 }
 

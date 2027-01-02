@@ -59,6 +59,7 @@ bool FastDrive::press(Drive& drive, World& world, const Transport& t, const std:
     const char* e = std::getenv("SKI_LEGACY_ROAD");
     for (size_t i = 0; i < t.roads.size(); i++) if (road_ < 0 || t.roads[i].length > t.roads[size_t(road_)].length) road_ = int(i);
     if (e) road_ = std::clamp(std::atoi(e), 0, int(t.roads.size()) - 1);
+    if (const char* at = std::getenv("SKI_LEGACY_ROADAT")) s_ = std::atof(at);   // (metres from its start)
     const RoadPoint p = roadAt(t.roads[size_t(road_)], s_);
     const double x = p.x - p.dz * 1.6, z = p.z + p.dx * 1.6;
     if (!seat(dvec3(x, world.groundHeight(x, z, 1e30), z), std::atan2(p.dx, p.dz))) return false;

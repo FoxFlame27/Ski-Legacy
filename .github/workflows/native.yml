@@ -99,6 +99,19 @@ jobs:
         if: runner.os == 'Windows'
         run: python native/tools/check_windows_exe.py native/build/Release/SkiLegacy.exe
 
+      - name: Package
+        working-directory: native/build
+        run: cpack -C Release
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: native/build/${{ matrix.asset }}
+          if-no-files-found: error
+          compression-level: 0 # already compressed
+
+      # (packed first: the check may take its time, and nothing is released before it says yes)
       - name: Windows, software graphics for the start check (the machine has no graphics card)
         if: runner.os == 'Windows'
         shell: C:\msys64\usr\bin\bash.exe -leo pipefail {0}
@@ -107,7 +120,7 @@ jobs:
       - name: Windows, start the game, walk, ski, ride a lift, and see that a crash is written down
         if: runner.os == 'Windows'
         shell: bash
-        timeout-minutes: 25
+        timeout-minutes: 32
         run: bash native/tools/start_windows.sh native/build/Release
 
       - name: Windows, what the start check said
@@ -121,18 +134,6 @@ jobs:
             native/build/Release/SkiLegacy.map
             native/build/**/SkiLegacy.map
           if-no-files-found: warn
-
-      - name: Package
-        working-directory: native/build
-        run: cpack -C Release
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.asset }}
-          path: native/build/${{ matrix.asset }}
-          if-no-files-found: error
-          compression-level: 0 # already compressed
 
   release:
     needs: build

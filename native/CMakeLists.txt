@@ -4,6 +4,10 @@ cmake_minimum_required(VERSION 3.20)
 # CMake 4 (Homebrew, GitHub's macOS runners) refuses dependencies that still say cmake_minimum_required(< 3.5)
 # (glad 0.1.36): let them configure with the 3.5 policies
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "Minimum policy version for fetched dependencies")
+# Windows: Microsoft's C++ runtime goes into the game itself (Jan 2 2027). Without it SkiLegacy.exe needs msvcp140*.dll and
+# vcruntime140*.dll on the computer: it does not start where they are missing and crashes where they are older than the compiler.
+set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 project(SkiLegacy VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -47,6 +51,9 @@ target_compile_definitions(ski_legacy PRIVATE
   $<$<BOOL:${WIN32}>:NOMINMAX _CRT_SECURE_NO_WARNINGS>)
 if(MSVC)
   target_compile_options(ski_legacy PRIVATE /W4 /permissive- /Zc:__cplusplus /utf-8 /bigobj /wd4100 /wd4244 /wd4267 /wd4305)
+  # (Windows gives the main thread 1 MB of stack, macOS and Linux 8: the same room and more here. /MAP: to read crash.txt)
+  target_link_options(ski_legacy PRIVATE /STACK:16777216 /MAP)
+  target_sources(ski_legacy PRIVATE cmake/SkiLegacy.manifest)
 else()
   target_compile_options(ski_legacy PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
 endif()

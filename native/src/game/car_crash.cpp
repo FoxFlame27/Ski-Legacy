@@ -11,6 +11,7 @@
 #include "world/world.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace sl {
 
@@ -257,6 +258,72 @@ double Drive::pressRails(double x, double z, double yaw, double w, double half, 
     if (deep - way > more) { more = deep - way; at = p; }
   }
   return more;
+}
+
+// how deep a circle at (cx, cz) stands in a wall, a fence or a post; (nx, nz): the way out
+static double intoThing(const Collider& c, double cx, double cz, double R, double y, double& nx, double& nz) {
+  const double size = c.r >= 0 ? c.r : std::max(c.hw, c.hd);
+  if (std::fabs(c.x - cx) > size * 1.42 + R + 0.5 || std::fabs(c.z - cz) > size * 1.42 + R + 0.5 || (c.top < 1e29 && y > c.top)) return 0;
+  if (c.r >= 0) {
+    const double dx = cx - c.x, dz = cz - c.z, l = std::hypot(dx, dz);
+    nx = l > 1e-3 ? dx / l : 1; nz = l > 1e-3 ? dz / l : 0;
+    return std::max(0.0, c.r + R - l);
+  }
+  const double cs = std::cos(-c.rot), sn = std::sin(-c.rot), lx = (cx - c.x) * cs - (cz - c.z) * sn, lz = (cx - c.x) * sn + (cz - c.z) * cs;
+  const double ax = std::fabs(lx) - c.hw, az = std::fabs(lz) - c.hd, sx = lx >= 0 ? 1 : -1, sz = lz >= 0 ? 1 : -1;
+  if (ax >= R || az >= R) return 0;
+  double nlx = 0, nlz = 0, o = 0;
+  if (ax > 0 && az > 0) { const double l = std::hypot(ax, az); if (l >= R) return 0; nlx = sx * ax / l; nlz = sz * az / l; o = R - l; }
+  else if (ax > az) { nlx = sx; o = R - ax; }
+  else { nlz = sz; o = R - az; }
+  const double c2 = std::cos(c.rot), s2 = std::sin(c.rot);
+  nx = nlx * c2 - nlz * s2; nz = nlx * s2 + nlz * c2;
+  return o;
+}
+
+// (Jan 2 2027, the user: "when you bump into a car it goes through the guardrails": a knocked car slid on over whatever
+// was in its way.) It slides in steps of a few centimetres. A guard rail gives under it as under yours and takes its
+// speed, but never lets it through; a trunk, a rock, a wall stops it where it touches
+void Drive::slide(Sliding& b, double h, double now) {
+  const int steps = std::clamp(int(std::ceil(std::max(std::hypot(b.vx, b.vz), std::fabs(b.w) * b.half) * h / 0.08)), 1, 24);
+  const double dt = h / steps, R = b.width / 2, I = b.mass * (4 * b.half * b.half + b.width * b.width) / 12;
+  constexpr double MOST = HOLDS * 0.7;   // m: as far as it bends under a car without anybody at the wheel
+  for (int s = 0; s < steps; s++) {
+    b.x += b.vx * dt; b.z += b.vz * dt; b.yaw = wrapPi(b.yaw + b.w * dt);
+    for (double a : {b.half - R, 0.0, -(b.half - R)}) {
+      const double cx = b.x + std::sin(b.yaw) * a, cz = b.z + std::cos(b.yaw) * a;
+      // held at this end: force F at most (0: whatever it takes), and out of it by `out`
+      auto held = [&](double nx, double nz, double out, double F, double mu) {
+        const double rx = cx - nx * R - b.x, rz = cz - nz * R - b.z, vx = b.vx + b.w * rz, vz = b.vz - b.w * rx, vn = vx * nx + vz * nz;
+        b.x += nx * out; b.z += nz * out;
+        if (vn >= 0) return;
+        const double tx = -nz, tz = nx, vt = vx * tx + vz * tz, rn = rz * nx - rx * nz, rt = rz * tx - rx * tz, inv = 1 / b.mass + rn * rn / I;
+        const double J = F > 0 ? std::min(F * dt, -vn / inv) : -vn / inv, Jt = -clamp(vt / (1 / b.mass + rt * rt / I), -mu * J, mu * J);
+        b.vx += (J * nx + Jt * tx) / b.mass; b.vz += (J * nz + Jt * tz) / b.mass;
+        b.w = clamp(b.w + (rn * J + rt * Jt) / I, -3.5, 3.5);
+      };
+      RailTouch T;
+      if (railAt(cx, cz, R, dvec2(b.x, b.z), now, T)) {
+        if (T.stiff) held(T.nx, T.nz, T.pen, 0, 0.35);
+        else {
+          const double way = -T.out * T.bent, deep = way + std::max(0.0, T.pen - GIVES);
+          if (T.pen > GIVES) bend.push(t_, cx - T.nx * R, cz - T.nz * R, -T.nx, -T.nz, std::min(deep, MOST), now);
+          held(T.nx, T.nz, std::max(0.0, deep - MOST), deep >= MOST ? 0 : railForce(std::max(0.0, deep)) * std::min(1.0, T.pen / GIVES), RAIL_MU);
+        }
+      }
+      if (const Tree* t = scenery_.treeAt(cx, cz, R, true); t && t->type != 4) {
+        const double dx = cx - t->x, dz = cz - t->z, l = std::max(1e-6, std::hypot(dx, dz)), o = R * 0.8 + t->trunk - l;
+        if (o > 0) held(dx / l, dz / l, o, 0, 0.5);
+      } else if (const Rock* r = scenery_.rockAt(cx, cz, R, 0.6)) {
+        const double dx = cx - r->x, dz = cz - r->z, l = std::max(1e-6, std::hypot(dx, dz)), o = R + r->r - l;
+        if (o > 0) held(dx / l, dz / l, o, 0, 0.5);
+      }
+      double nx = 0, nz = 0;
+      auto thing = [&](const Collider& c) { if (c.rail || c.downUntil > now || c.brk > 0) return; if (const double o = intoThing(c, cx, cz, R, b.y, nx, nz); o > 0) held(nx, nz, o, 0, 0.45); };
+      if (const std::vector<int>* near = scenery_.collidersNear(cx, cz)) for (int ci : *near) thing(scenery_.colliders()[size_t(ci)]);
+      for (const Collider& c : around) thing(c);
+    }
+  }
 }
 
 // a guard rail, one step of it: how far it is pushed, how hard it pushes back

@@ -254,6 +254,9 @@ private:
   People* people_ = nullptr;
   World* world_ = nullptr;
   std::vector<std::vector<dvec2>> paths_;
+  std::vector<std::vector<dvec2>> down_, farDown_;   // the pieces of each that go down: from point, to point
+  static constexpr double CLIMB = 1.2;                // m a run may rise on its way down: a bump the speed carries them over
+  double downEnd(int path, double u) const;
   std::vector<Skier> skiers_;
   std::vector<Walker> walkers_;
   std::vector<std::unique_ptr<RigInst>> pool_;
@@ -263,7 +266,7 @@ private:
   unsigned seed_ = 20261113;
   double rnd() { seed_ = seed_ * 1664525u + 1013904223u; return double(seed_ >> 8) / double(1u << 24); }
   // far skiers (npcs.js FarSkiers): one instanced batch per jacket colour
-  struct Far { int path = -1; double u = 0, v = 4, amp = 3, wave = 22, phase = 0, heading = 0; int colour = 0; };
+  struct Far { int path = -1; double from = 0, to = 0, u = 0, v = 4, amp = 3, wave = 22, phase = 0, heading = 0; int colour = 0; };
   std::vector<Far> far_;
   std::vector<std::vector<dvec2>> farPaths_;
   std::vector<std::vector<vec3>> farY_;   // (the ground at each point: left edge, middle, right edge, asked for once)

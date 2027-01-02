@@ -288,7 +288,8 @@ void Traffic::update(double dt, const dvec3& player, const Drive* you, const std
         double sp = std::hypot(c.kvx, c.kvz), dec = 0.6 * 9.81 * h;
         if (sp > dec) { c.kvx -= c.kvx / sp * dec; c.kvz -= c.kvz / sp * dec; } else { c.kvx = c.kvz = 0; }
         c.kw *= std::exp(-h * 2.6);
-        c.x += c.kvx * h; c.z += c.kvz * h; c.yaw = wrapPi(c.yaw + c.kw * h);
+        if (slide) { Sliding b{c.x, c.y, c.z, c.yaw, c.kvx, c.kvz, c.kw, c.w, c.l / 2, 1700}; if (const CarSpec* sp1 = t_.car(c.name)) b.mass = sp1->mass; slide(b, h); c.x = b.x; c.z = b.z; c.yaw = b.yaw; c.kvx = b.vx; c.kvz = b.vz; c.kw = b.w; }
+        else { c.x += c.kvx * h; c.z += c.kvz * h; c.yaw = wrapPi(c.yaw + c.kw * h); }
         c.y = world_.groundHeight(c.x, c.z, c.y + 1) + 0.02;
         c.kt += h;
         // (traffic.js slide: come to rest it is a wreck: it stays where it stopped, crooked, the hazards flashing, the

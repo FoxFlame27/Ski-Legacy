@@ -566,7 +566,6 @@ void Player::crash(int side, FallState::Kind kind, bool ski, double flipAngle, d
   // was left after the tree had stopped you, hardly any crash counted. By the speed you came with)
   const double came = std::max(hasBefore_ ? std::max(sp, glm::length(before_)) : sp, metAt_);
   bool bump = ski && came < 60 / 3.6; // (player.js: a ski wipeout under 60 km/h is only the fall)
-  const bool bad = mode == PlayerMode::Ski && came > 120 / 3.6;   // (a wipeout on skis above 120 km/h: badly injured)
   mode = PlayerMode::Fall;
   fallSide = side ? side : (rnd01() < 0.5 ? -1 : 1);
   fallAir_ = air || ballistic;
@@ -591,7 +590,7 @@ void Player::crash(int side, FallState::Kind kind, bool ski, double flipAngle, d
   lastBlow_ = -1;
   if (startDoll(hasFallV_ ? fallV_ : hasBefore_ ? before_ : vel, kind, fallSide, kind == FallState::Kind::Tumble ? pitchVel : 0)) { vel = dvec3(doll.velocity()); fallAir_ = false; }
   hasBefore_ = hasFallV_ = false;
-  events.push_back({bad ? PlayerEvent::Type::Reckless : bump ? PlayerEvent::Type::Bump : PlayerEvent::Type::Crash, float(clamp(came / 25, 0.2, 1))});
+  events.push_back({bump ? PlayerEvent::Type::Bump : PlayerEvent::Type::Crash, float(clamp(came / 25, 0.2, 1))});
 }
 
 void Player::dropFrom(double y) {

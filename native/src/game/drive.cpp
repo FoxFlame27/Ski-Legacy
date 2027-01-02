@@ -608,11 +608,14 @@ void Drive::slideParked(double h) {
     e.sw *= std::exp(-h * 2.6);
     if (std::fabs(e.sw) < 0.04 && e.svx == 0 && e.svz == 0) e.sw = 0;
     const double ox = e.x, oy = e.y, oz = e.z;
-    e.x += e.svx * h; e.z += e.svz * h; e.yaw = wrapPi(e.yaw + e.sw * h);
+    const double turned = e.yaw;
+    Sliding b{e.x, e.y, e.z, e.yaw, e.svx, e.svz, e.sw, 1.94, e.length / 2, e.spec ? e.spec->mass : 1700.0};
+    slide(b, h, now_);
+    e.x = b.x; e.z = b.z; e.yaw = b.yaw; e.svx = b.vx; e.svz = b.vz; e.sw = b.w;
     e.y = world_.meshHeight(e.x, e.z) + 0.03;
     if (e.wreckPose) {   // (a wreck shoved: it slides and turns as it lies)
       const dvec3 c(ox, oy, oz);
-      e.wreckM = glm::translate(glm::dmat4(1), dvec3(e.x, e.y, e.z)) * glm::rotate(glm::dmat4(1), e.sw * h, dvec3(0, 1, 0)) * glm::translate(glm::dmat4(1), -c) * e.wreckM;
+      e.wreckM = glm::translate(glm::dmat4(1), dvec3(e.x, e.y, e.z)) * glm::rotate(glm::dmat4(1), wrapPi(e.yaw - turned), dvec3(0, 1, 0)) * glm::translate(glm::dmat4(1), -c) * e.wreckM;
     }
   }
 }

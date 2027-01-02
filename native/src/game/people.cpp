@@ -361,6 +361,31 @@ void Npcs::init(People& people, gfx::Device& dev, World& world, const std::vecto
   people.animNear = q.animNear;
   for (auto& p : pistes) paths_.push_back(resample(p, 1));
   for (auto& p : pistes) { auto r = resample(p, 2); if (r.size() > 60) farPaths_.push_back(std::move(r)); }
+  // (Jan 2 2027, the user: "bots can ski up the mountain, they shouldn't be able to go straight up") which pieces of each
+  // run go down: a run ends for them where it would climb
+  const bool say = std::getenv("SKI_LEGACY_UPHILL") != nullptr;
+  auto pieces = [&](const std::vector<std::vector<dvec2>>& P, std::vector<std::vector<dvec2>>& out, const char* what) {
+    for (size_t i = 0; i < P.size(); i++) {
+      std::vector<dvec2> parts;
+      size_t from = 0, low = 0;
+      double lowest = 1e18;
+      for (size_t k = 0; k < P[i].size(); k++) {
+        const double y = world.pisteHeight(P[i][k].x, P[i][k].y);
+        if (y < lowest) { lowest = y; low = k; }
+        if (y > lowest + CLIMB) {   // (on from the top of that rise)
+          if (low > from + 20) parts.push_back({double(from), double(low)});
+          size_t t = k;
+          double top = y;
+          for (size_t q = k; q < P[i].size(); q++) { const double v = world.pisteHeight(P[i][q].x, P[i][q].y); if (v > top) { top = v; t = q; } else if (v < top - CLIMB) break; }
+          if (say) SL_INFO("[uphill] %s %zu of %zu points climbs %.1f m from point %zu to %zu, (%.0f, %.0f) to (%.0f, %.0f)", what, i, P[i].size(), top - lowest, low, t, P[i][low].x, P[i][low].y, P[i][t].x, P[i][t].y);
+          from = low = k = t; lowest = top;
+        }
+      }
+      if (low > from + 20) parts.push_back({double(from), double(low)});
+      out.push_back(std::move(parts));
+    }
+  };
+  pieces(paths_, down_, "run"); pieces(farPaths_, farDown_, "far run");
   // the far figures: skis, legs (dark), jacket (tinted per instance), helmet; one model per jacket colour
   for (int c = 0; c < 10; c++) {
     vec3 tint = glm::mix(hexColor(JACKETS[c]), vec3(1), 0.15f);
@@ -386,10 +411,19 @@ void Npcs::init(People& people, gfx::Device& dev, World& world, const std::vecto
   SL_INFO("npcs: up to %d skiers on the pistes, %d walkers in the village, %zu far skiers (animNear %.0f m)", qSkiers_, qWalkers_, far_.size(), animNear_);
 }
 
+/// how far down its run a skier at u can go: to where it would climb (its beginning counts as part of the first piece)
+double Npcs::downEnd(int path, double u) const {
+  if (path < 0 || size_t(path) >= down_.size()) return 1e9;
+  for (const dvec2& d : down_[size_t(path)]) if (u < d.y) return u >= d.x - 2 ? d.y : u;
+  return double(paths_[size_t(path)].size());
+}
+
 void Npcs::spawnFar(Far& o, bool anywhere) {
   o.path = int(rnd() * double(farPaths_.size())) % int(farPaths_.size());
-  double len = double(farPaths_[size_t(o.path)].size());
-  o.u = (anywhere ? rnd() * 0.9 : rnd() * 0.3) * (len - 4);
+  for (int k = 0; k < 20 && farDown_[size_t(o.path)].empty(); k++) o.path = int(rnd() * double(farPaths_.size())) % int(farPaths_.size());
+  o.from = 0; o.to = double(farPaths_[size_t(o.path)].size());
+  if (const auto& D = farDown_[size_t(o.path)]; !D.empty()) { const dvec2& d = D[std::min(D.size() - 1, size_t(rnd() * double(D.size())))]; o.from = d.x; o.to = d.y; }
+  o.u = o.from + (anywhere ? rnd() * 0.9 : rnd() * 0.3) * std::max(1.0, o.to - o.from - 4);
   o.v = 4 + rnd() * 5; o.amp = 3 + rnd() * 7; o.wave = 22 + rnd() * 26; o.phase = rnd() * 6.28;
   o.heading = 0;
 }
@@ -551,7 +585,7 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
   // (in a lane through the forest they swing no wider than it is)
   const dvec2 mid = P[size_t(std::clamp(int(s.u + 6), 0, n - 1))];
   // (its run goes on to the lift: there it runs out straight and stops behind whoever waits)
-  const double left = dragOf(s.path) < 0 ? n - 1 - s.u : 1e9;
+  const double end = downEnd(s.path, s.u), left = dragOf(s.path) < 0 ? std::min(n - 1.0, end) - s.u : 1e9;
   const double rw = world_->runAt(mid.x, mid.y).w, amp = (rw > 4 ? std::min(s.amp, std::max(1.5, rw - 4.5)) : s.amp) * clampd((left - 4) / 24, 0, 1);
   auto line = [&](double u, double off) {
     const int i = std::clamp(int(u), 0, n - 2);
@@ -613,7 +647,8 @@ void Npcs::moveSkier(Skier& s, double dt, const dvec3& player) {
   const double over = clampd((s.v - vt) / 1.5, 0, 1);
   s.brake += clampd(over - s.brake, -2.5 * dt, 4 * dt);
   s.v = std::max(0.0, s.v + (g - s.brake * BRAKE - std::max(0.0, s.brake > 0.5 ? g : 0.0)) * dt);
-  if (s.v < 1.6 && room > 4 && over <= 0 && left > 5) s.v = std::min(1.6, s.v + 1.2 * dt);   // (a push of the poles)
+  if (s.v < 1.6 && room > 4 && over <= 0 && left > 5 && sl > -0.05) s.v = std::min(1.6, s.v + 1.2 * dt);   // (a push of the poles, on the flat: never up a slope)
+  else if (s.v < 0.3 && sl <= -0.05) s.stay += dt;
   // the skis brake by standing across the way: a little in a turn, far across only to stop. They come round to the other
   // side through flat, never at once (it was brake x the turn's sign: the skis jumped by 90 degrees between two pictures)
   const double hard = s.brake > 0.8 && vt < 2.5 ? 0.45 : 0, side = std::fabs(s.rate) > 0.15 ? sign(s.rate) : s.skidSide;
@@ -724,13 +759,14 @@ void Npcs::spawnSkier(const dvec3& p, bool filling, const Where& w) {
   for (size_t i = 0; i < paths_.size(); i++) {
     if (paths_[i].size() < 100) continue;
     for (size_t u = 14; u + 66 < paths_[i].size(); u += 5) {
+      if (downEnd(int(i), double(u)) < double(u) + 60) continue;
       const double d = std::hypot(paths_[i][u].x - p.x, paths_[i][u].y - p.z);
       if (d > least && d < 320) (int(i) == mine ? own : others).push_back({int(i), u});
     }
   }
   if (w.path >= 0) {
     own.clear(); others.clear();
-    for (size_t u = 14; u + 66 < paths_[size_t(w.path)].size(); u += 5) if (double(u) >= w.from && double(u) <= w.to) own.push_back({w.path, u});
+    for (size_t u = 14; u + 66 < paths_[size_t(w.path)].size(); u += 5) if (double(u) >= w.from && double(u) <= w.to && downEnd(w.path, double(u)) > double(u) + 60) own.push_back({w.path, u});
   }
   const std::vector<Spot>& from = own.empty() || (!others.empty() && rnd() > 0.62) ? others : own;
   if (from.empty()) return;
@@ -833,7 +869,7 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
   for (auto& o : far_) {
     if (o.path < 0) continue;
     o.u += (o.v * dt) / 2;
-    if (o.u >= double(farPaths_[size_t(o.path)].size()) - 3) spawnFar(o, false);
+    if (o.u >= std::min(o.to, double(farPaths_[size_t(o.path)].size())) - 3) spawnFar(o, false);
   }
   clock_ += dt;
   double at = 0;

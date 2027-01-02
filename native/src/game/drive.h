@@ -26,6 +26,8 @@ struct DriveFrameInput {
   double between = 1;      // (0..1) how far this picture is from the last step but one to the last
 };
 
+/// a car without a driver, sliding: its place and heading, how it moves and turns, its size and weight
+struct Sliding { double x = 0, y = 0, z = 0, yaw = 0, vx = 0, vz = 0, w = 0, width = 1.94, half = 2.35, mass = 1700; };
 /// another body the car can hit (traffic, a bus, a parked car): drive.js bash()
 struct OtherBody { Obb box; double vx = 0, vz = 0, w = 0, mass = 1500; int kind = 0; int id = -1; };   // kind 0 traffic, 1 bus, 2 parked
 
@@ -167,6 +169,10 @@ public:
   RailBend bend;
   /// (online) another player's car of this width and half length stands at (x, z): what it presses gives; returns how much further, m, and where
   double pressRails(double x, double z, double yaw, double w, double half, double now, dvec2& at);
+  /// a car nobody drives any more, knocked or shoved away, h seconds further: it slides and turns, and guard rails, trees,
+  /// rocks and walls hold it (game/car_crash.cpp)
+  void slide(Sliding& b, double h, double now);
+  double time() const { return now_; }
   /// where a blow throws off glass, plastic and snow (game/crash_fx shows it; drained each frame): `away` from what was
   /// hit; end: 1 at the nose, -1 at the tail, 0 on a side
   struct Bits { dvec3 at, vel, away; double hard; VehicleEvent::On on; int end; };

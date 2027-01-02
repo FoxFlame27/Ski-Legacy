@@ -93,6 +93,35 @@ jobs:
         if: runner.os == 'Linux'
         run: ./native/build/ski_legacy --verify-heights
 
+      # (Jan 2 2027: three versions in a row crashed on every Windows PC while loading, and nobody here saw it. The finished
+      # program is started on this real Windows machine, and nothing is released when it does not get through)
+      - name: Windows, needs nothing a PC may lack, enough stack
+        if: runner.os == 'Windows'
+        run: python native/tools/check_windows_exe.py native/build/Release/SkiLegacy.exe
+
+      - name: Windows, software graphics for the start check (the machine has no graphics card)
+        if: runner.os == 'Windows'
+        shell: C:\msys64\usr\bin\bash.exe -leo pipefail {0}
+        run: pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-mesa
+
+      - name: Windows, start the game, walk, ski, ride a lift, and see that a crash is written down
+        if: runner.os == 'Windows'
+        shell: bash
+        timeout-minutes: 25
+        run: bash native/tools/start_windows.sh native/build/Release
+
+      - name: Windows, what the start check said
+        if: runner.os == 'Windows' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-start-check
+          path: |
+            native/build/start/*.txt
+            native/build/start/*.png
+            native/build/Release/SkiLegacy.map
+            native/build/**/SkiLegacy.map
+          if-no-files-found: warn
+
       - name: Package
         working-directory: native/build
         run: cpack -C Release
@@ -114,6 +143,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: Ski-Legacy-Native-*
           merge-multiple: true
 
       - name: Move the latest-native tag to this commit

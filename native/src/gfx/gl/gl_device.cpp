@@ -992,6 +992,7 @@ std::unique_ptr<Device> createGLDevice(GetProc loader) {
     SL_ERROR("could not load OpenGL functions");
     return nullptr;
   }
+  if (GLVersion.major < 4) { SL_ERROR("only OpenGL %d.%d here", GLVersion.major, GLVersion.minor); return nullptr; }   // (no driver: Windows' own 1.1)
   if (!GLAD_GL_VERSION_4_1) SL_WARN("OpenGL 4.1 not reported; continuing (%d.%d)", GLVersion.major, GLVersion.minor);
   return std::make_unique<GLDevice>();
 }

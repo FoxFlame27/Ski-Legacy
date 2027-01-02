@@ -1,5 +1,6 @@
 #include "core/flat_map.h"
 #include "game/vehicles.h"
+#include "core/disjoint.h"
 #include "game/window_view.h"
 #include "engine/beside.h"
 #include "engine/beside_assets.h"
@@ -17,6 +18,7 @@
 #include <algorithm>
 #include <functional>
 #include <future>
+#include <cstdlib>
 #include <cstring>
 #include <unordered_map>
 
@@ -959,7 +961,7 @@ static bool wheelPieces(const std::vector<Tri>& tris, float W, float L, Wh (&q)[
   // joined corners: one piece
   FlatMap<uint32_t> no(in.size());
   std::vector<uint32_t> up;
-  auto root = [&](uint32_t a) { while (up[a] != a) a = up[a] = up[up[a]]; return a; };
+  auto root = [&](uint32_t a) { return pieceRoot(up, a); };
   std::vector<uint32_t> first(in.size());
   for (size_t i = 0; i < in.size(); i++) {
     uint32_t v[3];

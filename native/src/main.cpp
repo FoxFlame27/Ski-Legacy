@@ -20,6 +20,15 @@
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
 #endif
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+// (a laptop with two graphics chips: the strong one)
+extern "C" {
+__declspec(dllexport) DWORD NvOptimusEnablement = 1;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+#endif
 
 int main(int argc, char** argv) {
   sl::GameOptions o;
@@ -82,6 +91,20 @@ int main(int argc, char** argv) {
     SDL_Quit();
     execv(self.c_str(), args.data());
     SL_ERROR("restart failed: %s", self.c_str());
+  }
+#endif
+#if defined(_WIN32)
+  if (r == sl::kRestartGame) {   // (the same on Windows: it only closed the game there)
+    static wchar_t self[32768];
+    GetModuleFileNameW(nullptr, self, 32768);
+    std::wstring line = GetCommandLineW();
+    if (line.find(L"--no-intro") == std::wstring::npos) line += L" --no-intro";
+    SDL_Quit();
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    if (CreateProcessW(self, line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
+    else SL_ERROR("restart failed");
   }
 #endif
   return r == sl::kRestartGame ? 0 : r;

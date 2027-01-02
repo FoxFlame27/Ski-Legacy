@@ -43,7 +43,7 @@ struct PlayerFrameControls {
 
 enum class PlayerMode : uint8_t { Walk, Ski, Fall, Sit };   // Sit: riding a lift (lifts.js / player.js sitOn)
 
-struct PlayerEvent { enum class Type : uint8_t { Crash, Bump, Land, Pop, Step, TooSteep, SkisOn, SkisOff, Spin, Trick, Reckless, SkiGone, SkiMissing, SkisMoving, SkiClick } type; float amount = 0; };
+struct PlayerEvent { enum class Type : uint8_t { Crash, Bump, Land, Pop, Step, TooSteep, SkisOn, SkisOff, Spin, Trick, SkiGone, SkiMissing, SkisMoving, SkiClick } type; float amount = 0; };
 
 /// Crash state (player.js `fall`): drives the body's tumble in the rig.
 struct FallState {

@@ -1,4 +1,5 @@
 #include "world/house_windows.h"
+#include "core/disjoint.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -85,7 +86,7 @@ bool windowPart(const WindowPlan& plan, const std::string& material, std::vector
   // the separate panes: what hangs together by its corners (3 mm)
   std::vector<uint32_t> par(n);
   for (uint32_t v = 0; v < n; v++) par[v] = v;
-  auto find = [&](uint32_t v) { while (par[v] != v) v = par[v] = par[par[v]]; return v; };
+  auto find = [&](uint32_t v) { return pieceRoot(par, v); };
   std::unordered_map<uint64_t, uint32_t> weld;
   for (uint32_t v = 0; v < n; v++) {
     const dvec3 p = pos(v) / 0.003;

@@ -77,6 +77,8 @@ public:
   /// (traffic.js hard) what a car may never move into at (x, z) with radius r: a guardrail, a building, a parked car, a
   /// rock, a tree trunk (the game sets it; unset: nothing)
   std::function<bool(double x, double z, double r)> hardAt;
+  /// a knocked car slides on, held by what stands fast (Drive::slide; the game sets it)
+  std::function<void(struct Sliding& b, double h)> slide;
   int passes = 0;
   int noRoom = 0;   // (wrecktest) how many times a car found no room on either side of something in its lane   // (wrecktest) how many times a car pulled out round something standing in its lane
 

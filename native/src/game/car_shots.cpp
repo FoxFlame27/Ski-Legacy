@@ -9,6 +9,7 @@
 #include "engine/mesh_kit.h"
 #include "engine/renderer.h"
 #include "game/cabin.h"
+#include "game/car_lamps.h"
 #include "game/cockpit.h"
 #include "game/drive.h"
 #include "game/vehicles.h"
@@ -35,6 +36,16 @@ int carShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
   models.init(dev, assets, t, fonts);
   World world;   // (not loaded: the instruments' map stays empty)
   Cockpit cockpit(models, world, t);
+  CarLamps lamps;
+  lamps.init(dev);
+  lamps.load(plat, paths);
+  // (SKI_LEGACY_LAMPS=day, night, brake, back, blink or several of them: its lamps on)
+  CarLamps::On lampsOn;
+  const char* lampEnv = std::getenv("SKI_LEGACY_LAMPS");
+  if (lampEnv) {
+    auto has = [&](const char* w) { return std::strstr(lampEnv, w) != nullptr; };
+    lampsOn.head = lampsOn.tail = has("night"); lampsOn.drl = has("day"); lampsOn.brake = has("brake"); lampsOn.reverse = has("back"); lampsOn.blink = has("blink");
+  }
   CabinDriver driver;
   driver.load(dev, assets);
   auto list = [](const char* env) { std::vector<std::string> v; if (const char* e = std::getenv(env)) { std::string s = e; size_t p = 0; while (p <= s.size()) { const size_t q = std::min(s.find(',', p), s.size()); if (q > p) v.push_back(s.substr(p, q - p)); p = q + 1; } } return v; };
@@ -60,7 +71,8 @@ int carShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
   struct View { const char* name; double yaw, pitch, fov, steer; int out; };
   const View V[] = {{"fwd", 0, -0.05, 72, 0, 0}, {"down", 0, -0.95, 72, 0, 0}, {"left", 1.15, -0.12, 72, 0, 0}, {"right", -1.15, -0.12, 72, 0, 0}, {"back", 2.6, -0.1, 72, 0, 0}, {"up", -0.15, 0.62, 80, 0, 0},
     {"wheel", 0, -0.42, 60, 0, 0}, {"steerl", 0, -0.30, 72, 0.55, 0}, {"steerr", 0, -0.30, 72, -0.55, 0}, {"mirror", -0.62, 0.12, 34, 0, 0}, {"mirl", 0.80, -0.16, 34, 0, 0}, {"dash", -0.45, -0.38, 42, 0, 0}, {"hub", 0, 0, 26, 0, 11}, {"turn", 0, -0.34, 74, 0, 12}, {"out", 0, 0, 50, 0, 1}, {"outside", 0, 0, 38, 0, 2},
-    {"front34", 0, 0, 34, 0, 3}, {"side", 0, 0, 34, 0, 4}, {"rear34", 0, 0, 34, 0, 5}, {"wheelf", 0, 0, 40, 0.45, 6}, {"wheelr", 0, 0, 40, 0, 7}, {"front", 0, 0, 34, 0, 8}, {"rear", 0, 0, 34, 0, 9}, {"top34", 0, 0, 36, 0, 10}};
+    {"front34", 0, 0, 34, 0, 3}, {"side", 0, 0, 34, 0, 4}, {"rear34", 0, 0, 34, 0, 5}, {"wheelf", 0, 0, 40, 0.45, 6}, {"wheelr", 0, 0, 40, 0, 7}, {"front", 0, 0, 34, 0, 8}, {"rear", 0, 0, 34, 0, 9}, {"top34", 0, 0, 36, 0, 10},
+    {"lf", 0, 0, 1, 0, 13}, {"lr", 0, 0, 1, 0, 14}, {"lampf", 0, 0, 30, 0, 15}, {"lampr", 0, 0, 30, 0, 16}};   // (lf, lr: the left half of its face / tail from 40 m, flat as a drawing, 1.1 m wide; lampf, lampr: one lamp close by)
   VehicleDraw draw;
   int rc = 0;
   for (const CarSpec& s : t.cars) {
@@ -79,9 +91,10 @@ int carShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
     if (vm->steerKnown) T.wheel(three::V3(vm->steerC), own ? own->tilt : vm->steerTilt, own ? own->rimR : vm->steerRimR);
     if (!own && vm->steerGrip.x > 0) { T.gripR = vm->steerGrip.x; T.gripA = vm->steerGrip.y; T.gripT = vm->steerGrip.z; T.rim = vm->steerRim; }
     const glm::dmat4 G = glm::translate(glm::dmat4(1), dvec3(0, 0.02, 0));
+    { const mat4& f = vm->fit; SL_INFO("carview: %s fit %.6f %.6f %.6f %.6f | %.6f %.6f %.6f %.6f | %.6f %.6f %.6f %.6f size %.3f %.3f %.3f lampF %.3f %.3f %.3f lampR %.3f %.3f %.3f", s.name.c_str(), f[0][0], f[1][0], f[2][0], f[3][0], f[0][1], f[1][1], f[2][1], f[3][1], f[0][2], f[1][2], f[2][2], f[3][2], vm->size.x, vm->size.y, vm->size.z, vm->lampF.x, vm->lampF.y, vm->lampF.z, vm->lampR.x, vm->lampR.y, vm->lampR.z); }
     for (const View& w : V) {
       if (!views.empty() && std::find(views.begin(), views.end(), std::string(w.name)) == views.end()) continue;
-      const int out = w.out >= 11 ? 0 : w.out;   // (from inside; hub: the wheel's middle straight on; turn: a whole turn to the left and back, ten pictures a second)
+      const int out = w.out == 11 || w.out == 12 ? 0 : w.out;   // (from inside; hub: the wheel's middle straight on; turn: a whole turn to the left and back, ten pictures a second)
       double turn = -w.steer * 12, turnV = 0;
       Cockpit::State cs;
       cs.pos = dvec3(0); cs.speed = 17; cs.rpm = 2600; cs.gear = 'D'; cs.gi = 2; cs.start = 9; cs.dyn = nullptr;
@@ -109,10 +122,15 @@ int carShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
         else if (w.out == 7) cam.lookAt(R + dvec3(1.25, 0.25, -0.75), R + dvec3(0, 0.05, 0));
         else if (w.out == 8) cam.lookAt(dvec3(0.35, 1.05, 6.4) * k, dvec3(0, 0.66, 0));
         else if (w.out == 9) cam.lookAt(dvec3(-0.35, 1.15, -6.4) * k, dvec3(0, 0.68, 0));
+        else if (w.out == 13) cam.lookAt(dvec3(0.5, double(vm->lampF.y), 40), dvec3(0.5, double(vm->lampF.y), 0));
+        else if (w.out == 14) cam.lookAt(dvec3(0.5, double(vm->lampR.y), -40), dvec3(0.5, double(vm->lampR.y), 0));
+        else if (w.out == 15) { const dvec3 c(vm->lampF); cam.lookAt(c + dvec3(0.75, 0.28, 1.35), c - dvec3(0.05, 0, 0.1)); }
+        else if (w.out == 16) { const dvec3 c(vm->lampR); cam.lookAt(c + dvec3(0.75, 0.28, -1.35), c - dvec3(0.05, 0, -0.1)); }
         else if (w.out == 11) { const dvec3 c(G * glm::dvec4(dvec3(T.steerC), 1)); cam.lookAt(c + dvec3(0, std::sin(T.tilt), -std::cos(T.tilt)) * 0.42, c); }
         else cam.lookAt(dvec3(4.4, 3.4, 4.6) * k, dvec3(0, 0.6, 0));
       }
       cam.fovY = float(w.fov); cam.nearZ = out ? 0.1f : 0.05f; cam.aspect = float(dw) / float(std::max(1, dh));
+      if (w.out == 13 || w.out == 14) { cam.fovY = float(glm::degrees(2 * std::atan(0.55 * double(dh) / double(dw) / (40 - double(vm->size.z) * 0.5)))); cam.nearZ = 30; }
       Lighting L;
       if (const char* e = std::getenv("SKI_LEGACY_HOUR")) L = timeOfDay(std::atof(e), L);
       // (SKI_LEGACY_WIPE=0.6,0.4: how thick it snows, how far into a stroke the wipers are)
@@ -139,6 +157,7 @@ int carShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
         // (SKI_LEGACY_PAINT=red: in that colour; from outside the wheels have rolled a bit, so what turns with them shows)
         static const std::string colour = std::getenv("SKI_LEGACY_PAINT") ? std::getenv("SKI_LEGACY_PAINT") : "silver";
         draw.addCar(*dv, G, 0, out == 2 ? vec4(1, 1, 1, 0) : paintColor(colour), out > 2 ? 1.9 : 0, w.steer, turn);
+        if (lampEnv && out) lamps.draw(renderer, draw, *vm, G, lampsOn, cam.pos, std::min(glm::length(cam.pos), w.out == 13 || w.out == 14 ? 3.0 : 1e9), L.night, nullptr);
         draw.submit(renderer, dev, cam.pos);
         cockpit.draw(renderer, G, turn, !out);
         if (vm->wipers) wipers.draw(renderer, *vm->wipers, G);

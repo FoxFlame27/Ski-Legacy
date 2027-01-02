@@ -20,6 +20,8 @@ public:
   bool load(gfx::Device& dev, AssetManager& assets);
   bool loaded() const { return tried_; }
   bool ok() const { return glove_[0] && glove_[1] && body_; }
+  /// the left glove on a thin stick: closed (0), half open (1), open (2): player/stick_glove.h
+  std::shared_ptr<Model> stickGlove(int k) const { return k == 0 ? thin_[0] : open_[0][k - 1]; }
   /// linear colours: the jacket, the trousers, the gloves (no darker and no lighter than that)
   void setColours(const vec3& jacket, const vec3& trousers, const vec3& glove, float least = 0.145f, float most = 0.19f);
   /// g: the car's frame, turn: the steering wheel's angle about its column (as drawn: clockwise from the seat, whole turns too)

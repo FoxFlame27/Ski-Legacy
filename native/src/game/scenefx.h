@@ -9,6 +9,7 @@
 #pragma once
 #include "core/math.h"
 #include "engine/renderer.h"
+#include "game/car_lamps.h"
 #include "game/vehicles.h"
 #include <memory>
 #include <string>
@@ -51,6 +52,7 @@ public:
   void plates(VehicleDraw& vd, const CarPose& c, bool now = false);
   const Model* plateModel(const std::string& text, bool now = false);
   class Beside* beside = nullptr;
+  CarLamps carLamps;
   void addGun(const dvec3& pos, const dvec3& dir) { Gun g; g.pos = pos; g.dir = dir; guns_.push_back(std::move(g)); }   // (the floodlit runs')
   int sprays() const { return nSprays_; }
   int snowcats() const { return int(cats_.size()); }
@@ -91,14 +93,6 @@ private:
   std::shared_ptr<Model> catModel_;
   mat4 catFit_{1};
   std::unordered_map<std::string, std::shared_ptr<Model>> plates_;
-  // the cars' own lamps (cars.js / carlights.js, from the exported CarSpec): each part an emission-only overlay
-  // model, and the halos' places
-  struct LampModel { int kind; int tier; float boost; std::shared_ptr<Model> model; };
-  struct LampHalo { int kind; vec3 p; float sx, sy; float dir; };
-  struct CarLamps { std::vector<LampModel> parts; std::vector<LampHalo> halos; bool hasDrl = false, hasHead = false; float headZ = 0, headY = 0.68f;
-                    bool indF = false, indR = false; };   // (carlights.js hasEnd: amber lamps of its own at the front / the back; else the lenses flash)
-  std::unordered_map<const VehicleModel*, CarLamps> carLamps_;
-  const CarLamps& lampsFor(const VehicleModel& vm);
   std::vector<std::string> plateOrder_;
   std::unordered_map<std::string, uint64_t> plateUsed_;   // (the frame each plate was last asked for: never evicted in it)
   uint64_t plateFrame_ = 0;

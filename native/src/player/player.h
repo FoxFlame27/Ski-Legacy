@@ -128,6 +128,7 @@ public:
   double airEnd() const { return airEnd_; }
   double steer = 0, lean = 0, edge = 0, crouch = 0.2, plow = 0, absorb = 0, absorbV = 0, sideslip = 0, skidYaw = 0;
   bool tuck = false;
+  double snowHold = 1;   // (a race on hard snow or ice, game/race_settings.h: that much of the edges' grip)
   double skiSpeed = 1, skiGrip = 1;   // (Phase 7) the equipped skis (economy.js SKIS: speed / grip), as player.js this.ski
   double charge = 0;
   bool charging = false;

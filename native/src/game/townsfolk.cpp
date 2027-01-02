@@ -17,6 +17,7 @@
 // The places come from the web game's own build (village.js / layout.js / roads.js stopWaitArea, measured by running
 // them: the shop's door and front, the village lifts' bases, the bus stop's waiting area).
 #include "game/people.h"
+#include "game/shapes.h"
 #include "player/fans_rig.h"
 #include "core/log.h"
 #include "engine/renderer.h"
@@ -758,6 +759,7 @@ void PeopleSim::init(World& world, const std::vector<std::vector<dvec2>>&, int f
   // the crowd (fans.js FanCrowd, dynamic): its people's characters, sizes, personalities and colours from the same
   // mulberry32(6612) draws as townsfolk.js's
   S.crowd.init(S.kits, fans, [&S]() { return S.rnd(); });
+  S.crowd.giveLife(6612);
   S.P.resize(size_t(fans));
   for (int i = 0; i < fans; i++) { S.P[size_t(i)].i = i; S.crowd.D.alpha[size_t(i)] = 0; }
   S.looks.resize(size_t(fans));
@@ -872,6 +874,22 @@ void PeopleSim::submit(Renderer& r, const dvec3& cam) {
         for (auto& mm : L.skis->materials) mm.fanCol = vec4(-1, 0, 0, crossing ? 1.f : D.f);
         r.submitModel(*L.skis, origin, local, &L.pose, false);
       }
+    }
+    // the phone itself (Jan 2 2027): between the two hands, its lit face to the eyes
+    if (D.i != last && shapes && D.l == 0 && c.dist[u] < 16 && c.D.hold[u] == PHONE && c.D.holdW[u] > 0.75f && K.hand[0].ok && K.hand[1].ok) {
+      auto at = [&](int b, const dvec3& p) { return vec3(local * (L.pose.joints[size_t(b)] * vec4(vec3(p), 1))); };
+      const vec3 a = at(LeftHand, dvec3(K.hand[0].gripRest.x, K.hand[0].gripRest.y, K.hand[0].gripRest.z)), b = at(RightHand, dvec3(K.hand[1].gripRest.x, K.hand[1].gripRest.y, K.hand[1].gripRest.z));
+      const vec3 eye = vec3(local * (L.pose.joints[Head] * vec4(0.f, float(K.headY + 0.08), 0.08f, 1)));
+      const vec3 across = glm::normalize(a - b + vec3(1e-4f)), mid = (a + b) * 0.5f;
+      vec3 face = eye - mid; face = glm::normalize(face - across * glm::dot(face, across));
+      const vec3 up = glm::normalize(glm::cross(face, across)) * (glm::cross(face, across).y > 0 ? 1.f : -1.f);
+      const vec3 p = mid + up * 0.035f + face * 0.012f;
+      auto slab = [&](float w, float h, float t, float out, const vec4& col, float em) {
+        mat4 m2(vec4(across * w, 0), vec4(up * h, 0), vec4(face * t, 0), vec4(p + face * out - up * (h * 0.5f), 1));
+        shapes->oriented(r, Shapes::Kind::Box, origin, m2, col, em, false);
+      };
+      slab(0.074f, 0.152f, 0.009f, 0.f, vec4(0.012f, 0.012f, 0.014f, 1), 0);
+      slab(0.066f, 0.140f, 0.0012f, 0.005f, vec4(0.42f, 0.52f, 0.66f, 1), 0.55f);
     }
     if (D.i != last) drawn_++;
     last = D.i;

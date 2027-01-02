@@ -1016,7 +1016,7 @@ void FanKit::pose(int k) {
     case WATCH:   // a glance at the watch on the left wrist
       legs(0.02, -0.012, 0, 0.03); spine(0.06);
       hang(-1, 0.01, 0.04, 0.05);
-      arm(1, V(0.02, sh(1).y - 0.28, 0.3), V(1, -0.8, -0.2), V(-1, 0.1, 0.15), V(0, 1, 0.2));
+      arm(1, V(0.02, sh(1).y - 0.28, 0.3), V(1, -0.8, -0.2), V(-1, 0.12, 0.1), V(0, -0.85, 0.5));
       head(0.38, 0.12);
       break;
     case CARRY: {   // skis over the right shoulder, the hand holding them from below ~0.3 m ahead of it
@@ -1028,6 +1028,46 @@ void FanKit::pose(int k) {
       head(0.04, 0.08);
       break;
     }
+    // ---- standing about (Jan 2 2027)
+    case POCKETS: case POCKET1:   // the hands (the right one) in the jacket's side pockets
+      legs(0, -0.01); spine(0.0);
+      for (int s : {1, -1}) {
+        if (k == POCKET1 && s > 0) { hang(1, 0.0, 0.03); continue; }
+        arm(s, V(s * std::max(0.125, std::fabs(sh(s).x) * 0.84), hipY + 0.105, 0.05), V(s, 0, -0.9), V(-s * 0.35, -0.85, 0.12), V(-s, 0, -0.35));   // (the hand itself inside the cloth)
+      }
+      head(0.03);
+      break;
+    case FOLDED:   // the arms folded
+      legs(0, -0.01); spine(-0.01);
+      arm(-1, V(0.045, sh(-1).y - A * 0.43, 0.235), V(-1, -1.1, 0.35), V(1, 0.16, -0.42), V(0, 0, -1));
+      arm(1, V(-0.045, sh(1).y - A * 0.53, 0.195), V(1, -1.1, 0.3), V(-1, 0.05, -0.62), V(0, 0, -1));
+      head(0.02);
+      break;
+    case BEHIND:   // the hands held together behind the back
+      legs(0, -0.01); spine(-0.015);
+      for (int s : {1, -1}) arm(s, V(s * 0.035, hipY + 0.05, s > 0 ? -0.205 : -0.235), V(s, 0, -0.5), V(-s * 0.75, -0.65, 0), V(0, 0, -1));
+      head(0.02);
+      break;
+    case RUB_A: case RUB_B:   // rubbing the cold hands
+      legs(0, -0.012); spine(0.05);
+      for (int s : {1, -1}) arm(s, V(s * 0.036, sh(s).y - A * 0.46, 0.285 + (k == RUB_A ? s : -s) * 0.02), V(s, -1, -0.1), V(-s * 0.25, 0.75, 0.55), V(-s, 0, 0));
+      head(0.2);
+      break;
+    case BLOW:   // and blowing into them
+      legs(0, -0.012); spine(0.05);
+      for (int s : {1, -1}) arm(s, V(s * 0.04, headY - 0.15 * A, 0.225), V(s, -1, 0.1), V(-s * 0.22, 0.9, -0.3), V(-s, 0, 0));
+      head(0.14);
+      break;
+    case HATFIX:   // pulling the hat straight
+      legs(-0.02, -0.01, 0, -0.03); spine(0.01); hang(1, 0.0, 0.03);
+      arm(-1, V(-0.155, headY + 0.045, 0.085), V(-1, -0.6, 0.3), V(0.3, 0.85, -0.05), V(1, 0, -0.2));
+      head(0.1);
+      break;
+    case CLAP_L:   // (between two claps, the hands low)
+      legs(0, -0.012); spine(0.04);
+      for (int s : {1, -1}) arm(s, V(s * 0.09, sh(s).y - A * 0.50, 0.27), V(s * 0.6, -1, -0.3), V(-s * 0.15, 0.6, 0.7), V(-s, 0, 0));
+      head(0.0);
+      break;
     default:
       if (k >= WALK0 && k < WALK0 + NWALK) walk(double(k - WALK0) / NWALK);
       break;
@@ -1415,8 +1455,102 @@ void FanCrowd::setPlace(int i, double x, double y, double z, double yw) {
 // one moving person's skeleton: legs walking (two neighbouring baked phases of the cycle) or standing (weight shifting
 // from leg to leg), arms swinging / at rest / gesturing while talking / holding something, the head turned where the
 // simulation wants it (with small glances and nods of its own)
+namespace {
+int stanceKey(int s) {
+  switch (s) { case IdleLife::Pockets: return POCKETS; case IdleLife::Folded: return FOLDED; case IdleLife::Hips: return BEHIND; case IdleLife::Back: return BEHIND;
+    case IdleLife::OnePocket: return POCKET1; case IdleLife::Hold: return HOLD; default: return -1; }
+}
+/// the arms and trunk of somebody standing: the two postures he is between (by way of hanging arms), what the hands do now
+template <class Add> void lifeKeys(const IdleLife& L, double w, double side, const Add& add) {
+  auto hang = [&](double k) { add(int(STAND_L), k * (0.5 - 0.5 * side)); add(int(STAND_R), k * (0.5 + 0.5 * side)); };
+  const double a = L.act == IdleLife::None || L.act == IdleLife::Round ? 0 : L.actW, m = L.blend();
+  auto st = [&](int s, double k) { if (k <= 0) return; const int key = stanceKey(s); if (key < 0) hang(k); else add(key, k); };
+  const double r = w * (1 - a);
+  if (L.from == L.to) st(L.to, r);
+  else {
+    const double f = 1 - three::clamp(m / 0.62, 0, 1), g = three::clamp((m - 0.38) / 0.62, 0, 1), fs = f * f * (3 - 2 * f), gs = g * g * (3 - 2 * g), sum = std::max(1.0, fs + gs);
+    st(L.from, r * fs / sum); st(L.to, r * gs / sum); hang(r * std::max(0.0, 1 - fs - gs));
+  }
+  if (a <= 0) return;
+  switch (L.act) {
+    case IdleLife::Rub: { const double k = 0.5 + 0.5 * std::sin(L.actT * 12); add(int(RUB_A), w * a * k); add(int(RUB_B), w * a * (1 - k)); } break;
+    case IdleLife::Blow: add(int(BLOW), w * a); break;
+    case IdleLife::Hat: add(int(HATFIX), w * a); break;
+    case IdleLife::Watch: add(int(WATCH), w * a); break;
+    case IdleLife::Phone: add(int(PHONE), w * a); break;
+    default: break;
+  }
+}
+IdleLife::Who whoOf(const std::string& n) { return n == "fan_elder" ? IdleLife::Old : n == "fan_kid" ? IdleLife::Child : IdleLife::Grown; }
+} // namespace
+
+void FanCrowd::giveLife(uint32_t seed) {
+  life.resize(size_t(n));
+  for (int i = 0; i < n; i++) life[size_t(i)].begin(seed + uint32_t(i) * 977u, whoOf(kits[kit[size_t(i)]]->name));
+}
+
+// ---------------------------------------------------------------- at the side of a race
+void Watcher::begin(uint32_t seed, const std::string& who) {
+  *this = Watcher();
+  life.begin(seed, whoOf(who));
+  const double r = life.rnd();
+  what = r < 0.38 ? 0 : r < 0.54 ? 1 : r < 0.72 ? 2 : r < 0.9 ? 3 : 4;
+  if (who == "fan_elder" && (what == 2 || what == 4)) what = 0;
+  jumps = who != "fan_elder" && life.rnd() < (who == "fan_kid" ? 0.7 : 0.3);
+  t = life.rnd() * 9; in = life.rnd() * 3;
+}
+
+void Watcher::pose(const FanKit& K, double dt, double heatTo, bool sees, double ty, double tp, float* pal) {
+  dt = std::min(dt, 0.25);
+  life.step(dt, k < 0.05, 1);
+  heat += (heatTo - heat) * (1 - std::exp(-dt * (heatTo > heat ? 3.0 : 0.5)));   // (up at once, and calm again only slowly)
+  // ---- cheering comes in bursts: a few seconds, a breath, again; the hotter the longer
+  in -= dt;
+  if (in <= 0) {
+    if (kTo > 0) { kTo = 0; in = (0.6 + life.rnd() * 2.2) / (0.25 + heat); if (life.rnd() < 0.25) { const int w = int(life.rnd() * 4); if (w != 2 || jumps) what = w; } }
+    else if (life.rnd() < 0.12 + heat * 1.1) { kTo = 1; in = 1.8 + life.rnd() * (2 + 4 * heat); }
+    else in = 1 + life.rnd() * 2;
+  }
+  k += (kTo - k) * (1 - std::exp(-dt * (kTo > k ? 5.5 : 3.2)));
+  t += dt * (0.9 + 0.25 * heat);
+  const double c = k * k * (3 - 2 * k), w = 1 - c, side = life.side;
+  int ks[16]; float ws[16]; int nk = 0;
+  auto add = [&](int key, double v) { if (v > 0.001 && nk < 16) { ks[nk] = key; ws[nk] = float(v); nk++; } };
+  float L[NB * 4] = {}, W[NB * 4] = {}, Pw[NB * 3] = {};
+  add(STAND_L, 0.5 - 0.5 * side); add(STAND_R, 0.5 + 0.5 * side);
+  const bool up = jumps && what >= 1 && what != 3;
+  const double h = up ? std::sin(t * 8.2) : 0, crouch = up ? c * std::max(0.0, -h) * 0.28 : 0;
+  hop = up ? c * 0.085 * std::max(0.0, h) : 0;
+  if (crouch > 0) { for (int i = 0; i < nk; i++) ws[i] *= float(1 - crouch); add(CROUCH, crouch); }
+  for (int b : LOWER) blendN(K.kq.data(), b, ks, ws, nk, &L[b * 4]);
+  double hp[3] = {0, 0, 0}, sw = 0;
+  for (int i = 0; i < nk; i++) { sw += ws[i]; for (int a = 0; a < 3; a++) hp[a] += K.kh[size_t(ks[i]) * 3 + size_t(a)] * ws[i]; }
+  nk = 0;
+  lifeKeys(life, w, side, add);
+  if (c > 0.001) {
+    // (a clap: the hands meet quickly and part slowly, no two alike)
+    const double f = what == 1 ? 2.5 : 3.1, p = t * f, u = p - std::floor(p), cl = u < 0.28 ? u / 0.28 : 1 - (u - 0.28) / 0.72, shut = cl * cl * (3 - 2 * cl), soft = 0.5 + 0.5 * std::sin(t * 0.9);
+    switch (what) {
+      case 0: add(CLAP_S, c * shut); add(CLAP_O, c * (1 - shut) * (0.35 + 0.35 * soft)); add(CLAP_L, c * (1 - shut) * (0.65 - 0.35 * soft)); break;
+      case 1: add(CLAPHI_S, c * shut); add(CLAPHI_O, c * (1 - shut)); break;
+      case 2: { const double q = 0.5 + 0.5 * std::sin(t * 8.2 + 0.6); add(VUP_A, c * (1 - q)); add(VUP_B, c * q); } break;
+      case 3: { const double q = 0.5 + 0.5 * std::sin(t * 7.4); add(WAVE_A, c * (1 - q)); add(WAVE_B, c * q); } break;
+      default: { const double q = std::pow(0.5 + 0.5 * std::sin(t * 6.3), 1.6); add(PUMP_LO, c * (1 - q)); add(PUMP_HI, c * q); } break;
+    }
+  }
+  if (!nk) add(STAND_L, 1);
+  for (int b : UPPER) blendN(K.kq.data(), b, ks, ws, nk, &L[b * 4]);
+  // ---- the eyes: after whoever comes past, as far as the neck turns; else wherever one looks
+  const double wantY = sees ? three::clamp(ty, -1.25, 1.25) : life.yaw + 0.5 * life.turn + (life.act == IdleLife::Round ? 0.55 * life.actW * std::sin(life.actT / life.actDur * 6.283) : 0);
+  const double wantP = (sees ? three::clamp(tp, -0.3, 0.3) : life.pitch) + (life.act == IdleLife::Phone ? 0.1 * life.actW : 0), g = 1 - std::exp(-dt * 7);
+  lookY += (wantY - lookY) * g; lookP += (wantP - lookP) * g;
+  composeRow(K, L, hp[0] / sw, hp[1] / sw, hp[2] / sw, lookY, lookP, nullptr, false, pal, W, Pw);
+}
+
 void FanCrowd::poseDyn(int i, double t, double dt) {
   const size_t u = size_t(i);
+  IdleLife* LF = u < life.size() ? &life[u] : nullptr;
+  if (LF) LF->step(dt, D.talk[u] < 0.05f && !D.hold[u] && !D.carry[u] && D.walk[u] < 0.05f, 1 - double(D.walk[u]));
   const FanKit& K = *kits[kit[u]];
   const float* kq = K.kq.data();
   const float* kh = K.kh.data();
@@ -1425,7 +1559,7 @@ void FanCrowd::poseDyn(int i, double t, double dt) {
   const double wp = jsMod1(jsMod1(D.wph[u]) + 1) * NWALK;
   const int j0 = int(std::floor(wp)) % NWALK, j1 = (j0 + 1) % NWALK;
   const double f = wp - std::floor(wp);
-  const double ws = 0.5 + 0.5 * std::sin(tt * 0.52 + ph), wsS = ws * ws * (3 - 2 * ws);
+  const double ws = 0.5 + 0.5 * std::sin(tt * 0.52 + ph), wsS = LF ? 0.5 + 0.5 * LF->side : ws * ws * (3 - 2 * ws);
   int ks[12];
   float wsv[12];
   int nk = 0;
@@ -1445,8 +1579,11 @@ void FanCrowd::poseDyn(int i, double t, double dt) {
   add(WALK0 + j0, walk * (1 - f) * freeW); add(WALK0 + j1, walk * f * freeW);
   const int calmK = calm[u];
   const double calmW = stand * freeW * (1 - talk * 0.85);
-  add(calmK ? calmK : int(STAND_L), calmW * (calmK ? 1 : 1 - wsS));
-  if (!calmK) add(STAND_R, calmW * wsS);
+  if (LF) lifeKeys(*LF, calmW, LF->side, add);
+  else {
+    add(calmK ? calmK : int(STAND_L), calmW * (calmK ? 1 : 1 - wsS));
+    if (!calmK) add(STAND_R, calmW * wsS);
+  }
   if (talk > 0.001) {
     // gestures come and go in their own rhythm (a speaker's hands are seldom still, a listener's seldom move)
     const double g1 = std::pow(std::max(0.0, std::sin(tt * 0.83 + ph * 3.1)), 2), g2 = std::pow(std::max(0.0, std::sin(tt * 0.61 + ph * 5.3 + 2)), 2);
@@ -1463,8 +1600,8 @@ void FanCrowd::poseDyn(int i, double t, double dt) {
     else blendN(kq, b, ks, wsv, nk, &L[b * 4]);
   }
   // head: where the simulation looks, small glances while standing, nods while in a conversation
-  const double ly = D.lookY[u] + stand * (std::sin(tt * 0.31 + ph * 1.7) * 0.22 + std::sin(tt * 0.13 + ph * 4.1) * 0.18) * (1 - D.talk[u] * 0.7);
-  double lp = D.lookP[u];
+  const double ly = D.lookY[u] + stand * (LF ? LF->yaw + 0.5 * LF->turn + (LF->act == IdleLife::Round ? 0.55 * LF->actW * std::sin(LF->actT / LF->actDur * 6.283) : 0) : std::sin(tt * 0.31 + ph * 1.7) * 0.22 + std::sin(tt * 0.13 + ph * 4.1) * 0.18) * (1 - D.talk[u] * 0.7);
+  double lp = D.lookP[u] + (LF ? LF->pitch * stand * (1 - D.talk[u] * 0.7) : 0);
   if (D.talk[u] > 0.02) lp += 0.16 * std::pow(std::max(0.0, std::sin(tt * 2.3 + ph * 3)), 8) * (1.2 - talk);
   const double kL = std::min(1.0, dt * 4);
   lookY[u] = float(lookY[u] + (ly - lookY[u]) * kL);

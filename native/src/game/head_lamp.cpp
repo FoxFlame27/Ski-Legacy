@@ -52,22 +52,36 @@ vec3 HeadLamp::aim(World& world, const Shine& s) {
 void HeadLamp::light(Renderer& r, World& world, const Shine& s) const {
   if (s.k < 0.01f) return;
   const vec3 to = aim(world, s), cool(0.84f, 0.93f, 1.0f);
+  // (Jan 2 2027: looking down on a button lift, the beams made for the run 17 m ahead met the snow, the stick and the glove a
+  // metre and a half before you, and burnt them white. Yours dims by itself, as the good ones do: by how far away the snow
+  // is that it is pointed at)
+  float beams = 1, flood = 1;
+  if (s.own) {
+    double d = 0.8, gap = 0, was = 0, hit = 16;
+    for (double last = 0; d < 16; last = d, was = gap, d *= 1.22) {
+      const dvec3 q = s.at + dvec3(to) * d;
+      gap = q.y - world.groundHeight(q.x, q.z, s.at.y);
+      if (gap <= 0) { hit = was > 0 ? last + (d - last) * was / (was - gap) : d; break; }
+    }
+    const double e = hit * hit + 1;
+    beams = float(std::min(1.0, e / 170)); flood = float(std::min(1.0, e / 10));
+  }
   // Snow lit from a head's height gets brighter by the third power the nearer it lies: one cone bright enough to ski by
   // bleaches the snow at your feet and leaves the run ahead dark. So the flood is weak and the beam looks over the near snow.
   PointLight wide;   // (the flood round your skis and the edges of the run)
   wide.pos = s.at + dvec3(s.dir) * 0.04; wide.dir = glm::normalize(to + vec3(0, -0.10f, 0));
-  wide.color = cool * ((s.own ? 40.f : 62.f) * s.k); wide.range = 30; wide.cosOuter = std::cos(0.86f); wide.cosInner = std::cos(0.12f);
+  wide.color = cool * ((s.own ? 40.f : 62.f) * s.k * flood); wide.range = 30; wide.cosOuter = std::cos(0.86f); wide.cosInner = std::cos(0.12f);
   if (s.own) wide.first = 900;
   r.addLight(wide);
   PointLight spot;   // (the run in front of you)
   spot.pos = wide.pos; spot.dir = to;
-  spot.color = cool * ((s.own ? 104.f : 260.f) * s.k); spot.range = 68; spot.cosOuter = std::cos(s.own ? 0.46f : 0.33f); spot.cosInner = std::cos(0.05f);
+  spot.color = cool * ((s.own ? 104.f : 260.f) * s.k * beams); spot.range = 68; spot.cosOuter = std::cos(s.own ? 0.46f : 0.33f); spot.cosInner = std::cos(0.05f);
   if (s.own) spot.first = 1000;
   r.addLight(spot);
   if (!s.own) return;
   PointLight beam;   // (and the narrow beam far ahead)
   beam.pos = wide.pos; beam.dir = glm::normalize(to + vec3(0, 0.032f, 0));
-  beam.color = cool * ((s.own ? 640.f : 900.f) * s.k); beam.range = 105; beam.cosOuter = std::cos(0.18f); beam.cosInner = std::cos(0.015f);
+  beam.color = cool * ((s.own ? 640.f : 900.f) * s.k * beams); beam.range = 105; beam.cosOuter = std::cos(0.18f); beam.cosInner = std::cos(0.015f);
   beam.first = 950;
   r.addLight(beam);
 }

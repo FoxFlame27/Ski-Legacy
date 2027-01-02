@@ -1,0 +1,9 @@
+Models that use free material by others
+
+Faces, hair and eyebrows of the townspeople, spectators and staff (fan_*.glb)
+  shaped and painted from the base mesh, targets, skins and hair of MakeHuman
+  (www.makehumancommunity.org), released by its makers as CC0 1.0 (public domain)
+
+The driver's glove (drive_glove.glb)
+  shaped after the generic hand of @webxr-input-profiles/assets 1.0.20, MIT License, Copyright (c) 2019 Amazon;
+  the licence's full text stands in public/audio/CREDITS.txt

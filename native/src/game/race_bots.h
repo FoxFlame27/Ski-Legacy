@@ -40,7 +40,7 @@ struct Difficulty {
   double aLat, lineQ[2], tuckA, tuckV, reaction[2], push[2], brake, mistakes, severity;
   double consistency, paceMax;
 };
-const Difficulty& difficulty(int ai);   // 0 easy .. 3 superhard
+const Difficulty& difficulty(int ai);   // 0 easy .. 3 superhard, 4 World Cup, 5 legend (the race settings)
 
 struct Frame { double s = 0, h = 0, x = 0, z = 0, y = 0, w = 8, bank = 0, k = 0, fr = 1, nx = 1, nz = 0, f = 0; int i = 0; };
 struct Path { std::vector<double> k; std::vector<float> pf; };
@@ -100,6 +100,8 @@ struct Spec {
   struct { double cornering, gliding, start, consistency; } ab{};
   double lineQ = 0.7, bias = 0, targetPace = 1, mistakeRate = 0, severity = 1, cleanTime = 0, targetTime = 0;
   uint32_t seed = 1;
+  int nerve = 0;          // (race settings) 0 fair, 1 tough: closer passes, covers its line from you, 2 ruthless: shoulder to shoulder
+  double falls = 1;       // (race settings) how likely it catches an edge, against always
   std::vector<double> plan;
   Path path;
   std::vector<float> prof;
@@ -108,7 +110,7 @@ struct Spec {
 };
 struct Field { std::vector<std::unique_ptr<Spec>> specs; double refTime = 0, parTime = 0; };
 /// form: how you ski, your runs' time over the everyday run's (Races::form): the field is as good as that
-Field createField(const Track& tr, int ai, int count, uint32_t seed, double playerSkiSpeed, double playerSkiGrip, double form = 1);
+Field createField(const Track& tr, int ai, int count, uint32_t seed, double playerSkiSpeed, double playerSkiGrip, double form = 1, int nerve = 0, double faults = 1);
 
 /// aistate.js makeStyle(seed, 'racer')
 struct Style {
@@ -145,7 +147,7 @@ private:
 };
 
 /// the traffic snapshot the racers decide on (bots and the player)
-struct Racer { const void* self = nullptr; double s = 0, lat = 0, v = 0; };
+struct Racer { const void* self = nullptr; double s = 0, lat = 0, v = 0; bool you = false; };
 
 /// bots.js BotRacer
 class BotRacer {
@@ -185,7 +187,7 @@ public:
   // ---- state (bots.js names)
   double s = 0, lat = 0, latVel = 0, v = 0, vh = 0, vy = 0, tanA = 0, y = 0, t = 0;
   bool started = false, running = false, air = false, finished = false, stopped = false;
-  double airT = 0, finishTime = -1, laneOff = 0, passLat = 0, passT = 0, repel = 0, followCap = 1e18, draft = 0;
+  double airT = 0, finishTime = -1, laneOff = 0, passLat = 0, passT = 0, repel = 0, guard = 0, followCap = 1e18, draft = 0;
   bool hasPass = false;
   const void* passTarget = nullptr;
   struct Mistake { int type = 0; double t = 0, dur = 0, mag = 0, side = 1; bool on = false; } mistake;   // type 0 skid, 1 upright, 2 wide

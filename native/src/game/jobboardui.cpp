@@ -242,7 +242,11 @@ bool frameRaceStand(Ui& ui, const UiNav& nav, const Input& in, RaceStandView& v,
   if (inRect(lx - 14 * k, top, lw + 14 * k, listH)) for (int q = 0; q < n; q++) { const float ry = top + float(q) * (rowH + rowGap) - v.scroll; if (nav.mouse.y >= ry && nav.mouse.y <= ry + rowH) hoverRow = q; }
   for (int q = 0; q < 4; q++) if (inRect(segX[q], segY, segX[q + 1] - segX[q], segH)) hoverDiff = q;
   const bool hoverStart = inRect(actX, actY, actW, actH);
-  bool close = false, start = false;
+  // (the race settings: a card up in the corner)
+  const std::string setText = "Race settings: " + v.setName;
+  const float setH = 50 * k, setW = ui.textWidth(setText, 25 * k, UiFont::CondBold) + 40 * k, setX = x0 + cw - setW, setY = 46 * k;
+  const bool hoverSet = v.settings && inRect(setX, setY, setW, setH);
+  bool close = false, start = false, settings = false;
   v.frames++;
   if (v.frames > 1) {
     if (nav.cancel || nav.menu) close = true;
@@ -251,14 +255,17 @@ bool frameRaceStand(Ui& ui, const UiNav& nav, const Input& in, RaceStandView& v,
     else if (nav.left) v.diff = std::max(0, v.diff - 1);
     else if (nav.right) v.diff = std::min(3, v.diff + 1);
     else if (nav.confirm) start = true;
+    else if (nav.tabNext && v.settings) settings = true;
     if (nav.click && mouseOk) {
-      if (hoverRow >= 0) { if (v.i != hoverRow) v.pickAt = now; v.i = hoverRow; }
+      if (hoverSet) settings = true;
+      else if (hoverRow >= 0) { if (v.i != hoverRow) v.pickAt = now; v.i = hoverRow; }
       else if (hoverDiff >= 0) v.diff = hoverDiff;
       else if (hoverStart) start = true;
     }
   }
   if (nav.wheel != 0 && inRect(lx - 14 * k, top, lw + 14 * k, listH)) v.scrollTarget -= nav.wheel * 64 * k;
   if (std::fabs(nav.stickR.y) > 0.2f) v.scrollTarget += nav.stickR.y * float(dt) * 900 * k;
+  if (settings) { auto f = v.settings; f(); return true; }
   if (start) { int ci = v.i, df = v.diff; auto f = v.start; auto c2 = v.closed; if (c2) c2(); if (f) f(ci, df); return false; }
   if (close) { if (v.closed) v.closed(); return false; }
   if (v.reveal) {
@@ -280,6 +287,10 @@ bool frameRaceStand(Ui& ui, const UiNav& nav, const Input& in, RaceStandView& v,
   beam(ui, 0, 0, 26 * k, H); beam(ui, W - 26 * k, 0, 26 * k, H);
   const float bw = banner(ui, x0, 40 * k, 62 * k, 50 * k, "Racing", blue);
   ui.textLH(x0 + bw + 22 * k, 40 * k, 62 * k, 28 * k, UiFont::CondBold, ink, "Just for fun, no prize money");
+  if (v.settings) {
+    sheet(ui, setX, setY, setW, setH, k, hoverSet ? blue : white, hoverSet ? 1.4f : 0.9f);
+    ui.textLH(setX + 20 * k, setY, setH, 25 * k, UiFont::CondBold, hoverSet ? white : ink, setText);
+  }
   ui.pushClip(0, maxScroll > 0 ? top - 2 * k : 0, W, maxScroll > 0 ? listH + 4 * k : H);
   for (int q = 0; q < n; q++) {
     const RaceStandView::C& c = v.courses[size_t(q)];
@@ -322,15 +333,17 @@ bool frameRaceStand(Ui& ui, const UiNav& nav, const Input& in, RaceStandView& v,
     const std::string best = c.bestPlace > 0 ? "Your best: " + ordLow(c.bestPlace) : c.best > 0 ? "Your best: " + std::to_string(int(c.best) / 60) + ":" + (int(c.best) % 60 < 10 ? "0" : "") + std::to_string(int(c.best) % 60) : "Not raced yet";
     ui.textLH(sx + sw - 34 * k, y + 218 * k, 30 * k, 23 * k, UiFont::CondBold, ink, best, UiAlign::Right);
     perforation(ui, sx + 12 * k, sx + sw - 12 * k, tearY, k, alpha(ink, 0.45f));
-    ui.textLH(tx, tearY + 24 * k, 30 * k, 23 * k, UiFont::Cond, quiet, "14 rivals, and they are");
+    ui.textLH(tx, tearY + 24 * k, 30 * k, 23 * k, UiFont::Cond, quiet, v.rivals.empty() ? std::to_string(v.field) + " rivals, and they are" : std::to_string(v.field) + " rivals: " + v.rivals + " (race settings)");
     for (int q = 0; q < 4; q++) {
       const float w = segX[q + 1] - segX[q], l = segH * uiw::LEAN * 0.5f;
-      if (q == v.diff) ui.polyAA({vec2(segX[q] + l, segY), vec2(segX[q] + w + l, segY), vec2(segX[q] + w - l, segY + segH), vec2(segX[q] - l, segY + segH)}, blue);
-      ui.textLH(segX[q] + w / 2, segY, segH, 24 * k, q == v.diff ? UiFont::CondItalic : UiFont::CondBold, q == v.diff ? white : hoverDiff == q ? blue : ink, DIFFS[q], UiAlign::Center);
+      if (q == v.diff && v.rivals.empty()) ui.polyAA({vec2(segX[q] + l, segY), vec2(segX[q] + w + l, segY), vec2(segX[q] + w - l, segY + segH), vec2(segX[q] - l, segY + segH)}, blue);
+      ui.textLH(segX[q] + w / 2, segY, segH, 24 * k, q == v.diff && v.rivals.empty() ? UiFont::CondItalic : UiFont::CondBold, !v.rivals.empty() ? rule : q == v.diff ? white : hoverDiff == q ? blue : ink, DIFFS[q], UiAlign::Center);
     }
     action(ui, actX, actY, actW, actH, 40 * k, "Start the race", prompts::K(in, "confirm"), hoverStart);
   }
-  keys(ui, k, {{{"\xE2\x86\x91", "\xE2\x86\x93"}, "Course"}, {{"\xE2\x86\x90", "\xE2\x86\x92"}, "Rivals"}, {{prompts::K(in, "cancel")}, "Close"}});
+  std::vector<Key> hints = {{{"\xE2\x86\x91", "\xE2\x86\x93"}, "Course"}, {{"\xE2\x86\x90", "\xE2\x86\x92"}, "Rivals"}, {{prompts::K(in, "cancel")}, "Close"}};
+  if (v.settings) hints.insert(hints.begin() + 2, Key{{nav.usingPad ? "RB" : "E"}, "Race settings"});
+  keys(ui, k, hints);
   ui.popAlpha();
   return true;
 }

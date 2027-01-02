@@ -288,7 +288,21 @@ void Drive::slide(Sliding& b, double h, double now) {
   const int steps = std::clamp(int(std::ceil(std::max(std::hypot(b.vx, b.vz), std::fabs(b.w) * b.half) * h / 0.08)), 1, 24);
   const double dt = h / steps, R = b.width / 2, I = b.mass * (4 * b.half * b.half + b.width * b.width) / 12;
   constexpr double MOST = HOLDS * 0.7;   // m: as far as it bends under a car without anybody at the wheel
+  // (does the way from (x0, z0) to where it is now lead over a rail that still stands)
+  auto over = [&](double x0, double z0) {
+    const double rx = b.x - x0, rz = b.z - z0;
+    if (const auto* cell = t_.railsNear(b.x, b.z)) for (int ri : *cell) {
+      const Guardrail& g = t_.rails[size_t(ri)];
+      if (g.offUntil > now) continue;
+      const double sx = g.bx - g.ax, sz = g.bz - g.az, D = rx * sz - rz * sx;
+      if (std::fabs(D) < 1e-12) continue;
+      const double k = ((g.ax - x0) * sz - (g.az - z0) * sx) / D, m = ((g.ax - x0) * rz - (g.az - z0) * rx) / D, lap = 0.25 / std::max(1.0, std::hypot(sx, sz));   // (the joint of two sections is no gap)
+      if (k >= 0 && k <= 1 && m >= -lap && m <= 1 + lap) return true;
+    }
+    return false;
+  };
   for (int s = 0; s < steps; s++) {
+    const double x0 = b.x, z0 = b.z, yaw0 = b.yaw;
     b.x += b.vx * dt; b.z += b.vz * dt; b.yaw = wrapPi(b.yaw + b.w * dt);
     for (double a : {b.half - R, 0.0, -(b.half - R)}) {
       const double cx = b.x + std::sin(b.yaw) * a, cz = b.z + std::cos(b.yaw) * a;
@@ -304,7 +318,7 @@ void Drive::slide(Sliding& b, double h, double now) {
       };
       RailTouch T;
       if (railAt(cx, cz, R, dvec2(b.x, b.z), now, T)) {
-        if (T.stiff) held(T.nx, T.nz, T.pen, 0, 0.35);
+        if (T.stiff) held(T.nx, T.nz, std::min(T.pen, 0.15), 0, 0.35);   // (out of it bit by bit, here and below: in one go a rock by the road threw it over the rail)
         else {
           const double way = -T.out * T.bent, deep = way + std::max(0.0, T.pen - GIVES);
           if (T.pen > GIVES) bend.push(t_, cx - T.nx * R, cz - T.nz * R, -T.nx, -T.nz, std::min(deep, MOST), now);
@@ -313,16 +327,18 @@ void Drive::slide(Sliding& b, double h, double now) {
       }
       if (const Tree* t = scenery_.treeAt(cx, cz, R, true); t && t->type != 4) {
         const double dx = cx - t->x, dz = cz - t->z, l = std::max(1e-6, std::hypot(dx, dz)), o = R * 0.8 + t->trunk - l;
-        if (o > 0) held(dx / l, dz / l, o, 0, 0.5);
+        if (o > 0) held(dx / l, dz / l, std::min(o, 0.12), 0, 0.5);
       } else if (const Rock* r = scenery_.rockAt(cx, cz, R, 0.6)) {
         const double dx = cx - r->x, dz = cz - r->z, l = std::max(1e-6, std::hypot(dx, dz)), o = R + r->r - l;
-        if (o > 0) held(dx / l, dz / l, o, 0, 0.5);
+        if (o > 0) held(dx / l, dz / l, std::min(o, 0.12), 0, 0.5);
       }
       double nx = 0, nz = 0;
-      auto thing = [&](const Collider& c) { if (c.rail || c.downUntil > now || c.brk > 0) return; if (const double o = intoThing(c, cx, cz, R, b.y, nx, nz); o > 0) held(nx, nz, o, 0, 0.45); };
+      auto thing = [&](const Collider& c) { if (c.rail || c.downUntil > now || c.brk > 0) return; if (const double o = intoThing(c, cx, cz, R, b.y, nx, nz); o > 0) held(nx, nz, std::min(o, 0.12), 0, 0.45); };
       if (const std::vector<int>* near = scenery_.collidersNear(cx, cz)) for (int ci : *near) thing(scenery_.colliders()[size_t(ci)]);
       for (const Collider& c : around) thing(c);
     }
+    // (squeezed against it from the other side, by a post, a wall, another car: then it stays where it was)
+    if (over(x0, z0)) { b.x = x0; b.z = z0; b.yaw = yaw0; b.vx *= -0.1; b.vz *= -0.1; b.w *= 0.3; }
   }
 }
 

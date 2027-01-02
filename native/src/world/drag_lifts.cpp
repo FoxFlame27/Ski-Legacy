@@ -431,9 +431,11 @@ void DragLifts::submit(Renderer& r, const dvec3& cam) {
       dvec2 w;
       const dvec3 p = drum(l, h.s, w);
       const double d = glm::length(p - cam);
-      if (d > 260) continue;
+      // (Jan 2 2027, the user: "bots can ski up them ontitan": somebody on the lift was drawn twice as far off as the rope that pulls him)
+      const double see = h.who != Free ? 560 : 260;
+      if (d > see) continue;
       const mat4 B = glm::rotate(mat4(1), float(std::atan2(w.x, w.y)), vec3(0, 1, 0));
-      put(box_, p, B, 1.2, 260, 40);
+      put(box_, p, B, 1.2, see, 40);
       // the stick: hanging under the drum, or pulled out to the plate between your legs
       const Stick st = stick(l, int(i));
       const dvec3 &out = st.out, &a = st.a;
@@ -441,8 +443,8 @@ void DragLifts::submit(Renderer& r, const dvec3& cam) {
       // (a frame whose -y runs along the stick, its z the way of travel)
       const vec3 yy = -vec3(a), xx = glm::normalize(glm::cross(yy, vec3(float(w.x), 0.0001f, float(w.y)))), zz = glm::cross(xx, yy);
       mat4 S(vec4(xx, 0), vec4(yy, 0), vec4(zz, 0), vec4(0, 0, 0, 1));
-      if (d < 140) put(string_, out, glm::scale(S, vec3(1, float(len - STICK), 1)), 6, 140, 0);
-      put(plate_, out + a * (len - STICK), S, 2, 200, 40);
+      if (d < (h.who != Free ? see : 140)) put(string_, out, glm::scale(S, vec3(1, float(len - STICK), 1)), 6, see, 0);
+      put(plate_, out + a * (len - STICK), S, 2, h.who != Free ? see : 200, 40);
     }
   }
 }

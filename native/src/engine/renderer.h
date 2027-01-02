@@ -433,6 +433,7 @@ private:
   int abFrame_ = 0, abAniso_ = 0;
   std::string abDefs_;
   gfx::Program terrainB_{};          // (main pass: the terrain after the opaque meshes: the trees in front of it hide its pixels)
+  std::string dbgMeshDefs_;          // (dev: SKI_LEGACY_GFX=mdbg=1: normals, 2: shadow, sun on it, mirror, 3: roughness, metal)
   std::string dbgTerrainDefs_;       // (dev: SKI_LEGACY_GFX=tdbg=A+B)
   gfx::Program cardP_, deckP_;
   gfx::RenderTarget cloudNoiseRT_, atlasRT_[2];

@@ -493,6 +493,11 @@ void Interiors::debugLook(double x, double z, double yaw, double pitch, int leve
   chEye_ = pl.pos.y + ch_->eye;
 }
 
+void Interiors::debugFree() {
+  if (dbg_ && ch_) c_.player->setLook(dbgYaw_, dbgPitch_);
+  dbg_ = false;
+}
+
 Lighting Interiors::lighting(const Lighting& outside) const {
   if (ch_) return chaletLighting(outside);
   Lighting L = outside;

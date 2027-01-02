@@ -8,13 +8,15 @@
 #include "game/buildmenu.h"
 #include "game/shopui.h"
 #include "game/jobboardui.h"
+#include "game/race_settings.h"
+#include "game/ui_widgets.h"
 #include "game/economy.h"
 #include <cmath>
 
 namespace sl {
 
 const std::vector<std::string>& uiTestScreens() {
-  static const std::vector<std::string> names = {"hud_free", "hud_piste", "hud_ski", "hud_turn", "hud_lift", "hud_arrive", "hud_compass", "hud_drive", "hud_ride", "hud_controls", "hud_big", "hud_small", "hud_trick", "bill", "bill_free", "racehud", "race_start", "race_behind", "race_long", "race_trial", "race_count3", "race_go", "race_notice", "car_paint", "car_wheels", "car_plate", "car_sum", "car_full", "race_third", "race_podium", "race_sting", "race_replay", "race_trick", "race_trick_free", "race_results", "race_results15", "race_results_dnf", "build", "build_deny", "shop", "shop_broke", "shop_trousers", "shop_helmets", "shop_goggles", "shop_kits", "shop_man", "shop_skis", "shop_clerk", "jobboard", "jobboard_detail", "jobboard_current", "racestand", "dialog", "dialog_long", "dialog_garage", "menu_pause", "menu_controls", "menu_stats", "menu_settings", "menu_play", "menu_mp", "menu_main"};
+  static const std::vector<std::string> names = {"hud_free", "hud_piste", "hud_ski", "hud_turn", "hud_lift", "hud_arrive", "hud_compass", "hud_drive", "hud_ride", "hud_controls", "hud_big", "hud_small", "hud_trick", "bill", "bill_free", "racehud", "race_start", "race_behind", "race_long", "race_trial", "race_count3", "race_go", "race_notice", "car_paint", "car_wheels", "car_plate", "car_sum", "car_full", "race_third", "race_podium", "race_sting", "race_replay", "race_trick", "race_trick_free", "race_results", "race_results15", "race_results_dnf", "build", "build_deny", "shop", "shop_broke", "shop_trousers", "shop_helmets", "shop_goggles", "shop_kits", "shop_man", "shop_skis", "shop_clerk", "jobboard", "jobboard_detail", "jobboard_current", "racestand", "racesetup", "racesetup_legend", "racesetup_own", "dialog", "dialog_long", "dialog_garage", "menu_pause", "menu_controls", "menu_stats", "menu_settings", "menu_play", "menu_mp", "menu_main"};
   return names;
 }
 
@@ -281,6 +283,17 @@ void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& na
     quiet.mouse = vec2(-1);
     frameJobBoard(ui, quiet, in, v, 0.016, now);
   }
+  else if (name.rfind("racesetup", 0) == 0) {
+    static RaceSetupView v;
+    v = RaceSetupView();
+    v.openedAt = now - 3;
+    if (name == "racesetup_legend") v.set = RaceSetup::preset(3);
+    if (name == "racesetup_own") { v.set.v[RaceSetup::Level] = 5; v.set.v[RaceSetup::Snow] = 2; v.set.v[RaceSetup::Sky] = 3; v.row = 7; }
+    v.prize = [](const RaceSetup& s) { return "1st place pays\n$" + uiw::thousands((long long)(std::round(4200 * s.prize() / 50) * 50)); };
+    UiNav quiet;
+    quiet.mouse = vec2(-1);
+    frameRaceSetup(ui, quiet, in, v, 0.016, now);
+  }
   else if (name == "racestand") {
     static RaceStandView v;
     if (v.courses.empty()) {
@@ -291,6 +304,7 @@ void uiTestDraw(Ui& ui, const UiNav& nav, const Input& in, const std::string& na
                    {"Floodlight Slalom", "Short, steep, under the lights.", "Easy", 1540, -1, 285, 0, 0}, {"Big Air Line", "Kickers, one after the other.", "Easy", 5010, -1, 1350, 0, 0},
                    {"Eagle Peak Downhill", "Off the summit ridge and down the open face.", "Hard", 4605, -1, 1137, 3, 3}, {"Devil's Ridge Extreme", "The ridge, the couloir, the cliff band.", "Expert", 4978, -1, 1597, 0, 0}};
       v.i = 2; v.diff = 2; v.openedAt = now - 3;
+      v.settings = []() {}; v.setName = "Brutal"; v.rivals = "World Cup";
     }
     UiNav quiet;
     quiet.mouse = vec2(-1);

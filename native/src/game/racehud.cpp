@@ -545,7 +545,7 @@ std::string frameRaceResults(Ui& ui, const UiNav& nav, const Input& in, RaceResu
       if (!c) for (const auto& q : r.choices) if (q.key == "ENTER") c = &q;
       chosen = c ? c->id : r.choices.back().id;
     } else if (!pad) for (platform::Key k : nav.keys) {
-      if (k == platform::Key::KeyR && has("retry")) chosen = "retry";
+      if (k == platform::Key::KeyR) chosen = has("again") ? "again" : has("retry") ? "retry" : chosen;
       if (k == platform::Key::KeyV && has("replay")) chosen = "replay";   // (session.js offerReplay: WATCH REPLAY, V)
     }
   }

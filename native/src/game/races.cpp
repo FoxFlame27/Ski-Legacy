@@ -46,6 +46,7 @@ constexpr size_t RACERS = 8;   // (People::racerKinds)
 const char* AI_KEY[4] = {"easy", "medium", "hard", "superhard"};
 const char* AI_LABEL[4] = {"Easy", "Medium", "Hard", "Superhard"};
 const double AI_MULT[4] = {0.6, 1, 1.6, 2.5};
+const char* FIELD_LABEL[6] = {"Easy", "Medium", "Hard", "Superhard", "World Cup", "Legend"};
 // session.js: the grid keeps HOUSE_HALF / HOUSE_REACH clear of the start house; the AI field's level of detail (every
 // frame within LOD_FULL, 30 Hz poses within LOD_HALF, 15 Hz beyond; off screen: not drawn unless closer than LOD_KEEP);
 // BOT_SEP: m between two AI racers' centres (shoulder to shoulder, poles out)
@@ -113,6 +114,10 @@ struct Races::Session {
   const Course* c = nullptr;
   int ai = 1;
   bool forMoney = false, practice = false, stand = false;
+  RaceSetup set;     // (the race settings it runs with; Normal online)
+  int level = 1;     // the field's strength, 0 .. 5 (ai: its prize and records, 0 .. 3)
+  int asked = 1;     // (the strength it was started with: TRY AGAIN)
+  bool out = false;  // a missed gate or a fall ended it
   bool mp = false;   // (startMp) a race with the other players: the server's start, ranking and prize
   enum class St { Grid, Race, Finished, Results, Done } st = St::Grid;
   double t = 0, clock = 0, penalty = 0;
@@ -180,7 +185,34 @@ racebots::Track& Races::trackOf(const Course& c) {
 }
 
 std::string Races::courseId() const { return s_ && s_->c ? s_->c->id : std::string(); }
-bool Races::nightCourse() const { return s_ && s_->c->night; }
+bool Races::nightCourse() const { return s_ && (s_->c->night || s_->set[RaceSetup::Sky] == 3); }
+
+// ---------------------------------------------------------------- the race settings (game/race_settings.h)
+RaceSetup Races::setup() const {
+  if (c_.online) return RaceSetup();
+  if (static const char* e = std::getenv("SKI_LEGACY_RACESETUP"); e) return RaceSetup::fromText(e);
+  const nlohmann::json& q = c_.save->data("raceSetup");
+  return q.is_string() ? RaceSetup::fromText(q.get<std::string>()) : RaceSetup();
+}
+
+void Races::openSetup(const Course* c, int ai, bool paid, std::function<void()> back) {
+  setupView_ = RaceSetupView();
+  setupView_.set = setup();
+  setupView_.changed = [this](const RaceSetup& s) { c_.save->data("raceSetup") = s.text(); c_.save->markDirty(); };
+  setupView_.prize = [c, ai, paid](const RaceSetup& s) -> std::string {
+    if (!paid || !c) return "Just for fun, no prize money\n" + std::to_string(s.rivals()) + " rivals";
+    const double base = c->bus ? double(c->reward) : double(prizeFor(*c, std::min(s.field(ai), 3)));
+    return std::string("1st place pays\n") + fmtMoney(int64_t(std::round(base * s.prize() / 50) * 50));
+  };
+  setupView_.closed = [back]() { if (back) back(); };
+  c_.menus->openCustom([this](const UiNav& nav, double dt, double now) { if (ui_) frameRaceSetup(*ui_, nav, *c_.input, setupView_, dt, now); }, "racesetup");
+}
+
+void Races::releaseSky() {
+  if (!c_.weather) return;
+  if (wxWas_ >= 0) { c_.weather->snap(wxWas_); wxWas_ = -1; }
+  c_.weather->frozen = c_.autotest;
+}
 bool Races::frozen() const { return s_ && s_->st == Session::St::Grid; }
 bool Races::introPlaying() const { return s_ && s_->intro; }
 bool Races::finished() const { return s_ && (s_->st == Session::St::Finished || s_->st == Session::St::Results); }
@@ -198,7 +230,7 @@ void Races::abort() {
   if (c_.slowCancel) c_.slowCancel();
   endCine();
   s_.reset();
-  if (c_.weather) c_.weather->frozen = c_.autotest;
+  releaseSky();
 }
 
 // ---------------------------------------------------------------- the race card, the stand
@@ -258,7 +290,7 @@ void Races::openCard(const Course& co, bool fromStand, bool away) {
     D.options.clear();
     if (c.bus) {
       DialogOption o;
-      o.label = "Race the field"; o.sub = "Free entry \xC2\xB7 every finisher is paid \xC2\xB7 win " + fmtMoney(c.reward); o.price = 0;
+      o.label = "Race the field"; o.sub = "Free entry \xC2\xB7 every finisher is paid \xC2\xB7 win " + fmtMoney(int64_t(std::round(c.reward * setup().prize() / 50) * 50)); o.price = 0;
       o.act = [this, cp]() { start(*cp, 0, true, false, true); };
       D.options.push_back(o);
     } else {
@@ -274,13 +306,24 @@ void Races::openCard(const Course& co, bool fromStand, bool away) {
       }
       for (int ai = def; ai <= def; ai++) {
         DialogOption o;
-        o.label = std::string("Race \xC2\xB7 ") + AI_LABEL[ai] + " field";
-        if (fromStand) { o.sub = "14 AI racers \xC2\xB7 just for fun"; o.price = 0; }
-        else { o.sub = "14 AI racers \xC2\xB7 1st " + fmtMoney(prizeFor(c, ai)) + ", 2nd " + fmtMoney(int64_t(std::round(prizeFor(c, ai) * 0.4))); o.price = c.entry; }
+        const RaceSetup st = setup();
+        const int lv = st.field(ai);
+        const int64_t win = int64_t(std::round(prizeFor(c, std::min(lv, 3)) * st.prize() / 50) * 50);
+        o.label = std::string("Race \xC2\xB7 ") + FIELD_LABEL[lv] + " field";
+        if (fromStand) { o.sub = std::to_string(st.rivals()) + " AI racers \xC2\xB7 just for fun"; o.price = 0; }
+        else { o.sub = std::to_string(st.rivals()) + " AI racers \xC2\xB7 1st " + fmtMoney(win) + ", 2nd " + fmtMoney(int64_t(std::round(double(win) * 0.4))); o.price = c.entry; }
         o.disabled = !fromStand && c_.save->money < c.entry;
         o.act = [this, cp, ai, fromStand, away]() { start(*cp, ai, !fromStand, false, fromStand || away); };
         D.options.push_back(o);
       }
+    }
+    if (!c_.online) {
+      const RaceSetup st = setup();
+      DialogOption q;
+      q.label = "Race settings"; q.sub = st.inShort(); q.state = st.name();
+      const int own = aiIndex(c.ai);
+      q.act = [this, cp, fromStand, away, own]() { openSetup(cp, own, !fromStand, [this, cp, fromStand, away]() { openCard(*cp, fromStand, away); }); };
+      D.options.push_back(q);
     }
     DialogOption pr;
     pr.label = "Practice run"; pr.sub = "Alone on the course \xC2\xB7 no prize"; pr.price = 0;
@@ -324,6 +367,12 @@ void Races::openStand() {
     stand_.courses.push_back(std::move(q));
   }
   stand_.i = std::clamp(standCourse_, 0, std::max(0, int(stand_.courses.size()) - 1)); stand_.diff = standDiff_;
+  if (!c_.online) {
+    const RaceSetup st = setup();
+    stand_.setName = st.name(); stand_.field = st.rivals();
+    if (st[RaceSetup::Level]) stand_.rivals = FIELD_LABEL[st.field(0)];
+    stand_.settings = [this]() { standCourse_ = stand_.i; standDiff_ = stand_.diff; openSetup(nullptr, standDiff_, false, [this]() { openStand(); }); };
+  }
   Menus* M = c_.menus;
   stand_.closed = [M]() { M->close(); };
   stand_.start = [this](int ci, int df) {
@@ -414,7 +463,10 @@ bool Races::start(const Course& co, int ai, bool forMoney, bool practice, bool t
   auto s = std::make_unique<Session>();
   s->c = &co;
   s->shownAt = c_.now;
-  s->ai = co.bus ? aiIndex(co.ai) : ai;   // (the bus races: their own field, main.js difficulty: e.D.ai)
+  if (!noField_) s->set = setup();
+  s->asked = ai;
+  s->level = s->set.field(co.bus ? aiIndex(co.ai) : ai);
+  s->ai = std::min(s->level, 3);   // (the bus races: their own field, main.js difficulty: e.D.ai)
   s->forMoney = forMoney && !practice;
   s->practice = practice;
   s->stand = !forMoney && !practice;
@@ -433,8 +485,9 @@ bool Races::start(const Course& co, int ai, bool forMoney, bool practice, bool t
     racebots::Track& tr = trackOf(co);
     s->track = &tr;
     const double tField = c_.plat ? c_.plat->timeSeconds() : 0;
-    s->field = racebots::createField(tr, s->ai, FIELD_BOTS, hashStr(co.id + ":" + AI_KEY[s->ai]), c_.player->skiSpeed, c_.player->skiGrip, form(co.id));
-    SL_INFO("race: the %s field of %d on %s: reference run %.2f s, everyday run %.2f s (your form %.2f), %d line samples, finish at %.0f m, %zu take-offs, calibrated in %.2f s", AI_KEY[s->ai], FIELD_BOTS, co.name.c_str(),
+    s->field = racebots::createField(tr, s->level, s->set.rivals(), hashStr(co.id + ":" + AI_KEY[s->ai]), c_.player->skiSpeed, c_.player->skiGrip * s->set.hold(), form(co.id), s->set[RaceSetup::Nerve],
+                                      s->set[RaceSetup::Faults] == 0 ? 1.0 : s->set[RaceSetup::Faults] == 1 ? 0.35 : 0.0);
+    SL_INFO("race: the %s field of %d on %s: reference run %.2f s, everyday run %.2f s (your form %.2f), %d line samples, finish at %.0f m, %zu take-offs, calibrated in %.2f s", FIELD_LABEL[s->level], s->set.rivals(), co.name.c_str(),
             s->field.refTime, s->field.parTime, form(co.id), tr.n, tr.finishS, tr.jumps.size(), (c_.plat ? c_.plat->timeSeconds() : 0) - tField);
     // (the start hall's places behind its wands, in rows; on a bus race's narrower start as many abreast as fit)
     struct Slot { double s, lat; };
@@ -445,6 +498,9 @@ bool Races::start(const Course& co, int ai, bool forMoney, bool practice, bool t
       const double q = s0 - g.x;
       if (std::fabs(g.y) <= std::max(1.0, tr.halfWidth(q) - GRID_EDGE)) slots.push_back({q, -g.y});   // (a racer's lateral: left +)
     }
+    // (race settings) where you start: in front, in the middle, behind them all
+    const int place = int(slots.size()) - 1, mine = s->set[RaceSetup::Grid] == 0 ? 0 : s->set[RaceSetup::Grid] == 1 ? place / 2 : place;
+    if (mine > 0) std::rotate(slots.begin(), slots.begin() + mine, slots.begin() + mine + 1);
     s0 = slots[0].s; lat0 = -slots[0].lat;
     // outfits: rotate the racer characters, avoiding your own look where possible
     std::vector<int> chars;
@@ -492,12 +548,18 @@ bool Races::start(const Course& co, int ai, bool forMoney, bool practice, bool t
   // (session.js start: the intro on the first start of a session; else the announcer names the course right away)
   beginIntro();
   if (!s_->intro) { s_->courseCalled = true; sounds.push_back("announce:" + co.id); }
-  if (c_.weather) c_.weather->frozen = true;   // (session.js: the weather is held for the race)
+  if (c_.weather) {
+    // (race settings) snowfall or fog for this race; afterwards it is as it was
+    const int sky = s_->set[RaceSetup::Sky];
+    if (sky == 1 || sky == 2) { if (wxWas_ < 0) wxWas_ = c_.weather->current(); c_.weather->snap(Weather::byId(sky == 1 ? "heavy" : "mist")); }
+    else if (wxWas_ >= 0) { c_.weather->snap(wxWas_); wxWas_ = -1; }
+    c_.weather->frozen = true;   // (session.js: the weather is held for the race)
+  }
   if (c_.unmark) c_.unmark();
   guide_.on = false;
   c_.save->stats.races++;
   c_.save->markDirty();
-  c_.flash(co.name + (practice ? " \xC2\xB7 practice run" : s_->stand ? " \xC2\xB7 just for fun" : std::string(" \xC2\xB7 ") + (co.bus ? "free race" : AI_LABEL[s_->ai]) ), 0);
+  c_.flash(co.name + (practice ? " \xC2\xB7 practice run" : s_->stand ? " \xC2\xB7 just for fun" : std::string(" \xC2\xB7 ") + (co.bus ? "free race" : FIELD_LABEL[s_->level]) ), 0);
   return true;
 }
 
@@ -586,8 +648,23 @@ bool Races::startMp(const Course& co, int slot, double secondsToGo, bool practic
   return true;
 }
 
+// (race settings) the race is over for you: you stop where you are, the results name you last
+void Races::outOfRace(const std::string& why) {
+  Session& s = *s_;
+  if (s.out || s.st != Session::St::Race) return;
+  s.out = true;
+  s.st = Session::St::Finished;
+  s.rawTime = s.finalTime = s.clock;
+  s.finishT = s.t; s.resultsAt = s.t + 2.4;
+  s.recorded = s.podiumDone = true;
+  s.notice = why; s.noticeT = c_.now; s.noticeBad = true;
+  sounds.push_back("miss");
+  SL_INFO("race: out of the race (%s) at s=%.0f", why.c_str(), s.prevS);
+}
+
 void Races::respawn(const char* why) {
   Session& s = *s_;
+  if (s.set[RaceSetup::Fall] == 1 && !s.practice) { outOfRace(std::strcmp(why, "crash") ? "OFF THE COURSE \xC2\xB7 YOU'RE OUT" : "FALL \xC2\xB7 YOU'RE OUT"); return; }
   const Course& c = *s.c;
   double cs = (s.lastCp > 0 && s.lastCp < int(c.checkpoints.size()) ? c.checkpoints[size_t(s.lastCp)].s : c.start.s) + 2;   // (session.js respawnNow: cp.s + 2)
   // (Dec 30 2026) from the last gate you passed: a fall 320 m down the forest course put you back at the start. The same
@@ -605,7 +682,7 @@ void Races::respawn(const char* why) {
   // gates behind the checkpoint stay as they were; the ones after it are taken again
   while (s.nextGate > 0 && s.gates[size_t(s.nextGate - 1)].s > cs) s.nextGate--;
   s.missed.erase(std::remove_if(s.missed.begin(), s.missed.end(), [&](int g) { return g >= s.nextGate; }), s.missed.end());
-  s.penalty = double(s.missed.size()) * GATE_PENALTY;
+  s.penalty = double(s.missed.size()) * s.set.gatePenalty();
   s.respawns++;
   if (s.rep) s.rep->cut(0);   // (the replay snaps over the teleport)
   s.notice = "RESPAWN"; s.noticeT = c_.now; s.noticeBad = false;   // (session.js respawnNow: notice('RESPAWN', 'info'))
@@ -657,6 +734,13 @@ int Races::timesTable(const std::vector<Course>& courses, World& w) {
     std::printf("%-12s ref %7.2f  everyday %7.2f\n", c.id.c_str(), ref, ref * EVERYDAY);
     for (const double form : {0.85, 1.0, 1.12, 1.4}) {
       const Field f = createField(tr, aiIndex(c.ai), 14, 1, 1, 1, form);
+      if (form == 1.0) for (const int lv : {3, 4, 5}) {
+        const Field g = createField(tr, lv, 14, 1, 1, 1, form);
+        std::vector<double> u;
+        for (const auto& q : g.specs) u.push_back(q->cleanTime);
+        std::sort(u.begin(), u.end());
+        std::printf("      %-10s: the field %7.2f %7.2f %7.2f .. %7.2f .. %7.2f\n", FIELD_LABEL[lv], u[0], u[1], u[2], u[7], u[13]);
+      }
       std::vector<double> t;
       for (const auto& q : f.specs) t.push_back(q->cleanTime);
       std::sort(t.begin(), t.end());
@@ -736,7 +820,7 @@ void Races::showResults() {
   sounds.push_back("results");
   // the order: finished racers by time; the ones still out by their projected time
   struct Row { std::string name; double t; bool you; };
-  std::vector<Row> rows{{"You", s.finalTime, true}};
+  std::vector<Row> rows{{"You", s.out ? 1e7 : s.finalTime, true}};
   // (online the server's own time for you, so the order here is the order everyone sees)
   if (s.mp && c_.raceOwn) if (const double t = c_.raceOwn().time; t > 0) rows[0].t = t;
   for (auto& b : s.bots) {
@@ -750,12 +834,13 @@ void Races::showResults() {
   int field = int(rows.size());
   if (s.mp && !s.practice && c_.racePrize) { const int pz = c_.racePrize(); if (pz > 0) s.prize = pz; }   // (the server pays; its 'money' brings it in)
   // the prize (freeworld.js prize / busracedefs.js busRacePrize) and records.js submitPlace
-  if (s.forMoney) {
+  if (s.forMoney && !s.out) {
     if (s.c->bus) {
       bool podium = s.place >= 1 && s.place <= 3 && s.place < field;
       double share = podium ? BUS_SHARE[s.place - 1] : s.finalTime <= s.c->par ? 0.4 : 0.3;
       s.prize = int(std::round(s.c->reward * share));
     } else s.prize = s.place <= 3 ? int(std::round(prizeFor(*s.c, s.ai) * PRIZE_SHARE[s.place - 1])) : 0;
+    if (const double more = s.set.prize(); more != 1) s.prize = int(std::round(s.prize * more / 50) * 50);   // (the race settings: harder pays more)
     if (s.prize > 0) c_.earn(s.prize);
   }
   if (!s.practice && !s.mp) recordPlace();   // (online once everyone is in: settleOnline)
@@ -767,17 +852,20 @@ void Races::showResults() {
   R = RaceResults();
   R.courseName = s.c->name;
   R.trial = s.practice;
-  R.difficulty = s.practice ? "" : s.mp ? "Online race" : s.c->bus ? "Free race" : AI_LABEL[s.ai];
+  R.difficulty = s.practice ? "" : s.mp ? "Online race" : s.c->bus ? "Free race" : FIELD_LABEL[s.level];
   R.rating = s.c->difficulty;
   R.place = s.practice ? 0 : s.place;
   R.time = s.finalTime;
+  R.dnf = s.out;
   R.pb = s.pb; R.previousBest = s.prevBest; R.penalty = s.penalty;
   R.prize = s.prize;
-  R.prizeMult = s.forMoney && !s.c->bus ? AI_MULT[std::clamp(s.ai, 0, 3)] : 1;
+  R.prizeMult = s.forMoney && !s.c->bus ? AI_MULT[std::clamp(s.ai, 0, 3)] * s.set.prize() : 1;
   if (s.practice) { const char* m = medalForTime(s.finalTime, *s.c); R.medal = !m ? 0 : std::string(m) == "gold" ? 1 : std::string(m) == "silver" ? 2 : 3; }
-  else R.medal = s.place >= 1 && s.place <= 3 && field > 1 ? s.place : 0;
-  if (!s.practice) for (size_t i = 0; i < rows.size(); i++) R.rows.push_back({rows[i].name, rows[i].t, rows[i].t - rows[0].t, rows[i].you, false});
+  else R.medal = !s.out && s.place >= 1 && s.place <= 3 && field > 1 ? s.place : 0;
+  if (!s.practice) for (size_t i = 0; i < rows.size(); i++) R.rows.push_back({rows[i].name, rows[i].t, rows[i].t - rows[0].t, rows[i].you, rows[i].you && s.out});
   R.choices = {{"ok", "OK", "ENTER"}};
+  // (alone against the racers: straight up to the start again)
+  if (!c_.online && !s.mp && (!s.forMoney || s.c->bus || c_.save->money >= s.c->entry)) R.choices.insert(R.choices.begin(), {"again", "TRY AGAIN", "R"});
   // (session.js offerReplay: WATCH REPLAY in front of the screen's own buttons, with two seconds or more on tape)
   if (s.rep && s.rep->count() >= racecine::REPLAY_RATE * 2 && c_.skier) R.choices.insert(R.choices.begin(), {"replay", "WATCH REPLAY", "V"});
   s.hasResults = true;
@@ -796,6 +884,7 @@ void Races::presentResults() {
     c_.menus->customFocus = "OK";
     const std::string choice = frameRaceResults(*ui_, nav, *c_.input, s_->res, now);
     if (choice == "replay") startReplay();
+    else if (choice == "again") again();
     else if (!choice.empty()) confirmResults();
   }, "results");
 }
@@ -1125,7 +1214,7 @@ void Races::hudCine(Ui& ui) {
     if (s.introL3Hide >= 0) { h.third.age = 100 + (c_.now - s.introL3Hide); h.third.left = 100.4; }   // (.pres-l3.out)
     else { h.third.age = s.intro ? s.intro->time() - racecine::CourseIntro::L3_IN : 100; h.third.left = 1e9; }
     h.third.kicker = uiwUpper(s.practice ? std::string("PRACTICE RACE \xC2\xB7 NO PRIZE") : !s.bots.empty()
-      ? std::string("RACE \xC2\xB7 ") + AI_LABEL[s.ai] + " \xC2\xB7 " + std::to_string(s.bots.size() + 1) + " RACERS" : std::string("WORLD RACING \xC2\xB7 TIME TRIAL"));
+      ? std::string("RACE \xC2\xB7 ") + FIELD_LABEL[s.level] + " \xC2\xB7 " + std::to_string(s.bots.size() + 1) + " RACERS" : std::string("WORLD RACING \xC2\xB7 TIME TRIAL"));
     h.third.title = c.name;
     char len[32];
     if (c.length >= 1000) std::snprintf(len, sizeof len, "%.1f", c.length / 1000); else std::snprintf(len, sizeof len, "%.0f", c.length);
@@ -1142,7 +1231,7 @@ void Races::hudCine(Ui& ui) {
     h.rating = s.c->difficulty;
     h.third.on = true; h.third.bars = false; h.third.age = s.podium->age();
     h.third.left = s.podiumHideT >= 0 ? s.podiumHideT + 0.4 : 1e9;
-    h.third.kicker = "PODIUM \xC2\xB7 " + uiwUpper(s.practice ? "Practice" : s.c->bus ? "Free race" : AI_LABEL[s.ai]);
+    h.third.kicker = "PODIUM \xC2\xB7 " + uiwUpper(s.practice ? "Practice" : s.c->bus ? "Free race" : FIELD_LABEL[s.level]);
     h.third.title = s.c->name;
     int place = 0;
     for (const auto& r : s.podium->top()) h.third.rows.push_back({++place, r.name, r.time, r.me});
@@ -1155,6 +1244,20 @@ void Races::hudCine(Ui& ui) {
   if (s.stingT >= 0) drawStinger(ui, "REPLAY", s.stingT);
 }
 
+/// the same race once more, from its start
+void Races::again() {
+  if (!s_ || c_.online || s_->mp) return;
+  const Course* c = s_->c;
+  const int ai = s_->asked;
+  const bool money = s_->forMoney, practice = s_->practice, away = s_->away;
+  if (c_.slowCancel) c_.slowCancel();
+  endCine();
+  if (c_.menus->dialogOpen()) c_.menus->close();
+  s_.reset();
+  if (!start(*c, ai, money, practice, true)) { releaseSky(); return; }
+  s_->away = away;
+}
+
 void Races::confirmResults() {
   if (!s_) return;
   if (c_.slowCancel) c_.slowCancel();
@@ -1163,7 +1266,7 @@ void Races::confirmResults() {
   if (c_.menus->dialogOpen()) c_.menus->close();
   const RaceCourses::Office* home = s_->c && !s_->stand && c_.courses ? c_.courses->officeOf(s_->c->id) : nullptr;
   s_.reset();
-  if (c_.weather) c_.weather->frozen = c_.autotest;
+  releaseSky();
   if (home) {   // (the race's office at the station: the next race, or the train)
     if (c_.fade) c_.fade();
     c_.player->setSkisOn(false);
@@ -1186,6 +1289,7 @@ void Races::update(double dt) {
       if (d < 5) c_.flash(guide_.label + " \xC2\xB7 " + c_.K(Action::Interact) + " to race", 0);
     }
   }
+  c_.player->snowHold = s_ ? s_->set.hold() : 1;   // (race settings: hard snow, ice)
   nearCheckT_ -= dt;
   if (nearCheckT_ <= 0 && c_.data) {
     nearCheckT_ = 0.5;
@@ -1268,8 +1372,9 @@ void Races::update(double dt) {
       double u = (l - g.latA) * g.dir;
       if (u < -GATE_TOL || u > g.span + GATE_FLAG + GATE_TOL) {
         s.missed.push_back(s.nextGate - 1);
-        s.penalty = double(s.missed.size()) * GATE_PENALTY;
-        s.notice = "MISSED GATE \xC2\xB7 PENALTY +0.50"; s.noticeT = c_.now; s.noticeBad = true;
+        if (s.set[RaceSetup::Gate] == 2 && !s.practice) { outOfRace("MISSED GATE \xC2\xB7 YOU'RE OUT"); break; }
+        s.penalty = double(s.missed.size()) * s.set.gatePenalty();
+        s.notice = s.set[RaceSetup::Gate] == 1 ? "MISSED GATE \xC2\xB7 PENALTY +2.00" : "MISSED GATE \xC2\xB7 PENALTY +0.50"; s.noticeT = c_.now; s.noticeBad = true;
         sounds.push_back("miss");
       } else sounds.push_back("gate");
       if (c_.courses) c_.courses->brush(c, size_t(s.nextGate - 1), l, vS);   // (a pole touched swings away)
@@ -1334,7 +1439,7 @@ void Races::update(double dt) {
     for (auto& b : s.bots) fieldHome = fieldHome && (b->finished || (c.finish.s - b->s) / std::max(8.0, b->v) > 12);
     // (session.js maybeShowResults: the podium first, the results after it; not in multiplayer: the other racers are
     // not ours to pose)
-    if (!s.podium && ((s.t >= s.resultsAt && fieldHome) || s.t >= s.resultsAt + RESULTS_MAX_WAIT)) {
+    if (!s.podium && ((s.t >= s.resultsAt && (fieldHome || s.out)) || s.t >= s.resultsAt + RESULTS_MAX_WAIT)) {
       if (c_.online || s.podiumDone || !startPodium()) showResults();
     }
   }
@@ -1353,17 +1458,21 @@ void Races::updateBots(double dt) {
   // traffic snapshot (bots + you; the bots also steer around you stopping in the finish area)
   s.racers.clear();
   for (auto& b : s.bots) s.racers.push_back({b.get(), b->s, b->lat, b->v});
-  s.racers.push_back({&s, s.prevS, s.platL, s.pSpeed});
+  s.racers.push_back({&s, s.prevS, s.platL, s.pSpeed, s.st <= Session::St::Race});
   // mild rubber band so races stay close, after the start, until you are home: who is far ahead does not go on pulling away
   // (Dec 31 2026, the user: "once you have a headstart it is too easy": in front you are hunted. The best three behind you push
   // hard until they are on your heels, so that a lead has to be defended to the line; nobody is carried past you by it)
+  const int chase = s.set[RaceSetup::Wait];   // (race settings: 1 nobody eases off in front of you, 2 and the best five behind you hunt you harder)
+  double lead5 = -1e9;
+  if (chase == 2) { std::vector<double> back; for (auto& b : s.bots) if (!b->finished && b->s < s.prevS) back.push_back(b->s); std::sort(back.rbegin(), back.rend()); if (!back.empty()) lead5 = back[std::min<size_t>(4, back.size() - 1)]; }
   double hunt[3] = {-1e9, -1e9, -1e9};
   for (auto& b : s.bots) if (!b->finished && b->s < s.prevS) for (int i = 0; i < 3; i++) if (b->s > hunt[i]) { for (int j = 2; j > i; j--) hunt[j] = hunt[j - 1]; hunt[i] = b->s; break; }
   for (auto& b : s.bots) {
     double rb = 1;
     if (s.st == Session::St::Race && s.clock > 8 && !b->finished) {
       const double gapT = (b->s - s.prevS) / std::max(12.0, (b->v + s.pSpeed) * 0.5);
-      if (gapT > 1.5) rb = 1 - 0.05 * smoothstep(1.5, 10, gapT);
+      if (gapT > 1.5) rb = chase ? 1 : 1 - 0.05 * smoothstep(1.5, 10, gapT);
+      else if (chase == 2 && gapT < -0.3 && b->s >= lead5) rb = 1 + 0.1 * smoothstep(0.3, 3, -gapT) + 0.06 * smoothstep(5, 14, -gapT);
       else if (gapT < -0.6) rb = 1 + (b->s >= hunt[2] ? 0.075 - (b->s < hunt[0] ? 0.015 : 0) - (b->s < hunt[1] ? 0.015 : 0) : 0.025) * smoothstep(0.6, 4, -gapT)
                                     + (b->s >= hunt[2] ? 0.035 * smoothstep(5, 14, -gapT) + 0.05 * smoothstep(9, 22, -gapT) : 0);   // (a really long lead: the three risk everything)
     }
@@ -1503,6 +1612,7 @@ void Races::drawBots(Renderer& r, const dvec3& cam) {
   const double dt = animDt_;
   animDt_ = 0;
   botsDrawn = botsFar = botsFx = 0;
+  if (c_.courses) { for (const auto& b : s.bots) c_.courses->passing(b->pos, b->v); if (s.podium) c_.courses->mood(0.6); }   // (for the people at the side)
   const bool still = s.st == Session::St::Grid;
   const bool countdown = still && !s.intro && LEAD_IN + 3 - s.t < 1;
   // session.js updateLOD: full-rate poses nearby, fewer pose solves further out, the far stand-in past FAR_IN (back
@@ -1575,11 +1685,10 @@ void Races::draw(Renderer& r, const dvec3& cam) {
       sh.sphere(r, l.pos + dvec3(0, 0.15, 0), 0.34, vec4(1.0f, 0.9f, 0.72f, 1), 9);
     }
   }
-  // the race guide: a tall soft pillar of light over the race and pennant poles on the way (raceguide.js)
+  // the race guide: pennant poles on the way. (Jan 2 2027, the user: "also fix this yellow thing in the sky": a 60 m pillar of light
+  // stood over the race here, and looked like a yellow plank behind the trees. The compass has the race with its name and distance)
   if (guide_.on) {
-    dvec3 t = guide_.target;
-    t.y = c_.world->meshHeight(t.x, t.z);
-    sh.cylinder(r, t, 1.6, 60, vec4(1.0f, 0.62f, 0.15f, 0.28f), 3, false);
+    const dvec3 t = guide_.target;
     dvec3 p = c_.player->pos;
     dvec2 d(t.x - p.x, t.z - p.z);
     double L = glm::length(d);
@@ -1636,7 +1745,7 @@ void Races::hud(Ui& ui, float) {
   const Course& c = *s.c;
   RaceHudState h;
   h.course = c.name;
-  h.difficulty = s.practice ? "PRACTICE" : c.bus ? "FREE RACE" : AI_LABEL[s.ai];
+  h.difficulty = s.practice ? "PRACTICE" : c.bus ? "FREE RACE" : FIELD_LABEL[s.level];
   h.rating = c.difficulty;
   h.trial = s.practice || s.bots.empty();
   h.time = s.st >= Session::St::Finished ? s.finalTime : std::max(0.0, s.clock) + s.penalty;
@@ -1691,7 +1800,7 @@ void Races::hud(Ui& ui, float) {
     double left = LEAD_IN + 3 - s.t;
     if (left <= 3 && left > 0) { h.countdown = std::to_string(int(std::ceil(left))); h.countdownAge = std::ceil(left) - left; }
     h.third.on = !s.introRan; h.third.age = s.t; h.third.left = LEAD_IN + 1.2;   // (after the intro its lower third has been shown)
-    h.third.kicker = s.practice ? "PRACTICE RACE" : c.bus ? "FREE RACE" : std::string("WORLD RACING \xC2\xB7 ") + uiwUpper(AI_LABEL[s.ai]);
+    h.third.kicker = s.practice ? "PRACTICE RACE" : c.bus ? "FREE RACE" : std::string("WORLD RACING \xC2\xB7 ") + uiwUpper(FIELD_LABEL[s.level]);
     h.third.title = c.name;
     char km[32];
     std::snprintf(km, sizeof km, "%.1f KM", c.length / 1000);

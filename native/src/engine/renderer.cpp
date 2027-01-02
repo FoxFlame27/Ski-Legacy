@@ -501,6 +501,7 @@ bool Renderer::init(gfx::Device& dev, const RenderSettings& s) {
       std::istringstream is(t);
       while (std::getline(is, tok, '+')) if (!tok.empty()) dbgTerrainDefs_ += "#define TDBG_" + tok + " 1\n";
     }
+    if (auto p = o.find("mdbg="); p != std::string::npos) dbgMeshDefs_ = "#define SL_MDBG " + o.substr(p + 5, 1) + "\n";   // (dev: what the houses' light is made of)
     if (has("nobloom")) bloomOn = false;
     if (auto p = o.find("cascades="); p != std::string::npos) set_.cascades = std::atoi(o.c_str() + p + 9);
     if (auto p = o.find("fx="); p != std::string::npos) set_.fx = std::atoi(o.c_str() + p + 3);
@@ -523,7 +524,7 @@ bool Renderer::init(gfx::Device& dev, const RenderSettings& s) {
   // removal off for everything it draws)
   if (prez_) {
     meshOpq_ = build("mesh_opaque", "#define SL_PREZ 1", shaders::kMeshVS, shaders::kMeshFS, true);
-    meshInstMOpq_ = build("mesh_instmat_opaque", "#define INSTMAT 1\n#define SL_PREZ 1", shaders::kMeshVS, shaders::kMeshFS, true);
+    meshInstMOpq_ = build("mesh_instmat_opaque", ("#define INSTMAT 1\n#define SL_PREZ 1\n" + dbgMeshDefs_).c_str(), shaders::kMeshVS, shaders::kMeshFS, true);
   }
   if (prez_) {
     meshInstEq_ = build("mesh_pine_eq", "#define INSTANCED 1\n#define SL_PINE 1\n#define SL_PREZ 1", shaders::kMeshVS, shaders::kMeshFS, true);

@@ -29,7 +29,7 @@ const char* BOT_NAMES[16] = {
   "Lena Vogt", "Arno Kristiansen", "Julia Sauer", "Pierre Lambert",
 };
 
-const Difficulty DIFFS[4] = {
+const Difficulty DIFFS[6] = {
   {"easy", "Easy", {0.985, 1.005, 1.03, 1.055, 1.08, 1.105, 1.13, 1.155, 1.185, 1.215, 1.245, 1.28, 1.315, 1.36}, 13.5, {0.3, 0.6}, 5.5, 15,
    {0.32, 0.62}, {2.3, 2.8}, 5, 1.0 / 30, 1, 0, 1.07},
   {"medium", "Medium", {0.955, 0.972, 0.99, 1.008, 1.026, 1.045, 1.065, 1.085, 1.107, 1.13, 1.155, 1.18, 1.21, 1.245}, 17.5, {0.6, 0.85}, 9, 13,
@@ -38,6 +38,11 @@ const Difficulty DIFFS[4] = {
    {0.08, 0.22}, {3.1, 3.6}, 7, 1.0 / 110, 0.55, 0, 1.07},
   {"superhard", "Superhard", {0.89, 0.9, 0.912, 0.924, 0.936, 0.948, 0.96, 0.973, 0.986, 1.0, 1.015, 1.03, 1.047, 1.065}, 23, {0.94, 1.0}, 13.5, 10,
    {0.05, 0.12}, {3.4, 3.9}, 7.5, 1.0 / 260, 0.4, 0.6, 1.1},
+  // (Jan 2 2027, the user: "add more settings to races in singleplayer so you can make them way harder": only by the race settings)
+  {"worldcup", "World Cup", {0.845, 0.853, 0.862, 0.871, 0.88, 0.889, 0.899, 0.909, 0.92, 0.931, 0.943, 0.956, 0.97, 0.985}, 24, {0.97, 1.0}, 14, 9.5,
+   {0.04, 0.09}, {3.6, 4.0}, 8, 1.0 / 420, 0.35, 0.75, 1.16},
+  {"legend", "Legend", {0.80, 0.806, 0.813, 0.82, 0.827, 0.835, 0.843, 0.851, 0.86, 0.869, 0.879, 0.89, 0.902, 0.915}, 25, {0.99, 1.0}, 14.5, 9,
+   {0.03, 0.06}, {3.8, 4.2}, 8.5, 1.0 / 900, 0.3, 0.88, 1.22},
 };
 
 inline double wrap(double a) { return a - TAU * std::floor((a + PI) / TAU); }
@@ -164,7 +169,7 @@ bool laneFree(const std::vector<Racer>& racers, const void* self, const Racer* e
 }
 } // namespace
 
-const Difficulty& difficulty(int ai) { return DIFFS[std::clamp(ai, 0, 3)]; }
+const Difficulty& difficulty(int ai) { return DIFFS[std::clamp(ai, 0, 5)]; }
 
 // ---------------------------------------------------------------- track model
 Track::Track(const Course& c, World& w) : course(c), world(w) {
@@ -506,7 +511,8 @@ void paramsAt(const Track& tr, const Difficulty& D, const Spec& sp, double corne
 // player at the limit all the way down, which nobody at the keys comes within a fifth of. They are shares of an everyday
 // run now, times how you ski; never better than the snow allows: the reference.) That skier rides a ski between the
 // player's and the 'sport' ski (calibrationSki), so better skis keep GEAR_SHARE of their raw advantage.
-Field createField(const Track& tr, int ai, int count, uint32_t seed, double playerSkiSpeed, double playerSkiGrip, double form) {
+Field createField(const Track& tr, int ai, int count, uint32_t seed, double playerSkiSpeed, double playerSkiGrip, double form, int nerve, double faults) {
+  if (ai >= 4) form = std::min(form, ai == 4 ? 1.0 : 0.96);   // (the best of the world do not ski as slowly as you do)
   const Difficulty& D = difficulty(ai);
   Mulberry32 rnd(seed);
   Field F;
@@ -543,6 +549,7 @@ Field createField(const Track& tr, int ai, int count, uint32_t seed, double play
     spc.targetPace = paces[size_t(i) % paces.size()] * (0.995 + rnd.next() * 0.01);
     spc.mistakeRate = D.mistakes * lerp(1.5, 0.5, spc.ab.consistency);
     spc.severity = D.severity * lerp(1.25, 0.7, spc.ab.consistency);
+    spc.mistakeRate *= faults; spc.falls = faults; spc.nerve = nerve;
     spc.seed = uint32_t(std::floor(rnd.next() * 1e9));
     const double cornerK = lerp(0.88, 1.12, spc.ab.cornering), dragK = lerp(1.06, 0.94, spc.ab.gliding), muK = lerp(1.04, 0.96, spc.ab.gliding);
     const double reaction = lerp(D.reaction[1], D.reaction[0], spc.ab.start), push = lerp(D.push[0], D.push[1], spc.ab.start);
@@ -792,7 +799,7 @@ void BotRacer::reset(double s_, double lat_, int attempt) {
   t = 0; started = false; running = false;
   air = false; airT = 0; finished = false; finishTime = -1; stopped = false;
   laneOff = lat - tr.sample(spec.plan, s);
-  hasPass = false; passTarget = nullptr; passT = 0; repel = 0; followCap = INF; draft = 0;
+  hasPass = false; passTarget = nullptr; passT = 0; repel = 0; guard = 0; followCap = INF; draft = 0;
   mistake = Mistake(); mistakeOff = 0; mistakes = 0; rb = 1; rbTarget = 1;
   tuck = false; tuckHold = 0; lean = 0; edge = 0; crouchImp = 0; wobble = 0; wob = 0; pushing = false; braking = false;
   skidYaw = 0; skid = 0; sRate = 0; hasPrevTravel = false; aLat = 0;
@@ -800,7 +807,7 @@ void BotRacer::reset(double s_, double lat_, int attempt) {
   if (crash) { crash.reset(); if (rigOk) R.rig.setCarry(false); }
   overEdge_ = 0;
   // (somebody catches an edge in most races: about one in fifteen, the steadier racers less often)
-  fallAt = rnd_.next() < 0.02 + 0.03 * spec.severity ? track.finishS * (0.2 + 0.65 * rnd_.next()) : -1;
+  fallAt = rnd_.next() < (0.02 + 0.03 * spec.severity) * spec.falls ? track.finishS * (0.2 + 0.65 * rnd_.next()) : -1;
   parkLat = 0;
   landPending = 0; landImpact = 0; wasAirF = false;
   cpNext = 1; splits.clear(); parked = false; parkRank = 0;
@@ -868,7 +875,7 @@ void BotRacer::decide(double dt, const std::vector<Racer>& racers) {
   const double pace = std::min(tr.sample(spec.P.vmax, s) * rb, v + 2.5);
   if (block && !hasPass && pace > block->v + 0.3 && !air && !committed) {
     const double plan = tr.sample(spec.plan, s + 10) + laneOff;
-    const double gap = 1.95;
+    const double gap = 1.95 - 0.2 * spec.nerve;
     double wlo, whi;
     tr.window(s, bestDs + v * 1.5, wlo, whi);
     double best = 0;
@@ -884,14 +891,23 @@ void BotRacer::decide(double dt, const std::vector<Racer>& racers) {
   } else if (block && committed && bestDs < 6) {
     followCap = block->v + 0.15 + (bestDs - 3) * 0.3;
   } else if (block && committed && v - block->v > 5) followCap = std::sqrt(block->v * block->v + 12 * std::max(0.0, bestDs - 4));
-  // never side-by-side closer than ~1.25 m
+  // never side-by-side closer than ~1.25 m (the ruthless come that close to you, and closer)
   double rep = 0;
   for (const Racer& o : racers) {
-    if (o.self == this) continue;
+    if (o.self == this || (o.you && spec.nerve > 1)) continue;
     const double ds = std::fabs(o.s - s), dl = lat - o.lat;
     if (ds < 2.8 && std::fabs(dl) < 1.25) rep += (dl >= 0 ? 1 : -1) * (1.25 - std::fabs(dl)) * 1.6;
   }
   repel = clampd(rep, -2, 2);
+  // (race settings) you come from behind: it covers the side you go for; beside it: the ruthless lean on you
+  double cover = 0;
+  if (spec.nerve > 0 && started && t > 4 && !committed && !hasPass && !mistake.on && !air && s < tr.finishS - 25)
+    for (const Racer& o : racers) if (o.you) {
+      const double back = s - o.s, dl = o.lat - lat;
+      if (back > 1.2 && back < (spec.nerve > 1 ? 9 : 6) && o.v > v - 1.5 && std::fabs(dl) > 0.25 && std::fabs(dl) < 3.4) cover = clampd(dl, spec.nerve > 1 ? -1.8 : -0.9, spec.nerve > 1 ? 1.8 : 0.9);
+      else if (spec.nerve > 1 && std::fabs(back) <= 1.2 && o.v > 8 && std::fabs(dl) < 2.0) cover = sgn(dl) * 1.0;
+    }
+  guard += (cover - guard) * std::min(1.0, dt * 2.5);
   // mistakes: small, rarer for consistent racers, never in the air or in the last stretch
   if (mistake.on) {
     mistake.t += dt;
@@ -982,7 +998,7 @@ void BotRacer::step(double h) {
       ff = ((tr.sample(spec.plan, sa + 1) - tr.sample(spec.plan, sa - 1)) / 2) * sRate;
       target = tr.sample(spec.plan, sa) + laneOff + mistakeOff;
     }
-    target += repel;
+    target += repel + (fin ? 0.0 : guard);
     if (!fin) {
       double wlo, whi;
       tr.window(s, std::max(6.0, v * 1.2), wlo, whi);

@@ -67,18 +67,9 @@ bool hitsWall(const Foot& f, const ChaletWall& w, double tol = 0.01) {
 
 Chalets::Chalets(PlayCtx& c, Interiors& rooms, WindowView& win) : c_(c), rooms_(rooms), win_(win) {}
 
-void Chalets::load(AssetManager& assets) {
+void Chalets::load(AssetManager& assets, const std::string& publicRoot) {
   buildThumbs(c_.dev, c_.plat);   // (the catalogue's thumbnails: public/ui/furniture_thumbs.webp)
-  ModelLoadOptions o;
-  o.maxTextureSize = 1024;
-  o.lodErrs = STRAYS;
-  hi_ = assets.model("chalet", o);
-  lo_ = assets.model("chalet_lo", o);
-  if (c_.data) {
-    const auto& M = c_.data->chaletModel;
-    double S = M.scale;
-    houseLocal_ = glm::scale(mat4(1), vec3(float(S))) * glm::translate(mat4(1), vec3(float(-M.x), float(-M.y), float(-M.z)));
-  }
+  if (c_.data && c_.plat && c_.dev) houses_.load(assets, *c_.plat, *c_.dev, *c_.data, c_.fonts, publicRoot, [this](double x, double z) { return c_.world->groundHeight(x, z); });
 }
 
 bool Chalets::owned() const { return ownedHouse() >= 0; }
@@ -149,8 +140,9 @@ void Chalets::enterNow(int i) {
   pending_ = -1;
   insideHouse_ = i;
   // chalets.js leave(): out in front of the steps, facing away from the door
-  const double cy = std::cos(h.yaw), sy = std::sin(h.yaw), lx = R.stepsX1 + 0.7, lz = R.doorZc;
-  const double ox = h.x + lx * cy + lz * sy, oz = h.z - lx * sy + lz * cy, heading = std::atan2(cy, -sy);
+  (void)R;
+  const dvec3 front = ChaletHouses::out(h);
+  const double ox = front.x, oz = front.y, heading = front.z;
   rooms_.enter(Interiors::Room::Chalet, [this, ox, oz, heading]() {
     build_ = false; vmouse_ = false; insideHouse_ = -1; visiting_ = false; viewing_ = -1;
     win_.clear();
@@ -375,10 +367,10 @@ void Chalets::sell(int i) {
 }
 
 void Chalets::toggleBuild() {
-  if (!inside() || ownedHouse() != insideHouse_) return;
+  if (!inside()) return;
+  if (ownedHouse() != insideHouse_) { c_.flash(visiting_ ? "You are a guest here: only the owner can furnish it" : "Buy this chalet first, then you can furnish it", 1); return; }
   build_ = !build_;
   hand_.clear(); moving_ = -1; vmouse_ = false;
-  if (build_) c_.flash("BUILD MODE \xC2\xB7 " + c_.K(Action::PrevItem) + " / " + c_.K(Action::NextItem) + " browse \xC2\xB7 " + c_.K(Action::Jump) + " place \xC2\xB7 " + c_.K(Action::Pickup) + " move \xC2\xB7 " + c_.K(Action::Alt) + " sell", 0);
   rebuildFurniture();
 }
 
@@ -392,6 +384,8 @@ bool Chalets::interact(std::string& prompt, bool pressed) {
       const int k = rooms_.chaletDoor(camPos_, camDir_, which);
       if (k == 1) { prompt = "Leave the chalet"; if (pressed) rooms_.leave(); return true; }
       if (k) { prompt = k == 2 ? "Open the door" : "Close the door"; if (pressed) rooms_.chaletUse(which); return true; }
+      // (Jan 2 2027, the user: "you alos cant build inside": nothing in the room said how)
+      if (ownedHouse() == insideHouse_) { prompt = furnitureCount() ? "Furnish your chalet" : "Furnish your chalet \xC2\xB7 it is still empty"; if (pressed) toggleBuild(); return true; }
       return false;
     }
     if (rooms_.atExit(c_.player->pos)) { prompt = "Leave the chalet"; if (pressed) rooms_.leave(); return true; }
@@ -455,6 +449,7 @@ void Chalets::update(double, const Camera& cam, const UiNav& nav) {
   const bool freeMouse = wantsFreeMouse() && nav.mouse.x >= 0;
   const bool pointing = vmouse_ || freeMouse;
   const vec2 ptr = vmouse_ ? cursor_ : nav.mouse;
+  if (pointing) bm_.point(ptr);
   if (in.takePressed(Action::View)) rot_ += PI / 2;
   // the catalogue column (buildmenu.js): the wheel over it scrolls, a click takes a card in hand (the one in hand
   // again: put down) or jumps to a room's tab; elsewhere the wheel turns the piece and a click places it
@@ -493,12 +488,31 @@ void Chalets::update(double, const Camera& cam, const UiNav& nav) {
   double t = hit ? (base - o.y) / d.y : 0;
   if (t > REACH) hit = false;
   dvec3 fp = o + d * t;
-  // hovering a placed piece
+  // hovering a placed piece: the first one the aim meets (by where it met the floor, a candle on a table, or before an armchair,
+  // could never be pointed at: the big one beside it was taken up, and sold); else the one standing nearest to that place
   const nlohmann::json& ch = c_.save->data("chalet");
-  if (hit && ch.contains("furniture") && ch["furniture"].is_array()) {
-    double bd = 0.9;
-    int i = 0;
-    for (auto& r : ch["furniture"]) { double dd = std::hypot(r.value("x", 0.0) - fp.x, r.value("z", 0.0) - fp.z); if (dd < bd && i != moving_ && r.value("y", P.floorY) > P.floorY - 0.3 && r.value("y", P.floorY) < P.floorY + 2.8) { bd = dd; hover_ = i; } i++; }
+  if (ch.contains("furniture") && ch["furniture"].is_array()) {
+    double first = REACH + 1, bd = 0.9;
+    int i = 0, beside = -1;
+    for (auto& r : ch["furniture"]) {
+      const double x = r.value("x", 0.0), y = r.value("y", P.floorY), z = r.value("z", 0.0);
+      const FurnitureDef* q = i == moving_ || y < P.floorY - 0.3 || y > P.floorY + 2.8 ? nullptr : D.furnitureById(r.value("id", std::string()));
+      if (const Fit* f = q ? fitFor(*q, false) : nullptr) {
+        const double turn = r.value("rot", 0.0), c = std::cos(turn), s = std::sin(turn), near = q->small ? 0.06 : 0.02, deep = q->place == "wall" ? f->dims.z : f->dims.z / 2;
+        const double ox = o.x - x, oz = o.z - z;
+        const double from[3] = {ox * c - oz * s, o.y - (y - D.chaletPlan.floorY), ox * s + oz * c}, way[3] = {d.x * c - d.z * s, d.y, d.x * s + d.z * c};
+        const double lo[3] = {-f->dims.x / 2 - near, -near, -deep - near}, hi[3] = {f->dims.x / 2 + near, f->dims.y + near, deep + near};
+        double in0 = 0, out = first;
+        for (int k = 0; k < 3; k++) {
+          const double v = std::fabs(way[k]) < 1e-9 ? 1e-9 : way[k], a = (lo[k] - from[k]) / v, b = (hi[k] - from[k]) / v;
+          in0 = std::max(in0, std::min(a, b)); out = std::min(out, std::max(a, b));
+        }
+        if (in0 < out && in0 > 0.05) { first = in0; hover_ = i; }
+        if (const double dd = std::hypot(x - fp.x, z - fp.z); hit && dd < bd) { bd = dd; beside = i; }
+      }
+      i++;
+    }
+    if (hover_ < 0) hover_ = beside;
   }
   // (the virtual mouse on the catalogue: its click is the card's, never a placement behind the column)
   const bool jump = in.takePressed(Action::Jump);
@@ -541,6 +555,17 @@ void Chalets::update(double, const Camera& cam, const UiNav& nav) {
   if (!hit) return;
   double y = 0;
   ghostOk_ = valid(*fd, gx, gz, rot, moving_, y);
+  // (too close to a wall or another piece: it slides to the nearest place where it does fit, as your hands would push it there)
+  for (double r = 0.1; !ghostOk_ && fd->place != "wall" && r < 0.85; r += 0.1) {
+    double best = 1e9, bx = gx, bz = gz, by = y;
+    for (int k = 0; k < 16; k++) {
+      const double x = fp.x + std::cos(k * PI / 8) * r, z = fp.z + std::sin(k * PI / 8) * r;
+      double yy = y;
+      const double off = std::hypot(snap(x) - fp.x, snap(z) - fp.z);
+      if (off < best && valid(*fd, snap(x), snap(z), rot, moving_, yy)) { best = off; bx = snap(x); bz = snap(z); by = yy; ghostOk_ = true; }
+    }
+    if (ghostOk_) { gx = bx; gz = bz; y = by; }
+  }
   ghostOn_ = true;
   ghost_ = dvec3(gx, y, gz);
   if (fd->place == "wall") rot_ = rot;
@@ -549,7 +574,7 @@ void Chalets::update(double, const Camera& cam, const UiNav& nav) {
     const bool buying = moving_ < 0;
     const std::string id = hand_;
     if (!place(hand_, gx, gz, rot)) { if (buying && c_.save->money < fd->price) { denyId_ = id; denyAt_ = c_.now; } }   // (not enough money: the card shakes)
-    else if (buying && c_.save->money < fd->price) hand_.clear();
+    else if (!buying || c_.save->money < fd->price) hand_.clear();   // (moved: it stands again, and the next click buys no second one)
   }
 }
 
@@ -573,7 +598,9 @@ void Chalets::draw(Renderer& r, const dvec3& cam) {
     // chalets.js build(): the gardens (picket fences, sheds, benches, snowmen, spruces), the parking bays and their
     // signs, the house numbers, the street lamps: the web game's own, exported as one model
     const ChaletVillageDef& V = c_.data->chaletVillage;
-    if (!village_ && c_.roomModel) village_ = c_.roomModel("chalet_village");
+    if (!village_ && c_.roomModel) if (const auto all = c_.roomModel("chalet_village")) {
+      village_ = all;   // (the old houses' number plates: taken out in world/resort)
+    }
     const double dv = glm::length(V.at - cam);
     if (village_ && dv < 2500) r.submitModel(*village_, V.at, mat4(1), nullptr, dv < 400);
     // (its Meshy props: each model at the places it stands)
@@ -587,26 +614,18 @@ void Chalets::draw(Renderer& r, const dvec3& cam) {
           if (d < 420 && r.visible(p - dvec3(4, 1, 4), p + dvec3(4, 9, 4))) r.submitModel(*villageInst_[k], V.at, M, nullptr, d < 120);
         }
       }
-    // the windows lit from dusk (update(): opacity min(1, night x 1.3), each pane its own warmth), the lamps' pools
+    // the lamps' pools
     const float n = c_.night;
-    if (n > 0.05f && dv < 1500 && c_.shapes) {
-      const float op = std::min(1.f, n * 1.3f);
-      for (const ChaletVillageDef::Win& w : V.windows) c_.shapes->oriented(r, Shapes::Kind::Quad, V.at, w.m, vec4(w.c * 0.5f, 1), 2.4f * op, false);
-    }
     if (n > 0.2f)
       for (const dvec3& l : V.lamps) if (glm::length(l - cam) < 200) { PointLight q; q.pos = l; q.color = vec3(1.0f, 0.78f, 0.52f) * 55.f * n; q.range = 17; r.addLight(q); }
   }
   if (out) {
-    // the chalets (chalet.glb on the ones you are near, the low-poly one on the rest)
-    for (const ChaletHouse& h : c_.data->chalets) {
-      if (insideHouse_ >= 0 && win_.outdoors() && &h == &c_.data->chalets[size_t(insideHouse_)]) continue;   // (its windows' view: without the house itself)
-      dvec3 p(h.x, h.y, h.z);
-      double d = glm::length(p - cam);
-      if (d > 1800 || !r.visible(p - dvec3(8, 0, 8), p + dvec3(8, 12, 8))) continue;
-      const Model* m = d < 60 && hi_ ? hi_.get() : lo_ ? lo_.get() : hi_.get();
-      if (!m) continue;
-      r.submitModel(*m, p, glm::rotate(mat4(1), float(h.yaw), vec3(0, 1, 0)) * houseLocal_, nullptr, d < 300, d > 200 ? 1 : 0);
-    }
+    // the houses, and whose they are
+    const int mine = ownedHouse();
+    std::vector<std::string> others(c_.data->chalets.size());
+    if (c_.chaletOwner) for (size_t i = 0; i < others.size(); i++) if (int(i) != mine) others[i] = c_.chaletOwner(c_.data->chalets[i].id);
+    houses_.owners(mine, others);
+    houses_.draw(r, cam, insideHouse_ >= 0 && win_.outdoors() ? insideHouse_ : -1);   // (its windows' view: without the house itself)
     return;
   }
   if (!inside()) return;
@@ -681,11 +700,17 @@ void Chalets::hud(Ui& ui, float) {
       else if (bm_.itemSpan[i].second > bmTarget_ + bm_.viewH - 30 * u) bmTarget_ = bm_.itemSpan[i].second - bm_.viewH + 30 * u;
     }
   }
-  // the aim: a white dot (red where the piece does not fit), or the virtual mouse's cursor
+  // the aim: a white dot (red where the piece does not fit), or the virtual mouse's cursor; with the free mouse its arrow is the aim
+  if (wantsFreeMouse()) return;
   const float d = ui.dpr();
   const vec2 c = vmouse_ ? cursor_ : vec2(W / 2, H / 2);
   ui.circle(c.x, c.y, (vmouse_ ? 6.5f : 5.f) * d, vec4(0.02f, 0.05f, 0.1f, 0.45f));
   ui.circle(c.x, c.y, (vmouse_ ? 5.f : 3.5f) * d, !vmouse_ && ghostOn_ && !ghostOk_ ? uiw::tone::accent : ui_color::white);
+}
+
+void Chalets::label(Ui& ui, const Camera& cam) {
+  if (rooms_.inside() || pending_ >= 0 || !c_.player) return;
+  houses_.label(ui, cam, c_.driving && c_.drive ? c_.drive->pos() : c_.player->pos);
 }
 
 std::string Chalets::location() const {
@@ -695,7 +720,7 @@ std::string Chalets::location() const {
 }
 
 std::string Chalets::objective() const {
-  if (build_) return "Furnishing " + (insideHouse_ >= 0 ? c_.data->chalets[size_t(insideHouse_)].name : std::string("your chalet")) + " \xC2\xB7 " + std::to_string(furnitureCount()) + " pieces";
+  if (build_) return "Furnishing " + (insideHouse_ >= 0 ? c_.data->chalets[size_t(insideHouse_)].name : std::string("your chalet")) + " \xC2\xB7 " + std::to_string(furnitureCount()) + (furnitureCount() == 1 ? " piece" : " pieces");
   return "";
 }
 

@@ -1,10 +1,12 @@
 // skier.js SkierRig, ported operation for operation (see skier_rig.h). Comments in quotes are the JS's own.
 #include "player/skier_rig.h"
+#include "player/stick_glove.h"
 #include "engine/own_limbs.h"
 #include "world/drag_gear.h"
 #include "core/log.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 
 namespace sl {
@@ -687,6 +689,7 @@ void SkierRig::update(double dt, const RigState& st) {
   time_ += dt;
   frame_++;
   fx.clear();
+  onStick_ = st.mode == RigMode::Ski && (st.tow > 0.02 || st.reach > 0.02);
   const RigModel& R = *M_;
   bool moving = st.speed > 0.35 || (mode_ == Mode::Move && st.speed > 0.15);
   bool onFoot = st.mode == RigMode::Walk || st.mode == RigMode::Idle;
@@ -1008,9 +1011,12 @@ void SkierRig::poseFootClassic(double dt, const RigState& st, const V3& fwd, con
   I.t -= dt;
   if (I.t <= 0) { I.side = -I.side; I.t = 5 + rnd() * 6; }
   I.w += (I.side - I.w) * (1 - std::exp(-dt * 1.3));
+  const bool alive = life_.on;
+  const bool handsFree = alive && !st.wave && !st.carry && !carry_ && !(hasPoles_ && poles[0].visible && gearVisible);
+  if (alive) { life_.step(dt, handsFree, stand); I.w = life_.side; }
   const double w = I.w * stand;
   const bool lv = live();
-  if (lv) gestureClock(dt, stand, st.wave);
+  if (alive ? st.wave || ges_.type == Wave : lv) gestureClock(dt, stand, st.wave);
   // The step as people take it: the heel comes down with the toes up, the foot rolls flat, the leg passes under the body,
   // the heel lifts and the toes push off; the swinging foot is picked up behind, passes low and reaches out in front
   // (running: it kicks up under the seat). pitch: + toes up
@@ -1042,6 +1048,7 @@ void SkierRig::poseFootClassic(double dt, const RigState& st, const V3& fwd, con
     // (Jan 1 2027, the user: "at some places people also walk on the spot, like in the hospital": people standing about stamped
     // the cold out of their feet, left, right, left: that looked like walking without getting anywhere. They stand now)
     const double lateral = side * lerp(0.085, 0.045, run) * lerp(1.18, 1.0, move) + side * (0.015 + 0.02 * fr) * (1 - move);
+    if (alive) up += 0.028 * stand * std::min(1.0, std::fabs(life_.sideV) * 0.9) * smoothstep(fr, 0.0, 0.25);   // (the foot without the weight is lifted over, not pushed along the ground)
     if (g.stepUp > 0.001) up += 0.045 * g.stepUp * std::max(0.0, std::sin(g.turn * 5.2 + i * PI));   // (stepping round on the spot)
     V3 fp = root + lf * along + lr * lateral;
     const double gr = ground(fp.x, fp.z, root.y - st.airY + 0.4) + st.airY;
@@ -1118,8 +1125,9 @@ void SkierRig::poseFootClassic(double dt, const RigState& st, const V3& fwd, con
     solveTwoBone(arm, fore, hand, tgt, elbow);
     relaxHand(i, normalize(right * (-side) + fwd * (-0.3 * stand)), 0.1 + 0.06 * stand);
   }
-  if (lv) gestureLayer(fwd, right);
-  double look = (1 - move) * (std::sin(g.t * 0.23) * 0.35 + std::sin(g.t * 0.61) * 0.12);
+  if (alive) lifeLayer(fwd, right, stand, handsFree);
+  if (alive ? ges_.type == Wave : lv) gestureLayer(fwd, right);
+  double look = alive ? 0 : (1 - move) * (std::sin(g.t * 0.23) * 0.35 + std::sin(g.t * 0.61) * 0.12);
   rotateWorld(b[RigModel::head], UP, look + pelvisYaw * 0.8 + st.lookYaw * 0.7);
   rotateWorld(b[RigModel::neck], fwd, -0.025 * w);
   if (run > 0) rotateWorld(b[RigModel::neck], right, run * 0.12 * move);
@@ -1874,7 +1882,22 @@ bool SkierRig::fist(int i, V3& at, V3& along, V3& ahead) const {
   palm = normalize(palm - ahead * glm::dot(palm, ahead));
   at = wpos(h) + ahead * fistHold()[0] + palm * fistHold()[1];
   along = normalize(glm::cross(ahead, i == 0 ? palm * -1.0 : palm));
+  if (i == 0 && onStick_) at = V3(stickFromWrist(dvec3(wpos(h)), glm::dmat3(dvec3(palm) * -1.0, dvec3(along), dvec3(ahead))));
   return true;
+}
+
+bool SkierRig::stickHand(V3& at, glm::dmat3& q) const {
+  V3 along, ahead;
+  if (!onStick_ || !fist(0, at, along, ahead)) return false;
+  q = glm::dmat3(glm::cross(dvec3(along), dvec3(ahead)), dvec3(along), dvec3(ahead));
+  return true;
+}
+
+// how far down the stick from HOLD the hand goes (Jan 2 2027, the user: "the womans grip on the button luft looks very weird": at
+// HOLD her fist was level with her chin, the arm stiff, the shoulders twisted after it): never higher than the breast,
+// whoever it is. spot: the stick at HOLD; dn: down along it
+static double holdDrop(const V3& shoulder, double arm, const V3& spot, const V3& dn) {
+  return clamp((spot.y - (shoulder.y - 0.50 * arm)) / std::max(0.4, -dn.y), 0.0, draggear::HOLD - 0.46);
 }
 
 // pulled up a button lift: standing on the skis, leaning back a little against the plate, the knees soft, one hand on the
@@ -1905,14 +1928,20 @@ void SkierRig::towLayer(const RigState& st, const V3& fwd, const V3& right) {
   // the left hand on the stick's rubber grip in front of the chest
   V3 dn(0);
   V3 grip = stickSpot(fwd, st.hasNormal ? st.normal : UP, draggear::HOLD, dn);
+  grip += dn * holdDrop(wpos(b[RigModel::lArm]), M_->armLen > 0.2 ? M_->armLen : 0.5, grip, dn);
   // (a fist round it, thumb up: the stick runs through the palm, square to the fingers)
   const V3 ahead = normalize(fwd - dn * glm::dot(fwd, dn)), in = normalize(right - dn * glm::dot(right, dn));
-  const V3 fing = normalize(ahead * 0.88 + in * 0.47), palmL = normalize(in * 0.88 - ahead * 0.47), inFist = fing * fistHold()[0] + palmL * fistHold()[1];
+  const V3 fing = normalize(ahead * 0.88 + in * 0.47), pole = UP * -0.9 - right * 0.55;
+  const double ua = glm::length(wpos(b[RigModel::lFore]) - wpos(b[RigModel::lArm])), fa = glm::length(wpos(b[RigModel::lHand]) - wpos(b[RigModel::lFore]));
+  StickGrip G;   // (the sculpted glove's: player/stick_glove.h)
+  auto hold = [&](const V3& g) { G = stickGrip(dvec3(wpos(b[RigModel::lArm])), dvec3(g), dvec3(dn) * -1.0, dvec3(fing), ua, fa, dvec3(pole)); return g - V3(G.wrist); };
+  V3 inFist(0);
   // (the hand always really round it, the elbow still a little bent: where the arm is too short for that the fist goes
   // lower down the stick, and what is still missing the shoulder comes forward)
   const double arm = (M_->armLen > 0.2 ? M_->armLen : 0.5) * 0.955;
   double turned = 0, bent = 0;
   for (int k = 0; k < 6; k++) {
+    inFist = hold(grip);
     const V3 d = grip - inFist - wpos(b[RigModel::lArm]);
     const double q = glm::dot(d, d) - arm * arm, p = glm::dot(d, dn);
     if (q <= 1e-4) break;
@@ -1925,8 +1954,9 @@ void SkierRig::towLayer(const RigState& st, const V3& fwd, const V3& right) {
     rotateWorld(sp, UP, -y * w); rotateWorld(sp, right, -f * w);   // (the left shoulder forward, the trunk a little too)
     rotateWorld(b[RigModel::head], UP, y * w); rotateWorld(b[RigModel::head], right, f * w);
   }
-  solveTwoBone(b[RigModel::lArm], b[RigModel::lFore], b[RigModel::lHand], vlerp(wpos(b[RigModel::lHand]), grip - inFist, w), UP * -0.9 - right * 0.55);
-  aimHand(0, fing, palmL, w);
+  inFist = hold(grip);
+  solveTwoBone(b[RigModel::lArm], b[RigModel::lFore], b[RigModel::lHand], vlerp(wpos(b[RigModel::lHand]), grip - inFist, w), pole);
+  aimHand(0, V3(G.q[2]), V3(G.q[0]) * -1.0, w);
   static const bool dbg = std::getenv("SKI_LEGACY_POLELOG") != nullptr;
   if (dbg && w > 0.99) { const V3 g = wpos(b[RigModel::lHand]) + inFist - grip; SL_INFO("[tow] fist off the stick %.3f, turned %.2f bent %.2f, %.2f above the plate, arm %.3f used %.3f", glm::length(g - dn * glm::dot(g, dn)), turned, bent, draggear::HOLD - glm::dot(grip - stickSpot(fwd, st.hasNormal ? st.normal : UP, draggear::HOLD, dn), dn), arm, glm::length(wpos(b[RigModel::lHand]) - wpos(b[RigModel::lArm]))); }
   // the right one low beside the hip, the poles in it
@@ -2030,13 +2060,15 @@ void SkierRig::reachLayer(const RigState& st, const V3& fwd, const V3& right) {
   rotateWorld(b[RigModel::head], right, -0.55 * look);
   for (int i = 0; i < 2; i++) { solveTwoBone(up[i], leg[i], ft[i], an[i], fwd + right * ((i ? 1 : -1) * (0.16 + 0.55 * part))); setWorldQuat(ft[i], fq[i]); }
   V3 sh = wpos(b[RigModel::lArm]);
-  const double arm = M_->armLen > 0.2 ? M_->armLen * 0.98 : 0.5, r = arm + 0.045;
+  const double arm = M_->armLen > 0.2 ? M_->armLen * 0.98 : 0.5, r = arm + 0.060;
   // (always on the stick: where it is too far off the hand slides along it, and what is still missing you lean over to it)
-  const double above = 0.36 + (draggear::HOLD - 0.36) * smoothT(st.drawn, 0.50, 1.0);   // (as DragLifts::stickHand has it)
-  V3 spot = st.reachP;
+  const double less = holdDrop(sh, M_->armLen > 0.2 ? M_->armLen : 0.5, st.reachP, st.reachDn) * smoothT(st.drawn, 0.50, 1.0);   // (to where the riding pose holds it)
+  const double above = 0.36 + (draggear::HOLD - 0.36) * smoothT(st.drawn, 0.50, 1.0) - less;   // (as DragLifts::stickHand has it)
+  const V3 held = st.reachP + st.reachDn * less;
+  V3 spot = held;
   double bent = 0, tilt = 0, yawed = 0;
   for (int k = 0; k < 5; k++) {
-    sh = wpos(b[RigModel::lArm]); spot = st.reachP;
+    sh = wpos(b[RigModel::lArm]); spot = held;
     const V3 d = spot - sh;
     const double p = glm::dot(d, st.reachDn), q = glm::dot(d, d) - r * r;
     if (q > 0) { const double D = p * p - q, e = D > 0 ? std::sqrt(D) : 0.0; spot += st.reachDn * clamp(p < 0 ? -p - e : -p + e, above - 1.12, std::min(0.5, above - 0.16)); }
@@ -2057,14 +2089,16 @@ void SkierRig::reachLayer(const RigState& st, const V3& fwd, const V3& right) {
   const V3 dn = st.reachDn;
   V3 o = to - dn * glm::dot(to, dn);
   o = glm::length(o) > 0.05 ? normalize(o) : fwd;
-  const V3 in = normalize(glm::cross(dn, o)), fing = normalize(o * 0.88 + in * 0.47), palm = normalize(in * 0.88 - o * 0.47);
-  V3 at = spot - fing * fistHold()[0] - palm * fistHold()[1];
+  const V3 in = normalize(glm::cross(dn, o)), pole = UP * -0.85 - right * 0.6;
+  const StickGrip G = stickGrip(dvec3(sh), dvec3(spot), dvec3(dn) * -1.0, dvec3(normalize(o * 0.88 + in * 0.47)), glm::length(wpos(b[RigModel::lFore]) - sh),
+                                glm::length(wpos(b[RigModel::lHand]) - wpos(b[RigModel::lFore])), dvec3(pole));
+  V3 at(G.wrist);
   if (glm::length(at - sh) > arm) at = sh + (at - sh) * (arm / std::max(arm, glm::length(at - sh)));   // (no longer than the arm is)
-  solveTwoBone(b[RigModel::lArm], b[RigModel::lFore], b[RigModel::lHand], vlerp(wpos(b[RigModel::lHand]), at, st.reach), UP * -0.85 - right * 0.6);
-  if (st.reach > 0.4) aimHand(0, fing, palm);
+  solveTwoBone(b[RigModel::lArm], b[RigModel::lFore], b[RigModel::lHand], vlerp(wpos(b[RigModel::lHand]), at, st.reach), pole);
+  if (st.reach > 0.4) aimHand(0, V3(G.q[2]), V3(G.q[0]) * -1.0);
   static const bool dbg = std::getenv("SKI_LEGACY_STEPLOG") != nullptr;
   if (dbg && st.reach > 0.9) {
-    const V3 w = wpos(b[RigModel::lHand]), g = w + fing * fistHold()[0] + palm * fistHold()[1] - st.reachP;
+    const V3 w = wpos(b[RigModel::lHand]), g = V3(stickFromWrist(dvec3(w), G.q)) - st.reachP;
     SL_INFO("[reach] drawn %.2f bent %.2f tilt %.2f turned %.2f wrist off its place %.3f, the fist off the stick %.3f, slid %.3f, shoulder to spot %.3f, arm %.3f", st.drawn, bent, tilt, yawed, glm::length(w - at), glm::length(g - dn * glm::dot(g, dn)), glm::length(spot - st.reachP), glm::length(spot - sh), arm);
   }
 }

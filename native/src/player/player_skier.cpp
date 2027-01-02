@@ -6,6 +6,7 @@
 #include "game/pageexport.h"
 #include "player/body_check.h"
 #include "player/skier_rig.h"
+#include "player/stick_glove.h"
 #include "player/fp_hands.h"
 #include "player/outfits.h"
 #include "core/log.h"
@@ -166,6 +167,7 @@ bool PlayerSkier::load(AssetManager& assets, const std::string& colour, const st
   auto m = rigModel(assets, "skier_" + colour, [](double, double, double) { return 0.0; });
   if (!m) return false;
   model_ = m; woman_ = colour == "blue";
+  StickGlove::shared().prepare(*m);
   gear_ = rigGear(assets, skiModel, true);
   rig = SkierRig();
   rig.init(model_, gear_, true, true, [](double, double, double) { return 0.0; });
@@ -396,6 +398,8 @@ void PlayerSkier::readyHands(gfx::Device& dev, AssetManager& assets) {
   fpHands_->load(dev, assets);
   if (!fpHands_->driver.loaded()) fpHands_->driver.load(dev, assets);
   fpHands_->arms.takeArms(fpHands_->driver);
+  StickGlove::shared().take(fpHands_->driver);
+  if (model_) StickGlove::shared().prepare(*model_);
 }
 
 // your own body without its arms: each folded into its shoulder
@@ -539,7 +543,10 @@ void PlayerSkier::submit(Renderer& r, bool hideBody) const {
   // (at the wheel, seen from the seat: player/cabin_driver.h is the body you see)
   const bool driving = fpHands_ && fpHands_->driving && !hideBody;
   const bool shadowOnly = fpBack_ > 0.14 || fpFoot_ || seatBodyHidden || driving || pilot.on;
-  if (!hideBody && !(bed.on && bed.hideBody) && rig.bodyVisible && (!car.on || car.passenger || carFrames_ > 3)) r.submitModel(body, o, B, fpArms_ ? &armless() : &pose_, true, 0, !shadowOnly);
+  if (!hideBody && !(bed.on && bed.hideBody) && rig.bodyVisible && (!car.on || car.passenger || carFrames_ > 3)) {
+    // (on a button lift, seen from outside: the sculpted glove round the stick)
+    if (fpArms_ || shadowOnly || !StickGlove::shared().submit(r, rig, *model_, body, o, B, pose_, true)) r.submitModel(body, o, B, fpArms_ ? &armless() : &pose_, true, 0, !shadowOnly);
+  }
   if (fpArms_ && !hideBody && rig.bodyVisible) fpHands_->arms.submit(r, false);
   if (std::getenv("SKI_LEGACY_RIGDUMP")) {
     mat4 S[2], P[2];

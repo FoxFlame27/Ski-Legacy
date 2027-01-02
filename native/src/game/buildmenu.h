@@ -44,6 +44,18 @@ struct BuildMenuLayout {
   std::vector<float> catTop;        // each room's heading in the list (px from its top)
   std::vector<std::pair<float, float>> itemSpan;   // each item's top and bottom in the list
   std::vector<vec2> cardCentre;     // each item's card on the screen (drawable px; x < 0: scrolled out)
+  vec4 column{0};                   // where everything lies: x, y, w, h (drawable px)
+  std::vector<std::pair<int, vec4>> tabs, cards;
+  /// What lies under `p` now. A click is judged by this: the picture still shows what the mouse was on a frame ago, and at few
+  /// frames a second a quick click on a card went past it.
+  void point(vec2 p) {
+    auto in = [&](const vec4& r) { return p.x >= r.x && p.x <= r.x + r.z && p.y >= r.y && p.y <= r.y + r.w; };
+    card = tab = -1;
+    over = p.x >= 0 && column.z > 0 && in(column);
+    if (!over) return;
+    for (const auto& t : tabs) if (in(t.second)) tab = t.first;
+    for (const auto& c : cards) if (in(c.second)) card = c.first;
+  }
 };
 BuildMenuLayout drawBuildMenu(Ui& ui, const BuildMenuState& s, const Input& in);
 

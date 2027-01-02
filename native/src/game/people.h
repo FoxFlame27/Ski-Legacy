@@ -177,6 +177,7 @@ private:
     double rate = 0, brake = 0, edge = 0;           // turning (rad/s), how hard it brakes 0..1, the edge set
     int fall = 0; double ft = 0, fspin = 0, fside = 1, cool = 0, nervous = 0;   // 0 skiing, 1 tumbling / sliding, 2 lying, 3 getting up
     double towK = 0;                                // (how far the hand has got to the lift's stick, 0..1)
+    double low = 1e9;                               // (debug SKI_LEGACY_UPHILL: the lowest it has been since it last climbed)
     int drag = -1, plate = -1;                      // at a button lift: which one; its plate (-1: still queueing)
     void knock(const dvec3& dv, double spin);
     /// the fall as a ragdoll when it happens near you (player/ragdoll); 4: on foot to a ski that came off
@@ -292,6 +293,7 @@ private:
 /// under each), posed less often further out. Knocked over by your car: thrown, tumbling, lying, getting up.
 class PeopleSim {
 public:
+  class Shapes* shapes = nullptr;   // (for the phone in the hands of whoever looks at one)
   struct Place { double x, z; int kind; };
   PeopleSim();
   ~PeopleSim();

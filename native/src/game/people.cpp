@@ -1,6 +1,7 @@
 #include "game/people.h"
 #include "world/scenery.h"
 #include "player/fans_rig.h"
+#include "player/stick_glove.h"
 #include "core/log.h"
 #include "engine/asset_manager.h"
 #include "engine/beside.h"
@@ -42,7 +43,7 @@ void drawRig(Renderer& r, const RigInst& R, const PeopleKind& K, const RigGear* 
     const mat4 B = S * mat4(three::compose(V3(0), g.rootQuat(), V3(1)));
     if (light) r.submitModel(*K.step, o, B, &R.pose, shadow);
     else {
-      r.submitModel(*K.draw, o, B, &R.pose, shadow && !K.step);
+      if (scale != 1 || !K.rig || !StickGlove::shared().submit(r, g, *K.rig, *K.draw, o, B, R.pose, shadow && !K.step)) r.submitModel(*K.draw, o, B, &R.pose, shadow && !K.step);
       if (shadow && K.step) r.submitModel(*K.step, o, B, &R.pose, true, 0, false);
     }
   }
@@ -67,6 +68,7 @@ bool People::load(AssetManager& assets, World& world) {
     if (!rm) return -1;
     PeopleKind k;
     k.name = name; k.rig = rm; k.skier = skier;
+    if (skier) StickGlove::shared().prepare(*rm);
     // the fans' GLBs carry their vertex-coloured LODs as further primitives of the one skinned mesh (fans.js draws the
     // textured one near): only the first primitive of each mesh is drawn
     auto d = std::make_shared<Model>(*rm->body);
@@ -130,6 +132,7 @@ int People::own(const std::string& character) {
   k.name = name; k.skier = true;
   k.rig = rigModel(*assets_, who, [](double, double, double) { return 0.0; });
   if (!k.rig) return kind(character);
+  StickGlove::shared().prepare(*k.rig);
   k.draw = k.rig->body;
   kinds_.push_back(std::move(k));
   return int(kinds_.size()) - 1;
@@ -250,6 +253,11 @@ void People::submit(Renderer& r, const dvec3& cam, int maxDraw, double view) {
       S.speed = 0;
       S.last = p.pos;
       S.move = dvec3(0);
+    }
+    if (fresh || !S.R.rig.lively()) {   // (everybody with habits of their own: the same ones whenever you come back to them)
+      const std::string& n = K.name;
+      const uint32_t sd = uint32_t(std::lround(p.pos.x * 3.1)) * 73856093u ^ uint32_t(std::lround(p.pos.z * 3.1)) * 19349663u ^ uint32_t(p.kind * 83492791);
+      S.R.rig.giveLife(sd, n == "fan_elder" ? IdleLife::Old : n == "fan_kid" ? IdleLife::Child : p.skis ? IdleLife::OnSkis : IdleLife::Grown);
     }
     if (fresh) S.R.rig.snapPose();
     S.used = true;
@@ -440,6 +448,7 @@ std::unique_ptr<RigInst> Npcs::takeRig(int k, int& gear) {
   World* w = world_;
   // (makeSkier: makeRig(others[k % 6], ['rental', 'sport', 'pro'][k % 3]); native: with poles, the hands are posed to hold them)
   r->rig.init(people_->kindOf(kind).rig, people_->gear(gear), true, true, [w](double x, double z, double y) { return w->groundHeight(x, z, y); });
+  { static uint32_t born = 7; born += 7919; r->rig.giveLife(born, IdleLife::OnSkis); }
   return r;
 }
 void Npcs::releaseRig(std::unique_ptr<RigInst> r) { if (r) r->rig.setCarry(false); if (r && pool_.size() < 16) pool_.push_back(std::move(r)); }
@@ -946,6 +955,15 @@ void Npcs::update(double dt, const dvec3& playerPos, const dvec3& camPos, double
       continue;
     }
     if (dt > 0) { if (s.drag >= 0) moveDrag(size_t(i), dt, playerPos); else moveSkier(s, dt, playerPos); }
+    static const bool uphill = std::getenv("SKI_LEGACY_UPHILL") != nullptr;
+    if (uphill) {   // (debug: whoever gets up the mountain without a lift)
+      static double most = 0, seen = 0, toldAt = 0;
+      if (s.drag >= 0 || s.hurt || s.doll) s.low = s.pos.y;
+      s.low = std::min(s.low, s.pos.y);
+      seen += dt;
+      if (s.pos.y - s.low > most) { most = s.pos.y - s.low; if (most > 1) SL_INFO("[uphill] on run %d at (%.0f, %.0f) %.1f m above the lowest it has been", s.path, s.pos.x, s.pos.z, most); }
+      if (seen > toldAt + 600) { toldAt = seen; SL_INFO("[uphill] %.0f skier-minutes: the highest climb %.2f m", seen / 60, most); }
+    }
     const dvec3 np = s.pos;
     const double x = np.x, z = np.z;
     double turn = sign(std::round(s.lean * 2));

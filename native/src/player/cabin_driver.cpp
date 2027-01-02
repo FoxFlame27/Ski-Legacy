@@ -197,7 +197,10 @@ void CabinDriver::hand(int i, const dvec3& sh, const dvec3& grip, const glm::dma
   const double L = glm::length(w - sh), Lmax = (UA + FA) * 0.965;
   if (L > Lmax) s1 += glm::normalize(w - sh) * std::min(L - Lmax, 0.10);
   const dvec3 e = bend(s1, w, UA, FA, pole);
-  const dvec3 e0 = bend(SH[i], WR[i], UA, FA, pole);
+  // (the sleeve's own elbow, where the model has it. It was worked out with `pole`, which on a button lift is the body's, in the
+  // world's directions: on every line that does not run south the sleeve was bent at a place where it has no elbow, and tore
+  // into shreds: Jan 2 2027, the user, on the Oberdorf-Tellerlift: "the hand is super wrong")
+  const dvec3 e0 = bend(SH[i], WR[i], UA, FA, dvec3(i ? -0.55 : 0.55, -1.0, -0.15));
   const dvec3 n0 = glm::cross(e0 - SH[i], WR[i] - e0), n1 = glm::cross(e - s1, w - e);
   J[size_t(1 + 2 * i)] = carry(SH[i], frame(e0 - SH[i], n0), s1, frame(e - s1, n1));
   J[size_t(2 + 2 * i)] = carry(e0, frame(WR[i] - e0, n0), e, frame(w - e, n1));

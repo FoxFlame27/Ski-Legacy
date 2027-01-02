@@ -40,6 +40,10 @@ struct RaceStandView {
   std::vector<C> courses;
   int i = 0, diff = 1;       // diff: 0 easy, 1 medium, 2 hard, 3 superhard
   std::function<void(int course, int diff)> start;
+  std::function<void()> settings;   // the race settings' page (none: no such button)
+  std::string setName;              // "Normal", "Brutal" ...
+  std::string rivals;               // the rivals the settings name instead of the four words ("World Cup"), "": the words count
+  int field = 14;
   std::function<void()> closed;
   // state
   double openedAt = -1;

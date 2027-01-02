@@ -87,6 +87,43 @@ void downsample(Image& im, int maxSize) {
   }
 }
 
+/// The baked buildings' gloss picture, made smaller: the empty ground between its pieces says "smooth as a mirror" there, and from
+/// some twenty metres on it ran into their edges: every plank and window frame had a white line, the sky's reflection. What is no
+/// piece doesn't count, and takes its neighbours' gloss.
+void smallerGloss(Image& im, int maxSize) {
+  constexpr int EMPTY = 56;   // (of 255: no baked surface is that smooth)
+  int f = 1;
+  while (im.w / f > maxSize || im.h / f > maxSize) f *= 2;
+  struct Level { int w, h; std::vector<uint8_t> px; };
+  std::vector<Level> pyr;
+  auto shrink = [](int w, int h, const uint8_t* src, int f, auto&& counts) {
+    Level o{std::max(1, w / f), std::max(1, h / f), {}};
+    o.px.assign(size_t(o.w) * size_t(o.h) * 4, 0);
+    for (int y = 0; y < o.h; y++) for (int x = 0; x < o.w; x++) {
+      int s[3] = {0, 0, 0}, n = 0;
+      for (int v = 0; v < f && y * f + v < h; v++) {
+        const uint8_t* p = src + (size_t(y * f + v) * size_t(w) + size_t(x * f)) * 4;
+        for (int u = 0; u < f && x * f + u < w; u++, p += 4) if (counts(p)) { s[0] += p[0]; s[1] += p[1]; s[2] += p[2]; n++; }
+      }
+      uint8_t* q = &o.px[(size_t(y) * size_t(o.w) + size_t(x)) * 4];
+      if (n) { for (int c = 0; c < 3; c++) q[c] = uint8_t((s[c] + n / 2) / n); q[3] = 255; }
+    }
+    return o;
+  };
+  pyr.push_back(shrink(im.w, im.h, im.rgba.data(), f, [](const uint8_t* p) { return p[1] >= EMPTY; }));
+  while (pyr.back().w > 1 || pyr.back().h > 1) { const Level& b = pyr.back(); Level s = shrink(b.w, b.h, b.px.data(), 2, [](const uint8_t* p) { return p[3] != 0; }); pyr.push_back(std::move(s)); }
+  for (size_t l = pyr.size() - 1; l-- > 0;) {
+    Level& a = pyr[l]; const Level& b = pyr[l + 1];
+    for (int y = 0; y < a.h; y++) for (int x = 0; x < a.w; x++) {
+      uint8_t* q = &a.px[(size_t(y) * size_t(a.w) + size_t(x)) * 4];
+      if (!q[3]) std::memcpy(q, &b.px[(size_t(std::min(y / 2, b.h - 1)) * size_t(b.w) + size_t(std::min(x / 2, b.w - 1))) * 4], 4);
+    }
+  }
+  if (!pyr[0].px[3]) { downsample(im, maxSize); return; }   // (nothing but empty ground: as it was)
+  for (size_t i = 3; i < pyr[0].px.size(); i += 4) pyr[0].px[i] = 255;
+  im.w = pyr[0].w; im.h = pyr[0].h; im.rgba.swap(pyr[0].px);
+}
+
 /// EXT_meshopt_compression: decode every compressed buffer view into memory cgltf then reads through bv->data.
 bool decodeMeshopt(cgltf_data* d) {
   for (cgltf_size i = 0; i < d->buffer_views_count; i++) {
@@ -215,10 +252,11 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
   std::vector<gfx::Texture> texOf(d->textures_count);
   std::vector<bool> srgb(d->textures_count, false), small(d->textures_count, false);
   const int only = stream && stream->on() ? TexStream::SMALL : 0;   // (big pictures: their small levels now, the rest when somebody is near)
-  std::vector<bool> isNormal(d->textures_count, false), needles(d->textures_count, false);
+  std::vector<bool> isNormal(d->textures_count, false), needles(d->textures_count, false), gloss(d->textures_count, false);
   for (cgltf_size i = 0; i < d->materials_count; i++) {
     const cgltf_material& m = d->materials[i];
     if (m.normal_texture.texture) isNormal[size_t(m.normal_texture.texture - d->textures)] = true;
+    if (const cgltf_texture* t = m.pbr_metallic_roughness.metallic_roughness_texture.texture; t && m.name && (!std::strcmp(m.name, "baked") || !std::strncmp(m.name, "lit", 3))) gloss[size_t(t - d->textures)] = true;
     if (const cgltf_texture* t = m.pbr_metallic_roughness.base_color_texture.texture) {
       srgb[size_t(t - d->textures)] = true;
       // (Dec 30 2026, the user: trees "horrible from like 5m": at 512 px a whole bough had 100 px, its needles were blots.
@@ -251,7 +289,7 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
       bool bc5 = compressTextures && dev_.supportsRG() && isNormal[i] && !srgb[i];
       const bool needRgba = lodCol;   // (the LODs' colours read the pixels)
       const std::string cacheRoot = (bc || bc5) && !texCacheDir.empty() ? texCacheDir : std::string();
-      jobs.push_back(std::async(gentle ? std::launch::deferred : std::launch::async, [img, cap, bc, bc5, needRgba, cacheRoot, only = needles[i] ? 0 : only]() {
+      jobs.push_back(std::async(gentle ? std::launch::deferred : std::launch::async, [img, cap, bc, bc5, needRgba, cacheRoot, only = needles[i] ? 0 : only, spread = gloss[i] && !srgb[i] && !isNormal[i]]() {
         Image im;
         if (!img || !img->buffer_view) return im;
         const uint8_t* data = cgltf_buffer_view_data(img->buffer_view);
@@ -259,14 +297,14 @@ std::shared_ptr<Model> AssetManager::loadFile(const std::string& path, const std
         std::string cacheFile;
         if (!cacheRoot.empty()) {
           uint64_t h = fnv64(data, img->buffer_view->size);
-          const int key[3] = {cap, bc ? 1 : 0, bc5 ? 1 : 0};
+          const int key[3] = {cap, bc ? 1 : 0, (bc5 ? 1 : 0) + (spread ? 2 : 0)};
           h = fnv64(reinterpret_cast<const uint8_t*>(key), sizeof key, h);
           char nm[40]; std::snprintf(nm, sizeof nm, "%016llx.bc", (unsigned long long)h);
           cacheFile = cacheRoot + nm;
           if (TexFile t; !needRgba && readTexFile(cacheFile, t, only)) { take(im, std::move(t), cacheFile); return im; }   // (the blocks from an earlier start: no decode at all)
         }
         if (!decodeImage(data, img->buffer_view->size, img->mime_type, im)) return Image{};
-        downsample(im, cap);
+        if (spread) smallerGloss(im, cap); else downsample(im, cap);
         if (!cacheFile.empty() && needRgba) if (TexFile t; readTexFile(cacheFile, t, only) && t.w == im.w && t.h == im.h) { take(im, std::move(t), cacheFile); return im; }
         if (bc && im.w >= 4 && im.h >= 4) compressBC(im.rgba.data(), im.w, im.h, im.levels, im.bc3);   // (on the worker too)
         if (bc5 && im.w >= 4 && im.h >= 4) { compressBC5(im.rgba.data(), im.w, im.h, im.levels); im.bc5 = true; }

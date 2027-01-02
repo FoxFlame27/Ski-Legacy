@@ -16,6 +16,7 @@
 #include "game/play.h"
 #include "game/play_data.h"
 #include "game/jobboardui.h"
+#include "game/race_settings.h"
 #include <memory>
 #include <string>
 #include <vector>
@@ -109,6 +110,13 @@ private:
   void openOffice(const RaceCourses::Office& o);
   const RaceCourses::Office* officeAt(const dvec3& p) const;
   void openStand();
+  /// the race settings (kept in the save); their page, and where it leads back to
+  RaceSetup setup() const;
+  void openSetup(const Course* c, int ai, bool paid, std::function<void()> back);
+  /// over for you: a missed gate or a fall, where the settings say so
+  void outOfRace(const std::string& why);
+  void again();
+  void releaseSky();
   void respawn(const char* why);
   void finishPlayer();
   void showResults();
@@ -139,6 +147,8 @@ private:
   std::unique_ptr<Session> s_;
   std::vector<std::pair<int, gfx::Texture>> bibs_;   // (the start numbers' pictures, each made once)
   RaceStandView stand_;
+  RaceSetupView setupView_;
+  int wxWas_ = -1;   // (the weather before a race in fog or snowfall)
   // the guide
   struct Guide { bool on = false; dvec3 target{0}; std::string label; double t = 0, d0 = 0; } guide_;
   double nearCheckT_ = 0;

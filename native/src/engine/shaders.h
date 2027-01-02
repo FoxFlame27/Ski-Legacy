@@ -1789,6 +1789,10 @@ void main() {
   // (a car's rims and trim: polished metal shows the snow, the woods and the sky apart, not one even grey)
   if (uFlags2.x > 1.5 && metallic > 0.5 && rough < 0.45 && uFlags4.x <= 0.0) L.iSpec = mix(L.iSpec, coatWorld(reflect(-v, n)) * base.rgb * ownS * ownS, 1.0 - smoothstep(0.12, 0.45, rough));
 #endif
+#ifdef SL_MDBG
+  oColor = vec4(SL_MDBG == 1 ? n * 0.5 + 0.5 : SL_MDBG == 2 ? vec3(sh, L.ndl, 0.0) : SL_MDBG == 3 ? vec3(rough, metallic, 0.0) : SL_MDBG == 4 ? L.iSpec : SL_MDBG == 5 ? L.iDiff : L.dDiff + L.dSpec, 1.0);
+  return;
+#endif
   vec3 col = sumLit(L, 1.0);
 #ifndef SL_LOW
   if (uFlags4.x > 0.0) {

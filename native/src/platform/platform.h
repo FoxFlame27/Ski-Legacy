@@ -115,6 +115,10 @@ public:
   virtual bool pushKey(Key, bool) { return false; }
   /// (autotest) a mouse wheel / trackpad scroll as a real event (dy > 0: up, as SDL)
   virtual bool pushWheel(float) { return false; }
+  /// (autotest) the real mouse: put at a place of the picture (drawable pixels), a button (1 left, 2 right), turned while it is caught
+  virtual void pushMouse(float, float) {}
+  virtual void pushMouseButton(int, bool) {}
+  virtual void pushMouseTurn(float, float) {}
   /// (autotest) a virtual controller attached / detached (false: not supported), its buttons pressed by position
   virtual bool testPad(bool) { return false; }
   virtual void testPadButton(int, bool) {}

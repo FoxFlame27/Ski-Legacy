@@ -84,6 +84,7 @@ public:
   /// (tests) a fixed view in such a room: where you stand (its frame), the way you look (the web room's yaw / pitch);
   /// level (the chalet): 0 the ground floor, 1 the stair, 2 upstairs
   void debugLook(double x, double z, double yaw, double pitch, int level = -1);
+  void debugFree();   // (the view held by debugLook is yours again, from where it looks)
   // building blocks (rebuilt on enter; the chalet adds its furniture through these)
   struct Box { vec3 c, h; float yaw; vec4 col; bool solid, emissive; };
   struct Prop { std::shared_ptr<Model> model; mat4 fit{1}; dvec3 local{0}; double yaw = 0; bool solid = true; vec2 half{0.4f}; bool lamp = false; };

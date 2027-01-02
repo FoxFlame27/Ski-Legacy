@@ -610,21 +610,13 @@ void Jobs::draw(Renderer& r, const dvec3& cam, const Model* board) {
       vec4 col = pk == "mail" ? vec4(0.79f, 0.45f, 0.008f, 1) : pk == "patrol" ? vec4(0.56f, 0.025f, 0.016f, 1) : pk == "tools" ? vec4(0.04f, 0.05f, 0.065f, 1) : pk == "race" ? vec4(0.015f, 0.11f, 0.67f, 1) : vec4(0.58f, 0.03f, 0.013f, 1);
       sh.box(r, back - dvec3(0, 0.2, 0), pl.heading, vec3(0.31f, 0.4f, 0.15f), col);
     }
-    // the destination ring and a soft glow pillar (props.js makeRing / makeGlint)
-    dvec3 d = destPoint();
-    d.y = c_.world->height(d.x, d.z);
-    if (glm::length(d - cam) < 900) sh.cylinder(r, d, 1.2, 30, vec4(1.0f, 0.75f, 0.2f, 0.22f), 2.5f, false);
+    // (the destination: on the compass, with its name and distance; no pillar of light over it any more, races.cpp)
     if (job_->type == "rescue" && phase_ == 0) {   // the crossed skis and the red akja beside the casualty
       dvec3 s(job_->spot.x, c_.world->height(job_->spot.x, job_->spot.z), job_->spot.z);
       sh.box(r, s + dvec3(1.6, 0, 0.5), 0.6, vec3(0.08f, 1.7f, 0.04f), vec4(0.7f, 0.05f, 0.05f, 1));
       sh.box(r, s + dvec3(1.6, 0, 0.5), -0.6, vec3(0.08f, 1.7f, 0.04f), vec4(0.7f, 0.05f, 0.05f, 1));
     }
     if (job_->type == "rescue" && phase_ == 1 && job_->variant == "injured") sh.box(r, sledPos_, c_.player->heading, vec3(0.7f, 0.3f, 2.1f), vec4(0.75f, 0.06f, 0.04f, 1));
-  }
-  if (taxiOn_ && fare_.stage == Fare::Stage::Aboard && fare_.to >= 0) {
-    const auto& B = c_.data->taxi[size_t(fare_.to)];
-    dvec3 d(B.x, c_.world->height(B.x, B.z), B.z);
-    if (glm::length(d - cam) < 1500) sh.cylinder(r, d, 2.0, 40, vec4(1.0f, 0.85f, 0.1f, 0.22f), 2.5f, false);
   }
 }
 

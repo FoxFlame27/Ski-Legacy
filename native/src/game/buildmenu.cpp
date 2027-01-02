@@ -49,6 +49,7 @@ BuildMenuLayout drawBuildMenu(Ui& ui, const BuildMenuState& s, const Input& in) 
   const float x = px + pad, w = pw - 2 * pad, headH = 74 * k;
   const vec2 p = s.pointer;
   auto inside = [&](float rx, float ry, float rw, float rh) { return p.x >= rx && p.x <= rx + rw && p.y >= ry && p.y <= ry + rh; };
+  L.column = vec4(px - 8 * k, 0, pw + 34 * k, H);
   L.over = p.x >= 0 && inside(px - 8 * k, 0, pw + 34 * k, H);
   ui.roundRect(px - 7 * k, 0, pw, H, 0, vec4(0.035f, 0.055f, 0.110f, 0.34f));
   ui.roundRect(px, 0, pw, H, 0, paper);
@@ -98,6 +99,7 @@ BuildMenuLayout drawBuildMenu(Ui& ui, const BuildMenuState& s, const Input& in) 
       const std::string& t = s.categories[c].second;
       const float tw = ui.textWidth(t, fs, UiFont::CondItalic) + gap, hh = 34 * k, hy = y + (th - hh) / 2, l = hh * uiw::LEAN * 0.5f;
       const bool on = int(c) == curCat;
+      L.tabs.push_back({int(c), vec4(tx, y, tw, th)});
       if (inside(tx, y, tw, th)) L.tab = int(c);
       if (on) ui.polyAA({vec2(tx + 2 * k + l, hy), vec2(tx + tw - 2 * k + l, hy), vec2(tx + tw - 2 * k - l, hy + hh), vec2(tx + 2 * k - l, hy + hh)}, blue);
       ui.textLH(tx + tw / 2, y, th, fs, on ? UiFont::CondItalic : UiFont::CondBold, on ? white : L.tab == int(c) ? blue : ink, t, UiAlign::Center);
@@ -109,7 +111,7 @@ BuildMenuLayout drawBuildMenu(Ui& ui, const BuildMenuState& s, const Input& in) 
   std::vector<std::string> stL;
   if (!s.status.empty()) stL = uiw::wrap(ui, kit::commas(s.status), 24 * k, UiFont::CondBold, w);
   const float stH = stL.empty() ? 0 : 22 * k + float(stL.size()) * 29 * k;
-  const float listY = y, listH = std::max(40 * k, H - stH - listY);
+  const float listY = y, listH = std::max(40 * k, H - 40 * k - stH - listY);   // (40: the keys' strip at the foot, which ran over this line's words)
   L.viewH = listH; L.maxScroll = std::max(0.f, contentH - listH);
   const float scroll = std::clamp(s.scroll, 0.f, L.maxScroll);
   ui.pushClip(px - 10 * k, listY, pw + 10 * k, listH);
@@ -133,6 +135,7 @@ BuildMenuLayout drawBuildMenu(Ui& ui, const BuildMenuState& s, const Input& in) 
       if (cy > listY + listH || cy + cardH < listY) continue;
       const bool hv = L.over && p.y >= listY && p.y <= listY + listH && inside(cx, cy, cardW, cardH), shortM = s.money < it.price;
       if (hv) L.card = c.item;
+      if (const float t0 = std::max(cy, listY), t1 = std::min(cy + cardH, listY + listH); t1 > t0) L.cards.push_back({c.item, vec4(cx, t0, cardW, t1 - t0)});
       if (cy >= listY && cy + cardH <= listY + listH) L.cardCentre[size_t(c.item)] = vec2(cx + cardW / 2, cy + cardH / 2);
       const float g = sel ? 5 * k : 0;
       if (sel) sheet(ui, cx - g, cy - g, cardW + 2 * g, cardH + 2 * g, k, blue, 1.1f);
@@ -176,6 +179,7 @@ BuildMenuLayout drawBuildMenu(Ui& ui, const BuildMenuState& s, const Input& in) 
       ks.push_back({{K("pickup")}, "Move"});
       ks.push_back({{K("alt")}, "Sell for half"});
       if (s.pad) ks.push_back({{K("vmouse")}, "Pointer"});
+      else ks.push_back({{std::string("Right mouse"), std::string("Tab")}, "Look around"});
       ks.push_back({{s.pad ? K("map") : K("furnish")}, "Done"});
     }
     keys(ui, k, ks);

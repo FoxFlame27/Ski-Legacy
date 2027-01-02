@@ -2,9 +2,12 @@
 // through the skier rig's poses (standing, walking, running, carving, the tuck, a snowplough, in the air, crashed,
 // seated on a chair / a bench / a snowmobile), the outfit bake, and every other character (the six skiers, the eight
 // townsfolk) standing, walking and skiing, posed by their own rigs. Writes out_<name>.png.
+#include "world/drag_gear.h"
 #include "game/pageexport.h"
 #include "player/fp_hands.h"
 #include "player/skier_rig.h"
+#include "player/cabin_driver.h"
+#include "player/stick_glove.h"
 #include "player/fans_rig.h"
 #include "core/log.h"
 #include "engine/asset_manager.h"
@@ -101,6 +104,53 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
         const int hs[7] = {fans::HOLD, fans::PHONE, fans::POINT, fans::POCKET, fans::SHRUG, fans::WATCH, 0};
         for (int i = 0; i < 7; i++) f.push_back(fig(i == 6 ? 1 : 0, 0.3, 0, hs[i], i == 6, 1, dvec3((i - 3) * 1.0, 0, 0), 0.45f, 0));
         shot("p_" + nm + "_4poses", dvec3(0, 1.0, 4.9), dvec3(0, H * 0.5, 0), [&](Renderer& r) { drawAll(r, f); });
+        // ---- (Jan 2 2027) standing about: the postures and what the hands do, as the townsfolk (in front) and on the other rig (behind)
+        {
+          auto put = [&](const float* pal, dvec3 p, float yaw, int lod) {
+            Fig F; F.body = std::make_shared<Model>(*K->lod[lod]);
+            for (auto& m : F.body->materials) m.fanCol = vec4(-1, 0, 0, 1);
+            F.pose.joints.resize(fans::NB);
+            for (int b = 0; b < fans::NB; b++) F.pose.joints[size_t(b)] = fans::skinMatrix(pal + b * 12);
+            F.at = p; F.local = glm::rotate(mat4(1), yaw, vec3(0, 1, 0));
+            f.push_back(F);
+          };
+          auto set = [&](IdleLife& L, int i) {
+            L.begin(5 + uint32_t(i), IdleLife::Grown); L.hold = 1e9; L.sideIn = L.lookIn = L.actIn = 1e9; L.yaw = L.yawTo = 0; L.pitch = L.pitchTo = 0; L.side = L.sideTo = i % 2 ? 0.9 : -0.9;
+            L.from = L.to = uint8_t(i < 7 ? i : 0); L.mix = 1;
+            if (i >= 7) { L.act = int8_t(i - 7); L.actDur = 4; L.actT = 1.9; }
+          };
+          auto GG = rigGear(assets, "ski_rental", true);
+          std::vector<std::unique_ptr<RigInst>> rigs;
+          PeopleKind PK; PK.rig = M; { auto d = std::make_shared<Model>(*M->body); for (Mesh& m : d->meshes) if (m.primitives.size() > 1) m.primitives.resize(1); PK.draw = d; }
+          for (int part = 0; part < 2; part++) {
+            f.clear(); rigs.clear();
+            const int n = part ? 4 : 7;
+            for (int j = 0; j < n; j++) {
+              const int i = part ? 7 + j : j;
+              const dvec3 p((j - (n - 1) / 2.0) * 0.98, 0, 0);
+              crowd.life.resize(1); set(crowd.life[0], i);
+              crowd.D.walk[0] = crowd.D.talk[0] = crowd.D.holdW[0] = 0; crowd.D.hold[0] = crowd.D.carry[0] = 0; crowd.D.lookY[0] = 0; crowd.D.lookP[0] = 0.02f; crowd.lookY[0] = crowd.lookP[0] = 0;
+              crowd.poseDyn(0, 1, 0.05);
+              put(crowd.row(0), p, 0.3f, 0);
+              auto x = std::make_unique<RigInst>();
+              x->rig.init(M, GG, false, false, ground);
+              x->rig.giveLife(5, IdleLife::Grown);
+              set(x->rig.lifeForTest(), i);
+              RigState st; st.heading = 0.3; x->rig.rootPos = V3(p + dvec3(0.45, 0, -1.9));
+              for (int q = 0; q < 40; q++) { if (i >= 7) x->rig.lifeForTest().actT = 1.9 - 0.5 + q * 0.0125; x->rig.update(1 / 80.0, st); }
+              x->pose_(); rigs.push_back(std::move(x));
+            }
+            shot("p_" + nm + (part ? "_7hands" : "_6stand"), dvec3(0, 1.15, 5.0), dvec3(0, H * 0.52, -0.6), [&](Renderer& r) { drawAll(r, f); for (auto& x : rigs) drawRig(r, *x, PK, nullptr, 1, true, 3); });
+          }
+          f.clear(); crowd.life.clear();
+          for (int j = 0; j < 10; j++) {   // ---- at the side of a race: claps, over the head, both arms up, waving, a fist; each at two moments
+            Watcher w; w.begin(3, nm); w.what = j / 2; w.jumps = true; w.t = 0;
+            float pal[fans::NB * 12] = {};
+            for (int q = 0; q < 60 + (j % 2) * 9; q++) { w.kTo = 1; w.in = 9; w.pose(*K, 1 / 60.0, 1, true, 0.5, 0, pal); }
+            put(pal, dvec3((j % 5 - 2) * 1.25, w.hop, j % 2 ? 0 : -1.7), 0.1f, j % 2);
+          }
+          shot("p_" + nm + "_8cheer", dvec3(0, 1.3, 5.2), dvec3(0, H * 0.58, -0.6), [&](Renderer& r) { drawAll(r, f); });
+        }
         f.clear(); for (int i = 0; i < 3; i++) f.push_back(fig(0.0, 0.3, 0, 0, 0, 1, dvec3((i - 1) * 1.2, 0, 0), 0.4f, i));
         shot("p_" + nm + "_5far", dvec3(0, 1.0, 4.2), dvec3(0, H * 0.5, 0), [&](Renderer& r) { drawAll(r, f); });
         continue;
@@ -412,6 +462,8 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
     auto M = rigModel(assets, whoE ? whoE : "skier_red", ground);
     auto G = rigGear(assets, "ski_rental", true);
     if (!M) return 1;
+    CabinDriver driver;
+    if (driver.load(renderer.device(), assets)) { StickGlove::shared().take(driver); StickGlove::shared().prepare(*M); }
     PeopleKind K;
     K.rig = M; K.draw = M->body;
     // name, the time of the first picture, the time between two, skis on the feet, carried, the state at time t
@@ -501,10 +553,26 @@ int rigShots(platform::Platform& plat, gfx::Device& dev, Renderer& renderer, Ass
             cam.basis = mat3(glm::mat3_cast(three::mul(three::axisAngle(V3(0, 1, 0), PI + st.heading + yaw), three::axisAngle(V3(1, 0, 0), pitch))));
             cam.fovY = 74;
           }
+          // (SKI_LEGACY_BODYHAND=1: the left fist from close by, on a button lift's real stick)
+          static const bool handShot = std::getenv("SKI_LEGACY_BODYHAND") != nullptr;
+          static std::shared_ptr<Model> stickM = handShot ? assets.model("lift/drag_seat") : nullptr;
+          mat4 SM(1); dvec3 stickAt(0);
+          if (handShot) {
+            V3 at, along, ahead, dn(0);
+            const V3 fw(std::sin(st.heading), 0, std::cos(st.heading)), low = x.rig.stickSpot(fw, st.normal, 0, dn);
+            const vec3 yy = -vec3(dn), xx = glm::normalize(glm::cross(yy, vec3(fw) + vec3(0, 0.0001f, 0))), zz = glm::cross(xx, yy);
+            SM = mat4(vec4(xx, 0), vec4(yy, 0), vec4(zz, 0), vec4(0, 0, 0, 1)); stickAt = dvec3(low - dn * draggear::STICK);
+            if (!ownEyes && x.rig.fist(0, at, along, ahead)) {
+              const dvec3 to = dvec3(at), side(fw.z, 0, -fw.x), f(fw.x, 0, fw.z);   // (side: to the skier's left)
+              cam.lookAt(to + (view == 0 ? side * 0.9 + f * 0.75 + dvec3(0, 0.22, 0) : f * 0.9 - side * 0.75 + dvec3(0, 0.18, 0)), to + dvec3(0, -0.02, 0) - f * 0.06);
+              cam.fovY = view == 0 ? 26 : 26;
+            }
+          }
           Lighting L;
           for (int rep = 0; rep < (warm ? 1 : 6); rep++) {
             renderer.beginFrame(cam, L, c);
             renderer.submitModel(*floor, dvec3(0, 0, c.z), mat4(1), nullptr, false);
+            if (stickM && st.tow > 0.5) renderer.submitModel(*stickM, stickAt, SM, nullptr, true);
             drawRig(renderer, x, K, G.get(), 1, true);
             renderer.endFrame();
           }

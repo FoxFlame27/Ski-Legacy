@@ -1331,6 +1331,29 @@ bool Resort::loadPack(platform::Platform& plat, const AssetPaths& paths, const s
               p["tris"] = kept;
             }
           }
+          // (the chalets' plates: the numbers by the old houses' doors go (game/chalet_houses has the new ones), the mailboxes'
+          // and the parking signs' stay, 8 mm before their metal: at 2 mm they sank into it from a few metres off)
+          if (it.key() == "chalet_village" && !it.value()["parts"].empty()) {
+            auto& p = it.value()["parts"].back();
+            const size_t vOff = p["vOff"], iOff = p["iOff"], verts = p["verts"], tris = p["tris"];
+            if (verts % 6 == 0 && tris * 3 == verts && p.value("i16", false) && vOff + verts * 28 <= bin.size() && iOff + tris * 6 <= bin.size()) {
+              size_t kept = 0;
+              for (size_t q = 0; q < verts / 6; q++) {
+                vec3 lo(1e9f), hi(-1e9f);
+                for (size_t k = 0; k < 6; k++) { vec3 v; std::memcpy(&v, bin.data() + vOff + (q * 6 + k) * 28, 12); lo = glm::min(lo, v); hi = glm::max(hi, v); }
+                const float h = hi.y - lo.y;
+                if (std::fabs(h - 0.17f) < 0.006f) continue;
+                for (size_t k = 0; k < 6; k++) {
+                  uint8_t* at = bin.data() + vOff + (q * 6 + k) * 28;
+                  vec3 v; std::memcpy(&v, at, 12);
+                  int8_t n[3]; std::memcpy(n, at + 12, 3);
+                  v += vec3(n[0], n[1], n[2]) / 127.f * 0.008f; std::memcpy(at, &v, 12);
+                  const uint16_t i = uint16_t(q * 6 + k); std::memcpy(bin.data() + iOff + kept * 2, &i, 2); kept++;
+                }
+              }
+              p["tris"] = kept / 3;
+            }
+          }
           for (auto& p : it.value()["parts"]) (p.value("noShadow", 0) ? lit : cast).push_back(p);
           for (int pass = 0; pass < 2; pass++) {
             const nlohmann::json& parts = pass ? lit : cast;

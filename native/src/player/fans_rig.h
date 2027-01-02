@@ -22,6 +22,7 @@
 // Float32 storage where the JS has Float32Arrays: `--verify-poses` compares every keyframe, the bake and posed
 // timelines bone by bone against the JS (native/tools/ref_poses.mjs -> fans_ref.json).
 #pragma once
+#include "player/idle_life.h"
 #include "core/math.h"
 #include "engine/model.h"
 #include "player/three_math.h"
@@ -44,7 +45,9 @@ constexpr double WALK_STRIDE = 1.16;   // m covered by one walking cycle (two st
 enum Key : int {
   STAND_L, STAND_R, HOLD, CLAP_O, CLAP_S, CLAPHI_O, CLAPHI_S, VUP_A, VUP_B, WAVE_A, WAVE_B, PUMP_LO, PUMP_HI, FLAG_REST, FLAG_A,
   FLAG_B, BELL_REST, BELL_A, BELL_B, CROUCH, POCKET, WALK0, TALK_A = WALK0 + NWALK, TALK_B, TALK_C, PHONE, POINT, SHRUG, WATCH,
-  CARRY, NK
+  CARRY,
+  // (Jan 2 2027: how people really stand about: player/idle_life.h)
+  POCKETS, FOLDED, BEHIND, POCKET1, RUB_A, RUB_B, BLOW, HATFIX, CLAP_L, NK
 };
 enum Bone : int {
   Hips, Spine02, Spine01, Spine, neck, Head, LeftShoulder, LeftArm, LeftForeArm, LeftHand, RightShoulder, RightArm, RightForeArm,
@@ -186,6 +189,19 @@ mat4 skinMatrix(const float* row12);
 
 /// The moving people of one crowd (fans.js FanCrowd with `dynamic`): per person the character, scale, personality,
 /// colours, place and the pose inputs a simulation sets each frame; poseDyn turns them into the person's skeleton.
+/// Somebody at the side of a race (Jan 2 2027, the user: "ppl on the side"): watches, follows with the eyes whoever comes
+/// past, claps, waves, throws the arms up, and calms down again
+struct Watcher {
+  IdleLife life;
+  double heat = 0, k = 0, kTo = 0, in = 1, t = 0, arm = 0, lookY = 0, lookYv = 0, lookP = 0;
+  int what = 0;   // 0 claps, 1 claps over the head, 2 both arms up, 3 waves, 4 a fist
+  bool jumps = false;
+  double hop = 0;
+  void begin(uint32_t seed, const std::string& who);
+  /// heat: 0 nothing going on .. 1 a racer right here; (ty, tp) what to look at, from the body's facing; pal: NB x 12
+  void pose(const FanKit& K, double dt, double heat, bool sees, double ty, double tp, float* pal);
+};
+
 class FanCrowd {
 public:
   using Rnd = std::function<double()>;
@@ -212,6 +228,8 @@ public:
   void setPlace(int i, double x, double y, double z, double yaw);
   /// fans.js poseDyn: person i's skeleton into its palette row
   void poseDyn(int i, double t, double dt);
+  std::vector<IdleLife> life;   // (giveLife: everyone's own way of standing; without it the web game's)
+  void giveLife(uint32_t seed);
   const float* row(int i) const { return &pal[size_t(i) * fans::NB * 12]; }
 };
 

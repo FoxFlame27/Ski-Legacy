@@ -174,6 +174,11 @@ add_custom_command(OUTPUT ${SL_DATA_DIR}/levels.bin.zst
   COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/tools/pistes/levels.bin.zst ${SL_DATA_DIR}/levels.bin.zst
   DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/pistes/levels.bin.zst VERBATIM)
 list(APPEND SL_MASSIF_OUTPUTS ${SL_DATA_DIR}/levels.bin.zst)
+# ... and the cars' lamps, their light lines after the real ones (tools/cars/light_signs.py: CarLamps)
+add_custom_command(OUTPUT ${SL_DATA_DIR}/car_lights.json.zst
+  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/tools/cars/car_lights.json.zst ${SL_DATA_DIR}/car_lights.json.zst
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/cars/car_lights.json.zst VERBATIM)
+list(APPEND SL_MASSIF_OUTPUTS ${SL_DATA_DIR}/car_lights.json.zst)
 add_custom_target(sl_massif ALL DEPENDS ${SL_MASSIF_OUTPUTS})
 add_dependencies(ski_legacy sl_massif)
 

@@ -511,7 +511,7 @@ VehicleModel VehicleModels::loadFull(gfx::Device& dev, AssetManager& assets, con
       for (const auto& g : s.glass) if (g.i >= 0 && size_t(g.i) < m->materials.size()) { Material gm = glassMat(g.red, g.clear); gm.name = m->materials[size_t(g.i)].name; m->materials[size_t(g.i)] = gm; }
       wheelMaterials(*m);
       vm.model = m; vm.fit = s.fit; vm.size = s.size;
-      if (const VehicleModel* b = car(baseName)) { vm.hasPlates = b->hasPlates; vm.plates = b->plates; vm.lampF = b->lampF; vm.lampR = b->lampR; vm.far = b->far; }
+      if (const VehicleModel* b = car(baseName)) { vm.hasPlates = b->hasPlates; vm.plates = b->plates; vm.lampF = b->lampF; vm.lampR = b->lampR; vm.far = b->far; vm.lampsFrom = b; }
       if (s.hasSteer) { vm.steerKnown = true; vm.steerC = s.steerC; vm.steerTilt = s.steerTilt; vm.steerRimR = s.steerRimR; }
       vm.spec = &s;
       solidTrim(*m, s);

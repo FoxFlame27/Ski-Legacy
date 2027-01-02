@@ -296,10 +296,12 @@ void RaceCourses::looks(const FontSet& fonts) {
 void RaceCourses::bakeCrowd(const std::vector<std::shared_ptr<FanKit>>& kits) {
   using namespace fans;
   const int A[ACTS][2] = {{CLAPHI_O, CLAPHI_S}, {VUP_A, VUP_B}, {WAVE_A, WAVE_B}, {STAND_L, HOLD}};
+  const int CALM[ACTS][2] = {{STAND_L, HOLD}, {HOLD, STAND_R}, {STAND_R, STAND_L}, {HOLD, HOLD}};   // (nobody racing: hands down)
   const char* COL[] = {"#c4252b", "#1f5fae", "#e0a11b", "#2b7a4b", "#e8e6e0", "#24282e", "#d8662a", "#7a2f6a", "#2f8f9c", "#8c1d2c", "#3f4d8f", "#b9c23a"};
   size_t tris = 0; int look = 0;
   for (const auto& kit : kits) {
     if (!kit || kit->kq.empty()) continue;
+    kits_.push_back(kit);
     for (int act = 0; act < ACTS; act++, look++) {
       // (its jacket in another colour: the average of the cloth's own is what the new one replaces)
       // (Dec 31 2026: the new characters keep their colours in a picture up to the middle distance; the crowd looked for
@@ -308,11 +310,13 @@ void RaceCourses::bakeCrowd(const std::vector<std::shared_ptr<FanKit>>& kits) {
       dvec3 mean(0); double n = 0;
       if (G1.col) for (size_t i = 0; i < G1.nBody; i++) if (G1.Info[i * 3 + 1] > 0.5f) { mean += dvec3(G1.C[i * 3], G1.C[i * 3 + 1], G1.C[i * 3 + 2]); n++; }
       const vec3 want = hexColor(COL[size_t(look * 5 + act) % (sizeof COL / sizeof *COL)]);
+      dyeOf_.push_back(n > 20 ? want : vec3(-1));
       vec3 ratio(1);
       if (n > 20) for (int c = 0; c < 3; c++) ratio[c] = std::clamp(float(want[c] / std::max(0.015, mean[c] / n)), 0.02f, 9.f);
-      for (int ph = 0; ph < PHASES; ph++) {
-        const int ks[2] = {A[act][0], A[act][1]};
-        const double w1 = double(ph) / (PHASES - 1), ws[2] = {1 - w1, w1}; const float wf[2] = {float(ws[0]), float(ws[1])};
+      for (int ph = 0; ph < STEPS; ph++) {
+        const bool calm = ph == PHASES;
+        const int ks[2] = {calm ? CALM[act][0] : A[act][0], calm ? CALM[act][1] : A[act][1]};
+        const double w1 = calm ? 0.15 + 0.2 * hash(uint32_t(look), 9) : double(ph) / (PHASES - 1), ws[2] = {1 - w1, w1}; const float wf[2] = {float(ws[0]), float(ws[1])};
         float L[NB * 4] = {}, W[NB * 4] = {}, Pw[NB * 3] = {}, pal[NB * 12] = {};
         for (int b = 0; b < NBA; b++) blendN(kit->kq.data(), b, ks, wf, 2, &L[b * 4]);
         double h[3] = {0, 0, 0};
@@ -886,7 +890,7 @@ void RaceCourses::finishArea(Site& s, AssetManager& assets, const FontSet& fonts
   const double sy = std::atan2(toRun.x, toRun.z);
   const auto stand = part(assets, "rc_stand");
   uint32_t seed = uint32_t(c.line.n) * 131;
-  const int LOOKS = int(crowd_[0].size()) / PHASES;
+  const int LOOKS = int(crowd_[0].size()) / STEPS;
   auto fan = [&](const dvec3& p, double yaw, double lively) {
     if (!LOOKS) return;
     Fan q; q.at = p; q.yaw = float(yaw + (hash(seed, 1) - 0.5) * 0.5); q.phase = hash(seed, 2) * 10; q.rate = 0.75f + 0.7f * hash(seed, 3); q.size = 0.93f + 0.12f * hash(seed, 4);
@@ -1051,6 +1055,9 @@ void RaceCourses::paint(const dvec3& cam) {
 
 void RaceCourses::update(double dt, const dvec3& cam) {
   now_ += dt;
+  liveDt_ += dt;
+  moversWas_.swap(movers_); movers_.clear();
+  moodWas_ = mood_; mood_ = 0;
   const double h = std::min(dt, 0.05);
   for (Site& s : sites_) {
     if (s.open != s.openTo) s.open = s.openTo > s.open ? std::min(1.0, s.open + dt * 5.5) : std::max(0.0, s.open - dt * 1.2);
@@ -1079,6 +1086,12 @@ void RaceCourses::submit(Renderer& r, const dvec3& cam, float night) {
   for (auto& v : crowdInst_) for (auto& q : v) q.clear();
   int built = 0;
   bool crowd = false;
+  // (the living spectators are the nearest course's: two finishes may lie within sight of each other)
+  const Site* liveSite = nullptr;
+  for (double best = 1e9; const Site& s : sites_) {
+    if (!s.c || glm::length(s.finish - cam) > 620) continue;
+    for (const Fan& f : s.fans) if (const double d = glm::length(f.at - cam); d < best) { best = d; liveSite = &s; }
+  }
   for (Site& s : sites_) {
     if (!s.c || cam.x < s.bmin.x - 1400 || cam.x > s.bmax.x + 1400 || cam.z < s.bmin.y - 1400 || cam.z > s.bmax.y + 1400) continue;
     // ---- the nets and boards, built as you come near
@@ -1106,16 +1119,22 @@ void RaceCourses::submit(Renderer& r, const dvec3& cam, float night) {
     // ---- the spectators
     if (glm::length(s.finish - cam) < 620) {
       crowd = true;
+      if (&s == liveSite) submitLive(r, cam, s);
       for (const Fan& f : s.fans) {
         const double d = glm::length(f.at - cam);
+        if (d < 64) { bool alive = false; for (const auto& L : live_) if (L->f == &f) { alive = true; break; } if (alive) continue; }
         if (d > 600 || (d > 40 && !r.visible(f.at - dvec3(0.7, 0, 0.7), f.at + dvec3(0.7, 2.3, 0.7)))) continue;
         const int act = f.look % ACTS;
         const double t = now_ * f.rate * (act == 0 ? 2.6 : act == 1 ? 1.5 : act == 2 ? 1.7 : 0.12) + f.phase, tri = std::fabs(t - 2 * std::floor(t / 2) - 1);   // (there and back)
-        const int ph = std::clamp(int(tri * (PHASES - 0.01)), 0, PHASES - 1);
-        const double hop = act == 1 ? 0.09 * std::max(0.0, std::sin(t * PI * 1.3)) : 0, sway = 0.035 * std::sin(now_ * 0.9 * f.rate + f.phase * 3);
+        int ph = std::clamp(int(tri * (PHASES - 0.01)), 0, PHASES - 1);
+        // (Jan 2 2027: the stands cheered with their arms up all day long; now only when somebody is coming, some sooner than others)
+        double heat = moodWas_;
+        for (const glm::dvec4& m : moversWas_) heat = std::max(heat, std::clamp(1.15 - glm::length(dvec3(m) - f.at) / 95, 0.0, 1.0) * std::min(1.0, 0.2 + m.w / 14));
+        if (heat < 0.24 + 0.3 * (f.phase * 0.1)) ph = PHASES;
+        const double hop = act == 1 && ph < PHASES ? 0.09 * std::max(0.0, std::sin(t * PI * 1.3)) : 0, sway = 0.035 * std::sin(now_ * 0.9 * f.rate + f.phase * 3);
         glm::dmat4 M = glm::translate(glm::dmat4(1), f.at + dvec3(0, hop, 0));
         M = M * glm::rotate(glm::dmat4(1), double(f.yaw) + sway, dvec3(0, 1, 0)) * glm::rotate(glm::dmat4(1), sway * 0.8, dvec3(0, 0, 1)) * glm::scale(glm::dmat4(1), dvec3(f.size));
-        const size_t m = size_t(f.look * PHASES + ph);
+        const size_t m = size_t(f.look * STEPS + ph);
         crowdInst_[d < 48 ? 0 : 1][m].push_back(MatrixInstanceBatch::pack(M, origin));
       }
     }
@@ -1128,6 +1147,74 @@ void RaceCourses::submit(Renderer& r, const dvec3& cam, float night) {
   std::sort(near.begin(), near.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
   if (near.size() > 8) near.resize(8);
   for (const auto& [d, l] : near) { PointLight p; p.pos = l->at; p.color = l->color * std::min(1.f, night * 1.3f) * float(1 - smoothstep(190.0, 250.0, d)); p.range = l->range; r.addLight(p); }
+}
+
+// The people at the side you can see well: up to 22 of the nearest (the seven in front in full detail), standing, looking
+// after whoever comes past, cheering when somebody does. From one of the far moments to a living one and back at 50 m.
+void RaceCourses::submitLive(Renderer& r, const dvec3& cam, const Site& s) {
+  constexpr size_t MOST = 22; constexpr double IN = 46, OUT = 54;
+  const double dt = std::min(liveDt_, 0.25);
+  liveDt_ = 0;
+  auto seen = [&](const Fan& f) { return r.visible(f.at - dvec3(0.8, 0, 0.8), f.at + dvec3(0.8, 2.4, 0.8)); };
+  for (auto& L : live_) {
+    if (L->f && (L->f < s.fans.data() || L->f >= s.fans.data() + s.fans.size())) L->f = nullptr;   // (another course's)
+    if (L->f) { L->d = glm::length(L->f->at - cam); if (L->d > OUT) L->f = nullptr; }
+  }
+  size_t on = 0;
+  for (auto& L : live_) on += L->f != nullptr;
+  std::vector<std::pair<double, const Fan*>> want;
+  for (const Fan& f : s.fans) {
+    const double d = glm::length(f.at - cam);
+    if (d > IN || f.look >= int(kits_.size()) * ACTS || !seen(f)) continue;
+    bool has = false;
+    for (const auto& L : live_) if (L->f == &f) { has = true; break; }
+    if (!has) want.push_back({d, &f});
+  }
+  std::sort(want.begin(), want.end());
+  for (const auto& [d, f] : want) {
+    Live* slot = nullptr;
+    for (auto& L : live_) if (!L->f) { slot = L.get(); break; }
+    if (!slot && live_.size() < MOST) { live_.push_back(std::make_unique<Live>()); slot = live_.back().get(); }
+    if (!slot) {   // (all taken: whoever is out of sight, or a good deal further off, gives way)
+      for (auto& L : live_) if (!seen(*L->f) && (!slot || L->d > slot->d)) slot = L.get();
+      if (!slot) { for (auto& L : live_) if (!slot || L->d > slot->d) slot = L.get(); if (slot->d < d + 9) break; }
+    }
+    const FanKit& K = *kits_[size_t(f->look / ACTS)];
+    slot->f = f; slot->d = d;
+    slot->w.begin(uint32_t(f - s.fans.data()) * 7919u + 17u, K.name);
+    for (int l = 0; l < 3; l++) {
+      slot->m[l] = K.lod[l] ? std::make_shared<Model>(*K.lod[l]) : nullptr;
+      if (slot->m[l]) for (auto& m : slot->m[l]->materials) m.fanCol = vec4(dyeOf_[size_t(f->look)], 1);
+    }
+  }
+  for (auto& L : live_) {
+    if (!L->f) continue;
+    const Fan& f = *L->f;
+    if (!seen(f) && !(L->d < 30 && r.castsShadow(f.at - dvec3(0.8, 0, 0.8), f.at + dvec3(0.8, 2.4, 0.8)))) continue;
+    const FanKit& K = *kits_[size_t(f.look / ACTS)];
+    // (who is there to see: the nearest that moves, sooner the faster; standing at the finish everybody cheers a little)
+    double heat = std::max(0.05, moodWas_), ty = 0, tp = 0, best = 0;
+    const dvec3 eye = f.at + dvec3(0, 1.55, 0);
+    for (const glm::dvec4& m : moversWas_) {
+      const dvec3 to = dvec3(m) + dvec3(0, 0.9, 0) - eye;
+      const double d = glm::length(to), a = std::clamp(1.15 - d / 95, 0.0, 1.0) * std::min(1.0, 0.35 + m.w / 16);
+      if (a <= best) continue;
+      best = a; heat = std::max(heat, a);
+      double y = std::atan2(to.x, to.z) - double(f.yaw); y = std::atan2(std::sin(y), std::cos(y));
+      ty = y; tp = std::atan2(-to.y, std::hypot(to.x, to.z));
+    }
+    float pal[fans::NB * 12] = {};
+    L->w.pose(K, dt, heat, best > 0.04 && std::fabs(ty) < 1.9, ty, tp, pal);
+    L->pose.joints.resize(fans::NB);
+    for (int b = 0; b < fans::NB; b++) L->pose.joints[size_t(b)] = fans::skinMatrix(pal + b * 12);
+    size_t nearer = 0;
+    for (const auto& o : live_) nearer += o->f && o->d < L->d;
+    const int lod = L->d < 15 && nearer < 7 ? 0 : L->d < 40 ? 1 : 2;
+    const auto& m = L->m[lod] ? L->m[lod] : L->m[1];
+    if (!m) continue;
+    const mat4 M = glm::rotate(mat4(1), f.yaw, vec3(0, 1, 0)) * glm::scale(mat4(1), vec3(f.size));
+    r.submitModel(*m, f.at + dvec3(0, L->w.hop, 0), M, &L->pose, L->d < 30);
+  }
 }
 
 void RaceCourses::addPeople(People& people, const dvec3& cam) const {

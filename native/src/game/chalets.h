@@ -15,6 +15,8 @@
 //               down) empties your hand
 #pragma once
 #include "game/interiors.h"
+#include "game/chalet_houses.h"
+#include "engine/renderer.h"
 #include "game/play.h"
 #include "game/window_view.h"
 #include <memory>
@@ -31,7 +33,7 @@ class Chalets {
 public:
   Chalets(PlayCtx& c, Interiors& rooms, WindowView& win);
   class Beside* beside = nullptr;   // (furniture is loaded beside the game)
-  void load(AssetManager& assets);
+  void load(AssetManager& assets, const std::string& publicRoot);
   bool interact(std::string& prompt, bool pressed);
   /// build mode's input (game.cpp: every frame while inside your chalet; the nav for the mouse / virtual mouse)
   void update(double dt, const Camera& cam, const UiNav& nav);
@@ -39,6 +41,8 @@ public:
   /// the village's houses, steps, fences, sheds, benches (chalets.js build(): its colliders), near you
   void fillColliders(std::vector<Collider>& out) const;
   void hud(Ui& ui, float u);
+  /// out of doors in the chalet village: where yours is
+  void label(Ui& ui, const Camera& cam);
   bool owned() const;
   int ownedHouse() const;
   bool inside() const { return rooms_.room() == Interiors::Room::Chalet; }
@@ -46,7 +50,8 @@ public:
   bool vmouse() const { return vmouse_; }
   /// (buildmenu.js setMode 'cursor') build mode with keyboard + mouse: the mouse is free to click the catalogue and
   /// to place (TAB: back to looking around with it); game.cpp releases / takes the pointer by this
-  bool wantsFreeMouse() const { return build_ && cursorMode_ && !vmouse_ && !padNow_; }
+  bool wantsFreeMouse() const { return build_ && cursorMode_ && !vmouse_ && !padNow_ && !lookHeld; }
+  bool lookHeld = false;   // (the right mouse button: looking around while it is down)
   bool buy(int house);
   void goInside(int house);
   void toggleBuild();
@@ -57,6 +62,10 @@ public:
   const std::string& hand() const { return hand_; }
   void setCursor(vec2 p) { cursor_ = p; }   // (autotest: the virtual mouse's pointer)
   vec2 cardCentre(size_t item) const { return item < bm_.cardCentre.size() ? bm_.cardCentre[item] : vec2(-1); }
+  /// (autotest) the piece the pointer is on (-1: none); the one in hand: would it stand where you point, how far it is turned
+  int hovered() const { return hover_; }
+  bool ghostFits() const { return ghostOn_ && ghostOk_; }
+  double turned() const { return rot_; }
   int houseNear(const dvec3& p, double r) const;
   std::string objective() const;
   /// the HUD's place line inside (chalets.js roomName: 'Chalet 3 \xC2\xB7 Entrance hall')
@@ -86,9 +95,9 @@ private:
   int pending_ = -1, viewing_ = -1;             // going into this house; a viewing of it (not yours)
   dvec3 camPos_{0};
   vec3 camDir_{0, 0, 1};
-  std::shared_ptr<Model> hi_, lo_, village_;
+  std::shared_ptr<Model> village_;
+  ChaletHouses houses_;
   std::vector<std::shared_ptr<Model>> villageInst_;
-  mat4 houseLocal_{1};
   std::vector<std::pair<std::string, Fit>> fits_;
   int insideHouse_ = -1;
   bool build_ = false, vmouse_ = false, cursorMode_ = true, padNow_ = false;

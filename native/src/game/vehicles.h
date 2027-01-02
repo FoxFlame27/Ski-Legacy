@@ -71,6 +71,7 @@ struct VehicleModel {
   float steerTilt = 0.38f, steerRimR = 0.185f;
   std::shared_ptr<const std::vector<float>> steerRim;   // (player/car_seat.h CarTemplate::rim)
   vec3 steerGrip{0};   // (the rim cut at a quarter to three, felt on its own triangles: its middle out from the hub and along the column, half its thickness)
+  const VehicleModel* lampsFrom = nullptr;   // (the full-detail model of a car: its own model, which knows its lamps)
   vec3 lampF{0.7f, 0.68f, 2.3f}, lampR{0.68f, 0.85f, -2.3f};   // a headlamp / tail lamp (right side; mirrored in x)
   const CarSpec* spec = nullptr;          // (the exported lamps: world/transport)
   std::shared_ptr<struct WiperSet> wipers;   // its windscreen and its wipers (game/wipers)

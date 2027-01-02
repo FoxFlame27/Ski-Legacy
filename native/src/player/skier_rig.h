@@ -13,6 +13,7 @@
 // The same constants, blend times, bone names and axis conventions: `--verify-poses` replays the JS reference
 // timelines (tools/ref_poses.mjs) and compares every bone.
 #pragma once
+#include "player/idle_life.h"
 #include "player/step_pose.h"
 #include "player/snow_coat.h"
 #include "player/ragdoll.h"
@@ -110,6 +111,7 @@ struct RigModel {
   std::string name;
   std::vector<int> bones;                     // three's allBones: the skin's joints in traversal order
   std::vector<std::vector<int>> below;        // per node: itself and every node under it
+  mutable std::shared_ptr<void> gloves;       // (player/stick_glove.h: the sculpted gloves in this character's colour)
   std::vector<uint8_t> coatRegion;            // per joint of the skin: the body part (B) it belongs to (player/snow_coat.h)
   int skinPrim = -1, skinMesh = -1;           // the skinned primitive the measurements read
   enum B { hips, spine0, spine1, spine2, neck, head, lSh, rSh, lArm, lFore, lHand, rArm, rFore, rHand, lUp, lLeg, lFoot, rUp, rLeg, rFoot, NB };
@@ -195,6 +197,9 @@ public:
   /// a closed hand (0 left) as it stands: the middle of what it holds, the way that runs through it to the thumb's end, the
   /// way the knuckles look
   bool fist(int i, three::V3& at, three::V3& along, three::V3& ahead) const;
+  /// the left hand while it holds a button lift's stick or reaches for it: the middle of its fist and its frame (player/stick_glove.h)
+  bool stickHand(three::V3& at, glm::dmat3& q) const;
+  double shutHand(int i) const { return shut_[i]; }   // (0 open .. 1 closed)
 
   // ---- results
   three::V3 eyeStable{0};
@@ -218,6 +223,10 @@ public:
   GearObj skis[2], poles[2];
   bool hasSkis() const { return hasSkis_; }
   bool hasPoles() const { return hasPoles_; }
+  /// somebody of the world's own: stands about like a person (postures of his own, glances, cold hands)
+  bool lively() const { return life_.on; }
+  IdleLife& lifeForTest() { return life_; }
+  void giveLife(uint32_t seed, IdleLife::Who who) { life_.begin(seed, who); gait_.t = life_.t; }
   bool gearVisible = true, bodyVisible = true;
   bool firstPerson() const { return fp_; }
   /// the pole plants' timers (0 .. 1 over the plant, 1: none; the first-person camera and hands follow them)
@@ -342,6 +351,8 @@ private:
   bool live() const;
   void gestureClock(double dt, double stand, bool wave);
   void gestureLayer(const V3& fwd, const V3& right);
+  IdleLife life_;   // (everybody but the player: how they stand about, player/idle_life.cpp)
+  void lifeLayer(const V3& fwd, const V3& right, double stand, bool handsFree);
   void straightLegs(double dt, double w, const V3& fwd);
   void runLive(double dt, double w, const RigState& st);
   void poseSitLive(double dt, const RigState& st, const V3& fwd, const V3& right);
@@ -381,6 +392,7 @@ private:
   bool headOk_ = false;
   void shutHands(double dt, const RigState& st);   // (the fingers round what the hand holds: a pole, a lift's stick, its safety bar)
   double shut_[2]{0, 0};
+  bool onStick_ = false;   // (on a button lift, or reaching for its stick)
   void pushFx(int type, const V3& p, double amount) { if (fx.size() < 24) fx.push_back({type, p, amount}); }
   double rnd() { return random ? random() : rnd01(); }
   double rnd01();

@@ -235,7 +235,7 @@ public:
     if (win_) { SDL_GetWindowSize(win_, &ww, &wh); SDL_GL_GetDrawableSize(win_, &dw, &dh); }
     e.mouseX = rel_ ? -1.f : float(mx) * float(dw) / float(std::max(1, ww));
     e.mouseY = rel_ ? -1.f : float(my) * float(dh) / float(std::max(1, wh));
-    e.mouseButtons = uint8_t(((mb & SDL_BUTTON_LMASK) ? 1 : 0) | ((mb & SDL_BUTTON_RMASK) ? 2 : 0) | ((mb & SDL_BUTTON_MMASK) ? 4 : 0));
+    e.mouseButtons = uint8_t(((mb & SDL_BUTTON_LMASK) ? 1 : 0) | ((mb & SDL_BUTTON_RMASK) ? 2 : 0) | ((mb & SDL_BUTTON_MMASK) ? 4 : 0) | testButtons_);
   }
   bool keyDown(Key k) const override { return keys_[size_t(k)]; }
   void setFullscreen(bool on) override { if (win_) SDL_SetWindowFullscreen(win_, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0); }
@@ -276,6 +276,30 @@ public:
     return SDL_PushEvent(&ev) == 1;
   }
 
+  void pushMouse(float x, float y) override {
+    if (!win_) return;
+    int ww = 1, wh = 1, dw = 1, dh = 1;
+    SDL_GetWindowSize(win_, &ww, &wh); SDL_GL_GetDrawableSize(win_, &dw, &dh);
+    SDL_WarpMouseInWindow(win_, int(x * float(ww) / float(std::max(1, dw))), int(y * float(wh) / float(std::max(1, dh))));
+  }
+  void pushMouseButton(int b, bool down) override {
+    SDL_Event ev{};
+    ev.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+    ev.button.timestamp = SDL_GetTicks();
+    ev.button.windowID = win_ ? SDL_GetWindowID(win_) : 0;
+    ev.button.button = b == 2 ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
+    ev.button.state = down ? SDL_PRESSED : SDL_RELEASED;
+    SDL_PushEvent(&ev);
+    testButtons_ = uint8_t(down ? testButtons_ | b : testButtons_ & ~b);
+  }
+  void pushMouseTurn(float dx, float dy) override {
+    SDL_Event ev{};
+    ev.type = SDL_MOUSEMOTION;
+    ev.motion.timestamp = SDL_GetTicks();
+    ev.motion.windowID = win_ ? SDL_GetWindowID(win_) : 0;
+    ev.motion.xrel = int(dx); ev.motion.yrel = int(dy);
+    SDL_PushEvent(&ev);
+  }
   bool pushWheel(float dy) override {
     SDL_Event ev{};
     ev.type = SDL_MOUSEWHEEL;
@@ -521,6 +545,7 @@ private:
   SDL_GLContext ctx_ = nullptr;
   bool keys_[size_t(Key::Count)] = {};
   bool rel_ = false;
+  uint8_t testButtons_ = 0;   // (autotest: held by pushMouseButton)
   Uint32 preciseWheelAt_ = 0;   // the last trackpad (fractional) wheel delta
   std::vector<SDL_GameController*> pads_;
   SDL_Joystick* testJoy_ = nullptr;   // (autotest) the virtual controller

@@ -1,4 +1,5 @@
 #include "game/play_data.h"
+#include "game/chalet_houses.h"
 #include "core/log.h"
 #include "core/noise.h"
 #include <cmath>
@@ -357,6 +358,7 @@ bool PlayData::load(const nlohmann::json& j, const std::vector<uint8_t>& bin) {
     if (c.contains("door") && c["door"].is_object()) { h.doorX = num(c["door"], "x"); h.doorZ = num(c["door"], "z"); } else { h.doorX = h.x; h.doorZ = h.z; }
     chalets.push_back(h);
   }
+  ChaletHouses::fit(*this);
   chaletPrice = int(num(j, "chaletPrice", 50000));
   if (j.contains("chaletModel")) {
     auto& m = j["chaletModel"];

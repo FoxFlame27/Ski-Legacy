@@ -5,6 +5,7 @@
 // between the gates, nets only where a bend or a drop needs them; at the end the finish arena with its stands.
 // The plan (native/data/races.json: lanes.py, ways.py) is read before the world's ground is asked for.
 #pragma once
+#include "player/fans_rig.h"
 #include "core/math.h"
 #include "engine/renderer.h"
 #include "world/scenery.h"
@@ -34,6 +35,9 @@ public:
   void build(gfx::Device& dev, AssetManager& assets, World& world, const PlayData& data, const FontSet& fonts, const std::vector<std::shared_ptr<FanKit>>& kits);
   void addColliders(std::vector<Collider>& all) const { all.insert(all.end(), cols_.begin(), cols_.end()); }
   void update(double dt, const dvec3& cam);
+  /// (Jan 2 2027) who is on the course right now, for the people at the side to watch and cheer at: where, how fast
+  void passing(const dvec3& p, double v) { if (v > 2) movers_.push_back(glm::dvec4(p, v)); }
+  void mood(double h) { mood_ = std::max(mood_, h); }   // (how much there is to cheer about anyway: the podium)
   void submit(Renderer& r, const dvec3& cam, float night);
   /// marshals at the start, spectators along the fences (the nearest ones, walking about in full detail)
   void addPeople(People& people, const dvec3& cam) const;
@@ -85,11 +89,20 @@ private:
   World* world_ = nullptr;
   gfx::Device* dev_ = nullptr;
   double now_ = 0;
+  // the nearest spectators: living people, each with his own way of standing and cheering (player/fans_rig.h Watcher); the
+  // others further off are the caught moments of bakeCrowd
+  struct Live { const Fan* f = nullptr; Watcher w; std::shared_ptr<Model> m[3]; Pose pose; double d = 0; bool keep = false; };
+  std::vector<std::unique_ptr<Live>> live_;
+  std::vector<std::shared_ptr<FanKit>> kits_;   // (of every four looks)
+  std::vector<vec3> dyeOf_;                     // (of every look: the jacket's colour)
+  std::vector<glm::dvec4> movers_, moversWas_;
+  double liveDt_ = 0, mood_ = 0, moodWas_ = 0;
+  void submitLive(Renderer& r, const dvec3& cam, const Site& s);
   // shared looks
   gfx::Texture sponsors_, flags_, mesh_, highMesh_;
   std::shared_ptr<Model> pair_[2], pairFar_[2], pole_[2], poleFar_[2], wand_, cushion_[3];
   MatrixInstanceBatch batch_[8];
-  std::vector<std::shared_ptr<Model>> crowd_[2];        // [level of detail][look * PHASES + phase]
+  std::vector<std::shared_ptr<Model>> crowd_[2];        // [level of detail][look * STEPS + phase; the last of each look stands calmly]
   std::vector<std::unique_ptr<MatrixInstanceBatch>> crowdBatch_[2];
   std::vector<std::vector<MatrixInstanceBatch::Inst>> crowdInst_[2];
   // the dye and the ice on the snow, painted round the camera (Renderer::RaceMap)
@@ -114,7 +127,7 @@ private:
   void arches(Site& s, const FontSet& fonts);
   void buildChunk(Site& s, Chunk& c);
   void paint(const dvec3& cam);
-  static constexpr int PHASES = 3, ACTS = 4;
+  static constexpr int PHASES = 3, ACTS = 4, STEPS = PHASES + 1;
 };
 
 } // namespace sl

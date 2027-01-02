@@ -154,7 +154,7 @@ void Player::setSkisOn(bool on) {
 }
 
 double Player::turnRateAt(double sp, bool tk, bool brake) const {
-  double rate = std::min(TURN_MAX, (A_TURN * skiGrip) / std::max(sp, 1.0));   // (Phase 7: the skis' grip, player.js this.ski)
+  double rate = std::min(TURN_MAX, (A_TURN * skiGrip * snowHold) / std::max(sp, 1.0));   // (Phase 7: the skis' grip, player.js this.ski)
   if (tk) rate *= TUCK_TURN;
   if (brake && sp > 3) rate *= SKID_TURN;
   return rate;
@@ -378,7 +378,7 @@ void Player::skiStep(double h) {
   if (carvePop_ > 0) { v += f * carvePop_; carvePop_ = 0; }
   // (what the edges hold: less on a steep face, less when the skis are light over a crest, more pressed into a dip)
   const double steep = std::sqrt(std::max(0.0, 1 - n.y * n.y));
-  double grip = A_GRIP * skiGrip * (0.3 + 0.7 * std::min(1.0, ice)) * (1 - 0.22 * sstep(0.3, 0.7, steep)) * (0.5 + 0.5 * clamp(gLoad_, 0.3, 1.5));
+  double grip = A_GRIP * skiGrip * snowHold * (0.3 + 0.7 * std::min(1.0, ice)) * (1 - 0.22 * sstep(0.3, 0.7, steep)) * (0.5 + 0.5 * clamp(gLoad_, 0.3, 1.5));
   double vL = glm::dot(v, lat);
   v += lat * (-sign(vL) * std::min(std::fabs(vL), grip * h));
   // (what they do not hold slides: the skis point one way and travel another, and the snow they push takes the speed)

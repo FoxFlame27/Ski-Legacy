@@ -8,11 +8,13 @@
 //    owner's prompt ("Allow Bob to get in your car?" Y / N), the admin's banner, chat and server notes
 #pragma once
 #include "game/head_lamp.h"
+#include "game/scenefx.h"
 #include "core/math.h"
 #include "player/car_seat.h"
 #include "game/people.h"
 #include "game/snowmobile.h"
 #include "player/body_solids.h"
+#include <deque>
 #include <functional>
 #include <string>
 #include <unordered_map>
@@ -60,8 +62,10 @@ public:
   /// the other players' snowmobiles, ridden or parked (game/snowmobile others)
   std::vector<SledSeen> sleds(const Multiplayer& mp) const;
   std::function<bool(int pid, const dvec3& p)> sledKnown;   // (their parked one is one of ours: not drawn twice)
+  /// (Jan 2 2027) the friends' cars addDraw just drew: headlights at night, tail and brake lights, number plates
+  void carPoses(std::vector<CarPose>& out) const { out.insert(out.end(), lit_.begin(), lit_.end()); }
   void addDraw(const Multiplayer& mp, VehicleDraw& vd, const VehicleModels& vm, const Model* sled, const glm::mat4& sledFit,
-               const dvec3& cam, const std::string& interior) const;
+               const dvec3& cam, const std::string& interior, bool dark = false) const;
   /// the names, the status, another player's question, the banner, chat (W x H pixels, u = the HUD scale)
   /// (net/ui.js: body.in-race #mp-ui .mp-pill) racing: the status moves to the bottom left, out of the race HUD's way
   bool inRace = false;
@@ -98,7 +102,9 @@ public:
 private:
   struct Anim { double phase = 0; };
   mutable std::vector<std::pair<int, double>> phases_;
-  struct Roll { dvec3 p{1e9}; double yaw = 0, run = 0, steer = 0; };
+  struct Roll { dvec3 p{1e9}; double yaw = 0, run = 0, steer = 0, v = 0, slow = 0, t = -1; };
+  mutable std::vector<CarPose> lit_;                    // (the friends' cars near you, for their lamps and plates: addDraw)
+  mutable std::deque<std::vector<Dent>> litDents_;
   mutable std::unordered_map<int, Roll> rolls_;   // (how far a friend's car has rolled and which way its front wheels point)
   struct Doll { Ragdoll d; BodySolids b; double acc = 0, t = 0; };
   struct Av { std::string skiId, outfitKey; std::shared_ptr<class DressJob> dressing; std::shared_ptr<Model> dressed; std::vector<gfx::Texture> tex; std::shared_ptr<RigGear> gear;

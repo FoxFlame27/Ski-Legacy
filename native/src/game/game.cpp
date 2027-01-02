@@ -8338,12 +8338,13 @@ int runGame(const GameOptions& opt) {
       railway.addDraw(vdraw, cam.pos);
       express.addDraw(vdraw, cam.pos);
       sleds.addDraw(vdraw, cam.pos);
-      if (mp.active()) mpv.addDraw(mp, vdraw, vmodels, sleds.model(), sleds.fit(), cam.pos, mp.interior());
+      if (mp.active()) mpv.addDraw(mp, vdraw, vmodels, sleds.model(), sleds.fit(), cam.pos, mp.interior(), light.night > 0.15f);
       {   // (Phase 7) the lights, car lamps and plates, spray, flags, snowcats
         bool dark = light.night > 0.15f;
         std::vector<CarPose> poses;
         drive.carPoses(poses, cam.pos, 160, dark);
         if (aiOn && !empty) traffic.carPoses(poses, cam.pos, 160, dark);
+        if (mp.active()) mpv.carPoses(poses);
         sfx.submit(renderer, vdraw, shapes, cam, poses);
         if (!empty) busLamps.submit(renderer, vdraw, cam, busLit);
       }

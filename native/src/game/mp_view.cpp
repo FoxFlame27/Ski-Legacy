@@ -569,19 +569,21 @@ std::vector<SledSeen> MpView::sleds(const Multiplayer& mp) const {
 }
 
 void MpView::addDraw(const Multiplayer& mp, VehicleDraw& vd, const VehicleModels& vm, const Model* sled, const glm::mat4& sledFit,
-                     const dvec3& cam, const std::string& interior) const {
+                     const dvec3& cam, const std::string& interior, bool dark) const {
+  lit_.clear(); litDents_.clear();
   if (!interior.empty()) return;   // (cars and sleds are outdoors)
-  auto car = [&](const Json& cfg, const dvec3& p, double yaw, double roll, bool wreck, uint64_t key, Roll* at = nullptr) {
+  auto car = [&](const Json& cfg, const dvec3& p, double yaw, double roll, bool wreck, uint64_t key, Roll* at = nullptr, bool lamps = false, double v = 0) {
     const VehicleModel* m = vm.car(str(cfg, "id"));
     if (!m || !m->ok()) return;
     double d = std::hypot(p.x - cam.x, p.z - cam.z);
     if (d > 500) return;
     glm::dmat4 M = glm::translate(glm::dmat4(1), p + dvec3(0, 0.02, 0)) * glm::rotate(glm::dmat4(1), yaw, dvec3(0, 1, 0)) *
                    glm::rotate(glm::dmat4(1), roll, dvec3(0, 0, 1));
+    const VehicleModel* const whole = m;
+    std::vector<Dent> dents;
     // (net/vehicles.js wreckLook / carDents) a wreck: dented at the nose and the front corner; else the dents the
     // owner's car keeps (cfg.dents, until it is repaired)
     if (d < 70) {
-      std::vector<Dent> dents;
       if (wreck) { addDent(dents, 0, 1, 1, m->size, double(key % 97)); addDent(dents, 0.8, 0.5, 0.7, m->size, double(key % 89)); }
       else if (cfg.contains("dents")) dents = unpackDents(cfg["dents"]);
       if (!dents.empty()) m = vm.dented(m, key ^ (wreck ? 0x5752ull : 0), dents);
@@ -596,6 +598,21 @@ void MpView::addDraw(const Multiplayer& mp, VehicleDraw& vd, const VehicleModels
         at->steer += (want - at->steer) * (1 - std::exp(-std::fabs(ds) / 0.9));
       }
       if (std::fabs(ds) > 0.004 || glm::dot(go, go) > 0.01) { at->p = p; at->yaw = yaw; }
+      if (const double dt = flyT_ - at->t; dt > 0) {   // (it slows down harder than rolling out does: on the brakes)
+        if (dt < 0.5) at->slow += ((std::fabs(at->v) - std::fabs(v)) / dt - at->slow) * (1 - std::exp(-dt * 8)); else at->slow = 0;
+        at->v = v; at->t = flyT_;
+      }
+    }
+    if (d < 160) {
+      CarPose c;
+      c.vm = whole; c.M = M; c.plate = str(cfg, "plate");
+      c.hazard = wreck;
+      c.lights = dark ? at || wreck : at && lamps;
+      c.live = at && !wreck;
+      c.brake = c.live && at->slow > 2.2;
+      c.reverse = c.live && v < -0.3;
+      if (!dents.empty()) { litDents_.push_back(dents); c.dents = &litDents_.back(); }
+      lit_.push_back(std::move(c));
     }
     vd.driven = at && !wreck;
     vd.addCar(*m, M, d < 70 ? 0 : 1, paintColor(str(cfg, "paint")), at ? at->run / 0.34 : 0, at ? at->steer : 0, 0, rimColor(str(cfg, "rims")));   // (Phase 7: their paint)
@@ -610,7 +627,8 @@ void MpView::addDraw(const Multiplayer& mp, VehicleDraw& vd, const VehicleModels
       double yaw;
       const uint64_t key = std::hash<std::string>()(std::to_string(id) + "|" + str(cfg, "plate"));
       const bool wreck = v.value("wreck", false) || (r.ok && (r.flags & net::F::wreck));
-      if (r.ok && (r.flags & net::F::car) && r.interior.empty()) car(cfg, r.sm, r.smYaw, std::clamp(r.lean, -3.2, 3.2), wreck, key, &rolls_[int(id)]);
+      if (r.ok && (r.flags & net::F::car) && r.interior.empty()) car(cfg, r.sm, r.smYaw, std::clamp(r.lean, -3.2, 3.2), wreck, key, &rolls_[int(id)], (r.flags & net::F::lights) != 0,
+                                                                          r.vel.x * std::sin(r.smYaw) + r.vel.z * std::cos(r.smYaw));
       else if (atOf(v, p, yaw)) car(cfg, p, yaw, 0, wreck, key);
     }
     // their other cars parked in the world
